@@ -23,61 +23,22 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/ashtonian/pkg/config"
-	"github.com/ashtonian/pkg/config/examples/cookbook/internal/pgtest"
+	"github.com/ashtonian/pkg/config/examples/cookbook/internal/dbtest"
 	"github.com/ashtonian/pkg/config/reload"
 )
-
-// backend is a database the recipe runs on. Each test that reaches the
-// table runs once on each: SQLite always, PostgreSQL when pgtest has a
-// server, so the SQL the recipe documents for Postgres runs against one.
-type backend struct {
-	name string
-	// fresh is an empty database for the test, dropped when it ends.
-	fresh func(t *testing.T) database
-	// tables lists the tables of the database a connection is open on.
-	tables string
-}
-
-func sqliteBackend() backend {
-	sqlite := backend{
-		name: "sqlite",
-		fresh: func(t *testing.T) database {
-			dir := t.TempDir()
-			// A connection waits up to busy_timeout for another replica's write.
-			fresh := database{driver: "sqlite", dsn: filepath.Join(dir, "settings.db") + "?_pragma=busy_timeout(10000)", dir: dir}
-			return fresh
-		},
-		tables: `SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`,
-	}
-	return sqlite
-}
-
-func postgresBackend() backend {
-	postgres := backend{
-		name: "postgres",
-		fresh: func(t *testing.T) database {
-			fresh := database{driver: pgtest.Driver, dsn: pgtest.DSN(t), dir: t.TempDir()}
-			return fresh
-		},
-		tables: `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name`,
-	}
-	return postgres
-}
-
-// onEveryBackend runs test once on each backend, as a subtest named for it.
-func onEveryBackend(t *testing.T, test func(t *testing.T, b backend)) {
-	t.Helper()
-	backends := []backend{sqliteBackend(), postgresBackend()}
-	for _, b := range backends {
-		t.Run(b.name, func(t *testing.T) { test(t, b) })
-	}
-}
 
 // database is one test's settings database. Every replica opens a pool of
 // its own on it, and reads config.yaml from dir, where it is absent unless
 // the test writes one: the table over defaults.
 type database struct {
 	driver, dsn, dir string
+}
+
+// fresh is an empty database on b.
+func fresh(t *testing.T, b dbtest.Backend) database {
+	t.Helper()
+	d := database{driver: b.Driver, dsn: b.DSN(t), dir: t.TempDir()}
+	return d
 }
 
 // open is a pool on d, closed when the test ends.
@@ -117,8 +78,8 @@ func testWriteLimits() WriteLimits {
 	return limits
 }
 
-func newReplica(t *testing.T, b backend, maxRows int) (*Settings, *sql.DB) {
-	settings, db := replica(t, b.fresh(t), maxRows)
+func newReplica(t *testing.T, b dbtest.Backend, maxRows int) (*Settings, *sql.DB) {
+	settings, db := replica(t, fresh(t, b), maxRows)
 	return settings, db
 }
 
@@ -163,7 +124,7 @@ func refusal(t *testing.T, err error) *RefusedError {
 // an index load back as written. A write that load refuses stores nothing
 // and names only its own keys.
 func TestSettings_WriteIsCheckedByTheLoad(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		loader := config.NewLoader[AppConfig](s.Options()...)
 		r, err := reload.New(t.Context(), loader, reload.WithPollInterval(time.Hour))
@@ -217,7 +178,7 @@ func TestSettings_WriteIsCheckedByTheLoad(t *testing.T) {
 // writes one row: a former name, any letter case, and a row another writer
 // stored under another spelling.
 func TestSettings_KeysAreStoredCanonically(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		write(t, s, map[string]any{"LIMITS.Ceiling": 250})
 		assert.Equal(t, map[string]string{"limits.max": "250"}, rowsOf(t, db))
@@ -241,7 +202,7 @@ func TestSettings_KeysAreStoredCanonically(t *testing.T) {
 // A key's write replaces the rows stored beneath it, and a key set to null
 // deletes its row and theirs.
 func TestSettings_AWriteReplacesTheRowsBeneathIt(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		write(t, s, map[string]any{
 			`upstreams["a"]`:     map[string]any{"url": "https://a.example"},
@@ -271,8 +232,8 @@ func TestSettings_AWriteReplacesTheRowsBeneathIt(t *testing.T) {
 // Writes from every replica take turns: two writes each valid alone but
 // not together never both commit, whichever replica makes them.
 func TestSettings_WritersOnEveryReplicaTakeTurns(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		one, _ := replica(t, d, 100)
 		two, _ := replica(t, d, 100)
 		for round := range 20 {
@@ -308,7 +269,7 @@ func TestSettings_WritersOnEveryReplicaTakeTurns(t *testing.T) {
 // cap is refused, one that replaces rows is not, and a table grown past
 // twice the cap by another writer fails the read rather than load unbounded.
 func TestSettings_RowCap(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 3)
 		write(t, s, map[string]any{"limits.min": 2, "limits.max": 50, "limits.bytes": 10})
 		_, err := s.Write(t.Context(), map[string]any{`upstreams["a"]`: map[string]any{"url": "https://a.example"}})
@@ -343,7 +304,7 @@ func put(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
 // bearer credential: any other is a 401 that writes nothing and tells the
 // reloader nothing, and an empty token admits no request.
 func TestAdminAPI_RequiresTheToken(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		changed := 0
 		boot := &BootConfig{AdminToken: "FAKE_ADMIN_TOKEN", MaxBodyBytes: 1 << 20}
@@ -383,7 +344,7 @@ func TestRun_ServingNeedsAnAdminToken(t *testing.T) {
 		environ := []string{"SETTINGS_DATABASE_URL=postgres://settings@db.example/settings"}
 		return environ
 	}
-	open := func(string) (*sql.DB, error) {
+	open := func(string, string) (*sql.DB, error) {
 		t.Fatal("serving without a token opened the database")
 		return nil, nil
 	}
@@ -397,7 +358,7 @@ func TestRun_ServingNeedsAnAdminToken(t *testing.T) {
 // that is not one JSON object, or exceeds the cap, is refused before the
 // store sees it. Integers keep every digit.
 func TestSettingsHandler(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		changed := 0
 		h := settingsHandler(s, func() { changed++ }, 64, slog.New(slog.DiscardHandler))
@@ -436,7 +397,7 @@ func TestSettingsHandler(t *testing.T) {
 // table that no longer loads, which no write is at fault for, and a
 // database that is gone.
 func TestSettingsHandler_StoreFailures(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		var logs bytes.Buffer
 		level := new(slog.LevelVar)
@@ -561,7 +522,7 @@ func (recordingConnector) Driver() driver.Driver {
 func TestSettings_WritesBeginAtReadCommitted(t *testing.T) {
 	var levels txLevels
 	dir := t.TempDir()
-	db := sql.OpenDB(recordingConnector{dsn: filepath.Join(dir, "settings.db") + "?_pragma=busy_timeout(10000)", levels: &levels})
+	db := sql.OpenDB(recordingConnector{dsn: dbtest.SQLite().DSN(t), levels: &levels})
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, migrate(t.Context(), db, time.Second))
 	s := NewSettings(db, appSources(filepath.Join(dir, "config.yaml"), slog.New(slog.DiscardHandler)), 10*time.Second, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits(), slog.New(slog.DiscardHandler))
@@ -573,8 +534,8 @@ func TestSettings_WritesBeginAtReadCommitted(t *testing.T) {
 // When the settings fail to load without the write, the 503 says so and
 // names the sources beneath the table to check, not the table alone.
 func TestSettingsHandler_SettingsThatFailWithoutTheWrite(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		s, _ := replica(t, d, 100)
 		file := filepath.Join(d.dir, "config.yaml")
 		require.NoError(t, os.WriteFile(file, []byte("limits:\n  max: lots\n"), 0o600))
@@ -595,8 +556,8 @@ func TestSettingsHandler_SettingsThatFailWithoutTheWrite(t *testing.T) {
 // write or another replica's lock row, is contention: a 503 with
 // Retry-After, logged at Warn. Error is for failures.
 func TestSettingsHandler_ContentionIsA503ToRetry(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		db := d.open(t)
 		require.NoError(t, migrate(t.Context(), db, 10*time.Second))
 		s := NewSettings(db, d.sources(), 200*time.Millisecond, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits(), slog.New(slog.DiscardHandler))
@@ -631,9 +592,9 @@ func TestSettingsHandler_ContentionIsA503ToRetry(t *testing.T) {
 }
 
 // tablesOf are the tables of the database db is open on.
-func tablesOf(t *testing.T, b backend, db *sql.DB) []string {
+func tablesOf(t *testing.T, b dbtest.Backend, db *sql.DB) []string {
 	t.Helper()
-	rows, err := db.QueryContext(t.Context(), b.tables)
+	rows, err := db.QueryContext(t.Context(), b.Tables)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, rows.Close()) }()
 	var names []string
@@ -650,18 +611,14 @@ func tablesOf(t *testing.T, b backend, db *sql.DB) []string {
 // naming the migrate step, and creates nothing. migrate applies the schema,
 // as often as it runs, and serving's check then passes.
 func TestRun_SchemaIsAnExplicitStep(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		environ := func() []string {
-			environ := []string{"SETTINGS_DATABASE_URL=" + d.dsn, "SETTINGS_CONFIG_FILE=" + filepath.Join(d.dir, "config.yaml"), "SETTINGS_ADMIN_TOKEN=FAKE_ADMIN_TOKEN"}
+			environ := []string{"SETTINGS_DATABASE_DRIVER=" + d.driver, "SETTINGS_DATABASE_URL=" + d.dsn, "SETTINGS_CONFIG_FILE=" + filepath.Join(d.dir, "config.yaml"), "SETTINGS_ADMIN_TOKEN=FAKE_ADMIN_TOKEN"}
 			return environ
 		}
-		open := func(url string) (*sql.DB, error) {
-			db, err := sql.Open(d.driver, url)
-			return db, err
-		}
 		command := func(args ...string) error {
-			err := run(t.Context(), args, environ, open, slog.New(slog.DiscardHandler), new(slog.LevelVar))
+			err := run(t.Context(), args, environ, sql.Open, slog.New(slog.DiscardHandler), new(slog.LevelVar))
 			return err
 		}
 		db := d.open(t)
@@ -685,7 +642,7 @@ func TestRun_SchemaIsAnExplicitStep(t *testing.T) {
 // Only null may name such a key, only to delete such rows, and only where
 // one is stored: a spelling the schema refuses never deletes a row it reads.
 func TestSettings_ANullDeletesARowTheSchemaNoLongerReads(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		write(t, s, map[string]any{"limits.max": 200})
 		for key, value := range map[string]string{"legacy": "1", "legacy.part": "2"} {
@@ -713,7 +670,7 @@ func TestSettings_ANullDeletesARowTheSchemaNoLongerReads(t *testing.T) {
 // no key a load can leave out: every load fails naming it, and so does
 // every write but the one deleting it, a null write of its text.
 func TestSettings_ARowWhoseKeyDoesNotParseFailsLoadsUntilDeleted(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		write(t, s, map[string]any{"limits.max": 200})
 		_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, $2)`, "limits[x]", "1")
@@ -736,9 +693,9 @@ func TestSettings_ARowWhoseKeyDoesNotParseFailsLoadsUntilDeleted(t *testing.T) {
 // writes as though it were gone. What a write sets is not left out, so a key
 // the schema refuses inside a written value still refuses the write.
 func TestSettings_LoadsLeaveOutWhatTheSchemaNoLongerReads(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		var logs bytes.Buffer
-		s, db := replicaWith(t, b.fresh(t), TableLimits{Rows: 100, Bytes: 1 << 20}, slog.New(slog.NewJSONHandler(&logs, nil)))
+		s, db := replicaWith(t, fresh(t, b), TableLimits{Rows: 100, Bytes: 1 << 20}, slog.New(slog.NewJSONHandler(&logs, nil)))
 		write(t, s, map[string]any{"limits.max": 200})
 		for key, value := range map[string]string{
 			"legacy":    "1",
@@ -770,7 +727,7 @@ func TestSettings_LoadsLeaveOutWhatTheSchemaNoLongerReads(t *testing.T) {
 // unknown whatever its name holds, a separator or a quote among them; one
 // inside a stored row is tolerated like any other.
 func TestSettings_UnknownKeysOfAnyNameInsideAValue(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		for _, name := range []string{"a.b", "max.x", "a[0]", `q"z`, ""} {
 			_, err := s.Write(t.Context(), map[string]any{"limits": map[string]any{"min": 3, name: 5}})
@@ -790,7 +747,7 @@ func TestSettings_UnknownKeysOfAnyNameInsideAValue(t *testing.T) {
 // nothing is deleted. A key beneath a stored list or scalar cannot be cut
 // out, and refuses the write.
 func TestSettings_AWriteTakesEffectBeneathAStoredRowAboveIt(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		write(t, s, map[string]any{"limits": map[string]any{"min": 2, "ceiling": 300}})
 		write(t, s, map[string]any{"limits.max": nil})
@@ -831,8 +788,8 @@ func TestSettings_AWriteTakesEffectBeneathAStoredRowAboveIt(t *testing.T) {
 // takes every write that leaves it no larger, deletes among them, so the
 // API can bring it back under the cap; a write that grows it is refused.
 func TestSettings_ATableOverItsRowCapRecovers(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		wide, _ := replica(t, d, 10)
 		write(t, wide, map[string]any{"limits.min": 2, "limits.max": 50, "limits.bytes": 10, `upstreams["a"].url`: "https://a.example"})
 		var logs bytes.Buffer
@@ -857,8 +814,8 @@ func TestSettings_ATableOverItsRowCapRecovers(t *testing.T) {
 // and takes the writes that bring it back under, and a read fails past
 // twice the cap.
 func TestSettings_ByteCap(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		s, db := replicaWith(t, d, TableLimits{Rows: 100, Bytes: 200}, slog.New(slog.DiscardHandler))
 		long := strings.Repeat("x", 100)
 		write(t, s, map[string]any{`upstreams["a"].url`: "https://a.example/" + long}) // 18 + 120 bytes
@@ -892,7 +849,7 @@ func TestSettings_ByteCap(t *testing.T) {
 // refused naming both: the load would merge the two, so the client sends
 // the parent with the child folded in.
 func TestSettings_AWriteNamingAKeyAndOneWithinIt(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		for name, tc := range map[string]struct {
 			edits map[string]any
@@ -918,7 +875,7 @@ func TestSettings_AWriteNamingAKeyAndOneWithinIt(t *testing.T) {
 // does so even on a session whose default is SERIALIZABLE, where the
 // waiting update would fail to serialize instead.
 func TestSettings_AWriteWaitsOnTheLockRowAndReadsWhatCommitted(t *testing.T) {
-	d := postgresBackend().fresh(t)
+	d := fresh(t, dbtest.PostgreSQL())
 	_, db := replica(t, d, 100)
 	u, err := url.Parse(d.dsn)
 	require.NoError(t, err)

@@ -24,15 +24,15 @@ import (
 //	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(30*time.Second))
 //
 // read is called with the load's context, so a slow store stops when the
-// load is cancelled; a nil map is an empty source, and an error fails the
-// load with [ErrSource]. What read returns is copied, so the caller may keep
-// and change it. With delimiter "." the keys are dotted paths (db.max_conns)
-// and are unflattened into the key tree; a key with an empty segment, or one
-// that is a prefix of another (db and db.host), is an error, since it would
-// set a value and a section at once. With delimiter "" the map is already
-// nested. Any other delimiter is an error. It is a source, not a watch: call
-// the reloader's SourceChanged when the store says it changed, or use
-// reload.WithPollInterval.
+// load is cancelled; a nil map is an empty source, and an error or a panic
+// fails the load with [ErrSource]. What read returns is copied, so the
+// caller may keep and change it. With delimiter "." the keys are dotted paths
+// (db.max_conns) and are unflattened into the key tree; a key with an empty
+// segment, or one that is a prefix of another (db and db.host), is an error,
+// since it would set a value and a section at once. With delimiter "" the map
+// is already nested. Any other delimiter is an error. It is a source, not a
+// watch: call the reloader's SourceChanged when the store says it changed, or
+// use reload.WithPollInterval.
 func NewMapProvider(read func(ctx context.Context) (map[string]any, error), delimiter string) (ContextProvider, error) {
 	if read == nil {
 		err := errors.New("config: NewMapProvider needs a read function")

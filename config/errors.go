@@ -36,8 +36,9 @@ var (
 	// ErrPostLoad reports a WithPostLoad hook that returned an error.
 	ErrPostLoad = errors.New("configuration post-load hook failed")
 	// ErrSource reports a source that failed to load — the defaults, the
-	// environment, or a base or override provider — as opposed to a file
-	// (ErrFileRead, ErrFileParse) or the secret populator (ErrSecretProvider).
+	// environment, or a base or override provider, its read returning an
+	// error or panicking — as opposed to a file (ErrFileRead, ErrFileParse)
+	// or the secret populator (ErrSecretProvider).
 	ErrSource = errors.New("configuration source failed to load")
 	// ErrSchema reports a config type the package cannot address: a struct
 	// key holding a character keys use for structure (".", "[", "]", "*", a

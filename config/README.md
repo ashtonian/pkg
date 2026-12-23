@@ -324,11 +324,11 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | File | Responsibility |
 |---|---|
 | `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
-| `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, and an ended context's |
+| `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, an ended context's, and a panicking source's |
 | `internal/keypath` | The key grammar: parsed, spelled and compared |
 | `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
 | `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
-| `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch |
+| `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch, and the digest that says whether a path changed |
 | `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; a value read along the type; why a key is not one of the type's |
 | `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `koanf:"-"` fields of typed sections carried beside the merge |
 | `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |

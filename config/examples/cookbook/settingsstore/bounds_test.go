@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/examples/cookbook/internal/dbtest"
 	"github.com/ashtonian/pkg/config/inspect"
 )
 
@@ -72,8 +73,8 @@ func incompressible(n int) string {
 // replica holds the lock row. A key at the largest cap the boot config takes
 // is stored on every backend.
 func TestSettings_WriteLimits(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		db := d.open(t)
 		require.NoError(t, migrate(t.Context(), db, 10*time.Second))
 		const maxKeyBytes = 2048
@@ -161,7 +162,7 @@ func TestBootConfig_CapsAreBounded(t *testing.T) {
 // A read at the caps' upper bounds takes them twice over, exactly, on every
 // backend.
 func TestReadRows_AtTheCapsBounds(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, _ := newReplica(t, b, 100)
 		write(t, s, map[string]any{"limits.max": 300})
 		boot, err := bootFrom(t, "SETTINGS_MAX_ROWS=1000000", "SETTINGS_MAX_TABLE_BYTES=1073741824")
@@ -176,8 +177,8 @@ func TestReadRows_AtTheCapsBounds(t *testing.T) {
 // checks it — stored nothing and is contention, as one that ran out
 // waiting: a 503 with Retry-After, logged at Warn.
 func TestSettingsHandler_ADeadlineOnceItsTurnCameIsBusy(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
-		d := b.fresh(t)
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
 		db := d.open(t)
 		require.NoError(t, migrate(t.Context(), db, 10*time.Second))
 		waits := Sources{
@@ -210,10 +211,10 @@ func TestSettingsHandler_ADeadlineOnceItsTurnCameIsBusy(t *testing.T) {
 // row another writer stored: the database sends neither the key nor the
 // value of a row past it.
 func TestReadRows_HoldsAtMostItsByteLimit(t *testing.T) {
-	onEveryBackend(t, func(t *testing.T, b backend) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		_, db := newReplica(t, b, 100)
 		size := 32 << 20
-		if b.name == "postgres" {
+		if b.Name == "postgres" {
 			size = 128 << 10 // compressed within the largest entry its btree takes
 		}
 		_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ('limits.max', '300'), ($1, '1')`, "z"+strings.Repeat("k", size))
@@ -233,7 +234,7 @@ func TestReadRows_HoldsAtMostItsByteLimit(t *testing.T) {
 // whose names may be secrets; at Debug the same entry names them, as
 // shownKey shows them. So is a refused write.
 func TestSettingsHandler_LogsKeysOnlyAtDebug(t *testing.T) {
-	s, _ := newReplica(t, sqliteBackend(), 100)
+	s, _ := newReplica(t, dbtest.SQLite(), 100)
 	var logs bytes.Buffer
 	level := new(slog.LevelVar)
 	h := settingsHandler(s, func() {}, 1<<20, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: level})))

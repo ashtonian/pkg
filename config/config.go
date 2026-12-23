@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"reflect"
 	"slices"
@@ -115,11 +116,13 @@ type merger struct {
 	unkeyed input.UnkeyedSections
 	// keyClaims drops the entries naming keys a WithKeysOf type reads.
 	keyClaims keyClaims
+	// logger logs where a source that panicked was (see cfgerr.Recover).
+	logger *slog.Logger
 }
 
 // newMerger returns a merger that has merged nothing.
-func newMerger(root reflect.Type, node *schema.Node) *merger {
-	l := &merger{merged: map[string]any{}, root: root, schema: node}
+func newMerger(root reflect.Type, node *schema.Node, logger *slog.Logger) *merger {
+	l := &merger{merged: map[string]any{}, root: root, schema: node, logger: logger}
 	return l
 }
 
@@ -173,8 +176,8 @@ func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []input.U
 }
 
 // readProvider reads a provider — a map, or bytes through parser — or an
-// entry source, and prepares it. A read failure is ErrSource with the
-// provider's error; bytes the parser rejects are ErrSource with a
+// entry source, and prepares it. A read that fails or panics is ErrSource
+// with the provider's error; bytes the parser rejects are ErrSource with a
 // *ParseError. When the load attributes values, an OriginProvider's
 // annotations name the source of each value; any other provider is src's
 // own.
@@ -185,7 +188,13 @@ func (l *merger) readProvider(ctx context.Context, name string, p providerSource
 	}
 	op, ok := p.provider.(OriginProvider)
 	if ok && p.parser == nil && (l.provenance || l.inputs != nil) {
-		data, annotations, err := op.ReadWithOrigins(ctx)
+		var data map[string]any
+		var annotations map[string]Source
+		err := cfgerr.Recover(ctx, l.logger, name, func() error {
+			var readErr error
+			data, annotations, readErr = op.ReadWithOrigins(ctx)
+			return readErr
+		})
 		if err != nil {
 			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
@@ -199,19 +208,27 @@ func (l *merger) readProvider(ctx context.Context, name string, p providerSource
 	pr := bind(ctx, p.provider)
 	var data map[string]any
 	if p.parser == nil {
-		m, err := pr.Read()
+		err := cfgerr.Recover(ctx, l.logger, name, func() error {
+			var readErr error
+			data, readErr = pr.Read()
+			return readErr
+		})
 		if err != nil {
 			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
 		}
-		data = m
 	} else {
-		b, err := pr.ReadBytes()
+		var b []byte
+		err := cfgerr.Recover(ctx, l.logger, name, func() error {
+			var readErr error
+			b, readErr = pr.ReadBytes()
+			return readErr
+		})
 		if err != nil {
 			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
 		}
-		data, err = parse(name, p.parser, b)
+		data, err = l.parse(ctx, name, p.parser, b)
 		if err != nil {
 			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
@@ -336,7 +353,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
-	l := newMerger(root, node)
+	l := newMerger(root, node, o.log())
 	l.keyClaims = o.keyClaims
 	var rec *originRecorder
 	switch {
@@ -475,7 +492,10 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	}
 	if o.secrets != nil {
 		stageErr := stage(Source{Kind: SourceSecrets}, func() error {
-			secretsErr := o.secrets(ctx, cfg)
+			secretsErr := cfgerr.Recover(ctx, l.logger, "secret populator", func() error {
+				populateErr := o.secrets(ctx, cfg)
+				return populateErr
+			})
 			if secretsErr != nil {
 				secretsErr = fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, secretsErr)
 				return secretsErr
@@ -613,7 +633,7 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileRead, err)
 			return nil, read, err
 		}
-		data, err := parse(f.path, o.fileParser(f.path), raw)
+		data, err := l.parse(ctx, f.path, o.fileParser(f.path), raw)
 		if err != nil {
 			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileParse, err)
 			return nil, read, err
@@ -633,7 +653,16 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		// Named from T's fields so a key with an underscore in it
 		// (koanf:"max_conns") keeps it; see schema.Env.
 		read.env = schema.NewEnv(schema.VariableFields(l.root), o.envPrefixes)
-		values, from, unmatched, err := read.env.Read(o.environ())
+		var environ []string
+		err := cfgerr.Recover(ctx, l.logger, "env "+read.env.Pattern(), func() error {
+			environ = o.environ()
+			return nil
+		})
+		if err != nil {
+			err = fmt.Errorf("loading env vars: %w: %w", ErrSource, err)
+			return nil, read, err
+		}
+		values, from, unmatched, err := read.env.Read(environ)
 		if err != nil {
 			err = fmt.Errorf("loading env vars: %w: %w", ErrValidation, err)
 			return nil, read, err
@@ -686,9 +715,16 @@ func (e *ParseError) Error() string {
 
 func (e *ParseError) Unwrap() error { return e.Err }
 
-// parse unmarshals the bytes of the source called name.
-func parse(name string, parser Parser, b []byte) (map[string]any, error) {
-	data, err := parser.Unmarshal(b)
+// parse unmarshals the bytes of the source called name. A parser that
+// panics rejects them: the *ParseError keeps what it panicked with, which
+// may quote the bytes, out of its message.
+func (l *merger) parse(ctx context.Context, name string, parser Parser, b []byte) (map[string]any, error) {
+	var data map[string]any
+	err := cfgerr.Recover(ctx, l.logger, name, func() error {
+		var unmarshalErr error
+		data, unmarshalErr = parser.Unmarshal(b)
+		return unmarshalErr
+	})
 	if err != nil {
 		err = &ParseError{Source: name, Line: input.ParserLine(err, b), Err: err}
 		return nil, err

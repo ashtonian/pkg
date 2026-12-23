@@ -1,9 +1,10 @@
 // Command vault layers a HashiCorp Vault KV v2 secret over its config file
-// and environment through koanf's Vault provider, and reads it again on a
-// poll so a rotated value reaches the process. Each key of the secret is a
-// key of the config — db.password sets db.password — and one naming no key
-// fails the load, so a typo in Vault never goes unnoticed. The token is the
-// one a Vault Agent sidecar writes to its sink file, read on every load.
+// and environment through Vault's Go client, and reads it again on a poll so
+// a rotated value reaches the process. Each key of the secret is a key of the
+// config — db.password sets db.password — and one naming no key fails the
+// load, so a typo in Vault never goes unnoticed; so does a deleted secret, and
+// the last config stays live. The token is the one a Vault Agent sidecar
+// writes to its sink file, read on every load.
 package main
 
 import (
@@ -17,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/knadh/koanf/providers/vault/v2"
+	vault "github.com/hashicorp/vault/api"
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/reload"
@@ -41,37 +42,48 @@ type BootConfig struct {
 	Vault struct {
 		Address   string        `koanf:"address" default:"https://vault.internal:8200" validate:"url"`
 		TokenFile string        `koanf:"token_file" validate:"required"`
-		Path      string        `koanf:"path" default:"secret/data/app"`
+		Mount     string        `koanf:"mount" default:"secret"`
+		Path      string        `koanf:"path" default:"app"`
 		Timeout   time.Duration `koanf:"timeout" default:"5s" validate:"min=1ms"`
 		Poll      time.Duration `koanf:"poll" default:"5m" validate:"min=1s"`
 	} `koanf:"vault"`
 }
 
-// vaultSecret reads the KV v2 secret at boot.Vault.Path on every load: its
-// data, not its metadata, each key split on "." into the config's tree. The
-// Vault provider holds the token it is built with, and the Agent writes a
-// new one once the old one reaches its maximum TTL, so each load reads the
-// sink file and builds the provider with what it holds now.
-func vaultSecret(boot *BootConfig) (config.ContextProvider, error) {
-	// The provider's Read takes no context; boot.Vault.Timeout bounds it.
-	read := func(context.Context) (map[string]any, error) {
+// newVaultClient is the client every load reads through. Vault's own VAULT_*
+// variables set what BootConfig does not, such as VAULT_CACERT and
+// VAULT_NAMESPACE.
+func newVaultClient(boot *BootConfig) (*vault.Client, error) {
+	settings := vault.DefaultConfig()
+	settings.Address = boot.Vault.Address
+	settings.Timeout = boot.Vault.Timeout
+	client, err := vault.NewClient(settings)
+	return client, err
+}
+
+// vaultSecret reads the latest version of the KV v2 secret on every load,
+// each key split on "." into the config's tree. The Agent writes a new token
+// once the old one reaches its maximum TTL, so each load reads the sink file
+// and gives the client what it holds now.
+func vaultSecret(client *vault.Client, boot *BootConfig) (config.ContextProvider, error) {
+	kv := client.KVv2(boot.Vault.Mount)
+	read := func(ctx context.Context) (map[string]any, error) {
 		token, err := os.ReadFile(boot.Vault.TokenFile)
 		if err != nil {
 			err = fmt.Errorf("reading the Vault token: %w", err)
 			return nil, err
 		}
-		source, err := vault.Provider(vault.Config{
-			Address:     boot.Vault.Address,
-			Token:       strings.TrimSpace(string(token)),
-			Path:        boot.Vault.Path,
-			Timeout:     boot.Vault.Timeout,
-			ExcludeMeta: true,
-		})
+		client.SetToken(strings.TrimSpace(string(token)))
+		secret, err := kv.Get(ctx, boot.Vault.Path)
 		if err != nil {
 			return nil, err
 		}
-		secret, err := source.Read()
-		return secret, err
+		// A deleted version has metadata and no data. Read as an empty source,
+		// it would set every key back to its default.
+		if secret.Data == nil {
+			err = fmt.Errorf("the latest version of the Vault secret %s/%s is deleted", boot.Vault.Mount, boot.Vault.Path)
+			return nil, err
+		}
+		return secret.Data, nil
 	}
 	provider, err := config.NewMapProvider(read, ".")
 	return provider, err
@@ -107,7 +119,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	secret, err := vaultSecret(boot)
+	client, err := newVaultClient(boot)
+	if err != nil {
+		return err
+	}
+	secret, err := vaultSecret(client, boot)
 	if err != nil {
 		return err
 	}

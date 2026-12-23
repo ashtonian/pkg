@@ -97,7 +97,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck docs-check cookbook-integration cookbook-postgres-up cookbook-postgres-down release-tools release-config-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck docs-check cookbook-integration cookbook-services-up cookbook-services-down cookbook-postgres-up cookbook-vault-up cookbook-aws-up release-tools release-config-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -194,29 +194,58 @@ httpx-release-check:
 cookbook-check:
 	cd $(COOKBOOK) && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off go test $(RACE) -count=1 ./...
 
-## cookbook-integration: the cookbook's database tests, the settings-store
-## recipe's on SQLite and on the PostgreSQL server COOKBOOK_POSTGRES_DSN names.
-## Its PostgreSQL legs skip without the variable, unless COOKBOOK_REQUIRE_PG=1.
+## cookbook-integration: the cookbook's tests that run against servers: the
+## database recipes' on SQLite and PostgreSQL, the Vault recipe's on Vault and
+## the AWS recipe's on moto. A server whose variable is unset is skipped,
+## unless COOKBOOK_REQUIRE_SERVICES=1.
 cookbook-integration:
-	cd $(COOKBOOK) && GOWORK=off go test $(RACE) -count=1 ./internal/pgtest/... ./settingsstore/...
+	cd $(COOKBOOK) && GOWORK=off go test $(RACE) -count=1 ./internal/... ./database/... ./settingsstore/... ./vault/... ./awssecrets/...
 
-# The cookbook's PostgreSQL server, as CI's cookbook-postgres job provisions it.
+# The cookbook's servers, as CI's cookbook-integration job provisions them.
 COOKBOOK_PG_IMAGE ?= postgres:19
 COOKBOOK_PG_NAME ?= cookbook-postgres
 COOKBOOK_PG_PORT ?= 55433
-COOKBOOK_PG_READY_SECONDS ?= 60
-COOKBOOK_PG_DSN = postgres://cookbook:cookbook@127.0.0.1:$(COOKBOOK_PG_PORT)/cookbook?sslmode=disable
+COOKBOOK_VAULT_IMAGE ?= hashicorp/vault:2.2.3
+COOKBOOK_VAULT_NAME ?= cookbook-vault
+COOKBOOK_VAULT_PORT ?= 58200
+COOKBOOK_AWS_IMAGE ?= motoserver/moto:5.2.7
+COOKBOOK_AWS_NAME ?= cookbook-aws
+COOKBOOK_AWS_PORT ?= 55000
+COOKBOOK_READY_SECONDS ?= 60
 
-## cookbook-postgres-up: start the cookbook's PostgreSQL server and print the
-## export that points its tests at it: eval "$(make -s cookbook-postgres-up)".
+## cookbook-services-up: start the cookbook's PostgreSQL, Vault and moto
+## servers and print the exports that point its tests at them:
+## eval "$(make -s cookbook-services-up)". Each has a target of its own.
+cookbook-services-up: cookbook-postgres-up cookbook-vault-up cookbook-aws-up
+
+# Over TCP: the entrypoint initializes the database on a server that listens
+# only on its socket, so the check passes only on the server it then starts.
 cookbook-postgres-up:
-	@bash tools/db-up.sh --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
-		--port '$(COOKBOOK_PG_PORT)' --user cookbook --ready-seconds '$(COOKBOOK_PG_READY_SECONDS)'
-	@echo "export COOKBOOK_POSTGRES_DSN='$(COOKBOOK_PG_DSN)'"
+	@bash tools/service-up.sh --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
+		--port '$(COOKBOOK_PG_PORT):5432' --ready-seconds '$(COOKBOOK_READY_SECONDS)' \
+		--env POSTGRES_USER=cookbook --env POSTGRES_PASSWORD=cookbook --env POSTGRES_DB=cookbook \
+		-- pg_isready -q -t 1 -h 127.0.0.1 -U cookbook -d cookbook
+	@echo "export COOKBOOK_POSTGRES_DSN='postgres://cookbook:cookbook@127.0.0.1:$(COOKBOOK_PG_PORT)/cookbook?sslmode=disable'"
 
-## cookbook-postgres-down: stop and remove the cookbook's PostgreSQL server.
-cookbook-postgres-down:
-	docker rm -f $(COOKBOOK_PG_NAME)
+# A dev server: in memory, unsealed, its root token cookbook. Reading the KV v2
+# engine's settings passes once the engine at secret/ serves.
+cookbook-vault-up:
+	@bash tools/service-up.sh --name '$(COOKBOOK_VAULT_NAME)' --image '$(COOKBOOK_VAULT_IMAGE)' \
+		--port '$(COOKBOOK_VAULT_PORT):8200' --ready-seconds '$(COOKBOOK_READY_SECONDS)' \
+		--env VAULT_DEV_ROOT_TOKEN_ID=cookbook --env VAULT_TOKEN=cookbook --env VAULT_ADDR=http://127.0.0.1:8200 \
+		-- vault read secret/config
+	@echo "export COOKBOOK_VAULT_ADDR='http://127.0.0.1:$(COOKBOOK_VAULT_PORT)' COOKBOOK_VAULT_TOKEN=cookbook"
+
+cookbook-aws-up:
+	@bash tools/service-up.sh --name '$(COOKBOOK_AWS_NAME)' --image '$(COOKBOOK_AWS_IMAGE)' \
+		--port '$(COOKBOOK_AWS_PORT):5000' --ready-seconds '$(COOKBOOK_READY_SECONDS)' \
+		-- python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:5000/moto-api/", timeout=1)'
+	@echo "export COOKBOOK_AWS_ENDPOINT='http://127.0.0.1:$(COOKBOOK_AWS_PORT)'"
+
+## cookbook-services-down: stop and remove the servers cookbook-services-up
+## starts.
+cookbook-services-down:
+	docker rm -f $(COOKBOOK_PG_NAME) $(COOKBOOK_VAULT_NAME) $(COOKBOOK_AWS_NAME)
 
 ## vulncheck: govulncheck over every published module, in the workspace, and over each
 ## program kept out of it on its own go.mod, against the vulnerability database as it

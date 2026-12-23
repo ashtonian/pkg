@@ -327,8 +327,10 @@ func WithDefaults(defaults map[string]any) Option {
 // (ReadBytes): a file, an HTTP body. Base providers load in the order added.
 //
 // A provider that implements [ContextProvider] is read with the load's
-// context. A provider failing to load fails the load with [ErrSource].
-// Source options such as [WithInvalidEntries] apply only to this provider.
+// context. A provider whose read fails or panics fails the load with
+// [ErrSource], and a reloader keeps the config it has; a panic's stack is
+// logged at Error through [WithLogger]'s logger. Source options such as
+// [WithInvalidEntries] apply only to this provider.
 func WithBaseProvider(p Provider, parser Parser, opts ...SourceOption) Option {
 	s := providerSource{provider: p, parser: parser}
 	for _, opt := range opts {
@@ -452,8 +454,8 @@ func (o *options) unknownInput(ctx context.Context, root reflect.Type, node *sch
 }
 
 // WithSecretPopulator sets the secret resolver. It runs after decoding with
-// the load's context and a pointer to the decoded config; its error fails the
-// load with [ErrSecretProvider].
+// the load's context and a pointer to the decoded config; its error or panic
+// fails the load with [ErrSecretProvider].
 func WithSecretPopulator(p SecretPopulator) Option {
 	option := func(o *options) {
 		o.secrets = p

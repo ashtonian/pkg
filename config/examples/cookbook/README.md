@@ -2,14 +2,14 @@
 
 Complete programs that use [`config`](../../README.md) the way a service does, each with a test. The blocks below are excerpts of the files they name, and `make docs-check` fails when one drifts from its file.
 
-| Recipe | Shows |
-|---|---|
-| [HashiCorp Vault](#hashicorp-vault) | A KV v2 secret as config keys, through koanf's Vault provider, with the token a Vault Agent keeps current |
-| [AWS Secrets Manager](#aws-secrets-manager) | `secret` tags resolved through `SecretsFrom`, per environment |
-| [Settings in a database](#settings-in-a-database) | A settings table read on every reload through `NewMapProvider` |
-| [Kubernetes ConfigMap and Secret volumes](#kubernetes-configmap-and-secret-volumes) | The file watch on a ConfigMap volume; Secret keys through koanf's `k8smount` provider and its watch |
-| [A whole service](#a-whole-service) | Kong flags, validation, hot reload, appliers, admin endpoints, metrics and graceful shutdown |
-| [Settings a service writes](#settings-a-service-writes) | An admin API that stores `CanonicalKey` rows, checks each write with the service's own load, serializes writers across replicas and reloads the table through `WithOverrideEntries`, tested on SQLite and PostgreSQL |
+| Recipe | Shows | Tested against |
+|---|---|---|
+| [HashiCorp Vault](#hashicorp-vault) | A KV v2 secret as config keys, with the token a Vault Agent keeps current | A fake endpoint; a Vault dev server |
+| [AWS Secrets Manager](#aws-secrets-manager) | `secret` tags resolved through `SecretsFrom`, per environment | An in-memory store; moto's Secrets Manager, never AWS itself |
+| [Settings in a database](#settings-in-a-database) | A settings table read on every reload through `NewMapProvider` | SQLite; PostgreSQL 19 |
+| [Kubernetes ConfigMap and Secret volumes](#kubernetes-configmap-and-secret-volumes) | The file watch on a ConfigMap and a Secret volume; Secret keys through koanf's `k8smount` provider | Directories updated as the kubelet updates a volume, not a cluster |
+| [A whole service](#a-whole-service) | Kong flags, validation, hot reload, appliers, admin endpoints, metrics and graceful shutdown | The service in the test's process |
+| [Settings a service writes](#settings-a-service-writes) | An admin API that stores `CanonicalKey` rows, checks each write with the service's own load, serializes writers across replicas and reloads the table through `WithOverrideEntries` | SQLite; PostgreSQL 19 |
 
 This is a module of its own, so the `config` module takes none of the SDKs and drivers it uses. In this repository it builds against the working tree through `replace` directives; a recipe copied out of it gets the `config` and `kongprovider` releases its `go.mod` requires.
 
@@ -23,36 +23,48 @@ GOWORK=off go build -o bin/ ./...
 
 ## HashiCorp Vault
 
-koanf's Vault provider reads a KV v2 secret as config keys — `db.password` sets `db.password` — layered over the file and the environment. A key naming no field fails the load, so a typo in Vault does not pass silently; a poll picks up rotations. The token comes from the sink file of a Vault Agent's auto-auth, read on every load: the Agent renews the token and writes a new one after it logs in again, which a token read once at start would miss.
+Vault's Go client reads a KV v2 secret as config keys — `db.password` sets `db.password` — layered over the file and the environment. A key naming no field fails the load, so a typo in Vault does not pass silently; a poll picks up rotations. The token comes from the sink file of a Vault Agent's auto-auth, read on every load: the Agent renews the token and writes a new one after it logs in again, which a token read once at start would miss.
+
+A load that cannot read the secret fails and keeps the previous config: a refused token, a secret that does not exist, or one whose latest version is deleted. Restore a deleted version with `vault kv undelete`, or write a new one, and the next poll reads it.
 
 <!-- excerpt: vault/main.go -->
 
 ```go
-// vaultSecret reads the KV v2 secret at boot.Vault.Path on every load: its
-// data, not its metadata, each key split on "." into the config's tree. The
-// Vault provider holds the token it is built with, and the Agent writes a
-// new one once the old one reaches its maximum TTL, so each load reads the
-// sink file and builds the provider with what it holds now.
-func vaultSecret(boot *BootConfig) (config.ContextProvider, error) {
-	// The provider's Read takes no context; boot.Vault.Timeout bounds it.
-	read := func(context.Context) (map[string]any, error) {
+// newVaultClient is the client every load reads through. Vault's own VAULT_*
+// variables set what BootConfig does not, such as VAULT_CACERT and
+// VAULT_NAMESPACE.
+func newVaultClient(boot *BootConfig) (*vault.Client, error) {
+	settings := vault.DefaultConfig()
+	settings.Address = boot.Vault.Address
+	settings.Timeout = boot.Vault.Timeout
+	client, err := vault.NewClient(settings)
+	return client, err
+}
+
+// vaultSecret reads the latest version of the KV v2 secret on every load,
+// each key split on "." into the config's tree. The Agent writes a new token
+// once the old one reaches its maximum TTL, so each load reads the sink file
+// and gives the client what it holds now.
+func vaultSecret(client *vault.Client, boot *BootConfig) (config.ContextProvider, error) {
+	kv := client.KVv2(boot.Vault.Mount)
+	read := func(ctx context.Context) (map[string]any, error) {
 		token, err := os.ReadFile(boot.Vault.TokenFile)
 		if err != nil {
 			err = fmt.Errorf("reading the Vault token: %w", err)
 			return nil, err
 		}
-		source, err := vault.Provider(vault.Config{
-			Address:     boot.Vault.Address,
-			Token:       strings.TrimSpace(string(token)),
-			Path:        boot.Vault.Path,
-			Timeout:     boot.Vault.Timeout,
-			ExcludeMeta: true,
-		})
+		client.SetToken(strings.TrimSpace(string(token)))
+		secret, err := kv.Get(ctx, boot.Vault.Path)
 		if err != nil {
 			return nil, err
 		}
-		secret, err := source.Read()
-		return secret, err
+		// A deleted version has metadata and no data. Read as an empty source,
+		// it would set every key back to its default.
+		if secret.Data == nil {
+			err = fmt.Errorf("the latest version of the Vault secret %s/%s is deleted", boot.Vault.Mount, boot.Vault.Path)
+			return nil, err
+		}
+		return secret.Data, nil
 	}
 	provider, err := config.NewMapProvider(read, ".")
 	return provider, err
@@ -79,9 +91,12 @@ func newReloader(ctx context.Context, secret config.ContextProvider, poll time.D
 |---|---|---|
 | `BOOT_VAULT_ADDRESS` | `https://vault.internal:8200` | Vault's address |
 | `BOOT_VAULT_TOKEN_FILE` | required | The Agent's sink file, read on every load |
-| `BOOT_VAULT_PATH` | `secret/data/app` | The secret's KV v2 read path |
-| `BOOT_VAULT_TIMEOUT` | `5s` | The bound on one read |
+| `BOOT_VAULT_MOUNT` | `secret` | The KV v2 engine's mount path |
+| `BOOT_VAULT_PATH` | `app` | The secret's path in the engine, as `vault kv get` takes it |
+| `BOOT_VAULT_TIMEOUT` | `5s` | The bound on one read, its retries included |
 | `BOOT_VAULT_POLL` | `5m` | How often the secret is read again |
+
+Vault's own `VAULT_*` variables set the rest of the client, such as `VAULT_CACERT` and `VAULT_NAMESPACE`.
 
 ```bash
 vault kv put secret/app db.password=… signing_key=…
@@ -229,7 +244,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog
 }
 ```
 
-**Run.** It needs PostgreSQL and the table; `eval "$(make -s cookbook-postgres-up)"` at the repository root starts a server in Docker and exports its URL as `COOKBOOK_POSTGRES_DSN`.
+**Run.** It needs a database and the table. For PostgreSQL, `eval "$(make -s cookbook-postgres-up)"` at the repository root starts a server in Docker and exports its URL as `COOKBOOK_POSTGRES_DSN`; for SQLite, see [SQLite](#sqlite).
 
 ```sql
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -238,7 +253,8 @@ INSERT INTO settings VALUES ('rate_limit', '200'), ('features.export', 'true');
 
 | Variable | Default | Description |
 |---|---|---|
-| `BOOT_DATABASE_URL` | required | The PostgreSQL connection string; sensitive |
+| `BOOT_DATABASE_DRIVER` | `pgx` | `pgx` for PostgreSQL, `sqlite` for [SQLite](#sqlite) |
+| `BOOT_DATABASE_URL` | required | The driver's connection string; sensitive |
 | `BOOT_MAX_OPEN_CONNS` | `2` | The pool's open connections |
 | `BOOT_MAX_IDLE_CONNS` | `1` | The pool's idle connections, at most the open ones |
 | `BOOT_CONN_MAX_IDLE_TIME` | `5m` | How long a connection idles before it closes |
@@ -263,7 +279,7 @@ A row naming no field, `INSERT INTO settings VALUES ('rate_limt', '10')`, fails 
 
 ## Kubernetes ConfigMap and Secret volumes
 
-Mount the ConfigMap that holds `config.yaml` and the Secret that holds the credentials as volumes — without `subPath`, which the kubelet never updates. The file watch follows the ConfigMap's `..data` swap; koanf's `k8smount` provider reads each Secret key as a config key, and its own watch bridges to `SourceChanged`, so a rotated value or a key added later reloads. An invalid update keeps the last valid config. [`kubernetes/main.go`](kubernetes/main.go) has the manifest and the `main` that arms the reloader before reporting ready.
+Mount the ConfigMap that holds `config.yaml` and the Secret that holds the credentials as volumes — without `subPath`, which the kubelet never updates. koanf's `k8smount` provider reads each Secret key as a config key. The file watch follows the `..data` swap of both volumes: `WithWatchedFiles` takes the Secret's directory, so a rotated value or a key added later reloads, and so does a rotation between the first load and the start of the watch. An invalid update keeps the last valid config. [`kubernetes/main.go`](kubernetes/main.go) has the manifest and the `main` that arms the reloader before reporting ready.
 
 <!-- excerpt: kubernetes/main.go -->
 
@@ -281,32 +297,21 @@ func secretVolume(dir string) *k8smount.K8SMount {
 }
 
 // newReloader layers the Secret over config.yaml from the ConfigMap volume
-// and the environment, and watches config.yaml. A refused update is logged
-// through logger, in the program's own stream.
-func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+// and the environment, and watches both volumes: config.yaml as the loader's
+// file, and the Secret's directory for a rotated value or a key added later.
+// A refused update is logged through logger, in the program's own stream.
+func newReloader(ctx context.Context, boot *BootConfig, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
 	loader := config.NewLoader[AppConfig](
-		config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
+		config.WithRequiredFile(filepath.Join(boot.ConfigDir, "config.yaml")),
 		config.WithEnvPrefix("APP"),
-		config.WithOverrideProvider(secrets, nil),
+		config.WithOverrideProvider(secretVolume(boot.SecretDir), nil),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader, reload.WithFileWatch(0))
+	reloader, err := reload.New(ctx, loader,
+		reload.WithFileWatch(0),
+		reload.WithWatchedFiles(boot.SecretDir),
+	)
 	return reloader, err
-}
-
-// watchSecrets reloads on any change to the Secret volume — a rotated value,
-// or a key added later — through the provider's own watch. Any koanf
-// provider with a Watch method (Consul, etcd, NATS, AppConfig) bridges the
-// same way; SourceChanged coalesces a burst into one reload.
-func watchSecrets(secrets *k8smount.K8SMount, reloader *reload.Reloader[AppConfig], logger *slog.Logger) error {
-	err := secrets.Watch(func(_ any, err error) {
-		if err != nil {
-			logger.Error("secret volume watch stopped; rotations need a restart", slog.Any("error", err))
-			return
-		}
-		reloader.SourceChanged()
-	})
-	return err
 }
 ```
 
@@ -747,7 +752,8 @@ func (s *Settings) check(ctx context.Context, before, after, writes map[string]a
 
 Both commands read the variables below: the pool, the request timeouts and caps, and the log level, `warn` by default, at which the service writes its one startup entry and nothing else while healthy.
 
-| `SETTINGS_DATABASE_URL` | string | required | The Postgres connection string; sensitive, shown in the startup entry only as `set` or `unset` |
+| `SETTINGS_DATABASE_DRIVER` | `pgx`, `sqlite` | `pgx` | `pgx` for PostgreSQL, `sqlite` for [SQLite](#sqlite) |
+| `SETTINGS_DATABASE_URL` | string | required | The driver's connection string; sensitive, shown in the startup entry only as `set` or `unset` |
 | `SETTINGS_CONFIG_FILE` | path | `config.yaml` | The optional file beneath the environment and the table |
 | `SETTINGS_ADDR` | address | `:8080` | The admin API's listen address |
 | `SETTINGS_ADMIN_TOKEN` | string | required to serve | The bearer token `PUT /admin/settings` requires; sensitive, shown in the startup entry only as `set` or `unset`. `migrate` reads none |
@@ -798,30 +804,50 @@ curl -X PUT -H "Authorization: Bearer $SETTINGS_ADMIN_TOKEN" -d '{"limits.max": 
 - **`serving the admin API: SETTINGS_ADMIN_TOKEN is unset`.** Set the token; `migrate` needs none.
 - **`checking the settings schema; run settingsstore migrate`.** `settingsstore` started against a database without the schema: run the migrate step.
 
+## SQLite
+
+The [database](#settings-in-a-database) and [settings store](#settings-a-service-writes) recipes run on SQLite with their `DATABASE_DRIVER` variable set to `sqlite` and a file for their URL:
+
+```bash
+export SETTINGS_DATABASE_DRIVER=sqlite
+export SETTINGS_DATABASE_URL='/var/lib/app/settings.db?_busy_timeout=10000&_journal_mode=WAL'
+```
+
+- **`_busy_timeout=10000`** makes a connection wait up to 10 seconds for another's write. Without it, a second writer fails at once with `database is locked`. The query timeout still ends a write that waits longer than it.
+- **`_journal_mode=WAL`** lets reads go on during a write. The mode is kept in the file, beside which SQLite keeps `settings.db-wal` and `settings.db-shm`: the service needs write access to the directory, and a copy of `settings.db` alone can miss committed settings.
+- **One host only.** Replicas may share the file as processes on one machine. Never put it on a network filesystem, such as an NFS or `ReadWriteMany` volume: WAL needs memory the processes share, and file locks there are unreliable. Replicas on several hosts need PostgreSQL.
+
 ## Build and test
 
 Run the tests from this directory with `GOWORK=off go test ./...`, or from the repository root:
 
 | Command | Runs |
 |---|---|
-| `make cookbook-check` | `go mod tidy -diff`, `go vet` and every recipe's race tests. The PostgreSQL legs skip unless `COOKBOOK_POSTGRES_DSN` is set |
+| `make cookbook-check` | `go mod tidy -diff`, `go vet` and every recipe's race tests. A test whose server's variable is unset skips |
 | `make lint-cookbook` | `go vet`, `go fix -diff`, staticcheck, and golangci-lint with the repository's configuration over every issue |
-| `make cookbook-integration` | The settings store's tests and its PostgreSQL fixture's, each on SQLite and on the PostgreSQL server `COOKBOOK_POSTGRES_DSN` names |
-| `eval "$(make -s cookbook-postgres-up)"` | Starts PostgreSQL 19 in Docker and exports `COOKBOOK_POSTGRES_DSN`. `make cookbook-postgres-down` removes it |
+| `make cookbook-integration` | The tests of the recipes that have a server, and their fixtures': the database recipes on SQLite and PostgreSQL, the Vault recipe on Vault, the AWS recipe on moto |
+| `eval "$(make -s cookbook-services-up)"` | Starts PostgreSQL, Vault and moto in Docker and exports the variables that name them. `cookbook-postgres-up`, `cookbook-vault-up` and `cookbook-aws-up` start one each; `make cookbook-services-down` removes them all |
 
 | Variable | Default | Description |
 |---|---|---|
-| `COOKBOOK_POSTGRES_DSN` | unset | A PostgreSQL URL. Each test gets a schema of its own, the only one on its search path, dropped when the test ends, so tests share any server. Unset, the PostgreSQL legs skip |
-| `COOKBOOK_REQUIRE_PG` | unset | `1` fails a PostgreSQL leg whose variable is unset instead of skipping it, so a run meant to cover PostgreSQL cannot pass without the server. CI sets it |
-| `COOKBOOK_PG_IMAGE`, `COOKBOOK_PG_NAME`, `COOKBOOK_PG_PORT` | `postgres:19`, `cookbook-postgres`, `55433` | Make variables: the image, container name and host port `cookbook-postgres-up` uses |
-| `COOKBOOK_PG_READY_SECONDS` | `60` | Make variable: how many seconds from the container's start `cookbook-postgres-up` waits for the server to accept connections. A server that stops before then, or is not ready by then, fails the target, which prints the container's log and removes the container, so a rerun starts cleanly ([tools/db-up.sh](../../../tools/db-up.sh)) |
+| `COOKBOOK_POSTGRES_DSN` | unset | A PostgreSQL URL. Each test gets a schema of its own, the only one on its search path, dropped when the test ends, so tests share any server |
+| `COOKBOOK_VAULT_ADDR`, `COOKBOOK_VAULT_TOKEN` | unset | A Vault with a KV v2 engine at `secret/`, and a token that may write secrets and policies and create tokens. Each test writes a secret and a policy of its own and removes them |
+| `COOKBOOK_AWS_ENDPOINT` | unset | An AWS emulator's URL. The tests send it made-up credentials and leave secrets under a random prefix, so never name AWS itself |
+| `COOKBOOK_REQUIRE_SERVICES` | unset | `1` fails a test whose server's variable is unset instead of skipping it, so a run meant to cover the servers cannot pass without them. CI sets it |
+| `COOKBOOK_PG_IMAGE`, `COOKBOOK_PG_NAME`, `COOKBOOK_PG_PORT` | `postgres:19`, `cookbook-postgres`, `55433` | Make variables: PostgreSQL's image, container name and host port |
+| `COOKBOOK_VAULT_IMAGE`, `COOKBOOK_VAULT_NAME`, `COOKBOOK_VAULT_PORT` | `hashicorp/vault:2.2.3`, `cookbook-vault`, `58200` | Make variables: the same for Vault |
+| `COOKBOOK_AWS_IMAGE`, `COOKBOOK_AWS_NAME`, `COOKBOOK_AWS_PORT` | `motoserver/moto:5.2.7`, `cookbook-aws`, `55000` | Make variables: the same for moto |
+| `COOKBOOK_READY_SECONDS` | `60` | Make variable: how many seconds from a container's start its target waits for the server to be ready. A server that stops before then, or is not ready by then, fails the target, which prints the container's log and removes the container, so a rerun starts cleanly ([tools/service-up.sh](../../../tools/service-up.sh)) |
 
-A server that is set and unreachable fails the PostgreSQL legs rather than skipping them. The fixture is [`internal/pgtest`](internal/pgtest/pgtest.go).
+A server that is named and unreachable fails its tests rather than skipping them. [`internal/servicetest`](internal/servicetest/servicetest.go) reads the variables, [`internal/pgtest`](internal/pgtest/pgtest.go) is the PostgreSQL fixture, and [`internal/dbtest`](internal/dbtest/dbtest.go) runs a test on both databases.
 
 ## Code map
 
 | Path | Holds |
 |---|---|
 | `vault/`, `awssecrets/`, `database/`, `kubernetes/`, `service/`, `settingsstore/` | One recipe each: a `main` package and its tests |
+| `internal/dbtest` | The databases the database recipes' tests run on: SQLite, and PostgreSQL through `internal/pgtest` |
 | `internal/pgtest` | The PostgreSQL fixture: a schema per test on the server `COOKBOOK_POSTGRES_DSN` names |
+| `internal/runtest` | Runs a recipe's `run` until it logs a message, then stops it |
+| `internal/servicetest` | The variables that name the tests' servers |
 | `readme_test.go` | Holds this README's tables to the Makefile's cookbook variables |

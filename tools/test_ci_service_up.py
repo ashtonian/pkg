@@ -1,4 +1,4 @@
-"""tools/db-up.sh, which make cookbook-postgres-up runs, against a fake
+"""tools/service-up.sh, which the make cookbook-*-up targets run, against a fake
 docker: a server that stops while starting, or is not ready in time, is
 reported with its log and removed; a container docker refused to create, such
 as another's of the same name, is never touched; and nothing reaches stdout,
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "tools" / "db-up.sh"
+SCRIPT = ROOT / "tools" / "service-up.sh"
 
 # The fake records each call on a line of $FAKE_DOCKER_CALLS. FAKE_DOCKER_RUN
 # is how docker run ends: "ok", "conflict" (refused before creating the
@@ -36,15 +36,17 @@ FAKE_DOCKER = textwrap.dedent("""\
         esac
         ;;
     inspect) echo "$FAKE_DOCKER_STATUS (exit code 1)" ;;
-    exec) [ "$FAKE_DOCKER_READY" = 1 ] ;;
+    exec) echo 'the readiness check speaks'; [ "$FAKE_DOCKER_READY" = 1 ] ;;
     logs) echo 'FATAL:  the server log' ;;
     rm) ;;
     esac
 """)
 
 
-class DBUp(unittest.TestCase):
-    def run_script(self, run="ok", status="running", ready="1", ready_seconds="30"):
+class ServiceUp(unittest.TestCase):
+    def run_script(self, run="ok", status="running", ready="1", ready_seconds="30",
+                   env_args=("--env", "SERVER_USER=cookbook", "--env", "SERVER_NOTE=two words"),
+                   ready_command=("--", "is-ready", "-q")):
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
             bin_dir.mkdir()
@@ -56,8 +58,8 @@ class DBUp(unittest.TestCase):
             env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_DOCKER_CALLS=str(calls),
                        FAKE_DOCKER_RUN=run, FAKE_DOCKER_STATUS=status, FAKE_DOCKER_READY=ready)
             result = subprocess.run(
-                ["bash", str(SCRIPT), "--name", "pg-test", "--image", "db:1", "--port", "55499",
-                 "--user", "cookbook", "--ready-seconds", ready_seconds],
+                ["bash", str(SCRIPT), "--name", "pg-test", "--image", "db:1", "--port", "55499:5432",
+                 "--ready-seconds", ready_seconds, *env_args, *ready_command],
                 env=env, capture_output=True, text=True, timeout=60)
             return result, calls.read_text().splitlines()
 
@@ -89,11 +91,22 @@ class DBUp(unittest.TestCase):
         self.assertTrue(calls[0].startswith("run -d --cidfile "), calls)
         self.assertNotIn("--rm", calls[0])
 
-    def test_runs_the_server_on_the_port_as_the_user(self):
-        _, calls = self.run_script()
-        self.assertTrue(calls[0].endswith(" -e POSTGRES_USER=cookbook -e POSTGRES_PASSWORD=cookbook"
-                                          " -e POSTGRES_DB=cookbook -p 127.0.0.1:55499:5432 db:1"), calls[0])
-        self.assertIn("exec c0ffee pg_isready -q -t 1 -h 127.0.0.1 -U cookbook -d cookbook", calls)
+    def test_runs_the_server_on_the_port_with_its_variables(self):
+        for name, env_args, want in (
+                ("variables", ("--env", "A=1", "--env", "B=two words"), " --name pg-test -e A=1 -e B=two words -p 127.0.0.1:55499:5432 db:1"),
+                ("none", (), " --name pg-test -p 127.0.0.1:55499:5432 db:1")):
+            with self.subTest(case=name):
+                result, calls = self.run_script(env_args=env_args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(calls[0].endswith(want), calls[0])
+                self.assertIn("exec c0ffee is-ready -q", calls)
+
+    def test_refuses_to_start_a_server_it_cannot_tell_is_ready(self):
+        for ready_command in ((), ("--",)):
+            with self.subTest(ready_command=ready_command):
+                result, calls = self.run_script(ready_command=ready_command)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(calls, [])
 
     def test_refuses_a_wait_that_is_no_positive_number_of_seconds(self):
         for seconds in ("0", "ten", "-1", ""):

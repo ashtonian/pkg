@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // writeVolume updates dir as the kubelet updates a ConfigMap or Secret
@@ -62,23 +63,22 @@ func (b *logBuffer) String() string {
 	return logged
 }
 
-func TestNewReloader_FollowsVolumeUpdates(t *testing.T) {
+// mountVolumes writes a ConfigMap and a Secret volume and names their mount
+// paths.
+func mountVolumes(t *testing.T) *BootConfig {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	configDir, secretDir := filepath.Join(root, "config"), filepath.Join(root, "secrets")
-	writeVolume(t, configDir, map[string]string{"config.yaml": "db:\n  host: db.internal\n  max_conns: 10\n"})
-	writeVolume(t, secretDir, map[string]string{"db.password": "first\n"})
+	boot := &BootConfig{ConfigDir: filepath.Join(root, "config"), SecretDir: filepath.Join(root, "secrets")}
+	writeVolume(t, boot.ConfigDir, map[string]string{"config.yaml": "db:\n  host: db.internal\n  max_conns: 10\n"})
+	writeVolume(t, boot.SecretDir, map[string]string{"db.password": "first\n"})
+	return boot
+}
 
-	var logs logBuffer
-	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	secrets := secretVolume(secretDir)
-	r, err := newReloader(t.Context(), configDir, secrets, logger)
-	require.NoError(t, err)
-	assert.Equal(t, "db.internal", r.Config().DB.Host)
-	assert.Equal(t, "first", r.Config().DB.Password, "the mounted value, trimmed")
+// serve arms r and runs it until the test ends.
+func serve(t *testing.T, r *reload.Reloader[AppConfig]) {
+	t.Helper()
 	require.NoError(t, r.Arm(t.Context()))
-	require.NoError(t, watchSecrets(secrets, r, logger))
-	t.Cleanup(func() { _ = secrets.Unwatch() })
 	done := make(chan error, 1)
 	go func() { done <- r.Run(t.Context()) }()
 	t.Cleanup(func() {
@@ -88,15 +88,31 @@ func TestNewReloader_FollowsVolumeUpdates(t *testing.T) {
 			assert.NoError(t, runErr)
 		}
 	})
+}
 
-	writeVolume(t, secretDir, map[string]string{"db.password": "second\n"})
+func TestNewReloader_FollowsVolumeUpdates(t *testing.T) {
+	boot := mountVolumes(t)
+	var logs logBuffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	r, err := newReloader(t.Context(), boot, logger)
+	require.NoError(t, err)
+	assert.Equal(t, "db.internal", r.Config().DB.Host)
+	assert.Equal(t, "first", r.Config().DB.Password, "the mounted value, trimmed")
+	serve(t, r)
+
+	writeVolume(t, boot.SecretDir, map[string]string{"db.password": "second\n"})
 	assert.Eventually(t, func() bool {
 		rotated := r.Config().DB.Password == "second"
 		return rotated
-	}, 10*time.Second, 20*time.Millisecond,
-		"a rotated Secret reloads")
+	}, 10*time.Second, 20*time.Millisecond, "a rotated Secret reloads")
 
-	writeVolume(t, configDir, map[string]string{"config.yaml": "db:\n  host: db.internal\n  max_conns: 0\n"})
+	writeVolume(t, boot.SecretDir, map[string]string{"db.password": "second\n", "log_level": "debug"})
+	assert.Eventually(t, func() bool {
+		added := r.Config().LogLevel == "debug"
+		return added
+	}, 10*time.Second, 20*time.Millisecond, "a key added to the Secret reloads")
+
+	writeVolume(t, boot.ConfigDir, map[string]string{"config.yaml": "db:\n  host: db.internal\n  max_conns: 0\n"})
 	assert.Eventually(t, func() bool {
 		failed := r.Stats().Failures > 0
 		return failed
@@ -106,6 +122,22 @@ func TestNewReloader_FollowsVolumeUpdates(t *testing.T) {
 		logged := strings.Contains(logs.String(), `"level":"ERROR","msg":"config reload failed"`)
 		return logged
 	}, 10*time.Second, 20*time.Millisecond, "the refusal is in the program's own JSON log")
+}
+
+// The Secret is read before its watch starts, and there is no poll: a
+// rotation in between has no event to report it.
+func TestNewReloader_AppliesARotationBeforeTheWatchStarts(t *testing.T) {
+	boot := mountVolumes(t)
+	r, err := newReloader(t.Context(), boot, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	require.Equal(t, "first", r.Config().DB.Password)
+
+	writeVolume(t, boot.SecretDir, map[string]string{"db.password": "second\n"})
+	serve(t, r)
+	assert.Eventually(t, func() bool {
+		rotated := r.Config().DB.Password == "second"
+		return rotated
+	}, 10*time.Second, 20*time.Millisecond)
 }
 
 // Every variable BootConfig reads is in the README's Run table.

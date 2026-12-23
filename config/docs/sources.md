@@ -50,14 +50,17 @@ Overriding a file from the environment or a flag is a legitimate pattern, so sha
 
 A provider loads at either provider layer: pass a nil parser when it returns keys and a parser when it returns a document. Every reload reads it again through the same pipeline. A provider that implements `ContextProvider` is read with the load's context, so a slow remote read stops when the load is cancelled. A load whose context has ended starts no further stage — no provider, environment read, decode, report callback, secret populator, post-load hook or validation — and returns an error wrapping `ctx.Err()` and its `context.Cause`; a stage already running observes the context itself.
 
+A read that panics fails the load as one that returns an error does, and a reloader keeps the config it has: a provider, an entries function, `WithEnviron`'s and `reload.NewFunc`'s function fail it with `ErrSource`, the secret populator with `ErrSecretProvider`, and a parser with its source's error and a `*ParseError` that keeps the panic's value out of its message. `config source panicked` logs the stack. A panic in your code that reads no source — a decode hook, a `SetDefaults`, a post-load hook, a `Validate` method — is not recovered.
+
 | Source | Module | Reload on |
 |---|---|---|
-| Kubernetes ConfigMap / Secret volume, a key per file | `github.com/knadh/koanf/providers/k8smount` | its `Watch`, or the file watch |
+| Kubernetes ConfigMap / Secret volume, a key per file | `github.com/knadh/koanf/providers/k8smount` | the file watch, with the mount path in `reload.WithWatchedFiles` |
 | AWS S3 object | `github.com/knadh/koanf/providers/s3` | a poll |
 | AWS AppConfig | `github.com/knadh/koanf/providers/appconfig/v2` | its `Watch`, or a poll |
 | AWS SSM Parameter Store | `github.com/knadh/koanf/providers/parameterstore/v2` | a poll |
-| HashiCorp Vault KV | `github.com/knadh/koanf/providers/vault/v2` | a poll |
+| HashiCorp Vault KV v2 | `config.NewMapProvider` over `github.com/hashicorp/vault/api`, as in the [cookbook](../examples/cookbook/README.md#hashicorp-vault) | a poll |
 | Azure Key Vault | `github.com/knadh/koanf/providers/azkeyvault` | a poll |
+| Google Cloud Secret Manager | `github.com/knadh/koanf/providers/gcpsecretmanager` | a poll |
 | Consul KV, etcd, NATS KV | `…/providers/consul/v2`, `…/etcd/v2`, `…/nats` | its `Watch` |
 | A database, an API, any function | `config.NewMapProvider` | a poll, or `SourceChanged` |
 | Stored entries keyed as `CanonicalKey` spells them | `config.WithBaseEntries`, `config.WithOverrideEntries` | a poll, or `SourceChanged` |

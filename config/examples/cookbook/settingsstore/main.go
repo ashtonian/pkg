@@ -39,6 +39,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" database/sql driver
+	_ "modernc.org/sqlite"             // the "sqlite" one, for a service on one host
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
@@ -60,6 +61,7 @@ INSERT INTO settings_lock (id, writes) VALUES (1, 0) ON CONFLICT (id) DO NOTHING
 // PostgreSQL's btree index takes, about 2.7 KB. MaxWriteKeys left unset is
 // MaxRows (see loadBoot).
 type BootConfig struct {
+	DatabaseDriver    string        `koanf:"database_driver" default:"pgx" validate:"oneof=pgx sqlite"`
 	DatabaseURL       string        `koanf:"database_url" validate:"required" sensitive:"true"`
 	ConfigFile        string        `koanf:"config_file" default:"config.yaml"`
 	Addr              string        `koanf:"addr" default:":8080"`
@@ -1129,11 +1131,7 @@ func main() {
 	level := new(slog.LevelVar)
 	level.Set(slog.LevelWarn)
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	open := func(url string) (*sql.DB, error) {
-		db, err := sql.Open("pgx", url)
-		return db, err
-	}
-	err := run(ctx, os.Args[1:], os.Environ, open, logger, level)
+	err := run(ctx, os.Args[1:], os.Environ, sql.Open, logger, level)
 	stop()
 	if err != nil {
 		logger.Error("settings store", slog.Any("error", err))
@@ -1144,7 +1142,7 @@ func main() {
 // run runs the command args name: none serves the admin API, and migrate
 // applies Schema and exits. Serving runs no DDL, so replicas need no
 // privilege to create tables and never race one another creating them.
-func run(ctx context.Context, args []string, environ func() []string, open func(url string) (*sql.DB, error), logger *slog.Logger, level *slog.LevelVar) (err error) {
+func run(ctx context.Context, args []string, environ func() []string, open func(driver, url string) (*sql.DB, error), logger *slog.Logger, level *slog.LevelVar) (err error) {
 	var command string
 	switch {
 	case len(args) == 0:
@@ -1172,7 +1170,7 @@ func run(ctx context.Context, args []string, environ func() []string, open func(
 		return err
 	}
 
-	db, err := open(boot.DatabaseURL)
+	db, err := open(boot.DatabaseDriver, boot.DatabaseURL)
 	if err != nil {
 		return err
 	}

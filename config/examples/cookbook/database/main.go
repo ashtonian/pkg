@@ -18,6 +18,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" database/sql driver
+	_ "modernc.org/sqlite"             // the "sqlite" one, for a service on one host
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/reload"
@@ -26,6 +27,7 @@ import (
 // BootConfig is what the process needs before it can read the table, from
 // the BOOT_* variables.
 type BootConfig struct {
+	DatabaseDriver  string        `koanf:"database_driver" default:"pgx" validate:"oneof=pgx sqlite"`
 	DatabaseURL     string        `koanf:"database_url" validate:"required" sensitive:"true"`
 	MaxOpenConns    int           `koanf:"max_open_conns" default:"2" validate:"min=1"`
 	MaxIdleConns    int           `koanf:"max_idle_conns" default:"1" validate:"min=0,ltefield=MaxOpenConns"`
@@ -106,7 +108,7 @@ func run(ctx context.Context, logger *slog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	db, err := sql.Open("pgx", boot.DatabaseURL)
+	db, err := sql.Open(boot.DatabaseDriver, boot.DatabaseURL)
 	if err != nil {
 		return err
 	}

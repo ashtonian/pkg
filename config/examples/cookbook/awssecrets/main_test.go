@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"testing"
@@ -66,6 +67,46 @@ func TestSecretsFromSecretsManager(t *testing.T) {
 	require.ErrorIs(t, err, config.ErrSecretProvider)
 	assert.Contains(t, err.Error(), "db.user")
 	assert.Equal(t, "SECRET_TWO", r.Config().DB.Password, "a required secret gone keeps the last valid config")
+}
+
+// answer is one GetSecretValue answer, whatever is asked for.
+type answer struct {
+	out *secretsmanager.GetSecretValueOutput
+	err error
+}
+
+func (a answer) GetSecretValue(context.Context, *secretsmanager.GetSecretValueInput, ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error) {
+	return a.out, a.err
+}
+
+// Only a secret that does not exist is config.ErrSecretNotFound, which an
+// ,optional tag accepts; one that cannot be read is not mistaken for it.
+func TestFetchSecret(t *testing.T) {
+	denied := &types.DecryptionFailure{Message: aws.String("access to KMS is not allowed")}
+	tests := []struct {
+		name     string
+		answer   answer
+		want     string
+		wantErr  string
+		notFound bool
+	}{
+		{name: "string", answer: answer{out: &secretsmanager.GetSecretValueOutput{SecretString: aws.String("v")}}, want: "v"},
+		{name: "missing", answer: answer{err: &types.ResourceNotFoundException{}}, wantErr: "test/app/key", notFound: true},
+		{name: "binary", answer: answer{out: &secretsmanager.GetSecretValueOutput{SecretBinary: []byte("SECRET_KEY")}}, wantErr: "secret test/app/key is binary; store it as a string"},
+		{name: "unreadable", answer: answer{err: denied}, wantErr: denied.Error()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := fetchSecret(tt.answer, "test/app/")(t.Context(), "key")
+			assert.Equal(t, tt.want, got)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Equal(t, tt.notFound, errors.Is(err, config.ErrSecretNotFound))
+		})
+	}
 }
 
 // Every variable BootConfig reads is in the README's Run table.

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +47,9 @@ import (
 // the directory's identity. A replacement further up — an ancestor renamed
 // away and recreated — sends no event to any watched directory, so Run also
 // reconciles every recheck interval with no event to prompt it.
+//
+// A declared directory stands for what is directly in it: each name is
+// watched as a declared path is, and one that appears or goes is a change.
 type Watch struct {
 	Watcher *fsnotify.Watcher
 	clock   clock.Clock
@@ -55,7 +59,9 @@ type Watch struct {
 	// lexically cleaned: cleaning "link/../x" before resolving link would
 	// name a different file.
 	declared []string
-	// paths holds each declared path's resolution as last observed.
+	// covered is declared, then every name in the directories among them.
+	covered []string
+	// paths holds each covered path's resolution as last observed.
 	paths map[string]resolution
 	// needed is the set of directories the last reconcile subscribed.
 	needed map[string]bool
@@ -72,7 +78,7 @@ type Watch struct {
 	// debounce windows, so a steadily written sibling file in a watched
 	// directory cannot hold a real change off forever.
 	burstStart time.Time
-	// pendingDirect names the declared path a write, create, removal or
+	// pendingDirect names the covered path a write, create, removal or
 	// rename of it or its target landed on since the last settle, or "" if
 	// the pending events were all indirect.
 	pendingDirect string
@@ -103,7 +109,6 @@ func New(paths []string, debounce time.Duration, clk clock.Clock, log func() *sl
 		Watcher:      watcher,
 		clock:        clk,
 		log:          log,
-		paths:        make(map[string]resolution, len(paths)),
 		watching:     make(map[string]os.FileInfo),
 		Timer:        debounceTimer,
 		debounce:     debounce,
@@ -116,8 +121,8 @@ func New(paths []string, debounce time.Duration, clk clock.Clock, log func() *sl
 			return nil, err
 		}
 		w.declared = append(w.declared, abs)
-		w.paths[abs] = resolvePath(abs)
 	}
+	w.covered, w.paths = cover(w.declared)
 	_, reconcileErr := w.reconcile()
 	if reconcileErr != nil {
 		joinedErr := errors.Join(reconcileErr, w.Close())
@@ -137,6 +142,53 @@ func absolute(p string) (string, error) {
 	}
 	s := wd + string(filepath.Separator) + p
 	return s, nil
+}
+
+// cover resolves every declared path and every name in those that are
+// directories, and lists them, the declared first.
+func cover(declared []string) ([]string, map[string]resolution) {
+	covered := slices.Clone(declared)
+	paths := make(map[string]resolution, len(declared))
+	for _, p := range declared {
+		paths[p] = resolvePath(p)
+	}
+	for _, p := range declared {
+		r := paths[p]
+		names, isDir := namesIn(r.target)
+		if !isDir {
+			continue
+		}
+		r.dirs = append(r.dirs, r.target) // where a name added later appears
+		paths[p] = r
+		for _, name := range names {
+			entry := filepath.Join(r.target, name)
+			_, seen := paths[entry]
+			if seen {
+				continue
+			}
+			covered = append(covered, entry)
+			paths[entry] = resolvePath(entry)
+		}
+	}
+	return covered, paths
+}
+
+// namesIn lists the names in the directory at path, sorted. isDir is false
+// when path is not a directory; one that cannot be listed has no names.
+func namesIn(path string) (names []string, isDir bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil, false
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, true
+	}
+	names = make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names, true
 }
 
 // resolution is how the kernel resolves one path.
@@ -257,7 +309,7 @@ func resolveTarget(path string) string {
 	return path
 }
 
-// reconcile subscribes to the directories the declared paths need now and
+// reconcile subscribes to the directories the covered paths need now and
 // drops every other subscription. shifted reports that the set of
 // directories changed — one appeared, vanished, or was replaced at its path —
 // since the last reconcile: a file the reloader reads may have changed with
@@ -269,7 +321,7 @@ func (w *Watch) reconcile() (shifted bool, err error) {
 	}
 	needed := make(map[string]bool)
 	var errs []error
-	for _, p := range w.declared {
+	for _, p := range w.covered {
 		for _, dir := range w.paths[p].dirs {
 			watched, replaced, err := w.subscribe(dir, live)
 			if err != nil {
@@ -346,10 +398,10 @@ func nearestExistingDir(dir string) string {
 	}
 }
 
-// owner returns the declared path an event on name affects directly: name is
+// owner returns the covered path an event on name affects directly: name is
 // where that path's last name sits, or its current target.
 func (w *Watch) owner(name string) (string, bool) {
-	for _, p := range w.declared {
+	for _, p := range w.covered {
 		r := w.paths[p]
 		if name == r.entry || name == r.target {
 			return p, true
@@ -359,7 +411,7 @@ func (w *Watch) owner(name string) (string, bool) {
 }
 
 // Observe records one filesystem event and (re)arms the debounce. A write,
-// create, removal or rename of a declared file or its target is a definite
+// create, removal or rename of a covered file or its target is a definite
 // change. Anything else in a watched directory is only a hint — it may be
 // the first step of a symlink swap, a directory on the way to a declared
 // path, or an unrelated sibling file — decided after the debounce, in Settle.
@@ -434,15 +486,24 @@ func (w *Watch) Recheck() (path string, changed bool, err error) {
 	return path, changed, err
 }
 
-// refresh re-resolves every declared path and reports the last move
+// refresh re-resolves every covered path and reports the last move
 // observed: a new target, or a path that stopped or started resolving — a
-// directory on its way removed, a link it passes through deleted. A path
+// directory on its way removed, a link it passes through deleted, a name
+// added to a declared directory or gone from it. A path
 // caught dangling in the middle of a swap reloads then, failing and keeping
 // the live config, and again once the swap lands.
 func (w *Watch) refresh() (from, to string, moved bool) {
-	for _, p := range w.declared {
-		was, now := w.paths[p], resolvePath(p)
-		w.paths[p] = now
+	covered, paths := w.covered, w.paths
+	w.covered, w.paths = cover(w.declared)
+	for _, p := range covered {
+		was := paths[p]
+		_, kept := w.paths[p]
+		if !kept && was.target != "" {
+			from, to, moved = was.target, "", true
+		}
+	}
+	for _, p := range w.covered {
+		was, now := paths[p], w.paths[p]
 		if now.target != was.target {
 			from, to, moved = was.target, now.target, true
 		}
