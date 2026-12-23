@@ -27,9 +27,9 @@ type fieldStruct = struct {
 	Index     []int
 }
 
-// fieldType is a field as this layer or the root declares it. A declaration
+// FieldType is a field as this layer or the root declares it. A declaration
 // that drifts from the other's does not satisfy it.
-type fieldType interface{ ~fieldStruct }
+type FieldType interface{ ~fieldStruct }
 
 // EnvVar is config.Field.EnvVar.
 func (f Field) EnvVar(prefix string) string {
@@ -77,14 +77,14 @@ func (f Field) PrintableDefault() (string, bool) {
 
 // FieldsAs is the fields of t (see config.Fields), each as the caller declares
 // a field, or nil when t has none.
-func FieldsAs[F fieldType](t reflect.Type) []F {
+func FieldsAs[F FieldType](t reflect.Type) []F {
 	fields, _ := catalogOf(t, false)
 	copied := copyFields[F](fields)
 	return copied
 }
 
 // FieldsCheckedAs is FieldsAs, or why t is no config struct.
-func FieldsCheckedAs[F fieldType](t reflect.Type) ([]F, error) {
+func FieldsCheckedAs[F FieldType](t reflect.Type) ([]F, error) {
 	t = DerefType(t)
 	if !IsBranch(t) {
 		err := fmt.Errorf("%w: %s is not a config struct", cfgerr.ErrSchema, gowalker.TypeText(t))
@@ -258,7 +258,7 @@ func catalogOf(t reflect.Type, includeSections bool) ([]Field, error) {
 
 // copyFields is fields as the caller declares a field, each with an Index of
 // its own.
-func copyFields[F fieldType](fields []Field) []F {
+func copyFields[F FieldType](fields []Field) []F {
 	if fields == nil {
 		return nil
 	}

@@ -11,6 +11,14 @@ import (
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
+func changeKeys(changes []Change) []string {
+	keys := make([]string, len(changes))
+	for i, c := range changes {
+		keys[i] = c.Key
+	}
+	return keys
+}
+
 // A sensitive remain field's change is the one Change.Key that holds a
 // pattern: it is its Field's Path, ParseKey reads it, it is Within its
 // section, and CanonicalKey refuses it as not concrete. A remain field that

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
@@ -215,7 +216,7 @@ type applierState struct {
 	// unsure are the keys failed calls were given that no later call has
 	// applied: what was done with them is unknown. The applier is uncertain
 	// while any remains.
-	unsure map[string]keyRef
+	unsure map[string]diff.KeyRef
 	status ApplierStatus // counters and the last outcome
 }
 
@@ -256,7 +257,7 @@ func newApplication(root *schema.Node, hooks []applierHook) (*application, error
 		a.appliers = append(a.appliers, &applierState{
 			hook:     h,
 			deferred: map[string]bool{},
-			unsure:   map[string]keyRef{},
+			unsure:   map[string]diff.KeyRef{},
 			status:   ApplierStatus{Name: h.name},
 		})
 	}
@@ -419,7 +420,7 @@ func (o ownership) of(p keypath.Path) int {
 // it: what was published there before, detached from that config, and what
 // is published there now.
 type published struct {
-	keyRef
+	diff.KeyRef
 	key    string
 	whole  bool
 	held   heldValue   // the previous value
@@ -427,14 +428,14 @@ type published struct {
 	change Change
 }
 
-func newPublished(root *schema.Node, d *delta) published {
+func newPublished(root *schema.Node, d *diff.Delta) published {
 	p := published{
-		keyRef: keyRef{path: slices.Clone(d.path), ord: slices.Clone(d.ord)},
-		key:    d.path.String(),
-		whole:  d.whole,
+		KeyRef: diff.KeyRef{Path: slices.Clone(d.Path), Ord: slices.Clone(d.Ord)},
+		key:    d.Path.String(),
+		whole:  d.Whole,
 		held:   holdSide(d, 0),
-		now:    d.sides[1],
-		change: d.change(root),
+		now:    d.Sides[1],
+		change: asChange(d.Change(root)),
 	}
 	return p
 }
@@ -453,13 +454,13 @@ type heldValue struct {
 }
 
 // holdSide detaches side i of d.
-func holdSide(d *delta, i int) heldValue {
-	s := d.sides[i]
+func holdSide(d *diff.Delta, i int) heldValue {
+	s := d.Sides[i]
 	h := heldValue{present: s.Present, isNil: s.IsNil}
 	if s.V.IsValid() {
 		h.typ = s.V.Type()
 	}
-	if d.mode == deltaShape && !d.whole {
+	if d.Mode == diff.DeltaShape && !d.Whole {
 		h.shape = true
 		return h
 	}
@@ -481,14 +482,14 @@ func (h heldValue) same(s schema.Side) bool {
 		same := h.present == s.Present && h.isNil == s.IsNil
 		return same
 	}
-	same := sameValue(h.side(), s)
+	same := diff.SameValue(h.side(), s)
 	return same
 }
 
 // ackEntry is one key where an acknowledgement differs from the published
 // config.
 type ackEntry struct {
-	keyRef
+	diff.KeyRef
 	key string
 	// whole reports a key compared whole: held is the whole value
 	// acknowledged there, and nothing beneath it has an entry.
@@ -506,7 +507,7 @@ type ackDiff map[string]*ackEntry
 func (d ackDiff) sorted() []*ackEntry {
 	entries := slices.Collect(maps.Values(d))
 	slices.SortFunc(entries, func(a, b *ackEntry) int {
-		cmp := compareOrd(a.ord, b.ord)
+		cmp := diff.CompareOrd(a.Ord, b.Ord)
 		return cmp
 	})
 	return entries
@@ -527,12 +528,12 @@ func (d ackDiff) covering(p keypath.Path) *ackEntry {
 func (d ackDiff) atOrBeneath(p keypath.Path) []*ackEntry {
 	var out []*ackEntry
 	for _, e := range d {
-		if len(e.path) >= len(p) && slices.Equal(e.path[:len(p)], p) {
+		if len(e.Path) >= len(p) && slices.Equal(e.Path[:len(p)], p) {
 			out = append(out, e)
 		}
 	}
 	slices.SortFunc(out, func(a, b *ackEntry) int {
-		cmp := compareOrd(a.ord, b.ord)
+		cmp := diff.CompareOrd(a.Ord, b.Ord)
 		return cmp
 	})
 	return out
@@ -566,7 +567,7 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 	}
 	for _, c := range changes {
 		if wholes > 0 {
-			w := out.covering(c.path)
+			w := out.covering(c.Path)
 			if w != nil {
 				stale = append(stale, w.key)
 				continue
@@ -574,7 +575,7 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 		}
 		if c.whole {
 			held := c.held
-			atOrBeneath := out.atOrBeneath(c.path)
+			atOrBeneath := out.atOrBeneath(c.Path)
 			if len(atOrBeneath) > 0 {
 				if len(atOrBeneath) == 1 && atOrBeneath[0].key == c.key && atOrBeneath[0].whole {
 					stale = append(stale, c.key)
@@ -589,7 +590,7 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 					delete(out, e.key)
 				}
 			}
-			out[c.key] = &ackEntry{keyRef: c.keyRef, key: c.key, whole: true, held: held, change: c.change}
+			out[c.key] = &ackEntry{KeyRef: c.KeyRef, key: c.key, whole: true, held: held, change: c.change}
 			wholes++
 			stale = append(stale, c.key)
 			continue
@@ -606,7 +607,7 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 			}
 			continue
 		}
-		out[c.key] = &ackEntry{keyRef: c.keyRef, key: c.key, held: c.held, change: c.change}
+		out[c.key] = &ackEntry{KeyRef: c.KeyRef, key: c.key, held: c.held, change: c.change}
 	}
 	for _, key := range stale {
 		e := out[key]
@@ -632,9 +633,9 @@ func (e *ackEntry) publishedAs(v Value) *ackEntry {
 // publishes at its key: it goes when they are equal, stays whole while they
 // still differ whole, and otherwise becomes the keys beneath that differ.
 func (r rebaser) restate(out ackDiff, e *ackEntry) error {
-	now, n, f := locate(r.root, r.next, e.path)
+	now, n, f := diff.Locate(r.root, r.next, e.Path)
 	var found []published
-	err := compareFrom(e.keyRef, n, f, e.held.side(), now, func(d *delta) {
+	err := diff.CompareFrom(e.KeyRef, n, f, e.held.side(), now, func(d *diff.Delta) {
 		found = append(found, newPublished(r.root, d))
 	})
 	if err != nil {
@@ -645,11 +646,11 @@ func (r rebaser) restate(out ackDiff, e *ackEntry) error {
 		return nil
 	}
 	if found[0].key == e.key && found[0].whole {
-		out[e.key] = &ackEntry{keyRef: e.keyRef, key: e.key, whole: true, held: e.held, change: found[0].change}
+		out[e.key] = &ackEntry{KeyRef: e.KeyRef, key: e.key, whole: true, held: e.held, change: found[0].change}
 		return nil
 	}
 	for _, c := range found {
-		out[c.key] = &ackEntry{keyRef: c.keyRef, key: c.key, whole: c.whole, held: c.held, change: c.change}
+		out[c.key] = &ackEntry{KeyRef: c.KeyRef, key: c.key, whole: c.whole, held: c.held, change: c.change}
 	}
 	return nil
 }
@@ -662,7 +663,7 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 	if own.key == c.key && !own.held.present {
 		return own.held, nil // nothing was acknowledged there
 	}
-	base, n, _ := locate(r.root, r.prev, c.path)
+	base, n, _ := diff.Locate(r.root, r.prev, c.Path)
 	if n == nil {
 		err := fmt.Errorf("config: acknowledged key %s is not in the previous config", c.key)
 		return heldValue{}, err
@@ -673,7 +674,7 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 	}
 	present := base.Present
 	for _, e := range within {
-		rel := e.path[len(c.path):]
+		rel := e.Path[len(c.Path):]
 		if len(rel) == 0 {
 			present = e.held.present
 		}
@@ -868,26 +869,26 @@ func setResolved(slot, v reflect.Value) error {
 func describeAt(n *schema.Node, f schema.Frame, s schema.Side) Value {
 	switch {
 	case n == nil:
-		v := describe(s, true)
+		v := Value(diff.Describe(s, true))
 		return v
 	case n.Kind == schema.NodeLeaf:
-		v := describe(s, f.Sensitive() || uncheckedValue(s))
+		v := Value(diff.Describe(s, f.Sensitive() || diff.UncheckedValue(s)))
 		return v
 	case f.Sensitive() && n.Kind != schema.NodeBranch:
-		v := describe(s, true)
+		v := Value(diff.Describe(s, true))
 		return v
-	case composite(s), n.Kind != schema.NodeDynamic:
-		v := shape(s)
+	case diff.Composite(s), n.Kind != schema.NodeDynamic:
+		v := Value(diff.Shape(s))
 		return v
 	}
-	v := describe(s, uncheckedValue(s))
+	v := Value(diff.Describe(s, diff.UncheckedValue(s)))
 	return v
 }
 
 // owed is one change an applier is called with or owes: an entry of its
 // acknowledgement, or a key a failed call left uncertain offered again.
 type owed struct {
-	keyRef
+	diff.KeyRef
 	change Change
 	entry  *ackEntry // nil for a key offered again
 }
@@ -922,20 +923,20 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 		p.owes[i] = st.ack.sorted()
 		for _, e := range p.owes[i] {
 			if e.change.Structural {
-				transitions = append(transitions, transition{e.path, i})
+				transitions = append(transitions, transition{e.Path, i})
 			}
 		}
 	}
 	for _, e := range p.unclaimed {
 		if e.change.Structural {
-			transitions = append(transitions, transition{e.path, -1})
+			transitions = append(transitions, transition{e.Path, -1})
 		}
 	}
 	// othersBeneath reports a change another applier owes strictly beneath
 	// path.
 	othersBeneath := func(i int, path keypath.Path) bool {
 		for _, e := range p.unclaimed {
-			if beneath(e.path, path) {
+			if beneath(e.Path, path) {
 				return true
 			}
 		}
@@ -944,7 +945,7 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 				continue
 			}
 			for _, e := range owes {
-				if beneath(e.path, path) {
+				if beneath(e.Path, path) {
 					return true
 				}
 			}
@@ -966,22 +967,22 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 		p.blocked[i] = map[string]bool{}
 		var events []owed
 		for _, e := range p.owes[i] {
-			if live(i, e.path) {
-				events = append(events, owed{keyRef: e.keyRef, change: e.change, entry: e})
+			if live(i, e.Path) {
+				events = append(events, owed{KeyRef: e.KeyRef, change: e.change, entry: e})
 			} else {
 				p.blocked[i][e.key] = true
 			}
 		}
 		for key, ref := range st.unsure {
-			if st.ack[key] != nil || !live(i, ref.path) {
+			if st.ack[key] != nil || !live(i, ref.Path) {
 				continue
 			}
-			now, n, f := locate(a.root, cfg, ref.path)
+			now, n, f := diff.Locate(a.root, cfg, ref.Path)
 			v := describeAt(n, f, now)
-			events = append(events, owed{keyRef: ref, change: Change{Key: key, Field: ownerOf(a.root, ref.path), Old: v, New: v}})
+			events = append(events, owed{KeyRef: ref, change: Change{Key: key, Field: Field(diff.OwnerOf(a.root, ref.Path)), Old: v, New: v}})
 		}
 		slices.SortFunc(events, func(a, b owed) int {
-			cmp := compareOrd(a.ord, b.ord)
+			cmp := diff.CompareOrd(a.Ord, b.Ord)
 			return cmp
 		})
 		p.events[i] = events
@@ -1009,7 +1010,7 @@ func (a *application) rebase(prev, next reflect.Value, changes []published) (*pe
 	byOwner := make([][]published, len(a.appliers))
 	var unowned []published
 	for _, c := range changes {
-		owner := a.owner(c.path, c.change.Field)
+		owner := a.owner(c.Path, c.change.Field)
 		if owner >= 0 {
 			byOwner[owner] = append(byOwner[owner], c)
 		} else {
@@ -1046,18 +1047,18 @@ func (a *application) commit(p *pending) {
 // with no config.
 func (a *application) start(owned []published) {
 	for _, c := range owned {
-		st := a.appliers[a.owner(c.path, c.change.Field)]
+		st := a.appliers[a.owner(c.Path, c.change.Field)]
 		if st.ack == nil {
 			st.ack = ackDiff{}
 		}
-		st.ack[c.key] = &ackEntry{keyRef: c.keyRef, key: c.key, whole: c.whole, held: c.held, change: c.change}
+		st.ack[c.key] = &ackEntry{KeyRef: c.KeyRef, key: c.key, whole: c.whole, held: c.held, change: c.change}
 	}
 }
 
 // initialOwner reports whether key p belongs to an applier with
 // ApplyInitial.
 func (a *application) initialOwner(p keypath.Path) bool {
-	i := a.owner(p, ownerOf(a.root, p))
+	i := a.owner(p, Field(diff.OwnerOf(a.root, p)))
 	initialOwner := i >= 0 && a.appliers[i].hook.initial
 	return initialOwner
 }
@@ -1084,7 +1085,7 @@ func (a *application) account(p *applyPlan) ([]ApplierStatus, []Change) {
 		statuses[i].Pending = entryChanges(owes)
 	}
 	slices.SortFunc(waiting, func(a, b *ackEntry) int {
-		cmp := compareOrd(a.ord, b.ord)
+		cmp := diff.CompareOrd(a.Ord, b.Ord)
 		return cmp
 	})
 	changes := entryChanges(waiting)
@@ -1152,7 +1153,7 @@ func (r *Reloader[T]) applyAll(ctx context.Context, trigger string, gen uint64, 
 		now := time.Now().UTC()
 		if err != nil {
 			for _, e := range events {
-				st.unsure[e.change.Key] = e.keyRef
+				st.unsure[e.change.Key] = e.KeyRef
 			}
 			st.status.Failures++
 			st.status.LastFailure = now

@@ -95,9 +95,9 @@ func TestCredentialByteRepresentations(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, PrintRedacted(&cfg, WithWriter(&buf)))
 	assert.Equal(t, 2, strings.Count(buf.String(), "Bearer [REDACTED]"))
-	diff, err := Diff(&config{}, &cfg)
+	compared, err := Diff(&config{}, &cfg)
 	require.NoError(t, err)
-	for _, change := range diff {
+	for _, change := range compared {
 		assert.True(t, change.New.Redacted)
 		assert.Equal(t, "Bearer [REDACTED]", change.New.Text)
 	}

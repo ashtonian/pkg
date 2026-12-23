@@ -18,6 +18,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/ashtonian/pkg/config/internal/clock"
+	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/filewatch"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -287,8 +288,8 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	// compared fails here. The walk also lists what an ApplyInitial applier
 	// owes: every key it owns, as a change from nothing.
 	var owed []published
-	err = compare(r.root, reflect.Value{}, rootValue(cfg), func(d *delta) {
-		if r.app != nil && r.app.initialOwner(d.path) {
+	err = diff.Compare(r.root, reflect.Value{}, diff.RootValue(cfg), func(d *diff.Delta) {
+		if r.app != nil && r.app.initialOwner(d.Path) {
 			owed = append(owed, newPublished(r.root, d))
 		}
 	})
@@ -300,7 +301,7 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	var applied []string
 	if r.app != nil {
 		r.app.start(owed)
-		p := r.app.plan(rootValue(cfg), true)
+		p := r.app.plan(diff.RootValue(cfg), true)
 		applied, err = r.applyInitial(ctx, cfg, p)
 		if err != nil {
 			return err
@@ -491,9 +492,9 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 	var changes []Change
 	var pubs []published
 	if err == nil {
-		err = compare(r.root, rootValue(prev.Config), rootValue(cfg), func(d *delta) {
+		err = diff.Compare(r.root, diff.RootValue(prev.Config), diff.RootValue(cfg), func(d *diff.Delta) {
 			if r.app == nil {
-				changes = append(changes, d.change(r.root))
+				changes = append(changes, asChange(d.Change(r.root)))
 				return
 			}
 			p := newPublished(r.root, d)
@@ -503,7 +504,7 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 	}
 	var acks *pending
 	if err == nil && r.app != nil {
-		acks, err = r.app.rebase(rootValue(prev.Config), rootValue(cfg), pubs)
+		acks, err = r.app.rebase(diff.RootValue(prev.Config), diff.RootValue(cfg), pubs)
 	}
 	if err != nil {
 		reloadErr := fmt.Errorf("%w: %w", ErrReload, err)
@@ -535,7 +536,7 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 		// Published with what the appliers owe, so it shows while they run,
 		// then again with what they did.
 		r.app.commit(acks)
-		plan = r.app.plan(rootValue(cfg), false)
+		plan = r.app.plan(diff.RootValue(cfg), false)
 		next.Appliers, next.PendingRestart = r.app.account(plan)
 		next.Applying = slices.ContainsFunc(plan.events, func(e []owed) bool {
 			ok := len(e) > 0

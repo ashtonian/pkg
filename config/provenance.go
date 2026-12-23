@@ -12,6 +12,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -708,11 +709,11 @@ func (r *originRecorder) stage(cfg reflect.Value, src Source, run func() error) 
 		return err
 	}
 	st := stageChanges{src: src, keys: map[string]bool{}}
-	err = compare(r.schema, before, cfg, func(d *delta) {
-		if d.whole {
-			st.under = append(st.under, slices.Clone(d.path))
+	err = diff.Compare(r.schema, before, cfg, func(d *diff.Delta) {
+		if d.Whole {
+			st.under = append(st.under, slices.Clone(d.Path))
 		} else {
-			st.keys[d.path.String()] = true
+			st.keys[d.Path.String()] = true
 		}
 	})
 	if err != nil {
@@ -731,22 +732,22 @@ func (r *originRecorder) origins(cfg reflect.Value) (map[string]Origin, error) {
 		decoded = cfg
 	}
 	out := make(map[string]Origin, r.values)
-	err := compareEvery(r.schema, cfg, func(d *delta) {
-		s := d.sides[0]
-		if d.mode == deltaShape && !d.whole && !emptyContainer(s) {
+	err := diff.CompareEvery(r.schema, cfg, func(d *diff.Delta) {
+		s := d.Sides[0]
+		if d.Mode == diff.DeltaShape && !d.Whole && !emptyContainer(s) {
 			return // its values have rows of their own
 		}
-		key := d.path.String()
+		key := d.Path.String()
 		var o Origin
-		last := len(d.path) - 1
-		if last >= 0 && d.path[last].Kind == keypath.SegAny {
-			o = r.collectedOrigin(cfg, decoded, d.path[:last])
+		last := len(d.Path) - 1
+		if last >= 0 && d.Path[last].Kind == keypath.SegAny {
+			o = r.collectedOrigin(cfg, decoded, d.Path[:last])
 		} else {
-			o = r.originAt(decoded, d.path)
+			o = r.originAt(decoded, d.Path)
 		}
 		for _, st := range r.stages {
 			if st.keys[key] || slices.ContainsFunc(st.under, func(p keypath.Path) bool {
-				ok := len(d.path) >= len(p) && slices.Equal(d.path[:len(p)], p)
+				ok := len(d.Path) >= len(p) && slices.Equal(d.Path[:len(p)], p)
 				return ok
 			}) {
 				o.Transforms = append(o.Transforms, st.src)
@@ -766,7 +767,7 @@ func (r *originRecorder) origins(cfg reflect.Value) (map[string]Origin, error) {
 func (r *originRecorder) originAt(decoded reflect.Value, p keypath.Path) Origin {
 	o, found := r.tree.originOf(p)
 	if !found {
-		at, _, _ := locate(r.schema, decoded, p)
+		at, _, _ := diff.Locate(r.schema, decoded, p)
 		if at.Present && !at.IsNil && at.V.IsValid() && !at.V.IsZero() {
 			o = Origin{Input: Source{Kind: SourceUnknown}} // a decoder made it
 		} else {
@@ -784,7 +785,7 @@ func (r *originRecorder) originAt(decoded reflect.Value, p keypath.Path) Origin 
 // compares whole (section[*]): the input every key came from, or mixed, and
 // exact when each key's is.
 func (r *originRecorder) collectedOrigin(cfg, decoded reflect.Value, p keypath.Path) Origin {
-	s, n, _ := locate(r.schema, cfg, p)
+	s, n, _ := diff.Locate(r.schema, cfg, p)
 	if n == nil || n.Kind != schema.NodeBranch || n.Remain == nil {
 		unknown := Origin{Input: Source{Kind: SourceUnknown}}
 		return unknown
