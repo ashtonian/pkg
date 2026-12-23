@@ -38,6 +38,23 @@ type keyWalk struct {
 	unkeyed []unkeyedFields
 }
 
+// source is data, what the source called name sets, as it merges: maps keyed
+// by anything but strings keyed by their text, and every key naming a field
+// spelled as the field is. One key set under two spellings, or JSON that is
+// not, fails.
+func (w *keyWalk) source(name string, root reflect.Type, data map[string]any) (map[string]any, error) {
+	tree := w.tree(root, textKeyed(data))
+	if len(w.twice) > 0 {
+		err := fmt.Errorf("loading %s: %w: keys spelled two ways set one key: %s", name, ErrValidation, strings.Join(w.twice, ", "))
+		return nil, err
+	}
+	if len(w.notJSON) > 0 {
+		err := fmt.Errorf("loading %s: %w: format:\"json\" values that are not JSON: %s", name, ErrValidation, strings.Join(w.notJSON, ", "))
+		return nil, err
+	}
+	return tree, nil
+}
+
 // tree rewrites the top level of a source.
 func (w *keyWalk) tree(root reflect.Type, data map[string]any) map[string]any {
 	out, ok := w.value(root, data, nil).(map[string]any)

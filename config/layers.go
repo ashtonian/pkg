@@ -101,9 +101,7 @@ func (l *merger) mergeLayers(ctx context.Context, layers []*layer, verdicts []en
 		y.unknown = append(y.unknown, v.unknown...)
 		y.rank = len(l.sources)
 		for _, e := range v.kept {
-			for _, a := range e.aliased {
-				l.aliased = append(l.aliased, a+" in "+y.name)
-			}
+			l.noteAliased(y.name, e.aliased)
 		}
 		merged, refused := l.mergeLayer(y, v.kept)
 		y.merged = merged

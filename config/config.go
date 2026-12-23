@@ -133,19 +133,20 @@ func (l *merger) rewrite(name string, data map[string]any) (map[string]any, erro
 
 // walk is rewrite through w, which then holds what the walk recorded.
 func (l *merger) walk(w *keyWalk, name string, data map[string]any) (map[string]any, error) {
-	tree := w.tree(l.root, textKeyed(data))
-	if len(w.twice) > 0 {
-		err := fmt.Errorf("loading %s: %w: keys spelled two ways set one key: %s", name, ErrValidation, strings.Join(w.twice, ", "))
+	tree, err := w.source(name, l.root, data)
+	if err != nil {
 		return nil, err
 	}
-	if len(w.notJSON) > 0 {
-		err := fmt.Errorf("loading %s: %w: format:\"json\" values that are not JSON: %s", name, ErrValidation, strings.Join(w.notJSON, ", "))
-		return nil, err
-	}
-	for _, a := range w.aliased {
-		l.aliased = append(l.aliased, a+" in "+name)
-	}
+	l.noteAliased(name, w.aliased)
 	return tree, nil
+}
+
+// noteAliased records the keys the source called name set under an alias
+// tag's name.
+func (l *merger) noteAliased(name string, keys []string) {
+	for _, key := range keys {
+		l.aliased = append(l.aliased, key+" in "+name)
+	}
 }
 
 // merge merges tree into the load and, when the load attributes values, the
@@ -331,7 +332,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		l.inputs = newInputs(schema, l.origins, o.inputDigests)
 	}
 	hook := o.decodeHook(nil)
-	_, err = l.addSchemaDefaults(hook)
+	err = l.addSchemaDefaults(hook)
 	if err != nil {
 		return none, err
 	}

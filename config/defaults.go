@@ -51,28 +51,66 @@ type Defaulter interface {
 
 var defaulterType = reflect.TypeFor[Defaulter]()
 
-// addSchemaDefaults merges the defaults the schema declares, the tags and
-// then what its Defaulters change, and returns the Defaulters' layer. The
-// tags are decoded through hook.
-func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) (map[string]any, error) {
-	tags := defaultsFrom(fieldsOf(l.root))
-	if len(tags) > 0 {
-		err := l.addFlat("struct-tag defaults", tags, constant(Source{Kind: SourceTag}))
+// tagDefaultsName is what an error or a warning calls a type's default tags.
+const tagDefaultsName = "struct-tag defaults"
+
+// typeDefaults is what a config type declares as its defaults, in the two
+// layers a load merges them in, the lowest first. Each is a tree as a source's
+// merges, nil when the type declares none of its kind.
+type typeDefaults struct {
+	tags map[string]any // the default tags' values
+	code map[string]any // what its Defaulters change over them
+	// aliased is the keys a default tag's JSON sets under an alias tag's
+	// name.
+	aliased []string
+}
+
+// defaultsOf is what t, whose schema is schema, declares as its defaults. Its
+// Defaulters are handed the tags decoded through hook.
+func defaultsOf(t reflect.Type, schema *schemaNode, hook mapstructure.DecodeHookFunc) (typeDefaults, error) {
+	var declared typeDefaults
+	flat := defaultsFrom(fieldsOf(t))
+	if len(flat) > 0 {
+		w := keyWalk{schema: schema}
+		tags, err := w.source(tagDefaultsName, t, nestDotted(settledMap(flat)))
 		if err != nil {
-			return nil, err
+			return typeDefaults{}, err
 		}
+		declared.tags, declared.aliased = tags, w.aliased
 	}
-	v := derefType(l.root)
+	v := derefType(t)
 	if !setsDefaults(v) {
-		return nil, nil
+		return declared, nil
 	}
 	// A copy: a caller's decode hook may change what it is handed.
-	code, err := codeDefaults(l.root, l.schema, settledMap(l.merged), hook)
-	if err != nil || len(code) == 0 {
-		return nil, err
+	tags := map[string]any{}
+	mergeTrees(declared.tags, tags)
+	code, err := codeDefaults(t, schema, tags, hook)
+	if err != nil {
+		return typeDefaults{}, err
 	}
-	l.merge("SetDefaults", textKeyed(code), constant(Source{Kind: SourceCodeDefaults}))
-	return code, nil
+	if len(code) > 0 {
+		declared.code = textKeyed(code)
+	}
+	return declared, nil
+}
+
+// addSchemaDefaults merges the defaults the config type declares, its tags and
+// then what its Defaulters change. The Defaulters are handed the tags decoded
+// through hook.
+func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) error {
+	declared, err := defaultsOf(l.root, l.schema, hook)
+	if err != nil {
+		return err
+	}
+	if declared.tags != nil {
+		l.noteAliased(tagDefaultsName, declared.aliased)
+		l.merge(tagDefaultsName, declared.tags, constant(Source{Kind: SourceTag}))
+	}
+	if declared.code != nil {
+		l.merge("SetDefaults", declared.code, constant(Source{Kind: SourceCodeDefaults}))
+	}
+	return nil
 }
 
 // codeDefaults is what t's Defaulters change in a value holding tags, t's
@@ -447,13 +485,14 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 	if err != nil {
 		return declaredDefaults{}, err
 	}
-	l := newMerger(t, root)
 	hook := builtinDecodeHook()
-	code, err := l.addSchemaDefaults(hook)
+	declared, err := defaultsOf(t, root, hook)
 	if err != nil {
 		return declaredDefaults{}, err
 	}
-	tree := l.merged
+	tree := map[string]any{}
+	mergeTrees(declared.tags, tree)
+	mergeTrees(declared.code, tree)
 	err = newElementDefaults(hook, false).fill(t, tree)
 	if err != nil {
 		return declaredDefaults{}, err
@@ -462,7 +501,7 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
 	}
-	defaults := declaredDefaults{root: root, value: v, tree: tree, code: code}
+	defaults := declaredDefaults{root: root, value: v, tree: tree, code: declared.code}
 	return defaults, err
 }
 
