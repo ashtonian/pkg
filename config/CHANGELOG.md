@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.18.0](https://github.com/ashtonian/pkg/compare/config/v0.17.0...config/v0.18.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** the names that print or document a config leave config for config/inspect, and the reloader's leave it for config/reload. config needs config/kongprovider v0.9.0 or later, whose signatures use the new names; upgrade both together.
+    - **Moved to `config/inspect`, spelled as they were:** `FormatTable`, `FormatJSON`, `FormatYAML`, `FormatEnv`, `FormatMarkdown`, `JSONSchemaDraft`, `PrintOption`, `UsageEntry`, `UsageBounds`, `WithFormat`, `WithWriter`, `WithFallbackEnvPrefixes`, `WithUsageColumn`, `WithSortByName`, `WithIncludeDescriptions`, `PrintRedacted`, `PrintEnv`, `PrintExplain`, `PrintUsage`, `Usage`, `PrintTemplate`, `JSONSchema`, `RedactedMap`, `RedactedMapChecked`, `RedactedTree`, `RedactedTreeChecked`, `Tree` and `TreeFunc`.
+    - **`PrintExplain` takes the config and its provenance** in place of a snapshot: `inspect.PrintExplain(snap.Config, snap.Provenance)`.
+    - **Moved to `config/reload` and renamed:** `NewReloader` to `New`, `NewReloaderFunc` to `NewFunc`, `ReloadOption` to `Option`, `ReloadStats` to `Stats`, `ReloadResult` to `Result`, `ReloadEvent` to `Event`, `WithOnReloadSuccess` to `WithOnSuccess`, `WithOnReloadError` to `WithOnError`, `WithSignalReload` to `WithSignal`, `WithReloadLogger` to `WithLogger`, `WithReloadTags` to `WithTags`, `WithReloadTagChecks` to `WithTagChecks`, `ErrReload` to `ErrFailed`, `ErrReloadInProgress` to `ErrInProgress`, `ErrReloaderStopped` to `ErrStopped` and `ErrReloaderRunning` to `ErrRunning`.
+    - **Moved to `config/reload`, spelled as they were:** `Reloader`, `Applier`, `ApplyEvent`, `ApplyResult`, `ApplierStatus`, `ApplyOutcome`, `ApplyError`, `ApplierFailure`, `AbandonedApplyError`, `ErrApply`, `TriggerInitial`, `TriggerManual`, `TriggerFileChange`, `TriggerPoll`, `TriggerSignal`, `TriggerSourceChanged`, `DefaultFileWatchDebounce`, `WithFileWatch`, `WithWatchedFiles`, `WithPollInterval` and `WithApplier`.
+    - **`reload.New` takes a loader** where `NewReloader` took load options: `reload.New(ctx, config.NewLoader[T](loadOpts...), opts...)`. `NewLoaderReloader` is deleted; it is `reload.New`.
+    - **`WithProvenance` is a load option:** give it to `config.NewLoader`, not to the reloader.
+    - **A reloader's snapshot is `reload.Snapshot`.** `config.Snapshot`, which `LoadSnapshot` returns, keeps `Config`, `UnknownKeys`, `Provenance` and `Shadowed`, and no longer encodes `generation` and `stats`.
+
+### Features
+
+* **config:** print from config/inspect and reload from config/reload alone ([#673](https://github.com/ashtonian/pkg/issues/673)) ([5be2390](https://github.com/ashtonian/pkg/commit/5be2390444a380ec3b1368f0e9e53ca1ba849fba))
+* **config:** survive a source that panics, and watch a mounted directory ([#675](https://github.com/ashtonian/pkg/issues/675)) ([22d8b03](https://github.com/ashtonian/pkg/commit/22d8b0303822888a341fd159b37b7558bbb82ba5))
+
 ## [0.17.0](https://github.com/ashtonian/pkg/compare/config/v0.16.0...config/v0.17.0) (2026-12-23)
 
 
