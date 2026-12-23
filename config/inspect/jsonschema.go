@@ -35,6 +35,9 @@ const JSONSchemaDraft = "https://json-schema.org/draft/2020-12/schema"
 //   - Keys are spelled as the fields' koanf keys; a load also accepts them in
 //     any letter case, and a value of another scalar type it can decode
 //     weakly ("8080" for a number), neither of which the schema allows.
+//   - An object allows no key but its fields', unless a remain field collects
+//     the others. The root also allows any key beginning with x-, as a load
+//     does (see [config.WithUnknownKeys]).
 //   - Translated rules: min, max, len, gt, gte, lt, lte and eq on numbers,
 //     string lengths and collection sizes; oneof as an enum on strings and
 //     integers, read as the validator reads it, and eq on a string as a
@@ -83,6 +86,9 @@ func JSONSchema[T any](envPrefixes ...string) (json.RawMessage, error) {
 	doc := g.object(root, schema.Cursor{}, defaults.value, schema.RootEnvNames(schema.EnvPrefixList(envPrefixes)))
 	if g.err != nil {
 		return nil, g.err
+	}
+	if root.AcceptsExtensions() {
+		doc["patternProperties"] = map[string]any{"^" + schema.ExtensionPrefix: true}
 	}
 	doc["$schema"] = JSONSchemaDraft
 	doc["title"] = gowalker.TypeText(schema.DerefType(t))

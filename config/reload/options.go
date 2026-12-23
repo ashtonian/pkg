@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config/internal/clock"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 
 	"github.com/ashtonian/pkg/config"
@@ -50,16 +51,28 @@ func buildOptions(opts []Option) *options {
 	return o
 }
 
+// checkHookTypes reports a callback or applier written for a type other than
+// cfg, or for a pointer to a config type.
 func (o *options) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.onSuccess {
+		err := schema.RefusePointer(h.target.Elem())
+		if err != nil {
+			err = fmt.Errorf("%w: WithOnSuccess callback %d: %w", config.ErrOption, i, err)
+			return err
+		}
 		if h.target != cfg {
-			err := fmt.Errorf("%w: WithOnSuccess callback %d is for %s, the reloader loads %s", config.ErrOption, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			err = fmt.Errorf("%w: WithOnSuccess callback %d is for %s, the reloader loads %s", config.ErrOption, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
 			return err
 		}
 	}
 	for _, a := range o.appliers {
+		err := schema.RefusePointer(a.target.Elem())
+		if err != nil {
+			err = fmt.Errorf("%w: WithApplier %q: %w", config.ErrOption, a.name, err)
+			return err
+		}
 		if a.target != cfg {
-			err := fmt.Errorf("%w: WithApplier %q is for %s, the reloader loads %s", config.ErrOption, a.name, gowalker.TypeText(a.target), gowalker.TypeText(cfg))
+			err = fmt.Errorf("%w: WithApplier %q is for %s, the reloader loads %s", config.ErrOption, a.name, gowalker.TypeText(a.target), gowalker.TypeText(cfg))
 			return err
 		}
 	}

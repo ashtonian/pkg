@@ -317,7 +317,7 @@ func (w *cycleWalk) key(at pathEntry) string {
 		key := keypath.Path(nil).OrRoot()
 		return key
 	}
-	root, _ := schema.Root(w.root.Type())
+	root, _ := schema.Root(schema.DerefType(w.root.Type()))
 	key := validationKey(w.root, root, string(w.structNS[:at.structNS]), string(w.ns[:at.ns]))
 	return key
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
@@ -87,13 +88,21 @@ func (c keyClaims) claims(key keypath.Path) bool {
 }
 
 // unclaimed is unused, the decoder's names for the keys of tree no field of
-// root reads, without those a WithKeysOf type reads. A name whose whole key
-// the tree does not prove stays.
+// root reads, without root's extensions and those a WithKeysOf type reads. A
+// name whose whole key the tree does not prove stays.
 func (c keyClaims) unclaimed(root *schema.Node, tree map[string]any, unused []string) []string {
-	if len(c) == 0 {
+	if len(unused) == 0 {
 		return unused
 	}
+	extensions := root.AcceptsExtensions()
 	kept := slices.DeleteFunc(slices.Clone(unused), func(name string) bool {
+		// A name begins with its top-level key, which no field has here.
+		if extensions && strings.HasPrefix(name, schema.ExtensionPrefix) {
+			return true
+		}
+		if len(c) == 0 {
+			return false
+		}
 		key, proven := input.UnusedKeyPath(root, tree, name)
 		claimed := proven && c.claims(key)
 		return claimed
@@ -102,12 +111,14 @@ func (c keyClaims) unclaimed(root *schema.Node, tree map[string]any, unused []st
 }
 
 // dropClaimedEntries deletes from entries each one whose key names nothing
-// root reads and that a WithKeysOf type reads.
+// root reads and that is an extension of root's or a WithKeysOf type reads.
 func (c keyClaims) dropClaimedEntries(root *schema.Node, entries map[string]any) {
-	if len(c) == 0 {
-		return
-	}
+	extensions := root.AcceptsExtensions()
 	for key := range entries {
+		extension := extensions && strings.HasPrefix(key, schema.ExtensionPrefix)
+		if !extension && len(c) == 0 {
+			continue
+		}
 		_, _, _, ke := resolveKey(root, key)
 		if ke == nil || !ke.namesNothing() {
 			continue
@@ -116,7 +127,7 @@ func (c keyClaims) dropClaimedEntries(root *schema.Node, entries map[string]any)
 		if err != nil {
 			continue
 		}
-		if c.claims(p) {
+		if extension || c.claims(p) {
 			delete(entries, key)
 		}
 	}

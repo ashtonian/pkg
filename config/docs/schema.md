@@ -27,6 +27,7 @@ A config is a plain struct, and its tags are the whole schema: they say how each
 
 - Pointers are followed. A struct that decodes itself — an `encoding.TextUnmarshaler` such as `time.Time` or `netip.Addr`, or a mapstructure `Unmarshaler` — is one value, not a section, and so are a `url.URL` and a `time.Location`, which config reads from text itself. A value already of an `Unmarshaler` type, or a pointer to one, that a provider, `WithDefaults` or a `DecodeEdits` baseline hands over is set as a copy of itself: `UnmarshalMapstructure` reads only what a source writes, such as a map.
 - Maps, slices and interfaces are values whose entries are keys of their own. An element struct's `default` tags apply to every map entry and list element a source creates, below what the source set; map defaults merge missing entries there too. An explicit `null` stays null; write `{}` for an entry that should take its defaults.
+- An unexported field is no key, and a load ignores one with no config tag. One with a tag from the table above is refused with `ErrSchema`, naming the field, since decoding cannot set it and the tag would be ignored: export the field or drop the tag. `koanf:"-"` on it says it is no key, and its other tags are then left to whoever reads them. An unexported embedded struct tagged `koanf:",squash"` is promoted, as the table says.
 - An embedded pointer to an unexported struct cannot be squashed: decoding cannot allocate it, so the type is refused with `ErrSchema`; embed the struct itself, or export its type.
 - A `,remain` field collects the keys no other field of its struct, or of a struct it squashes, reads. Decoding fills one map keyed by strings that it can set, so the field must be exported (promoted through an unexported embedded struct is fine), a map keyed by strings, not also squashed, and the only one so tagged: anything else is refused with `ErrSchema` before any source is read. Each key it collects is a key of its struct (`plugins.foo`), owned by the remain field: its `sensitive` and `reload` tags are those keys', checked as any field's are, and a key beneath one is spelled, merged and checked by the map's element type, so `plugins.foo.PORT` from one source and `plugins.foo.port` from another are one key of a `map[string]Plugin`. A sensitive remain field's keys are withheld from diagnostics with its values. Its element type's declarations are checked as any field's type's are, at every entry point: a misspelt tag key or an example it cannot hold there is `ErrSchema` before any source is read. `Diff`, provenance and the reload machinery built on it compare each key a remain field collects as a key of its struct, routed to appliers by the remain field's `reload` tag; a sensitive remain field is compared whole, as a sensitive map is: one change at `section[*]`, redacted on both sides, whose `Field` is the remain field.
 - Two fields of one struct may not share a key, and a key may not be `$`, the root's name in every message, or contain `.`, `[`, `]`, `*`, a quote, a backslash or a control character: such a type is refused with `ErrSchema` before anything loads.
@@ -106,7 +107,7 @@ func (c *Caches) SetDefaults() {
 
 ## Decoding and unknown keys
 
-Values decode with mapstructure's weak typing (`"8080"` fills an `int`) plus string → `time.Duration`, comma-separated string → a slice of any element type (`"80, 443"` fills a `[]int`, `"1s,2m"` a `[]time.Duration`; a `[]byte` or a slice type that decodes itself takes the string whole; a field's `sep` tag splits on its own separator instead, before any hook), `key=value` entries → a map (`"team=core, tier=1"`; a map of structs takes no string), `encoding.TextUnmarshaler`, string → `url.URL` as `url.Parse` reads it, and string → `time.Location` by its IANA name (`America/Chicago`, `UTC`, `Local`) — each by value, behind a pointer, or as a list's or map's element. A split string's elements and entries are trimmed of surrounding white space and empty ones are dropped, so `"a, b,"` and `"a,b"` set the same list; `ListElements` exposes that rule for integrations that split a list themselves. A list a file writes as a list keeps its elements as written. `WithDecodeHook` adds hooks of your own, which run first.
+Values decode with mapstructure's weak typing (`"8080"` fills an `int`) plus string → `time.Duration`, comma-separated string → a slice of any element type (`"80, 443"` fills a `[]int`, `"1s,2m"` a `[]time.Duration`; a `[]byte` or a slice type that decodes itself takes the string whole; a field's `sep` tag splits on its own separator instead, before any hook), `key=value` entries → a map (`"team=core, tier=1"`; a map of structs takes no string, unless its field is tagged `format:"json"`), `encoding.TextUnmarshaler`, string → `url.URL` as `url.Parse` reads it, and string → `time.Location` by its IANA name (`America/Chicago`, `UTC`, `Local`) — each by value, behind a pointer, or as a list's or map's element. A split string's elements and entries are trimmed of surrounding white space and empty ones are dropped, so `"a, b,"` and `"a,b"` set the same list; `ListElements` exposes that rule for integrations that split a list themselves. A list a file writes as a list keeps its elements as written. `WithDecodeHook` adds hooks of your own, which run first.
 
 An empty string sets a `*url.URL` or `*time.Location` to nil, and one held by value to its zero value. Neither takes keys: `api: {host: example.com}` for a URL fails the load. `url.Parse` accepts most text, `localhost` included, as a relative URL, so check the scheme or host in a `Validatable` where the program needs one. The error for text that is not a URL names the key and never quotes the text, which may hold a password. Location names come from the host's time zone database: an `unknown time zone` error for a correct name means the host or image has none, so install `tzdata` or import `time/tzdata`, which embeds it in the program. A `time.FixedZone` has no name a load can read, so set one in code.
 
@@ -118,7 +119,7 @@ unmarshaling config: configuration validation failed: keys no field of main.AppC
 
 `errors.As` reaches an `*UnknownKeysError`, whose `Keys` give each key and its `Suggestion`, for a program to report them in its own words. Each key and suggestion is written in the key grammar above, so `ParseKey` reads it back to its place. A source key that cannot be a field's key, because it is empty, is `$` or holds `.`, `[`, `]`, `"`, `\`, `*` or a control character, is named as a map key: `server["a.b"]`, and `["a.b"]` or `["$"]` at the root. A key the source tree holds in two readings, such as `port.x` beside a `port` section holding `x`, cannot be placed, so it is named by the nearest key that holds it: `server`. At the root that is the root itself, named `$`; `$` is the root's name in every message, not a key `ParseKey` reads. A suggestion is the field fewest edits away, counting an adjacent transposition as one edit and ignoring case, within a third of the key's length (at least 2) and sharing at least one character in place; a key no field is that close to has none.
 
-The check follows decoding exactly: it looks inside list elements and map entries of structs, through squashed structs, and lets through a map's own keys, anything beneath an interface, and keys a `,remain` field collects. A section no field holds is one key (`legacy`, not `legacy.old`).
+The check follows decoding exactly: it looks inside list elements and map entries of structs, through squashed structs, and lets through a map's own keys, anything beneath an interface, keys a `,remain` field collects, and [top-level `x-` keys](#top-level-x--keys). A section no field holds is one key (`legacy`, not `legacy.old`).
 
 `WithUnknownKeys(handle)` decides instead. The handler gets the unknown keys, and the variables under the `WithEnvPrefix` prefix that name no key, whenever either exists, at every load and reload; a nil return accepts the load, an error fails it with `ErrValidation`. Accept and warn:
 
@@ -142,6 +143,30 @@ canceled attempts preserve the previous publication's report. Reports contain
 names and suggestions, never values, and every handler/snapshot/result receives
 a detached copy. JSON uses `unknown_keys` with `keys` and `variables` arrays of
 `key`/optional `suggestion`; the Go `reflect.Type` is omitted.
+
+### Top-level `x-` keys
+
+A top-level key that begins with `x-` is the file's own and not an unknown key, the convention Compose files and OpenAPI documents use for extensions. It gives a YAML anchor a place to live:
+
+```yaml
+x-database: &database
+  host: db.internal
+  port: 5432
+
+primary: *database
+replica:
+  <<: *database
+  host: replica.internal
+```
+
+`x-database` sets nothing and appears in no unknown-key report, and `inspect.JSONSchema` allows it, so an editor accepts the file too. An entry source drops an entry beneath such a key.
+
+- **At the top level only:** `server.x-port` is an unknown key.
+- **Lower case only:** `X-Database` is an unknown key.
+- **Not beside an `x-` setting:** when the config has a top-level key or alias of its own that begins with `x-`, that field loads as any other does, and every other `x-` key is unknown, since it may misspell it. Claim the ones a file needs with a `WithUnknownKeys` handler.
+- **Not a setting:** `CheckKey`, `DecodeKey` and `DecodeEdits` refuse `x-database` as an unknown key.
+
+A `,remain` field at the top level collects these keys with the others.
 
 ### A file shared with another program
 
