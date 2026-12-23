@@ -26,7 +26,7 @@ func TestValidation_RootValidate(t *testing.T) {
 	// The tag validator reports first.
 	err = load(WithDefaults(map[string]any{"min": -1, "max": -5}))
 	require.ErrorIs(t, err, ErrValidation)
-	assert.NotErrorIs(t, err, configtest.ErrMinMax)
+	require.NotErrorIs(t, err, configtest.ErrMinMax)
 
 	// Post-load normalization happens before Validate.
 	err = load(WithDefaults(map[string]any{"min": 5, "max": 1}), WithPostLoad(func(_ context.Context, c *configtest.RangeConfig) error {

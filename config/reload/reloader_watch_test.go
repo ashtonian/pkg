@@ -229,7 +229,7 @@ func TestReloader_LostDirectoryLinkIsReported(t *testing.T) {
 
 	require.NoError(t, os.Remove(link))
 	err = clocktest.Receive(t, clk, failed, "the failed reload to be reported")
-	assert.ErrorIs(t, err, config.ErrFileRead)
+	require.ErrorIs(t, err, config.ErrFileRead)
 	assert.Equal(t, 1, r.Config().Port, "the previous config stays live")
 }
 

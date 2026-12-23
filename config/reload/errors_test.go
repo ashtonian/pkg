@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
 )
@@ -34,5 +35,5 @@ func TestReload_InProgressIsDistinctFromFailure(t *testing.T) {
 func TestErrFailed_IsSentinel(t *testing.T) {
 	assert.NotEmpty(t, ErrFailed.Error())
 	wrapped := fmt.Errorf("%w: something failed", ErrFailed)
-	assert.ErrorIs(t, wrapped, ErrFailed)
+	require.ErrorIs(t, wrapped, ErrFailed)
 }

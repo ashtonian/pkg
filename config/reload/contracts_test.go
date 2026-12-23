@@ -71,7 +71,7 @@ func TestSnapshot_UnknownInputFollowsPublication(t *testing.T) {
 	defer cancel()
 	cancelAttempt = cancel
 	_, err = r.Reload(attempt)
-	require.True(t, errors.Is(err, context.Canceled))
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, []config.UnknownKey{{Key: "first"}}, keys(r.Snapshot()))
 	abandon = false
 	data = map[string]any{"port": 3}

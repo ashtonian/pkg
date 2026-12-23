@@ -21,7 +21,7 @@ func TestWithDefaults_SnapshotsTheCallersMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Stop(context.Background())
+	defer func() { _ = r.Stop(context.Background()) }()
 	defaults["port"] = 2
 	tags[0] = "b"
 	res, err := r.Reload(t.Context())

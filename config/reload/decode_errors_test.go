@@ -1,7 +1,6 @@
 package reload
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -31,5 +30,5 @@ func TestReload_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	require.Len(t, reported, 1)
 	assert.NotContains(t, reported[0].Error(), configtest.LeakedSecret)
-	assert.False(t, errors.Is(err, ErrInProgress))
+	require.NotErrorIs(t, err, ErrInProgress)
 }

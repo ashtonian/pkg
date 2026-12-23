@@ -2,8 +2,6 @@ package reload
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -17,7 +15,7 @@ import (
 func benchGatewayOptions(hooks ...func(context.Context, *configtest.BenchGateway) error) []config.Option {
 	opts := []config.Option{
 		config.WithBaseProvider(confmap.Provider(configtest.BenchRoutes(configtest.BenchRouteName), ""), nil),
-		config.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		config.WithLogger(configtest.DiscardLogger()),
 		config.WithSkipValidation(),
 		config.WithPostLoad(func(context.Context, *configtest.BenchGateway) error { return nil }),
 	}
@@ -32,7 +30,7 @@ func benchSmallOptions(b *testing.B) []config.Option {
 	file := filepath.Join(b.TempDir(), "config.yaml")
 	configtest.WriteFile(b, file, "region: eu\nlabels:\n  a: '1'\n  b: '2'\ntags: [x, y, z]\nitems:\n  one: {port: 1}\n  two: {port: 2}\ndb:\n  password: p\n")
 	smallOptions := []config.Option{config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string { return nil }), config.WithSkipValidation(),
-		config.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		config.WithLogger(configtest.DiscardLogger()),
 		config.WithPostLoad(func(context.Context, *configtest.ProvenanceConfig) error { return nil })}
 	return smallOptions
 }

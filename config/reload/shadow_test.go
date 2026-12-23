@@ -56,7 +56,7 @@ func changedKeys(changes []config.Change) []string {
 	return keys
 }
 
-var withAndWithoutProvenance = []struct {
+var withAndWithoutProvenance = []struct { //nolint:gochecknoglobals // immutable
 	name string
 	opts []config.Option
 }{

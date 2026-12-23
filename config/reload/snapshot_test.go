@@ -133,7 +133,7 @@ func TestWithOnReloadSuccess_Event(t *testing.T) {
 	var got []Event[validatedCfg]
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
 	r, err := New(t.Context(), loader, WithOnSuccess(func(ctx context.Context, ev Event[validatedCfg]) {
-		assert.NoError(t, ctx.Err())
+		require.NoError(t, ctx.Err())
 		got = append(got, ev)
 	}))
 	require.NoError(t, err)

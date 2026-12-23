@@ -197,7 +197,7 @@ func TestSetDefaults_KeyChecks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "worker", cfg.Queue.Channel)
 	assert.Equal(t, "jobs", cfg.Queue.Topic)
-	assert.NoError(t, config.CheckKey[workerConfig](t.Context(), `routes["x"].timeout`, "2s"))
+	require.NoError(t, config.CheckKey[workerConfig](t.Context(), `routes["x"].timeout`, "2s"))
 	cfg, err = config.DecodeKey[workerConfig](t.Context(), `routes["x"].timeout`, "2s")
 	require.NoError(t, err)
 	assert.Equal(t, codeRoute{Timeout: 2 * time.Second, Retries: 3, Mode: "code"}, cfg.Routes["x"])
