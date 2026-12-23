@@ -4,6 +4,8 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
 // The merge is a plain map the load owns. Merging copies what it takes from a
@@ -176,4 +178,73 @@ func settledMap(m map[string]any) map[string]any {
 		out[k] = settled(e)
 	}
 	return out
+}
+
+func copyInput(v any) any {
+	if v == nil {
+		return nil
+	}
+	input := deepcopy.Value(reflect.ValueOf(v)).Interface()
+	return input
+}
+
+// inputLen is v's length, when v is a list.
+func inputLen(v any) int {
+	l := reflect.ValueOf(v)
+	if !l.IsValid() || !isList(l) {
+		return 0
+	}
+	lLen := l.Len()
+	return lLen
+}
+
+// elementsOf is a fresh list of v's elements, when v is a list.
+func elementsOf(v any) []any {
+	out := make([]any, inputLen(v))
+	l := reflect.ValueOf(v)
+	for i := range out {
+		out[i] = l.Index(i).Interface()
+	}
+	return out
+}
+
+// mapEntry is what v, a map of a tree, holds at the entry text names: an
+// entry of a map[string]any or wholeMap by its key as written, one of a
+// typed map by its key's codec.
+func mapEntry(v any, text string) (e any, ok bool) {
+	tree, isMap := mergedMap(v)
+	if isMap {
+		e, ok = tree[text]
+		return e, ok
+	}
+	m := reflect.ValueOf(v)
+	kind := m.Kind()
+	if kind != reflect.Map {
+		return nil, false
+	}
+	k, ok := entryKey(m, text)
+	if !ok {
+		return nil, false
+	}
+	e = m.MapIndex(k).Interface()
+	return e, true
+}
+
+// mapEntryNames is the text naming each of v's entries, v a map of a tree.
+func mapEntryNames(v any) []string {
+	tree, isMap := mergedMap(v)
+	if isMap {
+		entryNames := slices.Collect(maps.Keys(tree))
+		return entryNames
+	}
+	m := reflect.ValueOf(v)
+	kind := m.Kind()
+	if kind != reflect.Map {
+		return nil
+	}
+	names := make([]string, 0, m.Len())
+	for it := m.MapRange(); it.Next(); {
+		names = append(names, entryName(it.Key()))
+	}
+	return names
 }

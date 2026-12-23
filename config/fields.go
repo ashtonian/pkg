@@ -298,3 +298,10 @@ func fieldsOf(t reflect.Type) []Field {
 	fields := catalogFields(t, false)
 	return fields
 }
+
+// cloneField copies f so a caller changing its Index cannot reach another
+// change's.
+func cloneField(f Field) Field {
+	f.Index = slices.Clone(f.Index)
+	return f
+}

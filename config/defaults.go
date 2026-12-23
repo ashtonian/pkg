@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -14,42 +13,12 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// Defaulter is a config type that sets defaults in code, for what a default
-// tag cannot say: a shared section that each program embedding it sets
-// differently, or one type at several paths with different defaults.
-//
-//	type Brokers struct {
-//	    Primary   Broker `koanf:"primary"`
-//	    Secondary Broker `koanf:"secondary"`
-//	}
-//
-//	// Only the primary broker has a default host.
-//	func (b *Brokers) SetDefaults() { b.Primary.Host = "tcp://localhost:1883" }
-//
-// A load fills a fresh value with the default tags, then calls SetDefaults
-// on every Defaulter in it — the root, its sections and pointer sections,
-// and fields of named types — innermost first, so an enclosing struct's
-// SetDefaults overrides a section's. What the calls change is the code
-// defaults layer: above the tags, below [WithDefaults] and every source. A
-// field SetDefaults leaves alone keeps its tag. A map's or list's element
-// type that is a Defaulter runs for each entry a source creates, after its
-// tags, as element tags apply. A nil pointer section whose type sets defaults
-// is allocated for its SetDefaults and kept only if it then holds anything.
-//
-// An embedded struct's SetDefaults is promoted as Go promotes it: it runs as
-// the enclosing struct's, unless the enclosing struct declares its own,
-// which calls the embedded one when it should run. Two embedded Defaulters
-// whose methods collide promote neither, which fails with [ErrSchema], as
-// does SetDefaults with a value receiver, which could change nothing.
-//
-// SetDefaults is deterministic and does no I/O: it runs at every load and
-// reload, and for [Usage], [JSONSchema], [PrintTemplate], [CheckKey] and
-// [DecodeKey].
-type Defaulter interface {
+// defaultSetter is what a Defaulter has, as this layer calls it.
+type defaultSetter interface {
 	SetDefaults()
 }
 
-var defaulterType = reflect.TypeFor[Defaulter]()
+var defaulterType = reflect.TypeFor[defaultSetter]() //nolint:gochecknoglobals // immutable reflect type
 
 // tagDefaultsName is what an error or a warning calls a type's default tags.
 const tagDefaultsName = "struct-tag defaults"
@@ -93,24 +62,6 @@ func defaultsOf(t reflect.Type, schema *schemaNode, hook mapstructure.DecodeHook
 		declared.code = textKeyed(code)
 	}
 	return declared, nil
-}
-
-// addSchemaDefaults merges the defaults the config type declares, its tags and
-// then what its Defaulters change. The Defaulters are handed the tags decoded
-// through hook.
-func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) error {
-	declared, err := defaultsOf(l.root, l.schema, hook)
-	if err != nil {
-		return err
-	}
-	if declared.tags != nil {
-		l.noteAliased(tagDefaultsName, declared.aliased)
-		l.merge(tagDefaultsName, declared.tags, constant(Source{Kind: SourceTag}))
-	}
-	if declared.code != nil {
-		l.merge("SetDefaults", declared.code, constant(Source{Kind: SourceCodeDefaults}))
-	}
-	return nil
 }
 
 // codeDefaults is what t's Defaulters change in a value holding tags, t's
@@ -277,7 +228,7 @@ func (r *defaulterRun) run(v reflect.Value) {
 	}
 	matched := v.CanAddr() && reflect.PointerTo(t).Implements(defaulterType) && v.Addr().CanInterface()
 	if matched {
-		v.Addr().Interface().(Defaulter).SetDefaults()
+		v.Addr().Interface().(defaultSetter).SetDefaults()
 	}
 }
 
@@ -466,138 +417,4 @@ func defaultInput(n *schemaNode, v reflect.Value) any {
 	}
 	input := v.Interface()
 	return input
-}
-
-type declaredDefaults struct {
-	root  *schemaNode
-	value reflect.Value
-	tree  map[string]any
-	// code is the layer t's Defaulters set; nil when they set nothing.
-	code map[string]any
-}
-
-// readDefaults is t's defaults decoded, without the decode hooks a load may
-// add: the tags, what its Defaulters change, and its collections' element
-// defaults.
-func readDefaults(t reflect.Type) (declaredDefaults, error) {
-	t = derefType(t)
-	root, err := rootSchema(t)
-	if err != nil {
-		return declaredDefaults{}, err
-	}
-	hook := builtinDecodeHook()
-	declared, err := defaultsOf(t, root, hook)
-	if err != nil {
-		return declaredDefaults{}, err
-	}
-	tree := map[string]any{}
-	mergeTrees(declared.tags, tree)
-	mergeTrees(declared.code, tree)
-	err = newElementDefaults(hook, false).fill(t, tree)
-	if err != nil {
-		return declaredDefaults{}, err
-	}
-	v, err := decodeDefaultTree(hook, t, root, tree)
-	if err != nil {
-		err = fmt.Errorf("%w: %w", ErrValidation, err)
-	}
-	defaults := declaredDefaults{root: root, value: v, tree: tree, code: declared.code}
-	return defaults, err
-}
-
-func decodeDefaultTree(hook mapstructure.DecodeHookFunc, t reflect.Type, root *schemaNode, tree map[string]any) (reflect.Value, error) {
-	out := reflect.New(derefType(t))
-	md, err := decodeInput(hook, root, tree, out.Interface())
-	if err != nil {
-		err = fmt.Errorf("decoding defaults of %s: %w", gowalker.TypeText(t), err)
-		return reflect.Value{}, err
-	}
-	if len(md.Unused) > 0 {
-		unknown := &UnknownKeysError{Type: t}
-		for _, name := range md.Unused {
-			unknown.Keys = append(unknown.Keys, unusedKey(root, tree, name))
-		}
-		err = fmt.Errorf("defaults of %s: %w: %w", gowalker.TypeText(t), ErrSchema, unknown)
-		return reflect.Value{}, err
-	}
-	defaultTree := out.Elem()
-	return defaultTree, nil
-}
-
-func (d declaredDefaults) has(path keyPath) bool {
-	var value any = d.tree
-	for _, s := range path {
-		if s.kind != segField && s.kind != segKey {
-			return false
-		}
-		m, ok := value.(map[string]any)
-		if !ok {
-			v := derefValue(reflect.ValueOf(value))
-			matched := v.IsValid() && v.Kind() == reflect.Struct && d.field(d.root, path).IsValid()
-			return matched
-		}
-		value, ok = m[s.name]
-		if !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// fromCode reports whether the Defaulters' layer sets path, or a key above
-// it, so that what path holds is theirs rather than its tag's.
-func (d declaredDefaults) fromCode(path keyPath) bool {
-	var value any = d.code
-	if d.code == nil {
-		return false
-	}
-	for _, s := range path {
-		m, ok := value.(map[string]any)
-		if !ok {
-			return true // set whole above path
-		}
-		if s.kind != segField && s.kind != segKey {
-			return false
-		}
-		value, ok = m[s.name]
-		if !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func (d declaredDefaults) field(root *schemaNode, path keyPath) reflect.Value {
-	v := d.value
-	for _, s := range path {
-		v = derefValue(v)
-		if !v.IsValid() || s.kind != segField || root.kind != nodeBranch {
-			return reflect.Value{}
-		}
-		f := root.byKey[s.name]
-		if f == nil {
-			return reflect.Value{}
-		}
-		v, _ = f.value(v)
-		root = f.node
-	}
-	return v
-}
-
-func defaultText(v reflect.Value) (string, bool, error) {
-	w := &valueTree{visiting: map[visit]bool{}}
-	n := w.value(v, site{})
-	if w.err != nil {
-		return "", false, w.err
-	}
-	if n.hasRedaction() {
-		return "", true, nil
-	}
-	if n.kind == outScalar {
-		text := scalarText(n.scalar)
-		return text, false, nil
-	}
-	b, err := json.Marshal(n.plain())
-	s := string(b)
-	return s, false, err
 }

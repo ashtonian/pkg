@@ -94,23 +94,6 @@ type Validatable interface {
 	Validate() error
 }
 
-// validationError carries ErrValidation together with the validator's own
-// error, whole: callers errors.As to validator.ValidationErrors for field
-// details, or to whatever a WithValidator validator wraps them in.
-type validationError struct {
-	msg   string
-	cause error
-}
-
-func (e *validationError) Error() string {
-	return e.msg
-}
-
-func (e *validationError) Unwrap() []error {
-	errs := []error{ErrValidation, e.cause}
-	return errs
-}
-
 // UnknownKeysError reports the input a load's sources gave that no field
 // reads (see [WithUnknownKeys]). A load fails with it, wrapped together with
 // [ErrValidation], when sources set unknown keys and no handler accepts them;

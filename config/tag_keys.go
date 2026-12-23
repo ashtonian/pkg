@@ -114,20 +114,3 @@ func misspeltError(found []misspeltTagKey) error {
 	err := errors.Join(errs...)
 	return err
 }
-
-// loadSchema is rootSchema for a load or a key check: when the default
-// validator judges the load, it also refuses the validate tags that
-// validator cannot read.
-func loadSchema(t reflect.Type, o *options) (*schemaNode, error) {
-	root, err := rootSchema(t)
-	if err != nil {
-		return nil, err
-	}
-	if o.validator == nil && !o.skipValid {
-		err = defaultRules(t)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return root, nil
-}

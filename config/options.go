@@ -545,41 +545,6 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 	return hook
 }
 
-// setTyped sets data that is already a value of its target's type, or a
-// pointer to one, as a copy of it, where the target decodes itself
-// (mapstructure.Unmarshaler), and stops the decode there. Its
-// UnmarshalMapstructure reads what a source writes, such as a map, and is
-// handed whatever data is: a typed value from a provider, WithDefaults or
-// a baseline config would reach it too. mapstructure already sets a value
-// of any other type as it is.
-func setTyped(from, to reflect.Value) (any, error) {
-	matched := !from.IsValid() || !to.CanSet() || !decodesInput(to.Type())
-	if matched {
-		typed := from.Interface()
-		return typed, nil
-	}
-	v := from
-	matched = v.Type() != to.Type() && v.Kind() == reflect.Pointer && v.Type().Elem() == to.Type() && !v.IsNil()
-	if matched {
-		v = v.Elem()
-	}
-	vType := v.Type()
-	toType := to.Type()
-	if vType != toType {
-		typed := from.Interface()
-		return typed, nil
-	}
-	to.Set(deepcopy.Value(v))
-	return nil, nil // nothing left to decode
-}
-
-// decodesInput reports a type whose value, or pointer, reads its decode
-// input itself (mapstructure.Unmarshaler).
-func decodesInput(t reflect.Type) bool {
-	ok := t.Implements(mapstructureUnmarshaler) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
-	return ok
-}
-
 // checkHookTypes reports a post-load hook written for a type other than cfg.
 func (o *options) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.postLoad {

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding"
 	"fmt"
 	"hash"
 	"io"
@@ -489,15 +488,16 @@ func (e *encoder) digest(v any) [sha256.Size]byte {
 
 // The type names the parsers' own values are tagged with; reflection
 // tags every other value with the same names.
+//
+//nolint:gochecknoglobals // immutable names and reflect types
 var (
-	stringTypeName   = reflect.TypeFor[string]().String()
-	boolTypeName     = reflect.TypeFor[bool]().String()
-	intTypeName      = reflect.TypeFor[int]().String()
-	int64TypeName    = reflect.TypeFor[int64]().String()
-	float64TypeName  = reflect.TypeFor[float64]().String()
-	listType         = reflect.TypeFor[[]any]()
-	stringMapType    = reflect.TypeFor[map[string]any]()
-	textMarshalerTyp = reflect.TypeFor[encoding.TextMarshaler]()
+	stringTypeName  = reflect.TypeFor[string]().String()
+	boolTypeName    = reflect.TypeFor[bool]().String()
+	intTypeName     = reflect.TypeFor[int]().String()
+	int64TypeName   = reflect.TypeFor[int64]().String()
+	float64TypeName = reflect.TypeFor[float64]().String()
+	listType        = reflect.TypeFor[[]any]()
+	stringMapType   = reflect.TypeFor[map[string]any]()
 )
 
 // any encodes v. The values parsers and providers produce take a path
@@ -657,17 +657,6 @@ func (e *encoder) value(v reflect.Value) {
 		}
 	}
 	// A channel, function or unsafe pointer is its type alone.
-}
-
-// marshalsText reports a type that is, or whose pointer is, a
-// TextMarshaler: only a type with methods can be, so a parser's scalars are
-// never boxed to ask.
-func marshalsText(t reflect.Type) bool {
-	if t.Implements(textMarshalerTyp) {
-		return true
-	}
-	ok := t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(textMarshalerTyp)
-	return ok
 }
 
 // entries writes a map's entries in order: by key for string keys, as any

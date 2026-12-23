@@ -8,8 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
 // A key edit is one concrete key set to a value — CheckKey's key, each of
@@ -168,14 +166,6 @@ func aliasNote(schema *schemaNode, written, now keyPath) string {
 	}
 	note := fmt.Sprintf("%s (now %s)", written, now)
 	return note
-}
-
-func copyInput(v any) any {
-	if v == nil {
-		return nil
-	}
-	input := deepcopy.Value(reflect.ValueOf(v)).Interface()
-	return input
 }
 
 // prepareEdits resolves, rewrites and checks every entry of entries and
@@ -641,24 +631,4 @@ func inputElem(v any, i int) any {
 	}
 	elem := l.Index(i).Interface()
 	return elem
-}
-
-// inputLen is v's length, when v is a list.
-func inputLen(v any) int {
-	l := reflect.ValueOf(v)
-	if !l.IsValid() || !isList(l) {
-		return 0
-	}
-	lLen := l.Len()
-	return lLen
-}
-
-// elementsOf is a fresh list of v's elements, when v is a list.
-func elementsOf(v any) []any {
-	out := make([]any, inputLen(v))
-	l := reflect.ValueOf(v)
-	for i := range out {
-		out[i] = l.Index(i).Interface()
-	}
-	return out
 }

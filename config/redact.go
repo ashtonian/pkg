@@ -126,3 +126,21 @@ func redactedUserinfo(userinfo string) bool {
 	ok := found && password == redactedValue && !strings.ContainsAny(user, "/?#[]@")
 	return ok
 }
+
+const redactedValue = "[REDACTED]"
+
+// cycleValue stands in for a struct pointer, map or slice that leads
+// back to one already being printed. Printing it with %v instead would
+// bypass redaction, or recurse forever.
+const cycleValue = "[CYCLE]"
+
+// sensitivePatterns are the substrings that make a key in free text a
+// credential's for [RedactText]: text is not split into words, so the
+// patterns match anywhere in a key. Field names and map keys are judged by
+// whole words instead (see credentialWords). This is a fixed-size array (not
+// a slice) so it cannot be appended to or reassigned — safe for concurrent
+// reads without synchronisation.
+var sensitivePatterns = [...]string{ //nolint:gochecknoglobals // immutable table
+	"password", "secret", "token", "key", "credential",
+	"auth", "private", "apikey", "api_key", "dsn",
+}

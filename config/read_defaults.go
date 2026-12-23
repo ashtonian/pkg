@@ -1,0 +1,145 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+
+	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/gowalker"
+)
+
+type declaredDefaults struct {
+	root  *schemaNode
+	value reflect.Value
+	tree  map[string]any
+	// code is the layer t's Defaulters set; nil when they set nothing.
+	code map[string]any
+}
+
+func (d declaredDefaults) has(path keyPath) bool {
+	var value any = d.tree
+	for _, s := range path {
+		if s.kind != segField && s.kind != segKey {
+			return false
+		}
+		m, ok := value.(map[string]any)
+		if !ok {
+			v := derefValue(reflect.ValueOf(value))
+			matched := v.IsValid() && v.Kind() == reflect.Struct && d.field(d.root, path).IsValid()
+			return matched
+		}
+		value, ok = m[s.name]
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// fromCode reports whether the Defaulters' layer sets path, or a key above
+// it, so that what path holds is theirs rather than its tag's.
+func (d declaredDefaults) fromCode(path keyPath) bool {
+	var value any = d.code
+	if d.code == nil {
+		return false
+	}
+	for _, s := range path {
+		m, ok := value.(map[string]any)
+		if !ok {
+			return true // set whole above path
+		}
+		if s.kind != segField && s.kind != segKey {
+			return false
+		}
+		value, ok = m[s.name]
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (d declaredDefaults) field(root *schemaNode, path keyPath) reflect.Value {
+	v := d.value
+	for _, s := range path {
+		v = derefValue(v)
+		if !v.IsValid() || s.kind != segField || root.kind != nodeBranch {
+			return reflect.Value{}
+		}
+		f := root.byKey[s.name]
+		if f == nil {
+			return reflect.Value{}
+		}
+		v, _ = f.value(v)
+		root = f.node
+	}
+	return v
+}
+
+// readDefaults is t's defaults decoded, without the decode hooks a load may
+// add: the tags, what its Defaulters change, and its collections' element
+// defaults.
+func readDefaults(t reflect.Type) (declaredDefaults, error) {
+	t = derefType(t)
+	root, err := rootSchema(t)
+	if err != nil {
+		return declaredDefaults{}, err
+	}
+	hook := builtinDecodeHook()
+	declared, err := defaultsOf(t, root, hook)
+	if err != nil {
+		return declaredDefaults{}, err
+	}
+	tree := map[string]any{}
+	mergeTrees(declared.tags, tree)
+	mergeTrees(declared.code, tree)
+	err = newElementDefaults(hook, false).fill(t, tree)
+	if err != nil {
+		return declaredDefaults{}, err
+	}
+	v, err := decodeDefaultTree(hook, t, root, tree)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", ErrValidation, err)
+	}
+	defaults := declaredDefaults{root: root, value: v, tree: tree, code: declared.code}
+	return defaults, err
+}
+
+func decodeDefaultTree(hook mapstructure.DecodeHookFunc, t reflect.Type, root *schemaNode, tree map[string]any) (reflect.Value, error) {
+	out := reflect.New(derefType(t))
+	md, err := decodeInput(hook, root, tree, out.Interface())
+	if err != nil {
+		err = fmt.Errorf("decoding defaults of %s: %w", gowalker.TypeText(t), err)
+		return reflect.Value{}, err
+	}
+	if len(md.Unused) > 0 {
+		unknown := &UnknownKeysError{Type: t}
+		for _, name := range md.Unused {
+			unknown.Keys = append(unknown.Keys, unusedKey(root, tree, name))
+		}
+		err = fmt.Errorf("defaults of %s: %w: %w", gowalker.TypeText(t), ErrSchema, unknown)
+		return reflect.Value{}, err
+	}
+	defaultTree := out.Elem()
+	return defaultTree, nil
+}
+
+func defaultText(v reflect.Value) (string, bool, error) {
+	w := &valueTree{visiting: map[visit]bool{}}
+	n := w.value(v, site{})
+	if w.err != nil {
+		return "", false, w.err
+	}
+	if n.hasRedaction() {
+		return "", true, nil
+	}
+	if n.kind == outScalar {
+		text := scalarText(n.scalar)
+		return text, false, nil
+	}
+	b, err := json.Marshal(n.plain())
+	s := string(b)
+	return s, false, err
+}

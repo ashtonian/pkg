@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"encoding"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
-	"github.com/ashtonian/pkg/gowalker"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // outNode is a value laid out for output, in order: a scalar, a mapping, a
@@ -315,8 +314,6 @@ func expandable(t reflect.Type) bool {
 	return false
 }
 
-var durationType = reflect.TypeFor[time.Duration]()
-
 // scalarOf uses the decoder's scalar forms; custom decoders must accept their
 // text marshaler's representation.
 func scalarOf(v reflect.Value) (any, error) {
@@ -369,23 +366,6 @@ func scalarOf(v reflect.Value) (any, error) {
 	}
 	err := fmt.Errorf("%w: %s has no scalar representation; implement encoding.TextMarshaler", ErrSchema, gowalker.TypeText(v.Type()))
 	return nil, err
-}
-
-func textMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
-	m, ok := v.Interface().(encoding.TextMarshaler)
-	if ok {
-		return m, true
-	}
-	pointerTo := reflect.PointerTo(v.Type())
-	typeFor := reflect.TypeFor[encoding.TextMarshaler]()
-	if pointerTo.Implements(typeFor) {
-		// Map values are not addressable; use a copy for pointer-receiver methods.
-		p := reflect.New(v.Type())
-		p.Elem().Set(deepcopy.Value(v))
-		marshaler := p.Interface().(encoding.TextMarshaler)
-		return marshaler, true
-	}
-	return nil, false
 }
 
 // plain converts an outNode tree to maps, slices and scalars.
