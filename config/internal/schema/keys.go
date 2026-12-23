@@ -94,6 +94,31 @@ func AliasNames(tag reflect.StructTag) []string {
 	return names
 }
 
+// ExtensionPrefix begins a top-level key that a source holds for itself, such
+// as a YAML anchor's (see AcceptsExtensions).
+const ExtensionPrefix = "x-"
+
+// AcceptsExtensions reports whether a load of root n leaves a source's
+// top-level keys beginning with ExtensionPrefix alone. A root with a key or
+// alias of its own that begins so does not, since one of them misspelt would
+// then pass for an extension, nor does one whose remain field collects them.
+func (n *Node) AcceptsExtensions() bool {
+	if n.AcceptsUnknown {
+		return false
+	}
+	for _, f := range n.Fields {
+		names := append(AliasNames(f.StructField.Tag), f.Key)
+		own := slices.ContainsFunc(names, func(name string) bool {
+			extension := strings.HasPrefix(strings.ToLower(name), ExtensionPrefix)
+			return extension
+		})
+		if own {
+			return false
+		}
+	}
+	return true
+}
+
 // TextKeyed is data with each map keyed by any (map[any]any), held in a map
 // or list of it, keyed by its keys' text, so that it merges as the
 // map[string]any it stands for. data is only read; what needs no change is

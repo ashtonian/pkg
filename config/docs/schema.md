@@ -116,7 +116,7 @@ unmarshaling config: configuration validation failed: keys no field of main.AppC
 
 `errors.As` reaches an `*UnknownKeysError`, whose `Keys` give each key and its `Suggestion`, for a program to report them in its own words. Each key and suggestion is written in the key grammar above, so `ParseKey` reads it back to its place. A source key that cannot be a field's key, because it is empty, is `$` or holds `.`, `[`, `]`, `"`, `\`, `*` or a control character, is named as a map key: `server["a.b"]`, and `["a.b"]` or `["$"]` at the root. A key the source tree holds in two readings, such as `port.x` beside a `port` section holding `x`, cannot be placed, so it is named by the nearest key that holds it: `server`. At the root that is the root itself, named `$`; `$` is the root's name in every message, not a key `ParseKey` reads. A suggestion is the field fewest edits away, counting an adjacent transposition as one edit and ignoring case, within a third of the key's length (at least 2) and sharing at least one character in place; a key no field is that close to has none.
 
-The check follows decoding exactly: it looks inside list elements and map entries of structs, through squashed structs, and lets through a map's own keys, anything beneath an interface, and keys a `,remain` field collects. A section no field holds is one key (`legacy`, not `legacy.old`).
+The check follows decoding exactly: it looks inside list elements and map entries of structs, through squashed structs, and lets through a map's own keys, anything beneath an interface, keys a `,remain` field collects, and [top-level `x-` keys](#top-level-x--keys). A section no field holds is one key (`legacy`, not `legacy.old`).
 
 `WithUnknownKeys(handle)` decides instead. The handler gets the unknown keys, and the variables under the `WithEnvPrefix` prefix that name no key, whenever either exists, at every load and reload; a nil return accepts the load, an error fails it with `ErrValidation`. Accept and warn:
 
@@ -140,6 +140,30 @@ canceled attempts preserve the previous publication's report. Reports contain
 names and suggestions, never values, and every handler/snapshot/result receives
 a detached copy. JSON uses `unknown_keys` with `keys` and `variables` arrays of
 `key`/optional `suggestion`; the Go `reflect.Type` is omitted.
+
+### Top-level `x-` keys
+
+A top-level key that begins with `x-` is the file's own and not an unknown key, the convention Compose files and OpenAPI documents use for extensions. It gives a YAML anchor a place to live:
+
+```yaml
+x-database: &database
+  host: db.internal
+  port: 5432
+
+primary: *database
+replica:
+  <<: *database
+  host: replica.internal
+```
+
+`x-database` sets nothing and appears in no unknown-key report, and `inspect.JSONSchema` allows it, so an editor accepts the file too. An entry source drops an entry beneath such a key.
+
+- **At the top level only:** `server.x-port` is an unknown key.
+- **Lower case only:** `X-Database` is an unknown key.
+- **Not beside an `x-` setting:** when the config has a top-level key or alias of its own that begins with `x-`, that field loads as any other does, and every other `x-` key is unknown, since it may misspell it. Claim the ones a file needs with a `WithUnknownKeys` handler.
+- **Not a setting:** `CheckKey`, `DecodeKey` and `DecodeEdits` refuse `x-database` as an unknown key.
+
+A `,remain` field at the top level collects these keys with the others.
 
 ### A file shared with another program
 

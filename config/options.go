@@ -238,7 +238,8 @@ func withFiles(paths []string, required bool) Option {
 // leaving its files to a shorter suffix.
 //
 // The JSON parser reads one object. Integers decode as integers, a key set
-// twice in one object fails the load, and a parse error names its line.
+// twice in one object fails the load, and a parse error names its line. The
+// YAML parser reads one document and refuses a file holding more.
 func WithFileParser(suffix string, p Parser) Option {
 	suffix = strings.ToLower(suffix)
 	if suffix != "" && !strings.HasPrefix(suffix, ".") {
@@ -401,6 +402,11 @@ func WithDecodeHook(hook mapstructure.DecodeHookFunc) Option {
 // sources; values are never reported. Keys a source under
 // [WithUnknownEntries] claims go to that source's report, and handle sees
 // only the rest.
+//
+// A top-level key beginning with x- is accepted and reported nowhere: it is
+// the source's own, such as the section holding a YAML anchor. It is an
+// unknown key like any other when the config has a top-level key or alias
+// beginning with x-, which it may misspell.
 func WithUnknownKeys(handle func(ctx context.Context, unknown *UnknownKeysError) error) Option {
 	option := func(o *options) {
 		o.unknownKeys = handle

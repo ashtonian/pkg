@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
 
@@ -58,11 +59,11 @@ import (
 // writes quote no value meant for a sensitive field: a decode failure on a
 // field that is, or could hold, a sensitive value — a decode hook's failure
 // included — names the field and type only, and a parse failure names the
-// source and line only (see [ParseError]). A failure on an ordinary field
-// keeps its decoder's message, which may quote the value (time.Parse does).
-// Errors returned by the caller's own providers, secret populator, post-load
-// hooks, validator and Validate method are passed through as they were
-// written.
+// source and line and never quotes it (see [ParseError]). A failure on an
+// ordinary field keeps its decoder's message, which may quote the value
+// (time.Parse does). Errors returned by the caller's own providers, secret
+// populator, post-load hooks, validator and Validate method are passed
+// through as they were written.
 func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
 	o := buildOptions(opts)
 	o.provenance = false // Load returns no snapshot to carry it
@@ -694,7 +695,8 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 // and leaves out the parser's own message, which may quote the source — a
 // credential in a file whose syntax broke around it. Err is that message's
 // error, for a diagnostic shown only where the source may be; errors.Unwrap
-// and errors.As reach it.
+// and errors.As reach it. The message does say when a YAML file holds more
+// than one document.
 type ParseError struct {
 	// Source names what was parsed: a file path, or "base provider 0".
 	Source string
@@ -705,11 +707,17 @@ type ParseError struct {
 }
 
 func (e *ParseError) Error() string {
+	var b strings.Builder
+	b.WriteString(e.Source + " does not parse")
 	if e.Line > 0 {
-		msg := fmt.Sprintf("%s does not parse at line %d (the parser's message may quote the source and is not shown)", e.Source, e.Line)
-		return msg
+		fmt.Fprintf(&b, " at line %d", e.Line)
 	}
-	msg := e.Source + " does not parse (the parser's message may quote the source and is not shown)"
+	if errors.Is(e.Err, errManyDocuments) {
+		b.WriteString(": " + errManyDocuments.Error())
+	} else {
+		b.WriteString(" (the parser's message may quote the source and is not shown)")
+	}
+	msg := b.String()
 	return msg
 }
 
