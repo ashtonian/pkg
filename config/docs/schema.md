@@ -72,11 +72,11 @@ A key begins with a field, or with a quoted map key: the root is a struct, so a 
 
 ### Map entries
 
-A map entry is named by its key's text, whatever the map's key type: a string as it is, a number in decimal (`ports["80"]`), a bool as `true` or `false`, a `time.Duration` as its `String` (`timeouts["1m0s"]`), and a type with both `MarshalText` and `UnmarshalText` by what `MarshalText` writes (`levels["WARN"]` for a `slog.Level`, `routes["10.0.0.0/8"]` for a `netip.Prefix`). Every output that names an entry, from a diff to a validation failure, names it so, and keys beneath it are a section's keys like any other: `levels["WARN"].host`, through aliases and letter case.
+A map entry is named by its key's text, whatever the map's key type: a string as it is, a number in decimal (`ports["80"]`), an `fs.FileMode` in octal (`modes["0644"]`), a bool as `true` or `false`, a `time.Duration` as its `String` (`timeouts["1m0s"]`), and a type with both `MarshalText` and `UnmarshalText` by what `MarshalText` writes (`levels["WARN"]` for a `slog.Level`, `routes["10.0.0.0/8"]` for a `netip.Prefix`). Every output that names an entry, from a diff to a validation failure, names it so, and keys beneath it are a section's keys like any other: `levels["WARN"].host`, through aliases and letter case.
 
-A key's entry text is read as a load reads a file's key into the map: weakly typed, through the built-in decode hooks. An integer is read in any base Go spells, so `ports["0x50"]` and `ports["0120"]` both name `ports["80"]`, `ports["080"]` names nothing (as `080:` fails in a file), and `ports[""]` names `ports["0"]`; a bool reads `1`, `t` or `TRUE` as `true`. Each source's entry keys are rewritten to that text before the sources merge, so precedence holds whichever spelling each source used (`"010":` in a file is overridden by a stored `ports["8"]`), an entry's origin and shadowing are recorded under its text, and a source that writes one entry two ways (`"010":` and `"8":`) fails as a key spelled two ways. `CanonicalKey` writes each entry in its one text, so two spellings of one entry are one key: `timeouts["60s"]` and `timeouts["1m"]` are `timeouts["1m0s"]`, `levels["info"]` and `levels["INFO"]` are `levels["INFO"]`. Text whose key a map cannot hold as one entry names nothing: `NaN`, which no lookup finds, and text whose key writes a text that reads back to another key (a `MarshalText` that rounds, say).
+A key's entry text is read as a load reads a file's key into the map: weakly typed, through the built-in decode hooks. A number is read as [any number held as text](#numbers-as-text) is, so `ports["0x50"]` and `ports["080"]` both name `ports["80"]`, `ports["0120"]` names `ports["120"]`, and `ports[""]` names nothing; a bool reads `1`, `t` or `TRUE` as `true`. Each source's entry keys are rewritten to that text before the sources merge, so precedence holds whichever spelling each source used (`"080":` in a file is overridden by a stored `ports["80"]`), an entry's origin and shadowing are recorded under its text, and a source that writes one entry two ways (`"080":` and `"80":`) fails as a key spelled two ways. `CanonicalKey` writes each entry in its one text, so two spellings of one entry are one key: `timeouts["60s"]` and `timeouts["1m"]` are `timeouts["1m0s"]`, `levels["info"]` and `levels["INFO"]` are `levels["INFO"]`. Text whose key a map cannot hold as one entry names nothing: a float that is not finite, and text whose key writes a text that reads back to another key (a `MarshalText` that rounds, say).
 
-A `WithDecodeHook` of yours that reads a key type its own way is not consulted: a key's spelling does not depend on a load's options. Where your hook reads a key from text the built-in decoding does not (`low` for a numbered level), `CanonicalKey`, `CheckKey`, `DecodeKey`, `DecodeEdits` and `WithOverrideEntries` refuse a key naming the entry that way; name it by the text its key writes (`levels["1"]`), as diffs and validation failures do. A load still names what fails inside such an entry by the key the source wrote: `levels["low"].bogus`. Your hook sees a source's key as written only where the built-in decoding cannot read it; a key it can read reaches your hook as its text (`"010"` as `"8"`).
+A `WithDecodeHook` of yours that reads a key type its own way is not consulted: a key's spelling does not depend on a load's options. Where your hook reads a key from text the built-in decoding does not (`low` for a numbered level), `CanonicalKey`, `CheckKey`, `DecodeKey`, `DecodeEdits` and `WithOverrideEntries` refuse a key naming the entry that way; name it by the text its key writes (`levels["1"]`), as diffs and validation failures do. A load still names what fails inside such an entry by the key the source wrote: `levels["low"].bogus`. Your hook sees a source's key as written only where the built-in decoding cannot read it; a key it can read reaches your hook as its text (`"080"` as `"80"`).
 
 A map keyed by any other type — an interface, a struct without text methods, a type with `UnmarshalText` but no `MarshalText` — is decoded whole: no key names its entries, its field owns everything beneath it, and a failure inside it names the map and its type, never the entry.
 
@@ -107,6 +107,29 @@ func (c *Caches) SetDefaults() {
 ## Decoding and unknown keys
 
 Values decode with mapstructure's weak typing (`"8080"` fills an `int`) plus string → `time.Duration`, comma-separated string → a slice of any element type (`"80, 443"` fills a `[]int`, `"1s,2m"` a `[]time.Duration`; a `[]byte` or a slice type that decodes itself takes the string whole; a field's `sep` tag splits on its own separator instead, before any hook), `key=value` entries → a map (`"team=core, tier=1"`; a map of structs takes no string), and `encoding.TextUnmarshaler`. A split string's elements and entries are trimmed of surrounding white space and empty ones are dropped, so `"a, b,"` and `"a,b"` set the same list; `ListElements` exposes that rule for integrations that split a list themselves. A list a file writes as a list keeps its elements as written. `WithDecodeHook` adds hooks of your own, which run first.
+
+### Numbers as text
+
+An environment variable, a `default` tag, a quoted value in a file, a provider's string and a map key are all text. The field's type decides how a number is read from it, the same way from each:
+
+| Field | Text | Value |
+|---|---|---|
+| integer | `80`, `0080` | 80: decimal, a leading zero included |
+| integer | `0x50`, `0o120`, `0b1010000` | 80: the base the prefix names |
+| integer | `1_000` | 1000 |
+| `fs.FileMode` | `644`, `0644`, `0o644` | mode `0644`: octal |
+| float | `0.5`, `5e-1` | 0.5 |
+
+- **Out of range.** `300` for an `int8` fails the load with `ErrValidation`, naming the key.
+- **Empty text** is no number, bool or duration, and fails the load the same way: `port: ""` in a file is an error, not 0. An empty environment variable never gets this far: [it is not set](sources.md#environment-variables).
+- **Floats are finite.** `NaN` and the infinities fail the load from any source, `WithDefaults` included, as text and as YAML's `.nan` and `.inf`. An infinity your own code sets in `SetDefaults` or a post-load hook stays.
+
+A number a source holds as a number is not text, so these rules don't reach it:
+
+- **An unquoted integer in a YAML file** is read by YAML's rules, not the field's type: `port: 010` is 8, and `mode: 644` is mode `01204`. Write `mode: 0644` or `mode: "644"`. [#709](https://github.com/ashtonian/pkg/issues/709) covers reading it as the field does.
+- **A command-line flag** from `config/kongprovider` is read by Kong, in any base Go spells: `--port=010` is 8. Write `--mode=0644`.
+
+### Unknown keys
 
 A key that no field decodes fails the load with `ErrValidation`, naming the key and the field of the same struct it most likely misspells — a typo cannot leave a service running on the default it was meant to override:
 

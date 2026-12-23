@@ -64,7 +64,7 @@ func TestApplier_PrefixesAreSpelledAsDiffSpellsKeys(t *testing.T) {
 		edit   func(*prefixCfg)
 		key    string
 	}{
-		{`by_int["010"]`, func(c *prefixCfg) { c.ByInt[8] = "b" }, `by_int["8"]`},
+		{`by_int["08"]`, func(c *prefixCfg) { c.ByInt[8] = "b" }, `by_int["8"]`},
 		{`by_int["0x8"]`, func(c *prefixCfg) { c.ByInt[8] = "b" }, `by_int["8"]`},
 		{`by_dur["60s"]`, func(c *prefixCfg) { c.ByDur[time.Minute] = "b" }, `by_dur["1m0s"]`},
 		{`by_level["warn"]`, func(c *prefixCfg) { c.ByLevel[slog.LevelWarn] = "b" }, `by_level["WARN"]`},
@@ -130,7 +130,7 @@ func TestApplier_RefusesAPrefixWhoseKeyDoesNotReadBack(t *testing.T) {
 		assert.Contains(t, err.Error(), tt.msg, tt.prefix)
 	}
 
-	err := build(Applier[prefixCfg]{Name: "a", Prefixes: []string{`by_int["010"]`, `by_int["8"]`}})
+	err := build(Applier[prefixCfg]{Name: "a", Prefixes: []string{`by_int["08"]`, `by_int["8"]`}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `lists by_int["8"] twice`)
 

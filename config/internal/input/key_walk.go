@@ -21,8 +21,8 @@ import (
 // schema.KeyCodec). Sources merge key by key, and mapstructure prefers a key
 // spelled exactly like the field over one that matches only in letter case;
 // without the rewrite, a higher-precedence "Port" would lose to a default
-// "port", and an entry written "010" and another written "8" would both
-// decode into key 8 in no fixed order. Types are kept unless splitting a
+// "port", and an entry written "010" and another written "10" would both
+// decode into key 10 in no fixed order. Types are kept unless splitting a
 // sep field requires a wider container. Decode hooks are not run, and a
 // custom decoder's value — an UnmarshalMapstructure or TextUnmarshaler
 // type, or an interface — is left as written, as is a map key the built-in
@@ -30,14 +30,18 @@ import (
 // key, a string set for a field with a sep tag is split into the list its
 // separator makes, and one set for a format:"json" field is parsed and
 // walked as the value it holds. It records a source that spells one field
-// or entry two ways, every alias it rewrote, and every string that is not
-// JSON.
+// or entry two ways, every alias it rewrote, every string that is not JSON,
+// and every float that is not finite.
 type KeyWalk struct {
 	Schema  *schema.Node
 	Twice   []string
 	Aliased []string // "old.key (now new.key)"
 	NotJSON []string // "key (line n)"; never the text
-	Unknown []UnknownKey
+	// NotFinite is the keys of floats set to NaN or an infinity, as YAML's
+	// .nan and .inf are; their text is the decode's to refuse. A source's
+	// alone: a value the program's own code set is its own.
+	NotFinite []string
+	Unknown   []UnknownKey
 	// Unkeyed is the koanf:"-" fields of each typed section the source
 	// sets, which its tree cannot hold (see UnkeyedSections).
 	Unkeyed []UnkeyedFields
@@ -45,8 +49,8 @@ type KeyWalk struct {
 
 // Source is data, what the source called name sets, as it merges: maps keyed
 // by anything but strings keyed by their text, and every key naming a field
-// spelled as the field is. One key set under two spellings, or JSON that is
-// not, fails.
+// spelled as the field is. One key set under two spellings, JSON that is
+// not, or a float that is not finite fails.
 func (w *KeyWalk) Source(name string, root reflect.Type, data map[string]any) (map[string]any, error) {
 	tree := w.Tree(root, schema.TextKeyed(data))
 	if len(w.Twice) > 0 {
@@ -55,6 +59,10 @@ func (w *KeyWalk) Source(name string, root reflect.Type, data map[string]any) (m
 	}
 	if len(w.NotJSON) > 0 {
 		err := fmt.Errorf("loading %s: %w: format:\"json\" values that are not JSON: %s", name, cfgerr.ErrValidation, strings.Join(w.NotJSON, ", "))
+		return nil, err
+	}
+	if len(w.NotFinite) > 0 {
+		err := fmt.Errorf("loading %s: %w: floats that are not finite numbers: %s", name, cfgerr.ErrValidation, strings.Join(w.NotFinite, ", "))
 		return nil, err
 	}
 	return tree, nil
@@ -97,6 +105,8 @@ func (w *KeyWalk) Value(t reflect.Type, data any, path keypath.Path) any {
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && v.Kind() == reflect.Map:
 		value := w.Value(t.Elem(), data, path.Index(0)) // weakly typed: a map is a one-element slice
 		return value
+	case schema.NonFinite(t, v):
+		w.NotFinite = append(w.NotFinite, schema.DiagnosticPath(w.Schema, path).OrRoot())
 	}
 	return data
 }

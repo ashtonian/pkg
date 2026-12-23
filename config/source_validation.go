@@ -140,7 +140,8 @@ func sourceEntries(root *schema.Node, data map[string]any) (edits []edit, rest m
 func (l *merger) prepareProvider(name string, data map[string]any, p providerSource, label func(map[string]any) (labeler, error)) (*layer, error) {
 	w := input.KeyWalk{Schema: l.schema}
 	tree := w.Tree(l.root, schema.TextKeyed(data))
-	if len(w.Twice) > 0 || !p.withhold && len(w.NotJSON) > 0 {
+	failed := len(w.NotJSON) > 0 || len(w.NotFinite) > 0
+	if len(w.Twice) > 0 || !p.withhold && failed {
 		_, err := l.rewrite(name, data)
 		return nil, err
 	}

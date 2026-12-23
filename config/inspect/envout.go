@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -17,11 +18,11 @@ import (
 // default), a map entry by its key. A key no variable sets alone is written as
 // a comment saying so: a list element of a struct, a map key the variable
 // naming cannot spell, a list its separator cannot represent, an empty string
-// or list, since an empty variable is not set, a name another key would also
-// read — under envPrefix or, with [WithFallbackEnvPrefixes], under any prefix
-// the load reads. A sensitive value is never exported; its line is commented
-// out with no value. [WithWriter] and WithFallbackEnvPrefixes apply;
-// WithFormat does not.
+// or list, since an empty variable is not set, a float that is not finite, a
+// name another key would also read — under envPrefix or, with
+// [WithFallbackEnvPrefixes], under any prefix the load reads. A sensitive
+// value is never exported; its line is commented out with no value.
+// [WithWriter] and WithFallbackEnvPrefixes apply; WithFormat does not.
 func PrintEnv(cfg any, envPrefix string, opts ...PrintOption) error {
 	po := defaultPrintOptions()
 	for _, opt := range opts {
@@ -112,7 +113,7 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 		}
 		items := make([]string, len(n.items))
 		for i, item := range n.items {
-			items[i] = scalarText(item.scalar)
+			items[i] = item.scalarText()
 			// Splitting trims elements and drops empty ones (ListElements), so
 			// such an element would not survive the variable.
 			matched := !item.settable() || sep != "none" && (strings.Contains(items[i], sep) || strings.TrimSpace(items[i]) != items[i]) ||
@@ -127,9 +128,10 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 		}
 		e.export(p, strings.Join(items, sep))
 	case n.kind == outScalar && !n.settable():
-		e.ew.printf("# %s is empty; no variable sets that\n", p)
+		text := cmp.Or(n.scalarText(), "empty")
+		e.ew.printf("# %s is %s; no variable sets that\n", p, text)
 	case n.kind == outScalar:
-		e.export(p, scalarText(n.scalar))
+		e.export(p, n.scalarText())
 	default:
 		e.ew.printf("# %s: no variable sets it; set it in a config file\n", p)
 	}

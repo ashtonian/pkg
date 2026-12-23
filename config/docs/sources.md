@@ -485,6 +485,8 @@ A map key read from a variable's name is lower-cased, since the name is upper-ca
 
 An empty variable is not set, whatever the type of the field it names. `APP_PORT=`, which is also what `APP_PORT: ${PORT}` in a compose file gives when `PORT` is unset, leaves `port` at its default or a file's value. The variable is absent from everything else too: provenance, shadowed inputs, ambiguity checks and unknown-variable reports. A load names the ones it skipped at debug level (`environment variables are empty and set nothing`). To make a string or a list with a default empty, set it in a file (`name: ""`, `tags: []`).
 
+A value is text, read by its field's type: `APP_PORT=0080` is 80, and `APP_MODE=644` is mode `0644` for an `fs.FileMode`. See [numbers as text](schema.md#numbers-as-text).
+
 An `env` tag adds variables a key reads as written, without the prefix, for names a platform or another tool sets: `Port int koanf:"port" env:"PORT"` reads `APP_PORT`, then `PORT`. Every prefixed variable wins, then the first set in the tag's list. Tagged variables are read only when `WithEnvPrefix` turns the environment on; a tag on a section, on a field of a list element or map entry, or naming a variable another field names fails with `ErrSchema`.
 
 Setting a whole map and an entry beneath it in the same environment layer fails with `ErrValidation`, naming both variables; choose one form.

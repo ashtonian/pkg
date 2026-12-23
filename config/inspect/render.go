@@ -27,8 +27,9 @@ import (
 // outNode trees and written by one writer per format.
 type outNode struct {
 	kind     outKind
-	scalar   any  // outScalar: string, bool, int64, uint64 or float64
-	redacted bool // a scalar standing in for a sensitive value
+	scalar   any    // outScalar: string, bool, int64, uint64 or float64
+	text     string // the text the decoder reads scalar from, where it is not how scalar prints
+	redacted bool   // a scalar standing in for a sensitive value
 	entries  []outEntry
 	items    []*outNode
 }
@@ -271,7 +272,12 @@ func (w *valueTree) atValue(v reflect.Value, c schema.Cursor) *outNode {
 		atValue := &outNode{kind: outNull}
 		return atValue
 	}
-	atValue := w.project(c, scalarNode(value))
+	node := scalarNode(value)
+	elemType := elem.Type()
+	if elemType == schema.FileModeType {
+		node.text = schema.FileModeText(elem.Uint())
+	}
+	atValue := w.project(c, node)
 	return atValue
 }
 
@@ -624,9 +630,12 @@ func jsonValue(b *bytes.Buffer, n *outNode, indent int) {
 	}
 }
 
-// scalarText is a scalar as the environment layer reads it.
-func scalarText(v any) string {
-	switch s := v.(type) {
+// scalarText is n, a scalar, as the environment layer reads it.
+func (n *outNode) scalarText() string {
+	if n.text != "" {
+		return n.text
+	}
+	switch s := n.scalar.(type) {
 	case string:
 		return s
 	case bool:
@@ -642,13 +651,18 @@ func scalarText(v any) string {
 		text := strconv.FormatFloat(s, 'g', -1, 64)
 		return text
 	}
-	text := fmt.Sprint(v)
+	text := fmt.Sprint(n.scalar)
 	return text
 }
 
 // settable reports a scalar a variable can set: an empty variable is not
-// set.
+// set, and no source sets a float that is not finite.
 func (n *outNode) settable() bool {
-	hasText := scalarText(n.scalar) != ""
+	f, ok := n.scalar.(float64)
+	if ok {
+		finite := schema.Finite(f)
+		return finite
+	}
+	hasText := n.scalarText() != ""
 	return hasText
 }
