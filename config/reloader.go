@@ -49,7 +49,7 @@ type Reloader[T any] struct {
 	// load runs one load and reports the digests of the config files it
 	// parsed — nil when the loader is the caller's — and, with provenance,
 	// the origins.
-	load   func(ctx context.Context) (loaded[T], error)
+	load   func(ctx context.Context) (loadResult[T], error)
 	logger *slog.Logger // nil: slog.Default() at each line
 	clock  clock
 
@@ -125,7 +125,7 @@ func NewReloader[T any](ctx context.Context, loadOpts []Option, opts ...ReloadOp
 	}
 	r.inputKey = make([]byte, sha256.Size)
 	_, _ = rand.Read(r.inputKey) // never fails: crypto/rand crashes the program instead
-	r.load = func(ctx context.Context) (loaded[T], error) {
+	r.load = func(ctx context.Context) (loadResult[T], error) {
 		o := buildOptions(loadOpts)
 		o.requireFiles(r.loaded)
 		o.provenance = ro.provenance
@@ -155,12 +155,12 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 	if err != nil {
 		return nil, err
 	}
-	r.load = func(ctx context.Context) (loaded[T], error) {
+	r.load = func(ctx context.Context) (loadResult[T], error) {
 		cfg, err := load(ctx)
 		if err == nil && cfg == nil {
 			err = fmt.Errorf("%w: the loader returned a nil config", ErrSource)
 		}
-		l := loaded[T]{cfg: cfg}
+		l := loadResult[T]{cfg: cfg}
 		return l, err
 	}
 	loadInitialErr := r.loadInitial(ctx)
@@ -303,11 +303,11 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 // load: the loader's own record of the config files it parsed, and for the
 // rest what they held just before the load, so a change after that still
 // reads as a change.
-func (r *Reloader[T]) runLoad(ctx context.Context) (loaded[T], error) {
+func (r *Reloader[T]) runLoad(ctx context.Context) (loadResult[T], error) {
 	before := digestFiles(r.extra)
 	l, err := r.load(ctx)
 	if err != nil {
-		return loaded[T]{}, err
+		return loadResult[T]{}, err
 	}
 	if l.files == nil {
 		l.files = fileDigests{}

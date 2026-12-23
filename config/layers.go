@@ -51,7 +51,7 @@ type layer struct {
 // prepare is data, the tree of the source called name, as a layer whose
 // values label attributes. A source that sets one field under two
 // spellings fails.
-func (l *loader) prepare(name string, data map[string]any, label labeler) (*layer, error) {
+func (l *merger) prepare(name string, data map[string]any, label labeler) (*layer, error) {
 	w := keyWalk{schema: l.schema}
 	tree, err := l.walk(&w, name, data)
 	if err != nil {
@@ -65,7 +65,7 @@ func (l *loader) prepare(name string, data map[string]any, label labeler) (*laye
 // what l holds, and returns the tree it merged and the entries it cannot
 // set. A layer not set entry by entry merges its tree whole. y is left as
 // it was: the judge merges a layer once for every set of entries it tries.
-func (l *loader) mergeLayer(y *layer, edits []edit) (merged map[string]any, refused []refusal) {
+func (l *merger) mergeLayer(y *layer, edits []edit) (merged map[string]any, refused []refusal) {
 	if !y.byEntry {
 		l.mergeSource(y.name, y.tree, y.unkeyed, y.label)
 		return y.tree, nil
@@ -95,7 +95,7 @@ type refusal struct {
 // mergeLayers merges layers into the load in rank order, each with the
 // entries its verdict keeps. A source WithInvalidEntries judges reports
 // the others; any other source's entry that cannot be set fails the load.
-func (l *loader) mergeLayers(ctx context.Context, layers []*layer, verdicts []entryVerdict) error {
+func (l *merger) mergeLayers(ctx context.Context, layers []*layer, verdicts []entryVerdict) error {
 	for i, y := range layers {
 		v := verdicts[i]
 		y.unknown = append(y.unknown, v.unknown...)
