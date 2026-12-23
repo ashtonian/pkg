@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type WorkerPool struct {
@@ -64,7 +66,7 @@ type PublisherConfig struct {
 type publisherCmd struct {
 	Config PublisherConfig `embed:""`
 
-	reloader *config.Reloader[PublisherConfig]
+	reloader *reload.Reloader[PublisherConfig]
 }
 
 func (c *publisherCmd) ConfigBinding() Binding {
@@ -72,7 +74,7 @@ func (c *publisherCmd) ConfigBinding() Binding {
 	return b
 }
 
-func (c *publisherCmd) Run(r *config.Reloader[PublisherConfig]) error {
+func (c *publisherCmd) Run(r *reload.Reloader[PublisherConfig]) error {
 	c.reloader = r
 	return nil
 }
@@ -281,7 +283,7 @@ func TestCommandConfigs(t *testing.T) {
 	assert.Equal(t, []string{"APP_PUBLISHER", "APP"}, commands[1].EnvPrefixes)
 
 	var out bytes.Buffer
-	err = commands[0].PrintUsage(config.WithFormat(config.FormatMarkdown), config.WithWriter(&out))
+	err = commands[0].PrintUsage(inspect.WithFormat(inspect.FormatMarkdown), inspect.WithWriter(&out))
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "| db_host | APP_WORKER_DB_HOST, APP_DB_HOST | --db-host |")
 	assert.Contains(t, out.String(), "| pool.size | APP_WORKER_POOL_SIZE, APP_POOL_SIZE | --pool-size |")

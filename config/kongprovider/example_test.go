@@ -10,7 +10,9 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/kongprovider"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // AppConfig is the whole schema: keys, defaults, descriptions and
@@ -126,7 +128,7 @@ func ExampleUsageFlags() {
 		fmt.Println(err)
 		return
 	}
-	err = config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown), flags)
+	err = inspect.PrintUsage[AppConfig]("APP", inspect.WithFormat(inspect.FormatMarkdown), flags)
 	if err != nil {
 		fmt.Println(err)
 	}
@@ -320,7 +322,7 @@ func (c *GreeterCmd) ConfigBinding() kongprovider.Binding {
 		})}
 		return opts, nil
 	}
-	reloadOpts := []config.ReloadOption{config.WithPollInterval(time.Minute)}
+	reloadOpts := []reload.Option{reload.WithPollInterval(time.Minute)}
 	binding := kongprovider.BindReloader(&c.Config, []string{"APP"}, reloadOpts, kongprovider.WithConfigOptions(environ))
 	return binding
 }
@@ -328,7 +330,7 @@ func (c *GreeterCmd) ConfigBinding() kongprovider.Binding {
 // Run receives the reloader, not the config, so it cannot mistake the
 // startup copy in c.Config for the live config: each r.Config() is the
 // latest published one. A service arms the reloader and runs it here.
-func (c *GreeterCmd) Run(r *config.Reloader[GreeterConfig]) error {
+func (c *GreeterCmd) Run(r *reload.Reloader[GreeterConfig]) error {
 	snap := r.Snapshot()
 	fmt.Printf("%s (generation %d)\n", snap.Config.Greeting, snap.Generation)
 	return nil

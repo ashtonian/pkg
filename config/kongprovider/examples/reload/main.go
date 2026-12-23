@@ -15,6 +15,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/kongprovider"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // AppConfig: the listener's settings take effect at start, the greeting on
@@ -33,7 +34,7 @@ type ServeCmd struct {
 // which the listener uses; each request reads r.Config(), so an edit to the
 // file, or SIGHUP, changes the greeting without a restart. A reload the
 // config refuses keeps the last valid greeting and is logged through logger.
-func (c *ServeCmd) Run(r *config.Reloader[AppConfig], logger *slog.Logger) error {
+func (c *ServeCmd) Run(r *reload.Reloader[AppConfig], logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	err := r.Arm(ctx)
@@ -84,8 +85,8 @@ func main() {
 	kctx := kong.Parse(&cli,
 		kong.Bind(logger),
 		kongprovider.LoadReloader(context.Background(), &cli.Serve.AppConfig, []string{"APP"}, opts,
-			config.WithFileWatch(0),
-			config.WithSignalReload(syscall.SIGHUP),
+			reload.WithFileWatch(0),
+			reload.WithSignal(syscall.SIGHUP),
 		),
 	)
 	err := kctx.Run()

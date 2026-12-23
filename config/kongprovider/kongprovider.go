@@ -39,7 +39,7 @@
 //	kctx.FatalIfErrorf(kctx.Run())
 //
 // A service that reloads uses [LoadReloader], which binds a
-// config.Reloader[T] for Run instead.
+// reload.Reloader[T] for Run instead.
 //
 // A binary that runs several services as subcommands declares each
 // command's config on its type, by implementing [Configured], and wires them
@@ -71,7 +71,7 @@
 // flags only — so a Validate method on the config is called on that copy
 // before any file or variable is read. For a CLI struct that does not hold
 // the config struct, [WithOverrides] takes an explicit flag name → key
-// mapping. [UsageFlags] adds each key's flag to config.PrintUsage's tables,
+// mapping. [UsageFlags] adds each key's flag to inspect.PrintUsage's tables,
 // and [DescribeFlags] describes one config's flags on a built parser, for
 // wiring that walks Kong's model itself.
 package kongprovider
@@ -88,6 +88,7 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
@@ -249,7 +250,7 @@ func WithOverridesFromStruct[T any](ctx *kong.Context, cfg *T) config.Option {
 // key's variable under each prefix, most specific first, then those its
 // `env` tag lists. A load with config.WithEnvPrefixes("APP_WORKER", "APP")
 // passes HelpFromConfig(cfg, "APP_WORKER", "APP"). The key's default — its
-// tag's, or what a config.Defaulter sets at that path, as config.Usage
+// tag's, or what a config.Defaulter sets at that path, as inspect.Usage
 // shows it — is added when Kong shows none, and replaces Kong's placeholder
 // when a Defaulter sets another than the tag Kong shows; one that must be
 // withheld is kept out of Kong's placeholder too.
@@ -328,7 +329,7 @@ type flagDefault struct {
 // defaultsOf is the default of every key of T, by key, from its usage
 // catalog: a tag's as written, or what a Defaulter sets at that path.
 func defaultsOf[T any](envPrefixes []string) (map[string]flagDefault, error) {
-	rows, err := config.Usage[T](envPrefixes...)
+	rows, err := inspect.Usage[T](envPrefixes...)
 	if err != nil {
 		return nil, err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type DBSection struct {
@@ -384,10 +385,10 @@ func TestLoad_OptsErrorFailsParse(t *testing.T) {
 type reloadCmd struct {
 	ServeConfig `embed:""`
 
-	reloader *config.Reloader[ServeConfig]
+	reloader *reload.Reloader[ServeConfig]
 }
 
-func (c *reloadCmd) Run(r *config.Reloader[ServeConfig]) error {
+func (c *reloadCmd) Run(r *reload.Reloader[ServeConfig]) error {
 	c.reloader = r
 	return nil
 }
@@ -443,10 +444,10 @@ type promotingConfig struct {
 type promotingCmd struct {
 	promotingConfig `embed:""`
 
-	reloader *config.Reloader[promotingConfig]
+	reloader *reload.Reloader[promotingConfig]
 }
 
-func (c *promotingCmd) Run(r *config.Reloader[promotingConfig]) error {
+func (c *promotingCmd) Run(r *reload.Reloader[promotingConfig]) error {
 	c.reloader = r
 	return nil
 }

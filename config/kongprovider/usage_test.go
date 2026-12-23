@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 type usageDB struct {
@@ -40,7 +40,7 @@ func TestUsageFlags(t *testing.T) {
 	flags, err := UsageFlags(parser, &cli.Serve.App)
 	require.NoError(t, err)
 	var md bytes.Buffer
-	require.NoError(t, config.PrintUsage[usageConfig]("APP", config.WithWriter(&md), config.WithFormat(config.FormatMarkdown), flags))
+	require.NoError(t, inspect.PrintUsage[usageConfig]("APP", inspect.WithWriter(&md), inspect.WithFormat(inspect.FormatMarkdown), flags))
 
 	rows := map[string]string{}
 	for line := range strings.Lines(md.String()) {

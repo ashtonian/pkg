@@ -11,6 +11,8 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // Configured is a command whose config [Commands] wires: a type of the CLI
@@ -46,10 +48,10 @@ func Bind[T any](cfg *T, envPrefixes []string, opts ...BindOption) Binding {
 }
 
 // BindReloader is [Bind] for a command that reloads. [Commands] loads it as
-// [LoadReloader] does: it builds a config.Reloader[T] with reloadOpts, writes
+// [LoadReloader] does: it builds a reload.Reloader[T] with reloadOpts, writes
 // a copy of the reloader's first snapshot into *cfg, and binds the reloader
 // for Run.
-func BindReloader[T any](cfg *T, envPrefixes []string, reloadOpts []config.ReloadOption, opts ...BindOption) Binding {
+func BindReloader[T any](cfg *T, envPrefixes []string, reloadOpts []reload.Option, opts ...BindOption) Binding {
 	b := newBinding(cfg, envPrefixes, loadReloader[T](reloadOpts))
 	for _, opt := range opts {
 		opt(&b.bindOptions)
@@ -242,7 +244,7 @@ func (b *binding[T]) claim(kctx *kong.Context) (config.Option, error) {
 	return claim, nil
 }
 
-func (b *binding[T]) printUsage(k *kong.Kong, opts []config.PrintOption) error {
+func (b *binding[T]) printUsage(k *kong.Kong, opts []inspect.PrintOption) error {
 	flags, err := UsageFlags(k, b.cfg)
 	if err != nil {
 		return err
@@ -252,8 +254,8 @@ func (b *binding[T]) printUsage(k *kong.Kong, opts []config.PrintOption) error {
 	if len(b.envPrefixes) > 0 {
 		prefix, fallbacks = b.envPrefixes[0], b.envPrefixes[1:]
 	}
-	printOpts := append([]config.PrintOption{config.WithFallbackEnvPrefixes(fallbacks...), flags}, opts...)
-	err = config.PrintUsage[T](prefix, printOpts...)
+	printOpts := append([]inspect.PrintOption{inspect.WithFallbackEnvPrefixes(fallbacks...), flags}, opts...)
+	err = inspect.PrintUsage[T](prefix, printOpts...)
 	return err
 }
 
@@ -369,11 +371,11 @@ type CommandConfig struct {
 	k      *kong.Kong
 }
 
-// PrintUsage prints the command's config reference as config.PrintUsage
+// PrintUsage prints the command's config reference as inspect.PrintUsage
 // does for its config type under its prefixes, with the Flag column of
-// [UsageFlags]. opts are config.PrintUsage's: the format, the writer, more
+// [UsageFlags]. opts are inspect.PrintUsage's: the format, the writer, more
 // columns.
-func (c CommandConfig) PrintUsage(opts ...config.PrintOption) error {
+func (c CommandConfig) PrintUsage(opts ...inspect.PrintOption) error {
 	err := c.binder.printUsage(c.k, opts)
 	return err
 }
@@ -397,7 +399,7 @@ func (c CommandConfig) name(k *kong.Kong) string {
 //	// ...
 //	for _, c := range commands {
 //	    fmt.Printf("## %s\n\n", c.Command)
-//	    err = c.PrintUsage(config.WithFormat(config.FormatMarkdown))
+//	    err = c.PrintUsage(inspect.WithFormat(inspect.FormatMarkdown))
 //	    // ...
 //	}
 //

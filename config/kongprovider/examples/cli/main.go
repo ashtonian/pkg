@@ -10,6 +10,7 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/kongprovider"
 )
 
@@ -60,7 +61,7 @@ type PrintCmd struct {
 }
 
 func (c *PrintCmd) Run() error {
-	err := config.PrintRedacted(&c.AppConfig, config.WithFormat(config.FormatYAML), config.WithWriter(os.Stdout))
+	err := inspect.PrintRedacted(&c.AppConfig, inspect.WithFormat(inspect.FormatYAML), inspect.WithWriter(os.Stdout))
 	return err
 }
 
@@ -68,14 +69,14 @@ func (c *PrintCmd) Run() error {
 type UsageCmd struct{}
 
 func (UsageCmd) Run() error {
-	err := config.PrintUsage[AppConfig](envPrefix)
+	err := inspect.PrintUsage[AppConfig](envPrefix)
 	return err
 }
 
 type TemplateCmd struct{}
 
 func (TemplateCmd) Run() error {
-	err := config.PrintTemplate[AppConfig](envPrefix)
+	err := inspect.PrintTemplate[AppConfig](envPrefix)
 	return err
 }
 
