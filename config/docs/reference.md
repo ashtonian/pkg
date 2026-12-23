@@ -20,9 +20,9 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 
 | Sentinel | Meaning |
 |---|---|
-| `ErrValidation` | Validation failed, a value has the wrong type, an unknown key (an `*UnknownKeysError` lists them), an ambiguous environment variable, a field or map entry spelled two ways, or a value holding a cycle the default validator would walk forever (`<key> holds a cycle back to <key>`: check the code that set the second field — a post-load hook, `SetDefaults` or a typed default — and break the cycle or keep it out of the validator's walk with `validate:"-"`; see [validation](schema.md#validation)). |
+| `ErrValidation` | Validation failed, a value has the wrong type (`routes: a list of structs takes one JSON value from a field tagged format:"json"`, or `a map of structs`, `a struct`: one string was set for it, so tag the field, or set it from a file or provider as a list or map), an unknown key (an `*UnknownKeysError` lists them), an ambiguous environment variable, a field or map entry spelled two ways, or a value holding a cycle the default validator would walk forever (`<key> holds a cycle back to <key>`: check the code that set the second field — a post-load hook, `SetDefaults` or a typed default — and break the cycle or keep it out of the validator's walk with `validate:"-"`; see [validation](schema.md#validation)). |
 | `ErrFileRead` | A required (or previously loaded) file is missing or unreadable. |
-| `ErrFileParse` | The parser rejected a file; a `*ParseError` names the file and line. |
+| `ErrFileParse` | The parser rejected a file; a `*ParseError` names the file and line. `it holds more than one YAML document, and a config file is one`: split the file and list each with `WithFiles`, or remove the second `---`. `it was read as YAML: no parser is registered for .toml (see WithFileParser)`, or `its name has no suffix`: the file is not YAML, so register a parser for its suffix, or for `""` ([sources](sources.md)). |
 | `ErrSource` | Defaults or a provider failed to load. |
 | `ErrSecretProvider` | The secret populator failed. |
 | `ErrPostLoad` | A post-load hook failed. |
@@ -32,7 +32,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `reload.ErrStopped` | A reload was requested after `Stop`. |
 | `reload.ErrRunning` | `Run` was called while another `Run` of the same reloader runs. |
 | `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; `reload.New` without a `Loader`. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned. |
-| `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
+| `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. `*main.AppConfig is a pointer; use the struct type main.AppConfig`: pass the struct as the type parameter. `field port of main.AppConfig is tagged koanf, but decoding cannot set an unexported field; export it or drop the tag`: a config tag there would be ignored ([struct tags](schema.md)). A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
 
 `Diagnose(err)` turns an error into a `Problem{Kind, Message}`, a bounded category for a metric label or a status endpoint. `Kind` is one of these:
 
@@ -50,7 +50,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `option` | `ErrOption` |
 | `unknown` | Anything else: `reload.ErrInProgress`, `reload.ErrStopped`, `reload.ErrRunning`, an ended context, a `reload.NewFunc` loader's own error. Match those with `errors.Is`. |
 
-The package's own errors never quote a value meant for a sensitive field. A decode failure on one is reported by field and type; a validation failure on one omits the rule's operand (`eq=...`); a parse failure is reported by file and line, the parser's message — which can quote the file — kept only in `ParseError.Err`; and type names leave out struct tags, which can hold a default or an example. Errors your own providers, hooks and validators return pass through unchanged, so keep values out of them.
+The package's own errors never quote a value meant for a sensitive field. A decode failure on one is reported by field and type; a validation failure on one omits the rule's operand (`eq=...`); a parse failure is reported by file and line, with the cause when it is a second YAML document or a suffix with no parser, and the parser's message — which can quote the file — kept only in `ParseError.Err`; and type names leave out struct tags, which can hold a default or an example. Errors your own providers, hooks and validators return pass through unchanged, so keep values out of them.
 
 ## Checked inspection
 
@@ -59,7 +59,7 @@ schema. Schema errors support `errors.Is(err, config.ErrSchema)`; malformed keys
 
 | Function | Returns | Failure behavior |
 |---|---|---|
-| `FieldsChecked[T]()` | `([]Field, error)` in declaration order | Rejects a non-struct root and invalid or ambiguous keys |
+| `FieldsChecked[T]()` | `([]Field, error)` in declaration order | Rejects a root that is no struct, a pointer to one included, and invalid or ambiguous keys |
 | `MatchFields(&cfg, targets)` | `([]Field, error)` in target order | Matches addresses in one traversal; empty Path means no match; ambiguous addresses are ErrKey |
 | `inspect.RedactedMapChecked(cfg)` | `(map[string]string, error)` with text values keyed by path | Returns nil on structural errors and misspelt tag keys, including reached dynamic types |
 | `inspect.Usage[T](prefixes...)` | `([]inspect.UsageEntry, error)` with safe printable metadata | Reports the schema errors a load reports; keeps raw struct tags only in the non-JSON Field member |
@@ -220,7 +220,7 @@ Load options (`Option`):
 |---|---|---|
 | `WithFile(path)`, `WithFiles(paths...)` | none | Optional config files, merged in order. |
 | `WithRequiredFile(path)`, `WithRequiredFiles(paths...)` | none | Required config files. |
-| `WithFileParser(suffix, p)` | `.yaml`, `.yml`: YAML; `.json`: JSON; others: YAML | The koanf parser for files whose names end in `suffix`; the longest matching suffix wins, `""` matches every file, and a nil parser removes one. |
+| `WithFileParser(suffix, p)` | `.yaml`, `.yml`: YAML; `.json`: JSON; others: YAML | The koanf parser for files whose names end in `suffix`; the longest matching suffix wins, `""` matches every file, and a nil parser removes one. YAML is one document per file. |
 | `WithEnvPrefix(prefix)` | environment not read | Read `PREFIX_*` variables, an empty one as not set; `WithEnvPrefixes(prefix)`. |
 | `WithEnvPrefixes(prefixes...)` | environment not read | Read each prefix's variables as one layer, most specific first; for each key the first prefix that sets it wins, then its `env` tag. Empty and repeated prefixes are left out; last call wins. |
 | `WithEnviron(fn)` | `os.Environ` | Where variables come from. |
@@ -232,7 +232,7 @@ Load options (`Option`):
 | `WithOverrideProvider(p, parser, opts...)` | none | A provider above the environment. |
 | `WithBaseEntries(read, opts...)`, `WithOverrideEntries(read, opts...)` | none | Stored entries keyed in the key grammar, read with the load's context on every load, among the base or override providers in the order added. An entry whose key does not parse or holds `[*]` cannot be set, and is never an unknown key ([stored entries](sources.md#stored-entries)). |
 | `WithDecodeHook(h)` | none | A mapstructure decode hook, run before the built-in ones. |
-| `WithUnknownKeys(fn)` | unknown keys fail, unknown variables ignored | Decide what unknown keys and variables do: report, accept, or fail. |
+| `WithUnknownKeys(fn)` | unknown keys fail, unknown variables ignored | Decide what unknown keys and variables do: report, accept, or fail. [Top-level `x-` keys](schema.md#top-level-x--keys) are not unknown. |
 | `WithAllowUnknownKeys()` | unknown keys fail | Accept keys no field decodes, silently. |
 | `WithKeysOf[T]()` | none | Claim every key `T` reads: another program's or command's keys in a shared file, provider or entry source. They leave every unknown-key report, and an entry naming one is dropped. Repeated calls accumulate; a `T` a load would refuse fails the load with `ErrSchema` ([shared files](schema.md#a-file-shared-with-another-program)). |
 | `WithShadowedInputs(fn)` | listed in snapshots, never fail | Decide what inputs a higher-precedence source outranks do: accept, report, or fail with `ErrValidation`. |

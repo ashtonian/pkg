@@ -236,6 +236,22 @@ func ParseBracketIndex(s string) (index, size int, ok bool) {
 // maps for one map, so the helpers read those shapes too. An entry is named
 // by its key as written, or a typed key by its text (see schema.KeyCodec).
 
+// treeAt is what tree holds at p, nil when it holds nothing there.
+func treeAt(tree any, p keypath.Path) any {
+	at := tree
+	for _, s := range p {
+		switch s.Kind {
+		case keypath.SegIndex:
+			at = TreeElement(at, s.Index)
+		case keypath.SegKey:
+			at = TreeEntry(at, s.Name)
+		default:
+			at = treeChild(at, s.Name)
+		}
+	}
+	return at
+}
+
 func treeChild(data any, key string) any {
 	e, _ := MapEntry(data, key)
 	return e

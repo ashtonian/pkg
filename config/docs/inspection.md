@@ -270,7 +270,7 @@ db:
 
 ## JSON Schema
 
-`inspect.JSONSchema[T]()` returns a Draft 2020-12 schema of the config file — keys, types, descriptions, printable defaults and the validation rules JSON Schema can express — for editors and linters. `x-reload` records the resolved reload class and `x-env-ref` marks reference fields. `inspect.JSONSchema[T]("APP_WORKER", "APP")` adds `x-config-env` to each key a variable sets — every variable in precedence order, a map's entries with a `<KEY>` placeholder; a `$defs` entry, shared by the paths that reach it, names none. A struct, map or list a type holds within itself — `Children []Node` in `Node`, `type inspect.Tree []inspect.Tree` — is written once under `$defs` for each reload class and sensitivity the keys holding it pass down, so following any key's `$ref` reaches the `x-reload` and `writeOnly` `FieldFor` gives it; keys with the same policy share one entry, and further entries for one type are numbered (`app.Node_2` for a `Node` in package `app`). A reference to a map or list also carries its `type`, so the key's own size rules sit beside it. An object allows other keys (`additionalProperties: true`) when a `,remain` field collects them, its own or one in a struct it squashes, as decoding does; every other object allows none. A `,remain` field decoding cannot fill fails with the `ErrSchema` a load returns. It is advisory: `Load` is the authority, and a `required` key is not required in any one file, since a default or the environment may supply it.
+`inspect.JSONSchema[T]()` returns a Draft 2020-12 schema of the config file — keys, types, descriptions, printable defaults and the validation rules JSON Schema can express — for editors and linters. `x-reload` records the resolved reload class and `x-env-ref` marks reference fields. `inspect.JSONSchema[T]("APP_WORKER", "APP")` adds `x-config-env` to each key a variable sets — every variable in precedence order, a map's entries with a `<KEY>` placeholder; a `$defs` entry, shared by the paths that reach it, names none. A struct, map or list a type holds within itself — `Children []Node` in `Node`, `type inspect.Tree []inspect.Tree` — is written once under `$defs` for each reload class and sensitivity the keys holding it pass down, so following any key's `$ref` reaches the `x-reload` and `writeOnly` `FieldFor` gives it; keys with the same policy share one entry, and further entries for one type are numbered (`app.Node_2` for a `Node` in package `app`). A reference to a map or list also carries its `type`, so the key's own size rules sit beside it. An object allows other keys (`additionalProperties: true`) when a `,remain` field collects them, its own or one in a struct it squashes, as decoding does; every other object allows none. The root also allows keys beginning with `x-` (`patternProperties`) when a load accepts them ([top-level `x-` keys](schema.md#top-level-x--keys)). A `,remain` field decoding cannot fill fails with the `ErrSchema` a load returns. It is advisory: `Load` is the authority, and a `required` key is not required in any one file, since a default or the environment may supply it.
 
 Duration values remain strings. `x-config-duration-bounds` annotates their
 runtime bounds with integer nanoseconds, using `minimum`, `maximum`,
@@ -302,13 +302,15 @@ depends on, and the same declaration gets the same `ErrSchema` wherever it
 is reached. A `,remain` field's element type is a type of the config like
 any field's: each tier checks it, and the element types of remain fields
 within it, as it checks the struct holding the field, so a load refuses
-what `Diff` would refuse in it.
+what `Diff` would refuse in it. A function whose type parameter is the
+config type refuses a pointer to a struct there at every tier; `Fields` and
+`DefaultsFromTags`, which return no error, return nothing for one.
 
 | Tier | Checks | Entry points |
 |---|---|---|
 | Structural | The graph builds: keys valid and unique, tags readable, reload tags valid | `Fields`, `FieldsChecked`, `FieldFor`, `KeyOf`, `KeyOfValue`, `MatchFields`, `inspect.Tree`, `inspect.TreeFunc` without a callback, `DefaultsFromTags` |
 | Declared | Structural, and no tag key misspells one config reads | `inspect.PrintRedacted`, `inspect.RedactedMap`, `inspect.RedactedMapChecked`, `inspect.RedactedTree`, `inspect.RedactedTreeChecked`, `inspect.TreeFunc` with a callback |
-| Schema | Declared, and every config tag's value is one config can use | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, reloaders, `inspect.Usage`, `inspect.PrintUsage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `inspect.PrintEnv`, `inspect.PrintExplain`, `Diff` |
+| Schema | Declared, every config tag's value is one config can use, and no unexported field has one | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, reloaders, `inspect.Usage`, `inspect.PrintUsage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `inspect.PrintEnv`, `inspect.PrintExplain`, `Diff` |
 | Load | Schema, and the default validator parses every `validate` tag it reads on every validation, and can take each of its dives | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `reload.New` |
 
 The structural tier is what raw inspection needs to diagnose a type whose
