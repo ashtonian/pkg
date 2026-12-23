@@ -126,7 +126,7 @@ func (n elementCount) FaultText() string {
 func (elementCount) FaultKey() (keypath.Path, bool) { return nil, false }
 
 // ShownText is text already worded as diagnostics may show it: a fixed
-// word, or the keys a key walk lists (see keyWalk).
+// word, or the keys a key walk lists (see input.KeyWalk).
 type ShownText string
 
 func (s ShownText) FaultText() string {

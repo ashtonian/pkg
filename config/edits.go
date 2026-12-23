@@ -142,7 +142,7 @@ func aliasNote(root *schema.Node, written, now keypath.Path) string {
 // and a key before the keys beneath it, so a list grows one element at a
 // time and a key beneath another sets what it names in the value the other
 // set. refused, sorted by key, holds every key that cannot apply: one
-// resolveEdit refuses, one two entries set under different spellings —
+// resolveKey refuses, one two entries set under different spellings —
 // neither can be the one meant — one whose value does not rewrite, and one
 // the batch leaves nothing to set (see unsettable). Each edit owns its
 // value.
