@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 func readEntries(entries map[string]any) func(context.Context) (map[string]any, error) {
@@ -71,7 +73,7 @@ func TestEntries_LoadWhatCheckKeyAccepts(t *testing.T) {
 // that source's.
 func TestEntries_Precedence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "primary: {host: f, port: 1}\npool: [{host: a, port: 1}, {host: b, port: 2}]\n")
+	configtest.WriteFile(t, file, "primary: {host: f, port: 1}\npool: [{host: a, port: 1}, {host: b, port: 2}]\n")
 	entries := map[string]any{"primary.port": 7, "pool[1].port": 9, "pool[2].host": "c"}
 
 	snap, err := LoadSnapshot[editConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(entries)))
@@ -107,17 +109,17 @@ func TestEntries_Precedence(t *testing.T) {
 // reported shadowed.
 func TestEntries_ReloadSeesTheListBeneath(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "pool: [{host: a, port: 1}, {host: b, port: 2}]\n")
+	configtest.WriteFile(t, file, "pool: [{host: a, port: 1}, {host: b, port: 2}]\n")
 	for _, tt := range withAndWithoutProvenance {
 		t.Run(tt.name, func(t *testing.T) {
 			r, err := NewReloader[editConfig](t.Context(), []Option{WithFile(file), WithOverrideEntries(readEntries(map[string]any{"pool[1].port": 9}))}, tt.opts...)
 			require.NoError(t, err)
-			writeFile(t, file, "pool: [{host: a, port: 5}, {host: b, port: 2}]\n")
+			configtest.WriteFile(t, file, "pool: [{host: a, port: 5}, {host: b, port: 2}]\n")
 			res, err := r.Reload(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, []editServer{{"a", 5}, {"b", 9}}, r.Config().Pool)
 			assert.Empty(t, res.Shadowed)
-			writeFile(t, file, "pool: [{host: a, port: 1}, {host: b, port: 2}]\n")
+			configtest.WriteFile(t, file, "pool: [{host: a, port: 1}, {host: b, port: 2}]\n")
 		})
 	}
 }
@@ -199,7 +201,7 @@ func (c *judgedConfig) Validate() error {
 // method's rule together are kept, and the load fails.
 func TestEntries_WithInvalidEntriesJudgesEntriesInContext(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "upstreams: {b: {url: https://b.example}}\n")
+	configtest.WriteFile(t, file, "upstreams: {b: {url: https://b.example}}\n")
 	var rejected []KeyError
 	report := WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })
 	got, err := Load[judgedConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(map[string]any{
@@ -379,7 +381,7 @@ type layeredConfig struct {
 // unrelated to it are kept, beside a source above that repairs the rest.
 func TestEntries_WithInvalidEntriesJudgesOverAFailingLayer(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "port: 0\nmax: 50\n")
+	configtest.WriteFile(t, file, "port: 0\nmax: 50\n")
 	got, rejected, err := judged[layeredConfig](t, map[string]any{"port": 8, "name": "x", "bad": 9},
 		[]Option{WithFile(file)}, WithOverrideProvider(mapSource{"max": 5}, nil))
 	require.NoError(t, err)
@@ -410,7 +412,7 @@ func TestEntries_WithInvalidEntriesSeesPastAFailureBeneath(t *testing.T) {
 	dir := t.TempDir()
 	file := func(name, text string) Option {
 		path := filepath.Join(dir, name)
-		writeFile(t, path, text)
+		configtest.WriteFile(t, path, text)
 		file := WithFile(path)
 		return file
 	}
@@ -436,7 +438,7 @@ func TestEntries_WithInvalidEntriesSeesPastAFailureBeneath(t *testing.T) {
 // in a Validate method's message is not told apart by it.
 func TestEntries_WithInvalidEntriesFailsOnTheFinalConfiguration(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "min: 15\n")
+	configtest.WriteFile(t, file, "min: 15\n")
 	_, rejected, err := judged[minMaxConfig](t, map[string]any{"max": 12, "name": "x"}, []Option{WithFile(file)})
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "min 15 exceeds max 12")
@@ -504,7 +506,7 @@ func TestEntries_WithInvalidEntriesJudgesSourcesTogether(t *testing.T) {
 // configuration loaded never holds its value.
 func TestEntries_WithInvalidEntriesKeepsAnEntryShadowedAbove(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "bad: 1\n")
+	configtest.WriteFile(t, file, "bad: 1\n")
 	var rejected []KeyError
 	got, err := Load[layeredConfig](t.Context(),
 		WithBaseProvider(mapSource{"bad": 9, "name": "x"}, nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error {

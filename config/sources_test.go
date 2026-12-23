@@ -21,6 +21,8 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // rawBytes is a byte-returning provider, the shape of a file or HTTP source.
@@ -69,7 +71,7 @@ type layered struct {
 // base providers < files < environment < override providers.
 func TestLoad_SourcePrecedence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "c: file\nd: file\ne: file\n")
+	configtest.WriteFile(t, file, "c: file\nd: file\ne: file\n")
 	got, err := Load[layered](t.Context(),
 		WithDefaults(map[string]any{"a": "defaults", "b": "defaults", "c": "defaults", "d": "defaults", "e": "defaults"}),
 		WithBaseProvider(rawBytes("b: base\nc: base\nd: base\ne: base\n"), yaml.Parser()),
@@ -172,9 +174,9 @@ func TestLoad_FileParserBySuffix(t *testing.T) {
 	yamlFile := filepath.Join(dir, "config.yaml")
 	jsonFile := filepath.Join(dir, "overrides.JSON")
 	envFile := filepath.Join(dir, "local.env")
-	writeFile(t, yamlFile, "host: yaml\nport: 1\nname: yaml\n")
-	writeFile(t, jsonFile, `{"port": 2, "debug": "json", "name": "json"}`)
-	writeFile(t, envFile, "name=env\n")
+	configtest.WriteFile(t, yamlFile, "host: yaml\nport: 1\nname: yaml\n")
+	configtest.WriteFile(t, jsonFile, `{"port": 2, "debug": "json", "name": "json"}`)
+	configtest.WriteFile(t, envFile, "name=env\n")
 
 	got, err := Load[cfg](t.Context(),
 		WithFiles(yamlFile, jsonFile, envFile),
@@ -195,9 +197,9 @@ func TestLoad_FileParserSuffixes(t *testing.T) {
 	kvJSON := filepath.Join(dir, "app.kv.json")
 	conf := filepath.Join(dir, "app.conf")
 	yamlInJSON := filepath.Join(dir, "legacy.json")
-	writeFile(t, kvJSON, "host=kv\n")
-	writeFile(t, conf, "host=conf\n")
-	writeFile(t, yamlInJSON, "host: yaml\n")
+	configtest.WriteFile(t, kvJSON, "host=kv\n")
+	configtest.WriteFile(t, conf, "host=conf\n")
+	configtest.WriteFile(t, yamlInJSON, "host: yaml\n")
 
 	load := func(path string, opts ...Option) (*cfg, error) {
 		p, err := Load[cfg](t.Context(), append(opts, WithRequiredFile(path), WithSkipValidation())...)
@@ -230,13 +232,13 @@ func TestLoad_FileParserRejects(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.env")
-	writeFile(t, bad, "no separator\n")
+	configtest.WriteFile(t, bad, "no separator\n")
 	_, err := Load[cfg](t.Context(), WithFile(bad), WithFileParser(".env", kvParser{}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrFileParse)
 	assert.Contains(t, err.Error(), bad)
 
 	broken := filepath.Join(dir, "broken.json")
-	writeFile(t, broken, "{\n  \"host\": \"db\",\n  \"password\": \"hunter2\" oops\n}\n")
+	configtest.WriteFile(t, broken, "{\n  \"host\": \"db\",\n  \"password\": \"hunter2\" oops\n}\n")
 	_, err = Load[cfg](t.Context(), WithFile(broken), WithSkipValidation())
 	require.ErrorIs(t, err, ErrFileParse)
 	var pe *ParseError
@@ -263,7 +265,7 @@ type strictCfg struct {
 func TestLoad_StrictKeys(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "config.yaml")
-	writeFile(t, file, "server:\n  prot: 80\n  Port: 81\nlabels:\n  any_key: v\nany:\n  deep:\n    x: 1\nplugins:\n  name: p\n  other: 1\n")
+	configtest.WriteFile(t, file, "server:\n  prot: 80\n  Port: 81\nlabels:\n  any_key: v\nany:\n  deep:\n    x: 1\nplugins:\n  name: p\n  other: 1\n")
 
 	_, err := Load[strictCfg](t.Context(), WithFile(file), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
@@ -272,7 +274,7 @@ func TestLoad_StrictKeys(t *testing.T) {
 		assert.NotContains(t, err.Error(), accepted)
 	}
 
-	writeFile(t, file, "server:\n  Port: 81\n")
+	configtest.WriteFile(t, file, "server:\n  Port: 81\n")
 	got, err := Load[strictCfg](t.Context(), WithFile(file), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 81, got.Server.Port)
@@ -290,7 +292,7 @@ func TestLoad_StrictKeys(t *testing.T) {
 	require.NoError(t, err)
 
 	// WithAllowUnknownKeys lets them through.
-	writeFile(t, file, "server:\n  prot: 80\n")
+	configtest.WriteFile(t, file, "server:\n  prot: 80\n")
 	_, err = Load[strictCfg](t.Context(), WithFile(file), WithSkipValidation(), WithAllowUnknownKeys())
 	require.NoError(t, err)
 }
@@ -310,12 +312,12 @@ func TestLoad_PostLoadHookForAnotherType(t *testing.T) {
 func TestLoad_RequiredFiles(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml")
-	writeFile(t, a, "a: one\n")
+	configtest.WriteFile(t, a, "a: one\n")
 	_, err := Load[layered](t.Context(), WithRequiredFiles(a, b), WithSkipValidation())
 	require.ErrorIs(t, err, ErrFileRead)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 
-	writeFile(t, b, "a: two\n")
+	configtest.WriteFile(t, b, "a: two\n")
 	got, err := Load[layered](t.Context(), WithRequiredFiles(a, b), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, "two", got.A, "a later file wins")
@@ -394,7 +396,7 @@ func TestLoad_ParseErrorQuotesNothing(t *testing.T) {
 		Token string `koanf:"token" sensitive:"true"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "host: a\ntoken: !!int "+leaked+"\n")
+	configtest.WriteFile(t, file, "host: a\ntoken: !!int "+leaked+"\n")
 	_, err := Load[cfg](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrFileParse)
 	assert.NotContains(t, err.Error(), leaked)
@@ -403,7 +405,7 @@ func TestLoad_ParseErrorQuotesNothing(t *testing.T) {
 	assert.Equal(t, file, pe.Source)
 	assert.Contains(t, pe.Err.Error(), leaked, "the parser's error is kept for a trusted diagnostic")
 
-	writeFile(t, file, "host: a\ntoken: [unclosed\n")
+	configtest.WriteFile(t, file, "host: a\ntoken: [unclosed\n")
 	_, err = Load[cfg](t.Context(), WithFile(file))
 	require.ErrorAs(t, err, &pe)
 	assert.Positive(t, pe.Line, "the line the parser named")
@@ -729,7 +731,7 @@ func (c *editDefaulted) SetDefaults() {
 // nested map, and the entries and fields it does not name keep their values.
 func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "addresses: {first: {port: 9}}\nprimary: {port: 6}\n")
+	configtest.WriteFile(t, file, "addresses: {first: {port: 9}}\nprimary: {port: 6}\n")
 	typed := map[string]any{"addresses": map[string]editServer{"first": {"a", 1}, "second": {"b", 2}}, "primary": editServer{"p", 5}}
 	provider, err := NewMapProvider(func(context.Context) (map[string]any, error) { return typed, nil }, "")
 	require.NoError(t, err)
@@ -802,7 +804,7 @@ func (c *portServersDefaulted) SetDefaults() {
 // and fields keep their values.
 func TestSources_IntegerKeyedMapMergesFromEveryDefaultLayer(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "ports: {80: {port: 9}}\n")
+	configtest.WriteFile(t, file, "ports: {80: {port: 9}}\n")
 	typed := map[string]any{"ports": map[int]editServer{80: {"a", 1}, 443: {"b", 2}}}
 	want := map[int]editServer{80: {"a", 9}, 443: {"b", 2}}
 	for name, load := range map[string]func() (map[int]editServer, error){
@@ -869,7 +871,7 @@ func TestSources_MapKeyedByATypeWithItsOwnTextStaysWhole(t *testing.T) {
 		})
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "levels: {ERROR: e}\n")
+	configtest.WriteFile(t, file, "levels: {ERROR: e}\n")
 	got, err := Load[ownTextKeys](t.Context(), WithDefaults(typed), WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, map[slog.Level]string{slog.LevelError: "e"}, got.Levels, "the file's map replaces the default's")
@@ -915,7 +917,7 @@ func TestSources_MapKeyedByANamedTypeStaysWhole(t *testing.T) {
 	assert.Equal(t, map[region]int{"us": 1}, got.Regions)
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "names: {red: x}\nregions: {eu: 2}\n")
+	configtest.WriteFile(t, file, "names: {red: x}\nregions: {eu: 2}\n")
 	got, err = Load[namedKeys](t.Context(), byName, defaults, WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, map[paintColor]string{paintRed: "x"}, got.Names, "the file's map replaces the default's")
@@ -944,13 +946,13 @@ type readOnlyKeys struct {
 // and names itself and its type, never the entry.
 func TestSources_AnEntryThatDoesNotDecodeIsNamedWhereItCanBe(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "timeouts: {soon: hunter2}\n")
+	configtest.WriteFile(t, file, "timeouts: {soon: hunter2}\n")
 	_, err := Load[ownTextKeys](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `'timeouts["soon"]' time: invalid duration`)
 	assert.NotContains(t, err.Error(), "hunter2")
 
-	writeFile(t, file, "readers: {\"\": hunter2}\n")
+	configtest.WriteFile(t, file, "readers: {\"\": hunter2}\n")
 	_, err = Load[readOnlyKeys](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "'readers' cannot be decoded into map[config.readOnlyKey]string: an entry's key or value does not decode")
@@ -1033,7 +1035,7 @@ func TestSources_TypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 	assert.Equal(t, "target a", again.Section.Target.Name, "each load gets its own copy")
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "section: {host: f}\nptr: {host: f}\nby_name: {c: {host: f}}\nby_port: {80: {host: f}}\n")
+	configtest.WriteFile(t, file, "section: {host: f}\nptr: {host: f}\nby_name: {c: {host: f}}\nby_port: {80: {host: f}}\n")
 	got, err = Load[unkeyedConfig](t.Context(), defaults, WithFile(file))
 	require.NoError(t, err)
 	kept(t, section("a"), got.Section, "f")
@@ -1041,7 +1043,7 @@ func TestSources_TypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 	kept(t, section("c"), got.ByName["c"], "f")
 	kept(t, section("d"), got.ByPort[80], "f")
 
-	writeFile(t, file, "section: null\nby_name: {c: null}\nlist: [{host: f}]\n")
+	configtest.WriteFile(t, file, "section: null\nby_name: {c: null}\nlist: [{host: f}]\n")
 	got, err = Load[unkeyedConfig](t.Context(), defaults, WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, unkeyedSection{}, got.Section, "a section replaced keeps nothing of it")
@@ -1074,7 +1076,7 @@ func TestSources_ProviderTypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 		return source
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "section: {host: f}\nby_name: {c: {host: f}}\n")
+	configtest.WriteFile(t, file, "section: {host: f}\nby_name: {c: {host: f}}\n")
 	got, err := Load[unkeyedConfig](t.Context(), WithBaseProvider(provider("p"), nil), WithFile(file))
 	require.NoError(t, err)
 	assertUnkeyedKept(t, unkeyedOf("p"), got.Section, "f")
@@ -1108,7 +1110,7 @@ func TestSources_WithheldEntriesKeepUnkeyedFieldsOfTheSectionsKept(t *testing.T)
 	}
 	t.Run("kept, a higher file sets a key inside it", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "config.yaml")
-		writeFile(t, file, "section: {host: f.example}\n")
+		configtest.WriteFile(t, file, "section: {host: f.example}\n")
 		got, rejected := load(t, mapSource{"section": checkedSection{Host: "p.example", Hook: "provider"}}, WithFile(file))
 		assert.Empty(t, rejected)
 		assert.Equal(t, checkedSection{Host: "f.example", Hook: "provider"}, got.Section)
@@ -1141,7 +1143,7 @@ func TestSources_NarrowingATypedDefaultMap(t *testing.T) {
 		var files []string
 		for i, body := range bodies {
 			f := filepath.Join(dir, fmt.Sprintf("%d.yaml", i))
-			writeFile(t, f, body)
+			configtest.WriteFile(t, f, body)
 			files = append(files, f)
 		}
 		got, err := Load[cfg](t.Context(), defaults, WithFiles(files...))
@@ -1166,7 +1168,7 @@ func TestSources_NarrowingATypedDefaultMap(t *testing.T) {
 // koanf:"-" fields as a provider's does, under a higher file's key too.
 func TestSources_EntryTypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "section: {host: f}\n")
+	configtest.WriteFile(t, file, "section: {host: f}\n")
 	stored := WithBaseEntries(func(context.Context) (map[string]any, error) {
 		entries := map[string]any{"section": unkeyedOf("e"), `by_name["c"]`: unkeyedOf("e")}
 		return entries, nil
@@ -1310,7 +1312,7 @@ func TestSources_WhatMergesIntoATypedMapOrSection(t *testing.T) {
 	}
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "labels: {d: 4}\n")
+	configtest.WriteFile(t, file, "labels: {d: 4}\n")
 	got, err := Load[droppedTagEntry](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"c": 3}, got.Labels, "the Defaulter's map replaces the tag's")
@@ -1320,7 +1322,7 @@ func TestSources_WhatMergesIntoATypedMapOrSection(t *testing.T) {
 
 	// Keyed by a named type, the map a Defaulter only adds to still merges
 	// entry by entry; one that drops a tag's entry keeps its own keys.
-	writeFile(t, file, "added: {sa: 4}\ndropped: {sa: 4}\n")
+	configtest.WriteFile(t, file, "added: {sa: 4}\ndropped: {sa: 4}\n")
 	named, err := Load[namedDroppedTagEntry](t.Context(), WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, map[region]int{"us": 1, "ap": 3, "sa": 4}, named.Added)

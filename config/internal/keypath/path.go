@@ -70,7 +70,7 @@ func (p Path) OrRoot() string {
 	return orRoot
 }
 
-// field, key, index and any return p extended by one segment; p's backing
+// Field, Key, Index and Any return p extended by one segment; p's backing
 // array is never shared.
 func (p Path) Field(name string) Path {
 	field := append(slices.Clip(p), Segment{Kind: SegField, Name: name})
@@ -156,7 +156,8 @@ func (p Path) IsPattern() bool {
 	return isPattern
 }
 
-// SyntaxError is why text does not parse as a key. It matches ErrKey.
+// SyntaxError is why text does not parse as a key. It matches
+// [cfgerr.ErrKey].
 type SyntaxError struct {
 	text   string
 	Reason string // what in text breaks the grammar, quoting parts of it
@@ -169,7 +170,7 @@ func (e *SyntaxError) Error() string {
 
 func (e *SyntaxError) Unwrap() error { return cfgerr.ErrKey }
 
-// Parse parses a key in the grammar above, or returns the
+// Parse parses a key in the package's grammar, or returns the
 // *SyntaxError saying why s is no key. Wildcards ([*]) are accepted; a
 // caller that needs a concrete key rejects them.
 func Parse(s string) (Path, error) {

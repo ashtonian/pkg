@@ -18,6 +18,8 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // The issue's examples: a shared section each program sets differently,
@@ -102,7 +104,7 @@ func TestSetDefaults_LayerAboveTags(t *testing.T) {
 // Every source outranks the code defaults, which outrank the tags.
 func TestSetDefaults_Precedence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "queue:\n  topic: from-file\nlabels:\n  owner: ops\ntls: null\n")
+	configtest.WriteFile(t, file, "queue:\n  topic: from-file\nlabels:\n  owner: ops\ntls: null\n")
 	cfg, err := Load[workerConfig](t.Context(),
 		WithDefaults(map[string]any{"queue.channel": "programmatic"}),
 		WithFile(file),
@@ -123,7 +125,7 @@ func TestSetDefaults_Precedence(t *testing.T) {
 // its tags; what the source set stays.
 func TestSetDefaults_Elements(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "routes:\n  a: {timeout: 1s}\n  b: {}\n  c: {retries: 0}\nsteps:\n  - {}\n  - {retries: 7}\n")
+	configtest.WriteFile(t, file, "routes:\n  a: {timeout: 1s}\n  b: {}\n  c: {retries: 0}\nsteps:\n  - {}\n  - {retries: 7}\n")
 	snap, err := LoadSnapshot[workerConfig](t.Context(), WithFile(file))
 	require.NoError(t, err)
 	cfg := snap.Config
@@ -206,11 +208,11 @@ func TestSetDefaults_KeyChecks(t *testing.T) {
 // file that sets one shadows nothing.
 func TestSetDefaults_Reload(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "queue:\n  channel: from-file\n")
+	configtest.WriteFile(t, file, "queue:\n  channel: from-file\n")
 	r, err := NewReloader[workerConfig](t.Context(), []Option{WithFile(file)})
 	require.NoError(t, err)
 	assert.Empty(t, r.Snapshot().Shadowed)
-	writeFile(t, file, "queue:\n  topic: edited\n")
+	configtest.WriteFile(t, file, "queue:\n  topic: edited\n")
 	res, err := r.Reload(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "worker", r.Config().Queue.Channel, "the file's key gone, the code default returns")

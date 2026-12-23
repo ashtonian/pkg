@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
@@ -248,7 +249,7 @@ func TestJSONParser_RejectsInexactIntegers(t *testing.T) {
 		assert.NotContains(t, err.Error(), number)
 	}
 	file := filepath.Join(t.TempDir(), "config.json")
-	writeFile(t, file, `{"password":1e400}`)
+	configtest.WriteFile(t, file, `{"password":1e400}`)
 	_, err := Load[struct {
 		Password float64 `koanf:"password"`
 	}](t.Context(), WithFile(file))
@@ -400,7 +401,7 @@ func TestFileParser_SingleParserMigration(t *testing.T) {
 	}
 	for _, suffix := range []string{".yaml", ".yml", ".json", ".custom"} {
 		file := filepath.Join(t.TempDir(), "config"+suffix)
-		writeFile(t, file, "host=local\n")
+		configtest.WriteFile(t, file, "host=local\n")
 		got, err := Load[cfg](t.Context(), WithRequiredFile(file), WithFileParser("", kvParser{}), WithFileParser(".yaml", nil), WithFileParser(".yml", nil), WithFileParser(".json", nil))
 		require.NoError(t, err)
 		assert.Equal(t, "local", got.Host)

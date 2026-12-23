@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -33,7 +34,7 @@ type withShared struct {
 // variables, strict keys, secrets and every output.
 func TestUnexportedSquash_IsPromoted(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "name: x\nport: 1\n")
+	configtest.WriteFile(t, file, "name: x\nport: 1\n")
 	fetch := func(context.Context, string) (string, error) { return `{"password":"s3cret"}`, nil }
 	opts := []Option{WithFile(file), WithEnvPrefix("APP"), WithSkipValidation(),
 		WithEnviron(func() []string {
@@ -51,7 +52,7 @@ func TestUnexportedSquash_IsPromoted(t *testing.T) {
 	assert.Equal(t, 5, got.Order, "the embedded struct's default tag applies")
 
 	typo := filepath.Join(t.TempDir(), "typo.yaml")
-	writeFile(t, typo, "nmae: x\n")
+	configtest.WriteFile(t, typo, "nmae: x\n")
 	_, err = Load[withShared](t.Context(), WithFile(typo), WithSkipValidation())
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)

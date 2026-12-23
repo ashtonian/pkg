@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
@@ -132,7 +133,7 @@ func keysOf(changes []Change) []string {
 
 func newAppReloader(t *testing.T, src *appSource, opts ...ReloadOption) *Reloader[appCfg] {
 	t.Helper()
-	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(discardLogger()))...)
+	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(configtest.DiscardLogger()))...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	return r
@@ -739,7 +740,7 @@ func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 		deferAll := ApplyResult{RestartKeys: keysOf(ev.Changes)}
 		return deferAll, nil
 	}
-	r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(discardLogger()),
+	r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(configtest.DiscardLogger()),
 		WithApplier(Applier[keyed]{Name: "values", Prefixes: []string{"values"}, Apply: deferAll}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
@@ -807,7 +808,7 @@ func TestApplier_CancellationBeforePublication(t *testing.T) {
 	t.Cleanup(func() { cancelOnTextHook = nil })
 	next := &cfg{Value: cancelOnText{N: 1}}
 	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { return next, nil },
-		WithReloadLogger(discardLogger()))
+		WithReloadLogger(configtest.DiscardLogger()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 

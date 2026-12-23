@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // A sensitive remain field's change is the one Change.Key that holds a
@@ -89,7 +91,7 @@ func TestApplier_ReloadTagChecksClaimASensitiveRemainFieldWhole(t *testing.T) {
 	}
 	apply := func(context.Context, ApplyEvent[liveVaultCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(owners ...[]string) error {
-		opts := []ReloadOption{WithReloadTagChecks(), WithReloadLogger(discardLogger())}
+		opts := []ReloadOption{WithReloadTagChecks(), WithReloadLogger(configtest.DiscardLogger())}
 		for _, prefixes := range owners {
 			opts = append(opts, WithApplier(Applier[liveVaultCfg]{Name: prefixes[0], Prefixes: prefixes, Apply: apply}))
 		}

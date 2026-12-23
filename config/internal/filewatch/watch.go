@@ -1,4 +1,4 @@
-package config
+package filewatch
 
 import (
 	"errors"
@@ -16,10 +16,10 @@ import (
 	"github.com/ashtonian/pkg/config/internal/clock"
 )
 
-// fileWatch is the file-watch state behind Run. It is driven entirely by
-// Run's loop — events in through observe, the debounce timer and the recheck
-// ticker out through settle — so it needs no locking, and closing it stops
-// the timer for good.
+// Watch is the file-watch state behind a Reloader's Run. It is driven entirely
+// by Run's loop — events in through Observe, the debounce timer and the recheck
+// ticker out through Settle and Recheck — so it needs no locking, and closing
+// it stops the timer for good.
 //
 // Config reaches a process three ways, and each is detected:
 //
@@ -46,8 +46,8 @@ import (
 // the directory's identity. A replacement further up — an ancestor renamed
 // away and recreated — sends no event to any watched directory, so Run also
 // reconciles every recheck interval with no event to prompt it.
-type fileWatch struct {
-	watcher *fsnotify.Watcher
+type Watch struct {
+	Watcher *fsnotify.Watcher
 	clock   clock.Clock
 	log     func() *slog.Logger
 
@@ -63,12 +63,12 @@ type fileWatch struct {
 	// subscribed, so a replacement at the same path is told apart.
 	watching map[string]os.FileInfo
 
-	// timer is the debounce: every event resets it, so a burst collapses into
-	// one settle. Created stopped; fires only once armed by observe.
-	timer    clock.Timer
+	// Timer is the debounce: every event resets it, so a burst collapses into
+	// one settle. Created stopped; fires only once armed by Observe.
+	Timer    clock.Timer
 	debounce time.Duration
 	// burstStart is when the pending burst's first event arrived, zero when
-	// idle. A burst may postpone settle by at most maxDebounceWindows
+	// idle. A burst may postpone settle by at most MaxDebounceWindows
 	// debounce windows, so a steadily written sibling file in a watched
 	// directory cannot hold a real change off forever.
 	burstStart time.Time
@@ -76,21 +76,21 @@ type fileWatch struct {
 	// rename of it or its target landed on since the last settle, or "" if
 	// the pending events were all indirect.
 	pendingDirect string
-	// recheckEvery is how often Run reconciles with no event to prompt it.
-	recheckEvery time.Duration
+	// RecheckEvery is how often Run reconciles with no event to prompt it.
+	RecheckEvery time.Duration
 }
 
 // recheckWindows sets the recheck interval in debounce windows; it is never
-// shorter than minRecheck.
+// shorter than MinRecheck.
 const (
 	recheckWindows = 4
-	minRecheck     = time.Second
+	MinRecheck     = time.Second
 )
 
-// newFileWatch subscribes to every directory paths need. A subscription that
+// New subscribes to every directory paths need. A subscription that
 // cannot be made fails construction: a watch that silently covers less than
 // it was asked to would never report the changes it misses.
-func newFileWatch(paths []string, debounce time.Duration, clk clock.Clock, log func() *slog.Logger) (*fileWatch, error) {
+func New(paths []string, debounce time.Duration, clk clock.Clock, log func() *slog.Logger) (*Watch, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		err = fmt.Errorf("creating fsnotify watcher: %w", err)
@@ -99,20 +99,20 @@ func newFileWatch(paths []string, debounce time.Duration, clk clock.Clock, log f
 
 	debounceTimer := clk.NewTimer(debounce)
 	debounceTimer.Stop()
-	w := &fileWatch{
-		watcher:      watcher,
+	w := &Watch{
+		Watcher:      watcher,
 		clock:        clk,
 		log:          log,
 		paths:        make(map[string]resolution, len(paths)),
 		watching:     make(map[string]os.FileInfo),
-		timer:        debounceTimer,
+		Timer:        debounceTimer,
 		debounce:     debounce,
-		recheckEvery: max(recheckWindows*debounce, minRecheck),
+		RecheckEvery: max(recheckWindows*debounce, MinRecheck),
 	}
 	for _, p := range paths {
 		abs, err := absolute(p)
 		if err != nil {
-			err = errors.Join(fmt.Errorf("resolving config file path %q: %w", p, err), w.close())
+			err = errors.Join(fmt.Errorf("resolving config file path %q: %w", p, err), w.Close())
 			return nil, err
 		}
 		w.declared = append(w.declared, abs)
@@ -120,7 +120,7 @@ func newFileWatch(paths []string, debounce time.Duration, clk clock.Clock, log f
 	}
 	_, reconcileErr := w.reconcile()
 	if reconcileErr != nil {
-		joinedErr := errors.Join(reconcileErr, w.close())
+		joinedErr := errors.Join(reconcileErr, w.Close())
 		return nil, joinedErr
 	}
 	return w, nil
@@ -262,9 +262,9 @@ func resolveTarget(path string) string {
 // directories changed — one appeared, vanished, or was replaced at its path —
 // since the last reconcile: a file the reloader reads may have changed with
 // it, before any watch could see it.
-func (w *fileWatch) reconcile() (shifted bool, err error) {
+func (w *Watch) reconcile() (shifted bool, err error) {
 	live := make(map[string]bool)
-	for _, dir := range w.watcher.WatchList() {
+	for _, dir := range w.Watcher.WatchList() {
 		live[dir] = true
 	}
 	needed := make(map[string]bool)
@@ -288,7 +288,7 @@ func (w *fileWatch) reconcile() (shifted bool, err error) {
 		}
 		// A directory that was deleted has already lost its watch;
 		// removing it again fails harmlessly.
-		_ = w.watcher.Remove(dir)
+		_ = w.Watcher.Remove(dir)
 		delete(w.watching, dir)
 	}
 	joinedErr := errors.Join(errs...)
@@ -300,7 +300,7 @@ func (w *fileWatch) reconcile() (shifted bool, err error) {
 // reports that the watch on it had been lost or was pinned to a directory no
 // longer at that path, and was made afresh. live is the watcher's own list of
 // watches; subscribe adds to it what it subscribes.
-func (w *fileWatch) subscribe(dir string, live map[string]bool) (watched string, replaced bool, err error) {
+func (w *Watch) subscribe(dir string, live map[string]bool) (watched string, replaced bool, err error) {
 	for {
 		watched = nearestExistingDir(dir)
 		info, statErr := os.Stat(watched)
@@ -309,13 +309,13 @@ func (w *fileWatch) subscribe(dir string, live map[string]bool) (watched string,
 			return watched, replaced, nil
 		}
 		if tracked {
-			_ = w.watcher.Remove(watched) // drop a watch still pinned to the old directory
+			_ = w.Watcher.Remove(watched) // drop a watch still pinned to the old directory
 			delete(w.watching, watched)
 			delete(live, watched)
 			replaced = true
 		}
 		if statErr == nil {
-			statErr = w.watcher.Add(watched)
+			statErr = w.Watcher.Add(watched)
 		}
 		switch {
 		case statErr == nil:
@@ -348,7 +348,7 @@ func nearestExistingDir(dir string) string {
 
 // owner returns the declared path an event on name affects directly: name is
 // where that path's last name sits, or its current target.
-func (w *fileWatch) owner(name string) (string, bool) {
+func (w *Watch) owner(name string) (string, bool) {
 	for _, p := range w.declared {
 		r := w.paths[p]
 		if name == r.entry || name == r.target {
@@ -358,12 +358,12 @@ func (w *fileWatch) owner(name string) (string, bool) {
 	return "", false
 }
 
-// observe records one filesystem event and (re)arms the debounce. A write,
+// Observe records one filesystem event and (re)arms the debounce. A write,
 // create, removal or rename of a declared file or its target is a definite
 // change. Anything else in a watched directory is only a hint — it may be
 // the first step of a symlink swap, a directory on the way to a declared
-// path, or an unrelated sibling file — decided after the debounce, in settle.
-func (w *fileWatch) observe(ev fsnotify.Event) {
+// path, or an unrelated sibling file — decided after the debounce, in Settle.
+func (w *Watch) Observe(ev fsnotify.Event) {
 	p, ok := w.owner(filepath.Clean(ev.Name))
 	if ok && ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 		w.pendingDirect = p
@@ -373,18 +373,18 @@ func (w *fileWatch) observe(ev fsnotify.Event) {
 		w.burstStart = now
 	}
 	due := now.Add(w.debounce)
-	limit := w.burstStart.Add(maxDebounceWindows * w.debounce)
+	limit := w.burstStart.Add(MaxDebounceWindows * w.debounce)
 	if limit.Before(due) {
 		due = limit
 	}
-	w.timer.ResetAt(due)
+	w.Timer.ResetAt(due)
 }
 
-// maxDebounceWindows bounds how long a continuous stream of events can delay
+// MaxDebounceWindows bounds how long a continuous stream of events can delay
 // a file-change reload, in debounce windows.
-const maxDebounceWindows = 10
+const MaxDebounceWindows = 10
 
-// settle decides, once the filesystem has stopped moving, whether anything the
+// Settle decides, once the filesystem has stopped moving, whether anything the
 // reloader reads actually changed, and names the path that did. A
 // subscription that can no longer be made is returned as err; the change is
 // still reported.
@@ -396,7 +396,7 @@ const maxDebounceWindows = 10
 // no further event at all. Re-resolving at event time therefore always reads
 // the pre-swap target and concludes nothing changed. Re-resolving after the
 // debounce reads the settled state.
-func (w *fileWatch) settle() (path string, changed bool, err error) {
+func (w *Watch) Settle() (path string, changed bool, err error) {
 	path = w.pendingDirect
 	w.pendingDirect = ""
 	w.burstStart = time.Time{}
@@ -423,14 +423,14 @@ func (w *fileWatch) settle() (path string, changed bool, err error) {
 	}
 }
 
-// recheck is settle with no event to prompt it, for a change no watched
+// Recheck is Settle with no event to prompt it, for a change no watched
 // directory reports. It does nothing while a burst is pending: that burst's
 // settle is due anyway.
-func (w *fileWatch) recheck() (path string, changed bool, err error) {
+func (w *Watch) Recheck() (path string, changed bool, err error) {
 	if !w.burstStart.IsZero() {
 		return "", false, nil
 	}
-	path, changed, err = w.settle()
+	path, changed, err = w.Settle()
 	return path, changed, err
 }
 
@@ -439,7 +439,7 @@ func (w *fileWatch) recheck() (path string, changed bool, err error) {
 // directory on its way removed, a link it passes through deleted. A path
 // caught dangling in the middle of a swap reloads then, failing and keeping
 // the live config, and again once the swap lands.
-func (w *fileWatch) refresh() (from, to string, moved bool) {
+func (w *Watch) refresh() (from, to string, moved bool) {
 	for _, p := range w.declared {
 		was, now := w.paths[p], resolvePath(p)
 		w.paths[p] = now
@@ -450,8 +450,8 @@ func (w *fileWatch) refresh() (from, to string, moved bool) {
 	return from, to, moved
 }
 
-func (w *fileWatch) close() error {
-	w.timer.Stop()
-	err := w.watcher.Close()
+func (w *Watch) Close() error {
+	w.Timer.Stop()
+	err := w.Watcher.Close()
 	return err
 }

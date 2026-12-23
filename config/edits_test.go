@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
@@ -155,7 +156,7 @@ func TestDecodeEdits_NilSetsTheZeroValue(t *testing.T) {
 	assert.Equal(t, &editConfig{Primary: editServer{"p", 0}}, got)
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "primary: {host: p, port: 5}\npool: [{host: x, port: 1}]\nextra: 3\n")
+	configtest.WriteFile(t, file, "primary: {host: p, port: 5}\npool: [{host: x, port: 1}]\nextra: 3\n")
 	loaded, err := Load[editConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(map[string]any{"primary.port": nil, "pool": nil, "extra": nil})))
 	require.NoError(t, err)
 	assert.Equal(t, got, loaded)

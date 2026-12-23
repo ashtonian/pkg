@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
+	"github.com/ashtonian/pkg/config/internal/filewatch"
 )
 
 // logRecorder is a slog.Handler that keeps every message so a test can wait
@@ -627,7 +628,7 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	}
 	clk.AwaitDebounce(t)
 	began := clk.Now()
-	for i := range 2*maxDebounceWindows - 1 {
+	for i := range 2*filewatch.MaxDebounceWindows - 1 {
 		armed := clk.ResetCount()
 		sibling := filepath.Join(filepath.Dir(path), "busy-"+strconv.Itoa(i)+".log")
 		err = os.WriteFile(sibling, nil, 0o644)
@@ -645,7 +646,7 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	ev := recv(t, reloads, "the file change")
 	assert.Equal(t, TriggerFileChange, ev.Trigger)
 	assert.Equal(t, 9001, ev.New.Port)
-	bound := began.Add(maxDebounceWindows * debounce).UTC()
+	bound := began.Add(filewatch.MaxDebounceWindows * debounce).UTC()
 	at := ev.Result.Snapshot.Stats.LastSuccess
 	if at.After(bound) {
 		t.Errorf("the change applied %v after the burst began, past its %v bound", at.Sub(began), bound.Sub(began))

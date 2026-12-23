@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -67,7 +68,7 @@ func TestPrintTemplate_LoadsAsTheDefaults(t *testing.T) {
 			var buf bytes.Buffer
 			require.NoError(t, PrintTemplate[tmplCfg]("APP", WithWriter(&buf), WithFormat(format)))
 			file := filepath.Join(t.TempDir(), "config."+format)
-			writeFile(t, file, buf.String())
+			configtest.WriteFile(t, file, buf.String())
 			got, err := Load[tmplCfg](t.Context(), WithRequiredFile(file), WithSkipValidation())
 			require.NoError(t, err)
 			changes, err := Diff(want, got)

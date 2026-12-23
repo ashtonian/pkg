@@ -1,0 +1,618 @@
+package filewatch
+
+import (
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
+	"github.com/ashtonian/pkg/config/internal/configtest"
+)
+
+// A burst of events settles one debounce window after its last event.
+// Events that keep arriving delay it by at most ten windows from the first:
+// they never starve it.
+func TestFileWatch_DebounceCoalescesABurst(t *testing.T) {
+	const debounce = 10 * time.Millisecond
+	root := configtest.RealTempDir(t)
+	file := filepath.Join(root, "config.yaml")
+	configtest.WriteFile(t, file, "value: first\n")
+	clk := clocktest.New()
+	w, err := New([]string{file}, debounce, clk, configtest.DiscardLogger)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, w.Close()) })
+	sibling := fsnotify.Event{Name: filepath.Join(root, "sibling"), Op: fsnotify.Write}
+	fired := func() bool {
+		select {
+		case <-w.Timer.C():
+			return true
+		default:
+			return false
+		}
+	}
+
+	t.Run("quiet after the last event", func(t *testing.T) {
+		w.Observe(fsnotify.Event{Name: file, Op: fsnotify.Write})
+		for range 3 {
+			clk.Advance(debounce - time.Nanosecond)
+			require.False(t, fired(), "settled within a window of an event")
+			w.Observe(sibling)
+		}
+		clk.Advance(debounce - time.Nanosecond)
+		require.False(t, fired())
+		clk.Advance(time.Nanosecond)
+		require.True(t, fired(), "one window after the last event")
+		path, changed, err := w.Settle()
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, file, path, "the burst settles as the change to its file")
+		clk.Advance(time.Hour)
+		assert.False(t, fired(), "a settled burst fires once")
+	})
+	t.Run("bounded under continuous events", func(t *testing.T) {
+		began := clk.Now()
+		w.Observe(fsnotify.Event{Name: file, Op: fsnotify.Write})
+		for clk.Now().Sub(began) < MaxDebounceWindows*debounce {
+			require.False(t, fired(), "settled %v into the burst", clk.Now().Sub(began))
+			clk.Advance(debounce / 2)
+			w.Observe(sibling)
+		}
+		require.True(t, fired(), "ten windows after the burst began")
+		_, changed, err := w.Settle()
+		require.NoError(t, err)
+		assert.True(t, changed)
+	})
+}
+
+// A symlink among the directory components is watched where it lives, so
+// relinking it is seen and the watch follows the new target.
+func TestFileWatch_DirectoryComponentSymlink(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	for _, name := range []string{"v1", "v2"} {
+		err := os.MkdirAll(filepath.Join(root, name), 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		configtest.WriteFile(t, filepath.Join(root, name, "config.yaml"), "release: "+name+"\n")
+	}
+	link := filepath.Join(root, "current")
+	err := os.Symlink(filepath.Join(root, "v1"), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(link, "config.yaml")
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { assert.NoError(t, w.Close()) }()
+	watchList := w.Watcher.WatchList()
+	if !slices.Contains(watchList, root) {
+		t.Fatalf("watches %v; want the directory holding the link, %s", w.Watcher.WatchList(), root)
+	}
+
+	err = os.Remove(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.Symlink(filepath.Join(root, "v2"), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A durable new name: kqueue reports a directory change by the names it
+	// gained, and relinking under the same name gains none.
+	marker := filepath.Join(root, "deployed")
+	configtest.WriteFile(t, marker, "v2")
+	waitForEvent(t, w, marker)
+
+	path, changed, err := w.Settle()
+	if err != nil || !changed {
+		t.Fatalf("settle after relinking a directory component: changed=%v err=%v", changed, err)
+	}
+	want := filepath.Join(root, "v2", "config.yaml")
+	if path != want || w.paths[file].target != want {
+		t.Fatalf("settle reported %q, resolved %q; want %q", path, w.paths[file].target, want)
+	}
+	watchList = w.Watcher.WatchList()
+	s := filepath.Join(root, "v2")
+	if !slices.Contains(watchList, s) {
+		t.Fatalf("watches %v; want the new target directory", w.Watcher.WatchList())
+	}
+}
+
+// A watched directory moved away is a change: the reload that follows finds
+// the file gone and fails, instead of the reloader serving it as if present.
+func TestFileWatch_DirectoryMovedAwayIsAChange(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	dir := filepath.Join(root, "config")
+	file := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	configtest.WriteFile(t, file, "value: first\n")
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, w.Close()) }()
+
+	require.NoError(t, os.Rename(dir, filepath.Join(root, "old")))
+	w.Observe(fsnotify.Event{Name: dir, Op: fsnotify.Rename})
+	_, changed, err := w.Settle()
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Contains(t, w.Watcher.WatchList(), root, "the deepest directory that still exists")
+}
+
+// A ".." after a symlinked directory climbs from the link's target, so the
+// watch follows the file the loader opens, not the one lexical cleaning names.
+func TestFileWatch_DotDotAfterSymlink(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	for _, dir := range []string{"actual/child", "declared"} {
+		err := os.MkdirAll(filepath.Join(root, dir), 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := os.Symlink(filepath.Join(root, "actual", "child"), filepath.Join(root, "declared", "jump"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "declared", "jump") + "/../config.yaml"
+	configtest.WriteFile(t, file, "value: first\n")
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, w.Close()) }()
+
+	opened, err := filepath.EvalSymlinks(file)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, "actual", "config.yaml"), opened)
+	assert.Equal(t, opened, w.paths[file].target)
+	assert.Contains(t, w.Watcher.WatchList(), filepath.Join(root, "actual"))
+	assert.Contains(t, w.Watcher.WatchList(), filepath.Join(root, "declared"), "the directory holding the link")
+}
+
+// The decision itself, independent of what a platform's backend reports: an
+// event on a symlink's target, or a removal or rename of a declared file, is
+// a change; a chmod is not. Events carry the resolved names of the watched
+// directories, so the test's directory is named without symlinks.
+func TestFileWatch_EventsOnTargetsAndRemovals(t *testing.T) {
+	dir := configtest.RealTempDir(t)
+	target := filepath.Join(dir, "target.yaml")
+	plain := filepath.Join(dir, "plain.yaml")
+	link := filepath.Join(dir, "link.yaml")
+	for _, p := range []string{target, plain} {
+		err := os.WriteFile(p, []byte("host: x\n"), 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := os.Symlink(target, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := New([]string{link, plain}, time.Millisecond, clocktest.New(), configtest.DiscardLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { assert.NoError(t, w.Close()) }()
+	for _, tc := range []struct {
+		event   fsnotify.Event
+		changed bool
+		path    string
+	}{
+		{fsnotify.Event{Name: resolveTarget(link), Op: fsnotify.Write}, true, link},
+		{fsnotify.Event{Name: plain, Op: fsnotify.Remove}, true, plain},
+		{fsnotify.Event{Name: plain, Op: fsnotify.Rename}, true, plain},
+		{fsnotify.Event{Name: plain, Op: fsnotify.Chmod}, false, ""},
+	} {
+		w.Observe(tc.event)
+		path, changed, err := w.Settle()
+		if err != nil || changed != tc.changed || path != tc.path {
+			t.Errorf("%s: settle = (%q, %v, %v), want (%q, %v)", tc.event, path, changed, err, tc.path, tc.changed)
+		}
+	}
+}
+
+// A write to the file a path names lexically, which is not the file it
+// resolves to, is not a change.
+func TestFileWatch_LexicalTwinIsNotAChange(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "actual", "child"), 0o700))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "declared"), 0o700))
+	link := filepath.Join(root, "declared", "jump")
+	require.NoError(t, os.Symlink(filepath.Join(root, "actual", "child"), link))
+	file := link + "/../config.yaml"
+	configtest.WriteFile(t, file, "value: current\n")
+	twin := filepath.Clean(file)
+	configtest.WriteFile(t, twin, "value: unrelated\n")
+	w := testWatch(t, file)
+
+	w.Observe(fsnotify.Event{Name: twin, Op: fsnotify.Write})
+	_, changed, err := w.Settle()
+	require.NoError(t, err)
+	assert.False(t, changed)
+}
+
+// A path that stops resolving is a change even when the directories watched
+// keep their names: a removed directory the path climbs out of with "..", or
+// a removed directory link it passes through.
+func TestFileWatch_PathThatStopsResolvingIsAChange(t *testing.T) {
+	t.Run("directory before ..", func(t *testing.T) {
+		root := configtest.RealTempDir(t)
+		branch := filepath.Join(root, "branch")
+		require.NoError(t, os.Mkdir(branch, 0o700))
+		configtest.WriteFile(t, filepath.Join(root, "config.yaml"), "value: one\n")
+		file := branch + "/../config.yaml"
+		w := testWatch(t, file)
+
+		require.NoError(t, os.Remove(branch))
+		w.Observe(fsnotify.Event{Name: branch, Op: fsnotify.Remove})
+		_, changed, err := w.Settle()
+		require.NoError(t, err)
+		assert.True(t, changed)
+	})
+	t.Run("directory link", func(t *testing.T) {
+		root := configtest.RealTempDir(t)
+		configtest.WriteFile(t, filepath.Join(root, "config.yaml"), "value: one\n")
+		link := filepath.Join(root, "current")
+		require.NoError(t, os.Symlink(".", link))
+		file := filepath.Join(link, "config.yaml")
+		w := testWatch(t, file)
+
+		require.NoError(t, os.Remove(link))
+		w.Observe(fsnotify.Event{Name: link, Op: fsnotify.Remove})
+		_, changed, err := w.Settle()
+		require.NoError(t, err)
+		assert.True(t, changed)
+	})
+}
+
+// A relink whose only trace is a temporary name renamed over the link
+// (`ln -s new link.tmp && mv -Tf link.tmp link`) leaves kqueue's directory
+// listing unchanged, so it may send no event; the recheck finds the new
+// target anyway.
+func TestFileWatch_RecheckCatchesASilentRelink(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	for _, v := range []string{"v1", "v2"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, v), 0o700))
+		configtest.WriteFile(t, filepath.Join(root, v, "config.yaml"), "value: "+v+"\n")
+	}
+	link := filepath.Join(root, "current")
+	require.NoError(t, os.Symlink("v1", link))
+	w := testWatch(t, filepath.Join(link, "config.yaml"))
+
+	tmp := filepath.Join(root, "current.tmp")
+	require.NoError(t, os.Symlink("v2", tmp))
+	require.NoError(t, os.Rename(tmp, link))
+	_, changed, err := w.Recheck()
+	require.NoError(t, err)
+	assert.True(t, changed)
+}
+
+// The periodic recheck reports nothing while idle, leaves a pending burst to
+// settle, and does not report a change settle already reported.
+func TestFileWatch_RecheckLeavesPendingBurstsToSettle(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	parent := filepath.Join(root, "parent")
+	dir := filepath.Join(parent, "nested")
+	file := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	configtest.WriteFile(t, file, "value: first\n")
+	w := testWatch(t, file)
+
+	recheckIsQuiet := func(when string) {
+		t.Helper()
+		_, changed, err := w.Recheck()
+		require.NoError(t, err)
+		assert.False(t, changed, when)
+	}
+	recheckIsQuiet("idle")
+	recheckIsQuiet("idle, again")
+
+	w.Observe(fsnotify.Event{Name: filepath.Join(dir, "sibling"), Op: fsnotify.Write})
+	require.NoError(t, os.Rename(parent, filepath.Join(root, "old")))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	configtest.WriteFile(t, file, "value: second\n")
+	recheckIsQuiet("a burst is pending")
+
+	_, changed, err := w.Settle()
+	require.NoError(t, err)
+	assert.True(t, changed, "settle reports the replaced ancestor")
+	recheckIsQuiet("after settle")
+	recheckIsQuiet("after settle, again")
+}
+
+// A watched directory removed and recreated at the same path has lost its
+// watch, or kept one on the directory that is gone. Reconciling watches the
+// new directory, reports the change, and later edits are seen.
+func TestFileWatch_RecreatedDirectoryIsWatchedAgain(t *testing.T) {
+	dir := filepath.Join(configtest.RealTempDir(t), "config")
+	file := filepath.Join(dir, "config.yaml")
+	err := os.MkdirAll(dir, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configtest.WriteFile(t, file, "port: 9000\n")
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { assert.NoError(t, w.Close()) }()
+
+	err = os.RemoveAll(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run settles after the watcher reports the removal, as here. On Linux the
+	// recreated directory can reuse the removed one's inode, so it is the
+	// watcher dropping the dead watch, not the directory's identity, that
+	// tells the two apart.
+	waitForEvent(t, w, dir)
+	err = os.MkdirAll(dir, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configtest.WriteFile(t, file, "port: 9001\n")
+	_, changed, err := w.Settle()
+	if err != nil || !changed {
+		t.Fatalf("settle after the directory was replaced: changed=%v err=%v", changed, err)
+	}
+	watchList := w.Watcher.WatchList()
+	if !slices.Contains(watchList, dir) {
+		t.Fatalf("watches %v after the directory was replaced; want %s", w.Watcher.WatchList(), dir)
+	}
+
+	configtest.WriteFile(t, file, "port: 9002\n")
+	waitForEvent(t, w, file)
+}
+
+// A link whose target climbs out of another link (config.yaml ->
+// branch/jump/../config.yaml) depends on branch too: relinking jump moves the
+// target, and the watch sees it.
+func TestFileWatch_RelinkInsideALinkTarget(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	for _, dir := range []string{"branch", "v1/child", "v2/child"} {
+		err := os.MkdirAll(filepath.Join(root, dir), 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	configtest.WriteFile(t, filepath.Join(root, "v1", "config.yaml"), "value: first\n")
+	configtest.WriteFile(t, filepath.Join(root, "v2", "config.yaml"), "value: second\n")
+	jump := filepath.Join(root, "branch", "jump")
+	err := os.Symlink(filepath.Join(root, "v1", "child"), jump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "config.yaml")
+	err = os.Symlink("branch/jump/../config.yaml", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, w.Close()) }()
+	require.Contains(t, w.Watcher.WatchList(), filepath.Join(root, "branch"))
+
+	require.NoError(t, os.Remove(jump))
+	require.NoError(t, os.Symlink(filepath.Join(root, "v2", "child"), jump))
+	marker := filepath.Join(root, "branch", "deployed") // a durable name kqueue reports
+	configtest.WriteFile(t, marker, "v2")
+	waitForEvent(t, w, marker)
+
+	path, changed, err := w.Settle()
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, filepath.Join(root, "v2", "config.yaml"), path)
+}
+
+// Relinking a path to new release directories keeps exactly the
+// subscriptions the current layout needs.
+func TestFileWatch_RelinksDropRetiredDirectories(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	link := filepath.Join(root, "current.yaml")
+	release := func(name string) string {
+		p := filepath.Join(root, name, "config.yaml")
+		err := os.MkdirAll(filepath.Dir(p), 0o755)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = os.WriteFile(p, []byte("host: "+name+"\n"), 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	err := os.Symlink(release("v1"), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := New([]string{link}, time.Millisecond, clocktest.New(), configtest.DiscardLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { assert.NoError(t, w.Close()) }()
+	for _, name := range []string{"v2", "v3", "v4"} {
+		target := release(name)
+		err = os.Remove(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = os.Symlink(target, link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, changed, settleErr := w.Settle()
+		if settleErr != nil || !changed {
+			t.Fatalf("relink to %s: changed=%v err=%v", name, changed, settleErr)
+		}
+	}
+	_, watchesRoot := w.watching[root]
+	_, watchesV4 := w.watching[filepath.Join(root, "v4")]
+	if len(w.watching) != 2 || !watchesRoot || !watchesV4 {
+		t.Fatalf("watching %v; want only the link's directory and the current release", slices.Collect(maps.Keys(w.watching)))
+	}
+	got := len(w.Watcher.WatchList())
+	if got != 2 {
+		t.Fatalf("%d kernel watches after three relinks, want 2", got)
+	}
+}
+
+// resolvePath resolves as the kernel does: links in place, ".." from the
+// resolved directory, and every directory the resolution looks a name up in
+// that it depends on.
+func TestResolvePath(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	for _, dir := range []string{"real", "b", "actual/child"} {
+		err := os.MkdirAll(filepath.Join(root, dir), 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	configtest.WriteFile(t, filepath.Join(root, "real", "c.yaml"), "x: 1\n")
+	configtest.WriteFile(t, filepath.Join(root, "actual", "c.yaml"), "x: 2\n")
+	// a -> b (relative directory link); b/c.yaml -> ../real/c.yaml (file link).
+	err := os.Symlink("b", filepath.Join(root, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.Symlink(filepath.Join("..", "real", "c.yaml"), filepath.Join(root, "b", "c.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := resolvePath(filepath.Join(root, "a", "c.yaml"))
+	assert.Equal(t, filepath.Join(root, "real", "c.yaml"), r.target)
+	assert.Equal(t, filepath.Join(root, "b", "c.yaml"), r.entry, "the path's last name sits in b, through a")
+	assert.Equal(t, []string{root, filepath.Join(root, "b"), filepath.Join(root, "real")}, r.dirs)
+
+	// ".." after a link climbs from the link's target, as the kernel does.
+	err = os.Symlink(filepath.Join(root, "actual", "child"), filepath.Join(root, "jump"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dotdot := root + "/jump/../c.yaml"
+	want, err := filepath.EvalSymlinks(dotdot)
+	require.NoError(t, err)
+	r = resolvePath(dotdot)
+	assert.Equal(t, want, r.target)
+	assert.Equal(t, filepath.Join(root, "actual", "c.yaml"), r.target)
+
+	r = resolvePath(filepath.Join(root, "real", "c.yaml"))
+	assert.Equal(t, []string{filepath.Join(root, "real")}, r.dirs, "no links: only the target's directory")
+
+	r = resolvePath(filepath.Join(root, "missing", "deeper", "c.yaml"))
+	assert.Empty(t, r.target)
+	assert.Equal(t, []string{root}, r.dirs, "a missing component: the deepest directory that exists")
+
+	// A loop ends.
+	err = os.Symlink("y", filepath.Join(root, "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.Symlink("x", filepath.Join(root, "y"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = resolvePath(filepath.Join(root, "x", "c.yaml"))
+	assert.Empty(t, r.target)
+	assert.LessOrEqual(t, len(r.dirs), maxLinkHops+1)
+}
+
+// resolvePath agrees with the kernel on the shapes a path can take.
+func TestResolvePath_AgreesWithTheKernel(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	require.NoError(t, os.Mkdir(filepath.Join(root, "child"), 0o700))
+	file := filepath.Join(root, "config.yaml")
+	configtest.WriteFile(t, file, "value: one\n")
+	require.NoError(t, os.Symlink("config.yaml", filepath.Join(root, "relative")))
+	require.NoError(t, os.Symlink(file, filepath.Join(root, "absolute")))
+	t.Chdir(filepath.Join(root, "child"))
+	fromWD, err := absolute("../config.yaml")
+	require.NoError(t, err)
+
+	for _, p := range []string{
+		root + "/./child/../config.yaml",
+		filepath.Join(root, "relative"),
+		filepath.Join(root, "absolute"),
+		"/../../" + strings.TrimPrefix(file, "/"),
+		fromWD,
+	} {
+		want, err := filepath.EvalSymlinks(p)
+		require.NoError(t, err)
+		assert.Equal(t, want, resolvePath(p).target, p)
+	}
+}
+
+// Every component before the last must be a directory, as the kernel
+// requires; a trailing separator requires one too.
+func TestResolvePath_NonDirectoryComponentResolvesNothing(t *testing.T) {
+	root := configtest.RealTempDir(t)
+	regular := filepath.Join(root, "regular")
+	configtest.WriteFile(t, regular, "ordinary file")
+	configtest.WriteFile(t, filepath.Join(root, "config.yaml"), "value: one\n")
+	for _, p := range []string{regular + "/../config.yaml", regular + "/.", regular + "/"} {
+		_, statErr := os.Stat(p)
+		require.Error(t, statErr, "the kernel refuses %q", p)
+		assert.Empty(t, resolvePath(p).target, p)
+	}
+}
+
+// A link directly under the filesystem root, such as /var on macOS, is part of
+// the OS install: resolving through it must not make the watch cover the root,
+// whose automount entries can block a watcher indefinitely.
+func TestResolvePath_RootLevelLinkDoesNotWatchRoot(t *testing.T) {
+	var link string
+	for _, name := range []string{"/var", "/tmp", "/etc", "/bin", "/lib"} {
+		info, err := os.Lstat(name)
+		failed := err != nil || info.Mode()&fs.ModeSymlink == 0
+		if failed {
+			continue
+		}
+		target, err := os.Stat(name)
+		if err == nil && target.IsDir() {
+			link = name
+			break
+		}
+	}
+	if link == "" {
+		t.Skip("no root-level directory symlink on this system")
+	}
+	r := resolvePath(filepath.Join(link, "config-watch-test-absent", "config.yaml"))
+	assert.NotContains(t, r.dirs, string(filepath.Separator), "resolving through %s", link)
+	assert.NotEmpty(t, r.dirs, "the link's target still bounds the watch")
+}
+
+// testWatch watches paths with a millisecond debounce, closed at cleanup.
+func testWatch(t *testing.T, paths ...string) *Watch {
+	t.Helper()
+	w, err := New(paths, time.Millisecond, clocktest.New(), configtest.DiscardLogger)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, w.Close()) })
+	return w
+}
+
+// waitForEvent waits for the watcher to report an event on name, feeding
+// every event it sees to the watch as Start's loop would.
+func waitForEvent(t *testing.T, w *Watch, name string) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-w.Watcher.Events:
+			w.Observe(ev)
+			if ev.Name == name {
+				return
+			}
+		case err := <-w.Watcher.Errors:
+			t.Fatalf("watcher error: %v", err)
+		case <-deadline:
+			t.Fatalf("no event on %s", name)
+		}
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/ashtonian/pkg/config/internal/clock"
+	"github.com/ashtonian/pkg/config/internal/filewatch"
 )
 
 // Reloader holds the current configuration and replaces it when a source
@@ -655,8 +656,8 @@ func (r *Reloader[T]) unlockArm() { <-r.armSem }
 
 // triggers are what arm sets up and Run serves.
 type triggers struct {
-	watch   *fileWatch     // nil without a file watch
-	signals chan os.Signal // nil without signal reload
+	watch   *filewatch.Watch // nil without a file watch
+	signals chan os.Signal   // nil without signal reload
 	// stale reports that a config file differed from the last load once the
 	// watch was live: a change no watch event will report.
 	stale bool
@@ -667,7 +668,7 @@ func (t *triggers) close() error {
 		signal.Stop(t.signals)
 	}
 	if t.watch != nil {
-		err := t.watch.close()
+		err := t.watch.Close()
 		return err
 	}
 	return nil
@@ -679,14 +680,14 @@ func (t *triggers) close() error {
 func (r *Reloader[T]) arm(ctx context.Context) (*triggers, error) {
 	t := &triggers{}
 	if r.fileWatch {
-		watch, err := newFileWatch(r.paths, cmp.Or(max(r.debounce, 0), DefaultFileWatchDebounce), r.clock, r.log)
+		watch, err := filewatch.New(r.paths, cmp.Or(max(r.debounce, 0), DefaultFileWatchDebounce), r.clock, r.log)
 		if err != nil {
 			err = fmt.Errorf("setting up file watch: %w", err)
 			return nil, err
 		}
 		err = r.acquire(ctx, TriggerFileChange, true)
 		if err != nil {
-			err = errors.Join(err, watch.close())
+			err = errors.Join(err, watch.Close())
 			return nil, err
 		}
 		_, t.stale = r.changedSinceLoad()
@@ -795,8 +796,8 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 		recheck   <-chan time.Time
 	)
 	if t.watch != nil {
-		events, watchErrs, settled = t.watch.watcher.Events, t.watch.watcher.Errors, t.watch.timer.C()
-		recheckTicker := r.clock.NewTicker(t.watch.recheckEvery)
+		events, watchErrs, settled = t.watch.Watcher.Events, t.watch.Watcher.Errors, t.watch.Timer.C()
+		recheckTicker := r.clock.NewTicker(t.watch.RecheckEvery)
 		defer recheckTicker.Stop()
 		recheck = recheckTicker.C()
 		if t.stale {
@@ -839,7 +840,7 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 				events, watchErrs, settled, recheck = nil, nil, nil, nil
 				continue
 			}
-			t.watch.observe(ev)
+			t.watch.Observe(ev)
 
 		case err, ok := <-watchErrs:
 			if !ok {
@@ -849,10 +850,10 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 			r.log().ErrorContext(ctx, "config file watcher error", "error", err)
 
 		case <-settled:
-			r.fileChanged(ctx, runCtx)(t.watch.settle())
+			r.fileChanged(ctx, runCtx)(t.watch.Settle())
 
 		case <-recheck:
-			r.fileChanged(ctx, runCtx)(t.watch.recheck())
+			r.fileChanged(ctx, runCtx)(t.watch.Recheck())
 		}
 	}
 }

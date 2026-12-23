@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type loaderCfg struct {
@@ -19,7 +21,7 @@ type loaderCfg struct {
 func TestLoader_ReadsNothingUntilLoad(t *testing.T) {
 	dir := t.TempDir()
 	base, local := filepath.Join(dir, "base.yaml"), filepath.Join(dir, "local.yaml")
-	writeFile(t, base, "workers: [\n")
+	configtest.WriteFile(t, base, "workers: [\n")
 	logger := slog.New(slog.DiscardHandler)
 	opts := []Option{WithFile(base), WithFile(local), WithLogger(logger)}
 
@@ -38,7 +40,7 @@ func TestLoader_ReadsNothingUntilLoad(t *testing.T) {
 
 func TestLoader_LoadMatchesLoadSnapshot(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "log_level: info\nworker: 4\n")
+	configtest.WriteFile(t, file, "log_level: info\nworker: 4\n")
 	env := &environment{vars: []string{"APP_LOG_LEVEL=warn"}}
 	opts := []Option{WithFile(file), WithEnvPrefix("APP"), WithEnviron(env.environ), WithLogger(slog.New(slog.DiscardHandler)),
 		WithAllowUnknownKeys()}
@@ -59,7 +61,7 @@ func TestLoader_LoadMatchesLoadSnapshot(t *testing.T) {
 // everything that changed since.
 func TestLoaded_ReloadComparesWithTheLoadItIsCalledOn(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "log_level: info\n")
+	configtest.WriteFile(t, file, "log_level: info\n")
 	env := &environment{vars: []string{"APP_LOG_LEVEL=warn"}}
 	loader := NewLoader[loaderCfg](WithFile(file), WithEnvPrefix("APP"), WithEnviron(env.environ))
 	first, err := loader.Load(t.Context())
@@ -69,7 +71,7 @@ func TestLoaded_ReloadComparesWithTheLoadItIsCalledOn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, same.ShadowedChanges)
 
-	writeFile(t, file, "log_level: debug\nworkers: 8\n")
+	configtest.WriteFile(t, file, "log_level: debug\nworkers: 8\n")
 	want := []Shadow{{Key: "log_level", Source: fileInput(file), By: envSource("APP_LOG_LEVEL", "APP")}}
 	for range 2 {
 		second, reloadErr := first.Reload(t.Context())
@@ -87,7 +89,7 @@ func TestLoaded_ReloadComparesWithTheLoadItIsCalledOn(t *testing.T) {
 func TestLoaded_ReloadRequiresTheFilesItRead(t *testing.T) {
 	dir := t.TempDir()
 	base, local := filepath.Join(dir, "base.yaml"), filepath.Join(dir, "local.yaml")
-	writeFile(t, base, "workers: 4\n")
+	configtest.WriteFile(t, base, "workers: 4\n")
 	loader := NewLoader[loaderCfg](WithFile(base), WithFile(local))
 	loaded, err := loader.Load(t.Context())
 	require.NoError(t, err)
@@ -105,10 +107,10 @@ func TestLoaded_ReloadRequiresTheFilesItRead(t *testing.T) {
 func TestLoaded_FileDigestIsOfTheBytesParsed(t *testing.T) {
 	dir := t.TempDir()
 	base, local := filepath.Join(dir, "base.yaml"), filepath.Join(dir, "local.yaml")
-	writeFile(t, base, "workers: 4\n")
+	configtest.WriteFile(t, base, "workers: 4\n")
 	loaded, err := NewLoader[loaderCfg](WithFile(base), WithFile(local)).Load(t.Context())
 	require.NoError(t, err)
-	writeFile(t, base, "workers: 8\n")
+	configtest.WriteFile(t, base, "workers: 8\n")
 
 	digest, read := loaded.FileDigest(base)
 	assert.True(t, read)

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
@@ -160,7 +161,7 @@ func (r *remainRecorder) applier(name string, prefixes ...string) ReloadOption {
 
 func newRemainReloader(t *testing.T, src *remainSource, opts ...ReloadOption) *Reloader[remainDiffCfg] {
 	t.Helper()
-	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(discardLogger()))...)
+	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(configtest.DiscardLogger()))...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	return r
@@ -191,12 +192,12 @@ func TestApplier_RoutesTheKeysARemainFieldCollects(t *testing.T) {
 // an applier that owns them owns live keys.
 func TestApplier_ReloadTagChecksSeeARemainField(t *testing.T) {
 	load := (&remainSource{}).load
-	_, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(discardLogger()))
+	_, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(configtest.DiscardLogger()))
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), "live key plugins[*] has no applier")
 
 	apply := func(context.Context, ApplyEvent[remainDiffCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
-	r, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(discardLogger()),
+	r, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(configtest.DiscardLogger()),
 		WithApplier(Applier[remainDiffCfg]{Name: "one", Prefixes: []string{"plugins.foo"}, Apply: apply}),
 		WithApplier(Applier[remainDiffCfg]{Name: "rest", Prefixes: []string{"plugins"}, Apply: apply}))
 	require.NoError(t, err)
@@ -211,7 +212,7 @@ func TestApplier_PrefixesAndTheKeysARemainFieldCollects(t *testing.T) {
 	load := (&remainSource{}).load
 	apply := func(context.Context, ApplyEvent[remainDiffCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(prefixes ...string) error {
-		r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(discardLogger()), WithApplier(Applier[remainDiffCfg]{Name: "a", Prefixes: prefixes, Apply: apply}))
+		r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(configtest.DiscardLogger()), WithApplier(Applier[remainDiffCfg]{Name: "a", Prefixes: prefixes, Apply: apply}))
 		if err == nil {
 			require.NoError(t, r.Stop(t.Context()))
 		}

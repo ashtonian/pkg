@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
@@ -126,7 +127,7 @@ func TestMapKeys_SectionsKeepUnkeyedFieldsWhateverTheKey(t *testing.T) {
 		// A map keyed by a named type is replaced whole by a higher source,
 		// so the section a file sets keys of is the file's alone.
 		file := filepath.Join(t.TempDir(), "c.yaml")
-		writeFile(t, file, "by_level: {3: {port: 9}}\nby_name: {n: {port: 9}}\n")
+		configtest.WriteFile(t, file, "by_level: {3: {port: 9}}\nby_name: {n: {port: 9}}\n")
 		got, err := Load[mkConfig](t.Context(), defaults, WithFile(file))
 		require.NoError(t, err)
 		assert.Equal(t, mkServer{Port: 9}, got.ByLevel[3])
@@ -219,7 +220,7 @@ func TestMapKeys_OneEntryOneKey(t *testing.T) {
 	}
 
 	file := filepath.Join(t.TempDir(), "c.yaml")
-	writeFile(t, file, "by_level: {3: {hostname: h}}\nby_int: {\"010\": {host: o}}\n")
+	configtest.WriteFile(t, file, "by_level: {3: {hostname: h}}\nby_int: {\"010\": {host: o}}\n")
 	fromFile, err := Load[mkConfig](t.Context(), WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, "h", fromFile.ByLevel[3].Host)
@@ -248,7 +249,7 @@ func TestMapKeys_OneEntryOneKey(t *testing.T) {
 // entry two ways fails as a key spelled two ways.
 func TestMapKeys_SourcesNameAnEntryOneWay(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "c.yaml")
-	writeFile(t, file, "by_int: {\"010\": {host: f, port: 1}}\n")
+	configtest.WriteFile(t, file, "by_int: {\"010\": {host: f, port: 1}}\n")
 	override := Source{Kind: SourceOverride, Name: "0"}
 	for range 20 {
 		snap, err := LoadSnapshot[mkConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(map[string]any{`by_int["8"].host`: "o"})))
@@ -259,7 +260,7 @@ func TestMapKeys_SourcesNameAnEntryOneWay(t *testing.T) {
 		assert.Equal(t, []Shadow{{Key: `by_int["8"].host`, Source: fileInput(file), By: override}}, snap.Shadowed)
 	}
 
-	writeFile(t, file, "by_int: {\"010\": {host: a}, \"8\": {host: b}}\n")
+	configtest.WriteFile(t, file, "by_int: {\"010\": {host: a}, \"8\": {host: b}}\n")
 	_, err := Load[mkConfig](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `keys spelled two ways set one key: by_int["8"] (as "010" and "8")`)
@@ -342,7 +343,7 @@ func TestMapKeys_TextNamesOnlyKeysThatReadBack(t *testing.T) {
 // text, however the source spelled it.
 func TestMapKeys_UnknownKeysAreNamedInsideEntries(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "c.yaml")
-	writeFile(t, file, "by_int: {\"0x50\": {bogus: 1}}\nby_level: {\"03\": {bogus: 1}}\nby_text: {lvl-01: {bogus: 1}}\n")
+	configtest.WriteFile(t, file, "by_int: {\"0x50\": {bogus: 1}}\nby_level: {\"03\": {bogus: 1}}\nby_text: {lvl-01: {bogus: 1}}\n")
 	_, err := Load[mkConfig](t.Context(), WithFile(file))
 	var u *UnknownKeysError
 	require.ErrorAs(t, err, &u)
@@ -356,7 +357,7 @@ func TestMapKeys_UnknownKeysAreNamedInsideEntries(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{`by_int["80"].bogus`, `by_level["3"].bogus`, `by_text["lvl-1"].bogus`}, keys)
 
-	writeFile(t, file, "by_level: {\"03\": {port: x}}\n")
+	configtest.WriteFile(t, file, "by_level: {\"03\": {port: x}}\n")
 	_, err = Load[mkConfig](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `by_level["3"].port`)
@@ -391,7 +392,7 @@ func TestMapKeys_AnEntryOnlyAHookReadsIsNamedAsWritten(t *testing.T) {
 	require.ErrorIs(t, err, ErrKey, "CanonicalKey reads keys without the hook")
 
 	file := filepath.Join(t.TempDir(), "c.yaml")
-	writeFile(t, file, "levels: {low: {host: a, bogus: 1}, 2: {host: b, other: 1}}\n")
+	configtest.WriteFile(t, file, "levels: {low: {host: a, bogus: 1}, 2: {host: b, other: 1}}\n")
 	_, err = Load[cfg](t.Context(), WithFile(file), WithDecodeHook(readHookLevel))
 	var u *UnknownKeysError
 	require.ErrorAs(t, err, &u)
@@ -401,17 +402,17 @@ func TestMapKeys_AnEntryOnlyAHookReadsIsNamedAsWritten(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{`levels["low"].bogus`, `levels["2"].other`}, keys)
 
-	writeFile(t, file, "levels: {low: {port: x}}\n")
+	configtest.WriteFile(t, file, "levels: {low: {port: x}}\n")
 	_, err = Load[cfg](t.Context(), WithFile(file), WithDecodeHook(readHookLevel))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `levels["low"].port`)
 
-	writeFile(t, file, "levels: {medium: {host: a}}\n")
+	configtest.WriteFile(t, file, "levels: {medium: {host: a}}\n")
 	_, err = Load[cfg](t.Context(), WithFile(file), WithDecodeHook(readHookLevel))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `levels["medium"]`)
 
-	writeFile(t, file, "levels: {low: {host: a}}\n")
+	configtest.WriteFile(t, file, "levels: {low: {host: a}}\n")
 	got, err := Load[cfg](t.Context(), WithFile(file), WithDecodeHook(readHookLevel))
 	require.NoError(t, err)
 	assert.Equal(t, "a", got.Levels[1].Host)
@@ -469,7 +470,7 @@ type mkValidatedConfig struct {
 // prints, and a WithInvalidEntries entry setting it is the one withheld.
 func TestMapKeys_ValidationNamesEntriesByKeyText(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "c.yaml")
-	writeFile(t, file, "named: {1: {host: \"\"}}\ntext: {lvl-2: {host: \"\"}}\nplain: {3: {host: \"\"}}\n")
+	configtest.WriteFile(t, file, "named: {1: {host: \"\"}}\ntext: {lvl-2: {host: \"\"}}\nplain: {3: {host: \"\"}}\n")
 	_, err := Load[mkValidatedConfig](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrValidation)
 	for _, want := range []string{`named["1"].host(required)`, `text["lvl-2"].host(required)`, `plain["3"].host(required)`} {
@@ -479,7 +480,7 @@ func TestMapKeys_ValidationNamesEntriesByKeyText(t *testing.T) {
 
 	// A file failing beneath the entries leaves no set of them that loads,
 	// so the report names what each failure is attributed to.
-	writeFile(t, file, "port: 0\n")
+	configtest.WriteFile(t, file, "port: 0\n")
 	_, withheld, err := judged[mkValidatedConfig](t, map[string]any{`named["1"]`: map[string]any{"host": ""}}, []Option{WithFile(file)})
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Equal(t, []string{`named["1"]`}, withheld)

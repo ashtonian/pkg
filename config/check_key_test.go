@@ -16,6 +16,8 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type keyConfig struct {
@@ -255,7 +257,7 @@ func TestDecodeKey_EditsTypedDefaultsAsTheirMapShape(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "intended.yaml")
-			writeFile(t, file, tc.want)
+			configtest.WriteFile(t, file, tc.want)
 			want, err := Load[editConfig](t.Context(), WithFile(file))
 			require.NoError(t, err)
 			for _, typed := range []bool{true, false} {
@@ -330,7 +332,7 @@ func TestDecodeKey_IntegerKeyedMapMergesByEntry(t *testing.T) {
 	assert.Equal(t, map[int]string{1: "z", 2: "b"}, got.IDs)
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "ids: {2: c}\n")
+	configtest.WriteFile(t, file, "ids: {2: c}\n")
 	loaded, err := Load[cfg](t.Context(), defaults, WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, map[int]string{1: "a", 2: "c"}, loaded.IDs)
@@ -356,7 +358,7 @@ func TestDecodeKey_EditsBeneathAnIntegerKeyedMapResolve(t *testing.T) {
 		"named": map[string]aliasedServer{"x": {"a", 1}},
 	})
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "ports: {80: {Port: 9}}\n")
+	configtest.WriteFile(t, file, "ports: {80: {Port: 9}}\n")
 	fromFile, err := Load[integerKeyed](t.Context(), defaults, WithFile(file))
 	require.NoError(t, err)
 	require.Equal(t, aliasedServer{"a", 9}, fromFile.Ports[80])

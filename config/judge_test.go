@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
@@ -280,7 +281,7 @@ func TestJudge_ConcurrentLoadsShareProviderData(t *testing.T) {
 // of 15 beside the default min, so neither is withheld.
 func TestJudge_EntriesThatConflictAreKeptAndTheLoadFails(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "max: 50\n")
+	configtest.WriteFile(t, file, "max: 50\n")
 	var rejected []string
 	_, err := Load[orderedConfig](t.Context(), WithFile(file),
 		WithOverrideProvider(mapSource{"min": 20, "max": 15}, nil, rejectedKeys(&rejected)))
