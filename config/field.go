@@ -6,6 +6,14 @@ import (
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
+const (
+	// ReloadRestart, "restart", is the default reload class: a process restart
+	// is required.
+	ReloadRestart = schema.ReloadRestart
+	// ReloadLive, "live", declares that an applier applies changes in place.
+	ReloadLive = schema.ReloadLive
+)
+
 // Field is one leaf key of a configuration struct: the unit a default tag, an
 // environment variable or a CLI flag sets.
 type Field struct {

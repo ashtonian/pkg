@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -271,26 +272,10 @@ type loadResult[T any] struct {
 	inputs   *inputs
 }
 
-// ended is why ctx ended, nil while it has not: ctx.Err(), with the cause
-// [context.WithCancelCause] or a deadline's cause gave, so errors.Is reaches
-// either.
-func ended(ctx context.Context) error {
-	err := ctx.Err()
-	if err == nil {
-		return nil
-	}
-	cause := context.Cause(ctx)
-	if !errors.Is(cause, err) {
-		err = fmt.Errorf("%w: %w", err, cause)
-		return err
-	}
-	return err
-}
-
-// abandoned is why a load whose context has ended stops: ended's error,
+// abandoned is why a load whose context has ended stops: cfgerr.Ended's error,
 // named for the load. It is nil while ctx has not ended.
 func abandoned(ctx context.Context) error {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		err = fmt.Errorf("loading config abandoned: %w", err)
 		return err
@@ -537,7 +522,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 }
 
 func (o *options) validateConfig(ctx context.Context, cfg any) error {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		return err
 	}
@@ -562,7 +547,7 @@ func (o *options) validateConfig(ctx context.Context, cfg any) error {
 			}
 		}
 	}
-	err = ended(ctx)
+	err = cfgerr.Ended(ctx)
 	return err
 }
 

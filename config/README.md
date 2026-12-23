@@ -323,7 +323,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | File | Responsibility |
 |---|---|
 | `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
-| `internal/cfgerr` | The sentinels the layers beneath the root return, each declared again in the root |
+| `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, and an ended context's |
 | `internal/keypath` | The key grammar: parsed, spelled and compared |
 | `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
 | `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
@@ -333,9 +333,9 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
 | `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
 | `internal/validate` | The default validator: the rules read once per type, its failures placed at keys, and its cycle check: whether a type can hold a cycle on go-playground's paths, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
-| `field.go` | `Field` and the functions that return it, `FieldName`, `DefaultsFromTags`, `ListElements` and `ForeignTagDeclarer`, over `internal/schema` |
-| `diff.go` | `Diff`, `KeyOf`, `KeyOfValue`, `MatchFields` and the types they return, over `internal/diff` |
-| `errors.go`, `key_errors.go`, `defaulter.go`, `redact.go` | Error categories, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, what a config type may implement, and `RedactText` |
+| `field.go` | `Field` and the functions that return it, the reload classes, `FieldName`, `DefaultsFromTags`, `ListElements` and `ForeignTagDeclarer`, over `internal/schema` |
+| `diff.go` | `Diff`, `RestartChanges`, `KeyOf`, `KeyOfValue`, `MatchFields` and the types they return, over `internal/diff` |
+| `errors.go`, `key_errors.go`, `problem.go`, `defaulter.go`, `redact.go` | Error categories, `Diagnose` and its kinds, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, what a config type may implement, and `RedactText` |
 | `provider.go`, `provider_func.go`, `yaml.go`, `entries.go`, `secrets.go`, `env_refs.go` | The `Provider`, `Parser` and `ContextProvider` interfaces and the YAML parser; function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar; secrets and environment references |
 | `config.go`, `options.go`, `layers.go`, `loader.go` | The `Load` pipeline and source options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
 | `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's |

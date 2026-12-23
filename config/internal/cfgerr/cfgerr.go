@@ -1,11 +1,15 @@
-// Package cfgerr holds the category sentinels that config's internal packages
-// return. The root package declares each under the same name, with its
-// documentation, as the same value.
+// Package cfgerr holds the errors more than one of config's packages answers
+// for: the category sentinels, each declared again in the package that
+// documents it, as the same value, and the error of an ended context.
 //
 // It imports no other package of config.
 package cfgerr
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
 
 var (
 	// ErrValidation is config.ErrValidation.
@@ -14,4 +18,23 @@ var (
 	ErrSchema = errors.New("invalid configuration schema")
 	// ErrKey is config.ErrKey.
 	ErrKey = errors.New("invalid configuration key")
+	// ErrApply is config.ErrApply: the reloader returns it, and
+	// config.Diagnose names its category.
+	ErrApply = errors.New("configuration not fully applied")
 )
+
+// Ended is why ctx ended, nil while it has not: ctx.Err(), with the cause
+// [context.WithCancelCause] or a deadline's cause gave, so errors.Is reaches
+// either.
+func Ended(ctx context.Context) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	cause := context.Cause(ctx)
+	if !errors.Is(cause, err) {
+		err = fmt.Errorf("%w: %w", err, cause)
+		return err
+	}
+	return err
+}

@@ -53,7 +53,7 @@ var (
 	// is published and the reloader is not built ([ApplyError].Initial), and
 	// the appliers that applied it are to be rolled back. An [ApplyError]
 	// carries it, naming the appliers that failed and those that applied.
-	ErrApply = errors.New("configuration not fully applied")
+	ErrApply = cfgerr.ErrApply
 	// ErrReloadInProgress reports a manual Reload that found another reload
 	// in flight. No pipeline ran and nothing failed, so it does NOT wrap
 	// ErrReload: a burst of operator requests must not read as failures.

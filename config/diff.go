@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/ashtonian/pkg/config/internal/diff"
 )
@@ -89,6 +90,23 @@ type Change struct {
 func Diff[T any](old, next *T) ([]Change, error) {
 	changes, err := diff.Configs(old, next, asChange)
 	return changes, err
+}
+
+// RestartChanges returns caller-owned changes whose resolved class is restart.
+// It is an offline declaration check, independent of runtime applier ownership.
+func RestartChanges(changes []Change) []Change {
+	if changes == nil {
+		return nil
+	}
+	restart := []Change{}
+	for _, c := range changes {
+		if c.Field.Reload != ReloadRestart {
+			continue
+		}
+		c.Field.Index = slices.Clone(c.Field.Index)
+		restart = append(restart, c)
+	}
+	return restart
 }
 
 // asChange is c as the public API declares it.

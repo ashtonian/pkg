@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/keypath"
@@ -269,7 +270,7 @@ func newApplication(root *schema.Node, hooks []applierHook) (*application, error
 }
 
 // applierPrefix parses and checks one prefix against the config's schema,
-// and spells it as Diff spells the keys it names (see spellSegment): it must
+// and spells it as Diff spells the keys it names (see schema.SpellSegment): it must
 // name a key Diff can report. A key a remain field collects is a member of
 // its section (plugins.foo); one a sensitive remain field collects is not,
 // since Diff compares that field whole, at section[*], which a prefix may
@@ -298,7 +299,7 @@ func applierPrefix(root *schema.Node, s string) (keypath.Path, error) {
 				return nil, err
 			}
 		}
-		_, err = spellSegment(n, p, i-1)
+		_, err = schema.SpellSegment(n, p, i-1)
 		if err != nil {
 			return nil, err
 		}
@@ -435,7 +436,7 @@ func newPublished(root *schema.Node, d *diff.Delta) published {
 		whole:  d.Whole,
 		held:   holdSide(d, 0),
 		now:    d.Sides[1],
-		change: asChange(d.Change(root)),
+		change: publishedChange(d.Change(root)),
 	}
 	return p
 }
@@ -864,6 +865,18 @@ func setResolved(slot, v reflect.Value) error {
 	return nil
 }
 
+// publishedChange is c as a reload publishes it.
+func publishedChange(c diff.Change) Change {
+	change := Change{
+		Key:        c.Key,
+		Structural: c.Structural,
+		Field:      Field(c.Field),
+		Old:        Value(c.Old),
+		New:        Value(c.New),
+	}
+	return change
+}
+
 // describeAt describes s, the value at a key of node n that f makes
 // sensitive or not, as Diff would.
 func describeAt(n *schema.Node, f schema.Frame, s schema.Side) Value {
@@ -1240,7 +1253,7 @@ func (r *Reloader[T]) applyInitial(ctx context.Context, cfg *T, p *applyPlan) ([
 		if !st.hook.initial {
 			continue
 		}
-		err := ended(ctx)
+		err := cfgerr.Ended(ctx)
 		if err != nil {
 			err = initialApplyError(applied, failures, err)
 			return applied, err
@@ -1266,7 +1279,7 @@ func (r *Reloader[T]) applyInitial(ctx context.Context, cfg *T, p *applyPlan) ([
 		st.status.LastApplied = time.Now().UTC()
 		applied = append(applied, st.hook.name)
 	}
-	err := initialApplyError(applied, failures, ended(ctx))
+	err := initialApplyError(applied, failures, cfgerr.Ended(ctx))
 	return applied, err
 }
 
