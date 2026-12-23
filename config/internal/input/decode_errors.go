@@ -65,60 +65,11 @@ func kindMismatch(cause error) (text string, ok bool) {
 func withhold(root *schema.Node, tree any, e error) (error, bool) {
 	switch u := e.(type) {
 	case *mapstructure.DecodeError:
-		p, _, used, exact := TreeKey(root, tree, u.Name())
-		safe := schema.DiagnosticPath(root, p)
-		if len(safe) < len(p) {
-			err := fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.OrRoot())
-			return err, true
+		err := nameFailure(root, tree, u)
+		hint := jsonHint(root, tree, u)
+		if hint != "" {
+			err = fmt.Errorf("%w; %s", err, hint)
 		}
-		c, n, err := root.WalkTo(schema.Cursor{}, p)
-		matched := !exact && err == nil && n.Kind == schema.NodeLeaf && n.Type.Kind() == reflect.Map && strings.HasPrefix(u.Name()[used:], "[")
-		if matched {
-			// A map whose keys have no text (see schema.KeyCodec) decodes whole,
-			// so the decoder's name for the entry that failed, written as
-			// the source keyed it, is no key of this package's.
-			err = fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.OrRoot(), gowalker.TypeText(n.Type))
-			return err, true
-		}
-		if !exact || err != nil {
-			err = fmt.Errorf("'%s' (exact location unavailable) cannot be decoded (the value may be sensitive and is not shown)", p.OrRoot())
-			return err, true
-		}
-		key := p.OrRoot()
-		// Only the decoder's immediate error is safe to describe. A wrapper
-		// may add the source value to its message.
-		cause := u.Unwrap()
-		unconvertible, ok := cause.(*mapstructure.UnconvertibleTypeError)
-		if ok {
-			// mapstructure prints both types whole, an unnamed struct's tags
-			// included.
-			expected, given := unconvertible.Expected.Type(), reflect.TypeOf(unconvertible.Value)
-			matched = gowalker.TypeText(expected) != fmt.Sprint(expected) || gowalker.TypeText(given) != fmt.Sprint(given)
-			if matched {
-				err = fmt.Errorf("'%s' expected type '%s', got unconvertible type '%s'", key, gowalker.TypeText(expected), gowalker.TypeText(given))
-				return err, true
-			}
-			err = &decodeFailure{key: key, err: u} // names the expected and the given type, never the value
-			return err, true
-		}
-		// A struct field's name covers a value given to the struct itself: a
-		// scalar where an Auth block belongs may be the credential.
-		named := n.Kind == schema.NodeBranch && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && schema.IsSensitiveName(p[len(p)-1].Name) &&
-			c.Owner.Tag.Get("sensitive") != "false"
-		sensitive := c.Sensitive() || named
-		mismatch, isMismatch := kindMismatch(cause)
-		switch {
-		case sensitive && isMismatch:
-			err = fmt.Errorf("'%s' %s (the value is sensitive and not shown)", key, mismatch)
-			return err, true
-		case sensitive:
-			err = fmt.Errorf("'%s' cannot be decoded into %s (the value is sensitive and not shown)", key, gowalker.TypeText(n.Type))
-			return err, true
-		case schema.MayHoldSensitive(n.Type, map[reflect.Type]bool{}):
-			err = fmt.Errorf("'%s' cannot be decoded into %s (it may hold a sensitive value, so the value is not shown)", key, gowalker.TypeText(n.Type))
-			return err, true
-		}
-		err = &decodeFailure{key: key, err: u}
 		return err, true
 	case interface{ Unwrap() []error }:
 		inner := u.Unwrap()
@@ -148,4 +99,110 @@ func withhold(root *schema.Node, tree any, e error) (error, bool) {
 		return err, true
 	}
 	return e, false
+}
+
+// nameFailure is u, one failure of decoding tree, under its key and with no
+// value of a sensitive field in it (see decodeErrors).
+func nameFailure(root *schema.Node, tree any, u *mapstructure.DecodeError) error {
+	p, _, used, exact := TreeKey(root, tree, u.Name())
+	safe := schema.DiagnosticPath(root, p)
+	if len(safe) < len(p) {
+		err := fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.OrRoot())
+		return err
+	}
+	c, n, err := root.WalkTo(schema.Cursor{}, p)
+	matched := !exact && err == nil && n.Kind == schema.NodeLeaf && n.Type.Kind() == reflect.Map && strings.HasPrefix(u.Name()[used:], "[")
+	if matched {
+		// A map whose keys have no text (see schema.KeyCodec) decodes whole,
+		// so the decoder's name for the entry that failed, written as
+		// the source keyed it, is no key of this package's.
+		err = fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.OrRoot(), gowalker.TypeText(n.Type))
+		return err
+	}
+	if !exact || err != nil {
+		err = fmt.Errorf("'%s' (exact location unavailable) cannot be decoded (the value may be sensitive and is not shown)", p.OrRoot())
+		return err
+	}
+	key := p.OrRoot()
+	// Only the decoder's immediate error is safe to describe. A wrapper
+	// may add the source value to its message.
+	cause := u.Unwrap()
+	unconvertible, ok := cause.(*mapstructure.UnconvertibleTypeError)
+	if ok {
+		// mapstructure prints both types whole, an unnamed struct's tags
+		// included.
+		expected, given := unconvertible.Expected.Type(), reflect.TypeOf(unconvertible.Value)
+		matched = gowalker.TypeText(expected) != fmt.Sprint(expected) || gowalker.TypeText(given) != fmt.Sprint(given)
+		if matched {
+			err = fmt.Errorf("'%s' expected type '%s', got unconvertible type '%s'", key, gowalker.TypeText(expected), gowalker.TypeText(given))
+			return err
+		}
+		err = &decodeFailure{key: key, err: u} // names the expected and the given type, never the value
+		return err
+	}
+	// A struct field's name covers a value given to the struct itself: a
+	// scalar where an Auth block belongs may be the credential.
+	named := n.Kind == schema.NodeBranch && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && schema.IsSensitiveName(p[len(p)-1].Name) &&
+		c.Owner.Tag.Get("sensitive") != "false"
+	sensitive := c.Sensitive() || named
+	mismatch, isMismatch := kindMismatch(cause)
+	switch {
+	case sensitive && isMismatch:
+		err = fmt.Errorf("'%s' %s (the value is sensitive and not shown)", key, mismatch)
+		return err
+	case sensitive:
+		err = fmt.Errorf("'%s' cannot be decoded into %s (the value is sensitive and not shown)", key, gowalker.TypeText(n.Type))
+		return err
+	case schema.MayHoldSensitive(n.Type, map[reflect.Type]bool{}):
+		err = fmt.Errorf("'%s' cannot be decoded into %s (it may hold a sensitive value, so the value is not shown)", key, gowalker.TypeText(n.Type))
+		return err
+	}
+	err = &decodeFailure{key: key, err: u}
+	return err
+}
+
+// jsonHint is how the text that failed as u sets its field, when it was set
+// for a struct, or a list or map of them, and the field's strings are not
+// JSON; otherwise "". A list's text is split at its commas before it fails,
+// into elements the source never wrote, so the first one's failure speaks
+// for the text. A key inside a sensitive container is left out.
+func jsonHint(root *schema.Node, tree any, u *mapstructure.DecodeError) string {
+	if !refusesText(u) {
+		return ""
+	}
+	p, at, _, exact := TreeKey(root, tree, u.Name())
+	if !exact || len(p) == 0 {
+		return ""
+	}
+	first := p[len(p)-1] == keypath.Segment{Kind: keypath.SegIndex}
+	if first {
+		p = p[:len(p)-1]
+		at = treeAt(tree, p)
+	}
+	_, isText := schema.StringValue(reflect.ValueOf(at))
+	if !isText || len(p) == 0 || p[len(p)-1].Kind != keypath.SegField {
+		return ""
+	}
+	c, n, err := root.WalkTo(schema.Cursor{}, p)
+	if err != nil || schema.JsonFormat(c.Owner.Tag) {
+		return ""
+	}
+	hint := schema.JSONHint(n)
+	named := len(schema.DiagnosticPath(root, p)) == len(p)
+	if hint == "" || !named {
+		return hint
+	}
+	hint = p.String() + ": " + hint
+	return hint
+}
+
+// refusesText reports whether u is the decoder's own refusal of a string
+// bound for a struct or a map. A decode hook that reads text for the type
+// fails with an error of its own, which already says what is wrong with it.
+// mapstructure gives the struct's refusal no type, so its text tells it.
+func refusesText(u *mapstructure.DecodeError) bool {
+	cause := u.Unwrap()
+	_, ok := cause.(*mapstructure.UnconvertibleTypeError) //nolint:errorlint // a hook's error may wrap one, and is not the decoder's
+	refused := ok || cause.Error() == `expected a map or struct, got "string"`
+	return refused
 }

@@ -131,7 +131,8 @@
 // service on the default it meant to override — unless a [WithUnknownKeys]
 // handler accepts it, say after logging a warning; [WithAllowUnknownKeys]
 // accepts every one, and [WithKeysOf] claims those another program's config
-// type reads from a file the two share.
+// type reads from a file the two share. A top-level key beginning with x-,
+// such as one holding a YAML anchor, is the file's own and not unknown.
 // [Snapshot.UnknownKeys] retains the accepted report with the config; it is
 // nil when there is nothing to report. The handler gets a copy of its own.
 // Put derivation and normalization in a post-load hook, not after Load
@@ -149,10 +150,10 @@
 // own. The errors it writes quote no value meant for a sensitive field: a
 // decode failure on a field that is, or could hold, a sensitive value — a
 // decode hook's failure included — names the field, its type and at most the
-// kind of value given, and a [ParseError] names the source and line only. A
-// failure on an ordinary field keeps its decoder's message, which may quote
-// the value. Errors your providers, secret populator, post-load hooks and
-// validator return pass through as written.
+// kind of value given, and a [ParseError] names the source and line and never
+// quotes it. A failure on an ordinary field keeps its decoder's message,
+// which may quote the value. Errors your providers, secret populator,
+// post-load hooks and validator return pass through as written.
 //
 // # Reloading
 //

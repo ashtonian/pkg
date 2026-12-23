@@ -415,3 +415,17 @@ func TestJSONSchema_RecursiveCollectionsAreReferenced(t *testing.T) {
 	assert.Equal(t, true, configtest.SchemaProperty(t, doc, "secret")["writeOnly"])
 	assert.ElementsMatch(t, []string{"inspect.schemaRecList", "inspect.schemaRecMap", "inspect.schemaRing", "inspect.schemaKids"}, slices.Collect(maps.Keys(doc["$defs"].(map[string]any))))
 }
+
+type ownExtensionSchema struct {
+	Tenant string `koanf:"x-tenant"`
+}
+
+// The schema allows the top-level x- keys a load accepts, and no others.
+func TestJSONSchema_ExtensionKeys(t *testing.T) {
+	doc := jsonSchemaOf[schemaCfg](t)
+	assert.Equal(t, map[string]any{"^x-": true}, doc["patternProperties"])
+	tree := doc["$defs"].(map[string]any)["inspect.schemaTree"].(map[string]any)
+	assert.NotContains(t, tree, "patternProperties", "a section allows none")
+	own := jsonSchemaOf[ownExtensionSchema](t)
+	assert.NotContains(t, own, "patternProperties", "beside an x- setting they are unknown keys")
+}

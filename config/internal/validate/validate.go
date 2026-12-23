@@ -57,7 +57,7 @@ func Default(ctx context.Context, cfg any) (err error) {
 		root := reflect.ValueOf(cfg)
 		var where string
 		if len(at) > 0 {
-			node, _ := schema.Root(root.Type())
+			node, _ := schema.Root(schema.DerefType(root.Type()))
 			where = " at " + validationKey(root, node, string(at), string(at))
 		}
 		err = fmt.Errorf("validating config: %w: a validate tag of %s does not apply to its field%s: %s", cfgerr.ErrSchema, gowalker.TypeText(schema.DerefType(root.Type())), where, panicText(r))

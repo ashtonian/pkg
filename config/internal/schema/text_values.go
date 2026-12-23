@@ -162,6 +162,24 @@ func JsonFormat(tag reflect.StructTag) bool {
 	return ok
 }
 
+// JSONHint is how one string sets a value of n, a struct or a list or map of
+// them, which no other text does; "" for any other value.
+func JSONHint(n *Node) string {
+	var value string
+	switch {
+	case n.Kind == NodeBranch:
+		value = "a struct"
+	case n.Kind == NodeList && n.Elem.Kind == NodeBranch:
+		value = "a list of structs"
+	case n.Kind == NodeMap && n.Elem.Kind == NodeBranch:
+		value = "a map of structs"
+	default:
+		return ""
+	}
+	hint := value + ` takes one JSON value from a field tagged format:"json"`
+	return hint
+}
+
 // textMap reports a map one string can fill: string keys, values that are
 // not structs, and no decoding of its own.
 func textMap(t reflect.Type) bool {

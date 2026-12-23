@@ -22,6 +22,10 @@ Highest wins:
 
 Each file takes the parser registered for the longest suffix of its name, ignoring case: `.yaml` and `.yml` are YAML, `.json` is JSON, and any other file is YAML. `WithFileParser(".toml", toml.Parser())` adds a format, so `config.yaml`, `overrides.json` and `local.toml` load together; `WithFileParser("", p)` changes the parser for every file no other suffix matches. JSON is strict: one object per file, integers within int64/uint64 kept exact (larger integer literals fail), a key set twice in one object an error.
 
+A YAML config file is one document. A leading `---`, a trailing `...` and comments around them are part of it; anything after a second `---`, or after `...`, fails the load with `ErrFileParse` at its line, even an empty document, rather than being dropped. To layer settings, give each document its own file and list them in `WithFiles`. An empty file, or one of comments alone, sets nothing. A top-level key that begins with `x-` can hold an anchor other keys refer to ([top-level `x-` keys](schema.md#top-level-x--keys)). A koanf parser registered for `.yaml` decides this for itself.
+
+A file with no parser for its suffix loads when it is YAML. When it does not parse, the error says why YAML was tried: `c.toml does not parse at line 1 (…); it was read as YAML: no parser is registered for .toml (see WithFileParser)`. Once a parser is registered for `""`, the error leaves that out.
+
 To parse every file with one parser, register it for `""` and remove the built-in suffix registrations with `WithFileParser(".yaml", nil)`, `WithFileParser(".yml", nil)` and `WithFileParser(".json", nil)`. Setting only `""` leaves those registrations in force.
 
 An optional file may be absent, but one that exists and cannot be read or parsed fails the load. Under a reloader, a file that loaded once stays required, so deleting it fails the reload rather than silently reverting its keys.
@@ -505,6 +509,8 @@ APP_ROUTES='[{"path":"/api","timeout":"10s"},{"path":"/health"}]'
 ```
 
 The JSON is parsed before decoding, so each element's keys are checked as strict keys, take aliases, and get the element struct's defaults; `Diff` and provenance see every element. Text that is not JSON fails with `ErrValidation`, naming the key and line but not the text. A section's variable and one for a key inside it cannot both be set. The same tag lets a file give the value as a JSON string, and a `default` hold it as JSON.
+
+Without the tag, a string set for a list of structs, a map of structs or a struct fails with `ErrValidation`, and the error names the tag: `routes: a list of structs takes one JSON value from a field tagged format:"json"`.
 
 A variable that two keys could read — `db.port` and `db_port`, a field and a map entry, or a tagged name that is another key's own variable — fails the load naming every reading, instead of guessing. A variable under the prefix that names no key is ignored and logged at debug level — other programs may share the prefix — unless a `WithUnknownKeys` handler is set, which sees it with the variable it most likely misspells. `WithEnviron(fn)` replaces `os.Environ`, which keeps tests independent of the machine. `inspect.PrintUsage` lists every variable a config reads.
 

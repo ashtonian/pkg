@@ -111,7 +111,7 @@ See [sources and precedence](docs/sources.md), including [layered prefixes](docs
 
 ### Refuse what no field reads
 
-A key no field reads fails the load, naming the key it most likely misspells. A `WithUnknownKeys` handler gets those keys and the variables under the prefix that name no key, and can warn instead, or accept what it expects:
+A key no field reads fails the load, naming the key it most likely misspells; a [top-level `x-` key](docs/schema.md#top-level-x--keys), such as one holding a YAML anchor, does not. A `WithUnknownKeys` handler gets those keys and the variables under the prefix that name no key, and can warn instead, or accept what it expects:
 
 ```go
 warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
@@ -340,7 +340,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `errors.go`, `key_errors.go`, `problem.go`, `defaulter.go`, `redact.go` | Error categories, `Diagnose` and its kinds, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, what a config type may implement, and `RedactText` |
 | `provider.go`, `provider_func.go`, `yaml.go`, `entries.go`, `secrets.go`, `env_refs.go` | The `Provider`, `Parser` and `ContextProvider` interfaces and the YAML parser; function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar; secrets and environment references |
 | `config.go`, `options.go`, `layers.go`, `loader.go` | The `Load` pipeline and source options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
-| `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's |
+| `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's, with top-level `x-` keys |
 | `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
 | `provenance.go`, `shadow.go` | Value origins, and shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
 | `inspect/` | Everything that prints or documents a config: values as trees and tables with secrets redacted (`print.go`, `render.go`), as environment variables (`envout.go`) and with where each came from (`explain.go`); a type's usage (`usage.go`, `constraints.go`, `read_defaults.go`), starter files (`template.go`) and JSON Schema (`jsonschema.go`) |

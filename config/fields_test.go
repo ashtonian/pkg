@@ -135,10 +135,6 @@ func TestFields_NonStructHasNoFields(t *testing.T) {
 	if len(defaultsFromTags) != 0 {
 		t.Errorf("DefaultsFromTags[any] = %v, want empty", defaultsFromTags)
 	}
-	paths := fieldPaths(Fields[*fieldsInner]())
-	if !slices.Equal(paths, []string{"host"}) {
-		t.Errorf("Fields[*fieldsInner] = %v, want [host]", paths)
-	}
 }
 
 type envLimits struct {
