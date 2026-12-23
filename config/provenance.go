@@ -374,7 +374,7 @@ func filledOrigin(m reflect.Value, key string, val any, inherited Source, filled
 	src := inherited
 	kind, ok := filled.filledKind(m, key)
 	if ok {
-		src = Source{Kind: kind}
+		src = defaultSource(kind)
 	}
 	entries, ok := val.(map[string]any)
 	if !ok {
@@ -387,6 +387,16 @@ func filledOrigin(m reflect.Value, key string, val any, inherited Source, filled
 		n.children[k] = filledOrigin(at, k, child, src, filled)
 	}
 	return n
+}
+
+// defaultSource is the source a load reports for a key an element default of
+// that kind filled.
+func defaultSource(kind defaultKind) Source {
+	src := Source{Kind: SourceTag}
+	if kind == defaultFromCode {
+		src.Kind = SourceCodeDefaults
+	}
+	return src
 }
 
 // values counts the values at and beneath n.
