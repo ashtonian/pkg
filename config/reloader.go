@@ -164,7 +164,8 @@ var errProvenanceFunc = fmt.Errorf("%w: WithProvenance needs NewReloader's pipel
 
 // NewReloaderFunc returns a Reloader whose loader is the caller's: load
 // builds a complete, validated config, and its error keeps the previous one
-// live. Use it to give an existing loading path the reload lifecycle. The
+// live. A panic in load does too: it is an [ErrSource], and its stack is
+// logged. Use it to give an existing loading path the reload lifecycle. The
 // file watch covers the files given to [WithWatchedFiles]; each reload
 // compares them with what they held just before the previous load. A ctx
 // that ends first fails construction as it does [NewReloader]'s.
@@ -178,8 +179,16 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 		return nil, err
 	}
 	r.load = func(ctx context.Context) (attempt[T], error) {
-		cfg, err := load(ctx)
-		if err == nil && cfg == nil {
+		var cfg *T
+		var err error
+		panicked := cfgerr.Recover(ctx, r.log(), "the reloader's load function", func() error {
+			cfg, err = load(ctx)
+			return nil
+		})
+		switch {
+		case panicked != nil:
+			err = fmt.Errorf("%w: the loader %w", ErrSource, panicked)
+		case err == nil && cfg == nil:
 			err = fmt.Errorf("%w: the loader returned a nil config", ErrSource)
 		}
 		a := attempt[T]{cfg: cfg}

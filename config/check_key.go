@@ -246,7 +246,7 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := newMerger(t, root)
+	l := newMerger(t, root, o.log())
 	hook := o.decodeHook(nil)
 	err = l.addSchemaDefaults(hook)
 	if err != nil {

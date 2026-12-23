@@ -50,6 +50,8 @@ Overriding a file from the environment or a flag is a legitimate pattern, so sha
 
 A provider loads at either provider layer: pass a nil parser when it returns keys and a parser when it returns a document. Every reload reads it again through the same pipeline. A provider that implements `ContextProvider` is read with the load's context, so a slow remote read stops when the load is cancelled. A load whose context has ended starts no further stage — no provider, environment read, decode, report callback, secret populator, post-load hook or validation — and returns an error wrapping `ctx.Err()` and its `context.Cause`; a stage already running observes the context itself.
 
+A read that panics fails the load as one that returns an error does, and a reloader keeps the config it has: a provider, an entries function, `WithEnviron`'s and `reload.NewFunc`'s function fail it with `ErrSource`, the secret populator with `ErrSecretProvider`, and a parser with its source's error and a `*ParseError` that keeps the panic's value out of its message. `config source panicked` logs the stack. A panic in your code that reads no source — a decode hook, a `SetDefaults`, a post-load hook, a `Validate` method — is not recovered.
+
 | Source | Module | Reload on |
 |---|---|---|
 | Kubernetes ConfigMap / Secret volume, a key per file | `github.com/knadh/koanf/providers/k8smount` | its `Watch`, or the file watch |
