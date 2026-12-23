@@ -58,8 +58,9 @@ A read that panics fails the load as one that returns an error does, and a reloa
 | AWS S3 object | `github.com/knadh/koanf/providers/s3` | a poll |
 | AWS AppConfig | `github.com/knadh/koanf/providers/appconfig/v2` | its `Watch`, or a poll |
 | AWS SSM Parameter Store | `github.com/knadh/koanf/providers/parameterstore/v2` | a poll |
-| HashiCorp Vault KV | `github.com/knadh/koanf/providers/vault/v2` | a poll |
+| HashiCorp Vault KV v2 | `config.NewMapProvider` over `github.com/hashicorp/vault/api`, as in the [cookbook](../examples/cookbook/README.md#hashicorp-vault) | a poll |
 | Azure Key Vault | `github.com/knadh/koanf/providers/azkeyvault` | a poll |
+| Google Cloud Secret Manager | `github.com/knadh/koanf/providers/gcpsecretmanager` | a poll |
 | Consul KV, etcd, NATS KV | `…/providers/consul/v2`, `…/etcd/v2`, `…/nats` | its `Watch` |
 | A database, an API, any function | `config.NewMapProvider` | a poll, or `SourceChanged` |
 | Stored entries keyed as `CanonicalKey` spells them | `config.WithBaseEntries`, `config.WithOverrideEntries` | a poll, or `SourceChanged` |

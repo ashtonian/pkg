@@ -32,8 +32,8 @@ unvalidated. The scope lists the workspace's packages with
 
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, `MAINTAINING.md`, the root `README.md`,
 changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs`, the
-release-please manifest and configuration, the release scripts, the local database script
-(`tools/db-up.sh`, which `tools/test_ci_db_up.py` checks), the lint toolchain's inputs, and
+release-please manifest and configuration, the release scripts, the script that starts a
+test server's container (`tools/service-up.sh`, which `tools/test_ci_service_up.py` checks), the lint toolchain's inputs, and
 the modules outside the workspace (the cookbook, the Gin example and httpx's benchmarks),
 whose own checks read them.
 Changes to the lint overlay, release pin or installer run lint over every package. A module manifest
@@ -79,9 +79,10 @@ or not, so a change to any of them runs it. The suites run once each:
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
   keeps generic methods in declaration order; on earlier ones its facts about methods are
   misattributed (golang/go#82106). httpx runs its tests on Go 1.26, its floor.
-- The settings-store recipe's database tests run on SQLite and PostgreSQL 19, in their own
-  job (`cookbook-postgres`), so the recipe's PostgreSQL behaviour runs on a real server
-  without a service container in the modules job, which runs on every change.
+- The cookbook's tests that need a server run in their own job (`cookbook-integration`): both
+  database recipes on SQLite and PostgreSQL 19, the Vault recipe on a Vault dev server and
+  the AWS recipe on moto. The recipes run on real servers without a service container in the
+  modules job, which runs on every change.
 - Unit tests replay passing results across runs and runners: setup gives every tracked file
   an mtime derived from its content, so `go test`'s cache key matches between checkouts and
   the shared build cache answers. A change reruns the packages it reaches and their importers;

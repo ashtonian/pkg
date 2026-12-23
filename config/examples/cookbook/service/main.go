@@ -30,7 +30,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/kongprovider"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type HTTPConfig struct {
@@ -100,22 +102,22 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 	}
 	options := []kong.Option{
 		kongprovider.LoadReloader(ctx, &cli.Serve.AppConfig, []string{"APP"}, sources,
-			config.WithFileWatch(0),
-			config.WithSignalReload(syscall.SIGHUP),
-			config.WithApplier(config.Applier[AppConfig]{
+			reload.WithFileWatch(0),
+			reload.WithSignal(syscall.SIGHUP),
+			reload.WithApplier(reload.Applier[AppConfig]{
 				Name:         "log",
 				Prefixes:     []string{levelKey},
 				ApplyInitial: true,
-				Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+				Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
 					err := level.UnmarshalText([]byte(ev.Desired.Log.Level))
-					return config.ApplyResult{}, err
+					return reload.ApplyResult{}, err
 				},
 			}),
-			config.WithApplier(config.Applier[AppConfig]{
+			reload.WithApplier(reload.Applier[AppConfig]{
 				Name:     "handlers",
 				Prefixes: []string{greetingKey, tokenKey},
-				Apply: func(context.Context, config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
-					return config.ApplyResult{}, nil // read from Config on every request
+				Apply: func(context.Context, reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
+					return reload.ApplyResult{}, nil // read from Config on every request
 				},
 			}),
 		),
@@ -133,7 +135,7 @@ type ServeCmd struct {
 }
 
 // Run serves until ctx ends, reloading the config as its sources change.
-func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
+func (c *ServeCmd) Run(ctx context.Context, reloader *reload.Reloader[AppConfig], logger *slog.Logger) error {
 	err := reloader.Arm(ctx)
 	if err != nil {
 		return err
@@ -167,21 +169,21 @@ type PrintCmd struct {
 }
 
 func (c *PrintCmd) Run() error {
-	err := config.PrintRedacted(&c.AppConfig, config.WithFormat(config.FormatYAML), config.WithWriter(os.Stdout))
+	err := inspect.PrintRedacted(&c.AppConfig, inspect.WithFormat(inspect.FormatYAML), inspect.WithWriter(os.Stdout))
 	return err
 }
 
 type TemplateCmd struct{}
 
 func (TemplateCmd) Run() error {
-	err := config.PrintTemplate[AppConfig]("APP")
+	err := inspect.PrintTemplate[AppConfig]("APP")
 	return err
 }
 
 type SchemaCmd struct{}
 
 func (SchemaCmd) Run() error {
-	schema, err := config.JSONSchema[AppConfig]()
+	schema, err := inspect.JSONSchema[AppConfig]()
 	if err != nil {
 		return err
 	}
@@ -191,7 +193,7 @@ func (SchemaCmd) Run() error {
 
 // configMetrics exports the reloader's state as function metrics, read from
 // Stats and Snapshot at each scrape.
-func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
+func configMetrics(reloader *reload.Reloader[AppConfig]) *prometheus.Registry {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(
 		prometheus.NewCounterFunc(prometheus.CounterOpts{
@@ -221,7 +223,7 @@ func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
 
 // routes serves the greeting and the metrics, and the config's status and a
 // reload behind the admin token.
-func routes(reloader *config.Reloader[AppConfig], metrics *prometheus.Registry) http.Handler {
+func routes(reloader *reload.Reloader[AppConfig], metrics *prometheus.Registry) http.Handler {
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
 		guarded := func(w http.ResponseWriter, r *http.Request) {
 			presented, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -247,9 +249,9 @@ func routes(reloader *config.Reloader[AppConfig], metrics *prometheus.Registry) 
 		switch {
 		case result != nil: // published; an ApplyError's outcome is in result.Applied
 			writeJSON(w, http.StatusOK, result)
-		case errors.Is(err, config.ErrReloadInProgress):
+		case errors.Is(err, reload.ErrInProgress):
 			http.Error(w, err.Error(), http.StatusConflict)
-		case errors.Is(err, config.ErrReloaderStopped):
+		case errors.Is(err, reload.ErrStopped):
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		default:
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)

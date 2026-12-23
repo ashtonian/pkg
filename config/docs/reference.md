@@ -125,7 +125,7 @@ The file watch. The first three mean file changes may not reload; poll and signa
 <!-- excerpt: ../examples/cookbook/service/main.go -->
 
 ```go
-func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
+func configMetrics(reloader *reload.Reloader[AppConfig]) *prometheus.Registry {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(
 		prometheus.NewCounterFunc(prometheus.CounterOpts{

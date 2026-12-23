@@ -48,7 +48,7 @@ NESTED = {
 # What no release check reads: prose outside every module, and the lint
 # toolchain's inputs.
 UNCHECKED = {"CONTRIBUTING.md", "MAINTAINING.md", "README.md", *LINT_CONFIG}
-JOBS = ("test", "test-darwin", "cookbook-postgres", "minimum-go", "modules", "lint")
+JOBS = ("test", "test-darwin", "cookbook-integration", "minimum-go", "modules", "lint")
 
 
 def reads(check, path):
