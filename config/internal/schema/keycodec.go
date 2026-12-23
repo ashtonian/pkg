@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"fmt"
@@ -16,7 +16,7 @@ import (
 )
 
 // A map entry is named in a key by its key's text: ports["80"],
-// levels["WARN"], routes["10.0.0.0/8"]. One keyCodec per key type says
+// levels["WARN"], routes["10.0.0.0/8"]. One KeyCodec per key type says
 // what that text is and reads it back, and every walk that names an entry
 // or follows a named one goes through it, so the key a source tree, a
 // decoded config, an edit and a validation failure name an entry by is one
@@ -37,12 +37,12 @@ import (
 // methods, a type that reads text but writes none — has no codec: it is
 // decoded whole, and its field owns what lies beneath it.
 
-// keyCodec writes and reads the keys of one map key type.
-type keyCodec struct {
+// KeyCodec writes and reads the keys of one map key type.
+type KeyCodec struct {
 	typ   reflect.Type
 	write func(k reflect.Value) (string, error)
-	// plain is a string kind no built-in hook reads: its text is the key.
-	plain bool
+	// Plain is a string kind no built-in hook reads: its text is the key.
+	Plain bool
 	// decoders holds idle *keyDecoder: building a mapstructure decoder costs
 	// more than the decode it runs. There is one pool per codec and one codec
 	// per key type, and a pool keeps only the decoders reads used at once
@@ -58,37 +58,37 @@ type keyDecoder struct {
 	result reflect.Value
 }
 
-// keyCodecs holds each key type's codec: reflect.Type → *keyCodec, nil for
+// keyCodecs holds each key type's codec: reflect.Type → *KeyCodec, nil for
 // a type with none.
 var keyCodecs sync.Map //nolint:gochecknoglobals // process-wide cache of immutable per-type data, bounded by the program's types
 
-// keyCodecOf is t's codec, built once per type, or nil when a key of type t
+// KeyCodecOf is t's codec, built once per type, or nil when a key of type t
 // has no text.
-func keyCodecOf(t reflect.Type) *keyCodec {
+func KeyCodecOf(t reflect.Type) *KeyCodec {
 	c, ok := keyCodecs.Load(t)
 	if ok {
-		codecOf := c.(*keyCodec)
+		codecOf := c.(*KeyCodec)
 		return codecOf
 	}
 	c, _ = keyCodecs.LoadOrStore(t, newKeyCodec(t))
-	codecOf := c.(*keyCodec)
+	codecOf := c.(*KeyCodec)
 	return codecOf
 }
 
-func newKeyCodec(t reflect.Type) *keyCodec {
+func newKeyCodec(t reflect.Type) *KeyCodec {
 	p := reflect.PointerTo(t)
 	if p.Implements(mapstructureUnmarshaler) {
 		return nil // it reads its input its own way
 	}
 	readsText := p.Implements(textUnmarshaler)
-	c := &keyCodec{typ: t, plain: t.Kind() == reflect.String && !readsText}
+	c := &KeyCodec{typ: t, Plain: t.Kind() == reflect.String && !readsText}
 	switch {
-	case t == durationType:
+	case t == DurationType:
 		c.write = func(k reflect.Value) (string, error) {
 			duration := time.Duration(k.Int()).String()
 			return duration, nil
 		}
-	case readsText && marshalsText(t):
+	case readsText && MarshalsText(t):
 		c.write = writeText
 	case readsText && t.Kind() != reflect.String:
 		return nil // it reads text, but has none of its own to be named by
@@ -141,7 +141,7 @@ func kindText(t reflect.Type) func(reflect.Value) (string, error) {
 }
 
 func writeText(k reflect.Value) (string, error) {
-	m, _ := textMarshaler(k)
+	m, _ := TextMarshaler(k)
 	b, err := m.MarshalText()
 	if err != nil {
 		err = fmt.Errorf("writing a %s map key as text: %w", gowalker.TypeText(k.Type()), err)
@@ -152,7 +152,7 @@ func writeText(k reflect.Value) (string, error) {
 }
 
 // text is k's text, k a key of the codec's type or an interface holding one.
-func (c *keyCodec) text(k reflect.Value) (string, error) {
+func (c *KeyCodec) text(k reflect.Value) (string, error) {
 	kind := k.Kind()
 	if kind == reflect.Interface {
 		k = k.Elem()
@@ -165,24 +165,24 @@ func (c *keyCodec) text(k reflect.Value) (string, error) {
 	return text, err
 }
 
-// parse reads text as a load decodes a source's key into the map.
-func (c *keyCodec) parse(text string) (reflect.Value, error) {
+// Parse reads text as a load decodes a source's key into the map.
+func (c *KeyCodec) Parse(text string) (reflect.Value, error) {
 	k, _, err := c.read(text)
 	return k, err
 }
 
-// canonical is the one text of the key text reads as: "010" is "8".
-func (c *keyCodec) canonical(text string) (string, error) {
+// Canonical is the one text of the key text reads as: "010" is "8".
+func (c *KeyCodec) Canonical(text string) (string, error) {
 	_, canonical, err := c.read(text)
 	return canonical, err
 }
 
-// read is the key text reads as and that key's own text. It refuses a key
+// Read is the key text reads as and that key's own text. It refuses a key
 // the map cannot hold as one entry named by its text: one unequal to itself
 // (NaN), which no lookup finds, or one whose text reads back to another
 // key, which that text would name instead.
-func (c *keyCodec) read(text string) (key reflect.Value, canonical string, err error) {
-	if c.plain {
+func (c *KeyCodec) read(text string) (key reflect.Value, canonical string, err error) {
+	if c.Plain {
 		key = reflect.ValueOf(text).Convert(c.typ)
 		return key, text, nil
 	}
@@ -209,7 +209,7 @@ func (c *keyCodec) read(text string) (key reflect.Value, canonical string, err e
 
 // decode is a new key decoded from text. The pooled result is zeroed first,
 // so a decode that sets part of it, or fails, leaves nothing for the next.
-func (c *keyCodec) decode(text string) (reflect.Value, error) {
+func (c *KeyCodec) decode(text string) (reflect.Value, error) {
 	d, ok := c.decoders.Get().(*keyDecoder)
 	if !ok {
 		var err error
@@ -229,10 +229,10 @@ func (c *keyCodec) decode(text string) (reflect.Value, error) {
 	return key, nil
 }
 
-func (c *keyCodec) newDecoder() (*keyDecoder, error) {
+func (c *KeyCodec) newDecoder() (*keyDecoder, error) {
 	result := reflect.New(c.typ)
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       builtinDecodeHook(),
+		DecodeHook:       BuiltinDecodeHook(),
 		WeaklyTypedInput: true,
 		Result:           result.Interface(),
 	})
@@ -243,11 +243,11 @@ func (c *keyCodec) newDecoder() (*keyDecoder, error) {
 	return d, nil
 }
 
-// builtinDecodeHooks is the decode hooks every load runs, after a caller's:
+// BuiltinDecodeHooks is the decode hooks every load runs, after a caller's:
 // string → time.Duration, comma-separated string → slice, a struct to one of
 // another type through text (textBetween), TextUnmarshaler, and last a value
 // already of its target type set as it is (setTyped).
-func builtinDecodeHooks() []mapstructure.DecodeHookFunc {
+func BuiltinDecodeHooks() []mapstructure.DecodeHookFunc {
 	hooks := []mapstructure.DecodeHookFunc{
 		mapstructure.DecodeHookFuncType(plainInput),
 		mapstructure.StringToTimeDurationHookFunc(),
@@ -260,23 +260,23 @@ func builtinDecodeHooks() []mapstructure.DecodeHookFunc {
 	return hooks
 }
 
-// builtinDecodeHook is builtinDecodeHooks as one, for a decode no caller's
+// BuiltinDecodeHook is BuiltinDecodeHooks as one, for a decode no caller's
 // hook takes part in: a key's text, a tag's, a secret.
-func builtinDecodeHook() mapstructure.DecodeHookFunc {
-	hook := mapstructure.ComposeDecodeHookFunc(builtinDecodeHooks()...)
+func BuiltinDecodeHook() mapstructure.DecodeHookFunc {
+	hook := mapstructure.ComposeDecodeHookFunc(BuiltinDecodeHooks()...)
 	return hook
 }
 
-// entryName is the text naming the entry of key k in a map a source, a
+// EntryName is the text naming the entry of key k in a map a source, a
 // tree or a config holds: its codec's text. A key with no text, or whose
 // MarshalText fails, is named by how it prints, so a diagnostic can still
 // point at it; no key selects that entry.
-func entryName(k reflect.Value) string {
+func EntryName(k reflect.Value) string {
 	kind := k.Kind()
 	if kind == reflect.Interface && !k.IsNil() {
 		k = k.Elem()
 	}
-	c := keyCodecOf(k.Type())
+	c := KeyCodecOf(k.Type())
 	if c != nil {
 		text, err := c.text(k)
 		if err == nil {
@@ -287,14 +287,14 @@ func entryName(k reflect.Value) string {
 	return name
 }
 
-// entryKey is the key of map m whose entry text names, read as a load
+// EntryKey is the key of map m whose entry text names, read as a load
 // reads a source's key into m; ok is false when m holds no such entry.
-func entryKey(m reflect.Value, text string) (reflect.Value, bool) {
-	c := keyCodecOf(m.Type().Key())
+func EntryKey(m reflect.Value, text string) (reflect.Value, bool) {
+	c := KeyCodecOf(m.Type().Key())
 	if c == nil {
 		return reflect.Value{}, false
 	}
-	k, err := c.parse(text)
+	k, err := c.Parse(text)
 	failed := err != nil || !m.MapIndex(k).IsValid()
 	if failed {
 		return reflect.Value{}, false
@@ -302,20 +302,20 @@ func entryKey(m reflect.Value, text string) (reflect.Value, bool) {
 	return k, true
 }
 
-// namedEntry is one entry of a map, named by its key's text.
-type namedEntry struct {
-	name  string
-	value reflect.Value
+// NamedEntry is one entry of a map, named by its key's text.
+type NamedEntry struct {
+	Name  string
+	Value reflect.Value
 }
 
-// sortedEntries is m's entries in the order of their names.
-func sortedEntries(m reflect.Value) []namedEntry {
-	out := make([]namedEntry, 0, m.Len())
+// SortedEntries is m's entries in the order of their names.
+func SortedEntries(m reflect.Value) []NamedEntry {
+	out := make([]NamedEntry, 0, m.Len())
 	for it := m.MapRange(); it.Next(); {
-		out = append(out, namedEntry{name: entryName(it.Key()), value: it.Value()})
+		out = append(out, NamedEntry{Name: EntryName(it.Key()), Value: it.Value()})
 	}
-	slices.SortFunc(out, func(a, b namedEntry) int {
-		cmp := strings.Compare(a.name, b.name)
+	slices.SortFunc(out, func(a, b NamedEntry) int {
+		cmp := strings.Compare(a.Name, b.Name)
 		return cmp
 	})
 	return out

@@ -14,9 +14,9 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/jsontext"
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // Option configures [Load] and the pipeline a [Reloader] re-runs.
@@ -40,7 +40,7 @@ type options struct {
 	variableFilter func(string) bool
 	variableClaims []variableClaim
 	keyClaims      keyClaims
-	envPrefixes    []string // an envPrefixList; empty: the environment is not read
+	envPrefixes    []string // an schema.EnvPrefixList; empty: the environment is not read
 	environ        func() []string
 	files          []fileSource
 	fileParsers    map[string]Parser // by lower-case name suffix; nil removes one
@@ -281,7 +281,7 @@ func WithEnvPrefix(prefix string) Option {
 // [WithUnknownKeys]); claim the shared prefix's variables only other services
 // read with [WithVariablesOf], [WithVariableFilter] or [WithKnownVariables].
 func WithEnvPrefixes(prefixes ...string) Option {
-	list := envPrefixList(prefixes)
+	list := schema.EnvPrefixList(prefixes)
 	option := func(o *options) {
 		o.envPrefixes = list
 	}
@@ -419,7 +419,7 @@ func acceptUnknown(context.Context, *UnknownKeysError) error { return nil }
 // decoder left unused in merged, and the variables under env's prefixes that
 // named no key. Without a handler, unknown keys fail and variables are
 // ignored.
-func (o *options) unknownInput(ctx context.Context, root reflect.Type, schema *schemaNode, merged map[string]any, unused []string, env envSchema, variables []string, additional []UnknownKey) (*UnknownKeysError, error) {
+func (o *options) unknownInput(ctx context.Context, root reflect.Type, node *schema.Node, merged map[string]any, unused []string, env schema.Env, variables []string, additional []UnknownKey) (*UnknownKeysError, error) {
 	if o.unknownKeys == nil {
 		variables = nil
 	}
@@ -428,10 +428,10 @@ func (o *options) unknownInput(ctx context.Context, root reflect.Type, schema *s
 	}
 	unknown := &UnknownKeysError{Type: root, Keys: slices.Clone(additional)}
 	for _, name := range unused {
-		unknown.Keys = append(unknown.Keys, unusedKey(schema, merged, name))
+		unknown.Keys = append(unknown.Keys, unusedKey(node, merged, name))
 	}
 	for _, name := range variables {
-		unknown.Variables = append(unknown.Variables, UnknownKey{Key: name, Suggestion: env.closest(name)})
+		unknown.Variables = append(unknown.Variables, UnknownKey{Key: name, Suggestion: env.Closest(name)})
 	}
 	byKey := func(a, b UnknownKey) int {
 		n := strings.Compare(a.Key, b.Key)
@@ -542,7 +542,7 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 		}
 		hooks = append(hooks, custom)
 	}
-	hooks = append(hooks, builtinDecodeHooks()...)
+	hooks = append(hooks, schema.BuiltinDecodeHooks()...)
 	hook := mapstructure.ComposeDecodeHookFunc(hooks...)
 	return hook
 }

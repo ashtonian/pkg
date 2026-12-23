@@ -59,9 +59,9 @@ func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 	}
 	raw, err := JSONSchema[config]()
 	require.NoError(t, err)
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal(raw, &schema))
-	properties := schema["properties"].(map[string]any)
+	var root map[string]any
+	require.NoError(t, json.Unmarshal(raw, &root))
+	properties := root["properties"].(map[string]any)
 	window := properties["window"].(map[string]any)
 	assert.Equal(t, "string", window["type"])
 	assert.NotContains(t, window, "minimum")
@@ -124,16 +124,16 @@ func TestCollectionBoundsRejectUnconditionallyInvalidNull(t *testing.T) {
 		Named   map[string]int `koanf:"named" validate:"min=1"`
 		Pointer *int           `koanf:"pointer" validate:"min=1"`
 	}
-	schema := jsonSchemaOf[config](t)
+	doc := jsonSchemaOf[config](t)
 	for _, key := range []string{"items", "named", "pointer"} {
-		assert.False(t, matchesConstraint(prop(t, schema, key), nil), key)
+		assert.False(t, matchesConstraint(prop(t, doc, key), nil), key)
 	}
 	_, err := Load[config](t.Context())
 	require.ErrorIs(t, err, ErrValidation)
 }
 
 func TestConditionalConstraintsMatchLoading(t *testing.T) {
-	schema := jsonSchemaOf[omissionConfig](t)
+	doc := jsonSchemaOf[omissionConfig](t)
 	for _, tc := range []struct {
 		key   string
 		value any
@@ -150,10 +150,10 @@ func TestConditionalConstraintsMatchLoading(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/%v", tc.key, tc.value), func(t *testing.T) {
 			_, err := Decode[omissionConfig](t.Context(), map[string]any{tc.key: tc.value, "pin": 123})
 			assert.Equal(t, tc.valid, err == nil, "Load: %v", err)
-			assert.Equal(t, tc.valid, matchesConstraint(prop(t, schema, tc.key), tc.value), "schema: %v", prop(t, schema, tc.key))
+			assert.Equal(t, tc.valid, matchesConstraint(prop(t, doc, tc.key), tc.value), "schema: %v", prop(t, doc, tc.key))
 		})
 	}
-	mode := prop(t, schema, "mode")
+	mode := prop(t, doc, "mode")
 	require.Equal(t, []any{map[string]any{"anyOf": []any{map[string]any{"const": ""}, map[string]any{"type": "string", "enum": []any{"a", "b"}}}}}, mode["allOf"])
 }
 

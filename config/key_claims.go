@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // WithKeysOf claims the keys config type T reads: those of another program
@@ -42,18 +42,18 @@ func WithKeysOf[T any]() Option {
 // keyClaim is the schema of a type WithKeysOf names, or the reason that
 // type has none.
 type keyClaim struct {
-	schema *schemaNode
+	schema *schema.Node
 	err    error
 }
 
 func newKeyClaim(t reflect.Type) keyClaim {
-	schema, err := rootSchema(t)
+	root, err := schema.Root(t)
 	if err != nil {
 		err = fmt.Errorf("claiming the keys of %s: %w", gowalker.TypeText(t), err)
 		refused := keyClaim{err: err}
 		return refused
 	}
-	claim := keyClaim{schema: schema}
+	claim := keyClaim{schema: root}
 	return claim
 }
 
@@ -88,7 +88,7 @@ func (c keyClaims) claims(key keypath.Path) bool {
 // unclaimed is unused, the decoder's names for the keys of tree no field of
 // root reads, without those a WithKeysOf type reads. A name whose whole key
 // the tree does not prove stays.
-func (c keyClaims) unclaimed(root *schemaNode, tree map[string]any, unused []string) []string {
+func (c keyClaims) unclaimed(root *schema.Node, tree map[string]any, unused []string) []string {
 	if len(c) == 0 {
 		return unused
 	}
@@ -102,7 +102,7 @@ func (c keyClaims) unclaimed(root *schemaNode, tree map[string]any, unused []str
 
 // dropClaimedEntries deletes from entries each one whose key names nothing
 // root reads and that a WithKeysOf type reads.
-func (c keyClaims) dropClaimedEntries(root *schemaNode, entries map[string]any) {
+func (c keyClaims) dropClaimedEntries(root *schema.Node, entries map[string]any) {
 	if len(c) == 0 {
 		return
 	}

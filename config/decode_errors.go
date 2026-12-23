@@ -8,9 +8,9 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // decodeErrors rewrites a decode failure so it names keys in this package's
@@ -27,7 +27,7 @@ import (
 // name is withheld too. Every other failure keeps its message under its
 // translated key, and errors.As still reaches its *mapstructure.DecodeError.
 // tree is the merged source tree that was decoded.
-func decodeErrors(root *schemaNode, tree any, err error) error {
+func decodeErrors(root *schema.Node, tree any, err error) error {
 	out, _ := withhold(root, tree, err)
 	return out
 }
@@ -48,22 +48,22 @@ func (e *decodeFailure) Unwrap() error { return e.err }
 // withhold returns e with every failure renamed or replaced, and whether it
 // changed any. A wrapper around a changed failure is rebuilt with its own
 // text, when that text can be told apart from what it wraps.
-func withhold(root *schemaNode, tree any, e error) (error, bool) {
+func withhold(root *schema.Node, tree any, e error) (error, bool) {
 	switch u := e.(type) {
 	case *mapstructure.DecodeError:
 		p, _, used, exact := treeKey(root, tree, u.Name())
-		safe := diagnosticPath(root, p)
+		safe := schema.DiagnosticPath(root, p)
 		if len(safe) < len(p) {
 			err := fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.OrRoot())
 			return err, true
 		}
-		c, n, err := root.walkTo(cursor{}, p)
-		matched := !exact && err == nil && n.kind == nodeLeaf && n.typ.Kind() == reflect.Map && strings.HasPrefix(u.Name()[used:], "[")
+		c, n, err := root.WalkTo(schema.Cursor{}, p)
+		matched := !exact && err == nil && n.Kind == schema.NodeLeaf && n.Type.Kind() == reflect.Map && strings.HasPrefix(u.Name()[used:], "[")
 		if matched {
-			// A map whose keys have no text (see keyCodec) decodes whole,
+			// A map whose keys have no text (see schema.KeyCodec) decodes whole,
 			// so the decoder's name for the entry that failed, written as
 			// the source keyed it, is no key of this package's.
-			err = fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.OrRoot(), gowalker.TypeText(n.typ))
+			err = fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.OrRoot(), gowalker.TypeText(n.Type))
 			return err, true
 		}
 		if !exact || err != nil {
@@ -89,14 +89,14 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 		}
 		// A struct field's name covers a value given to the struct itself: a
 		// scalar where an Auth block belongs may be the credential.
-		named := n.kind == nodeBranch && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && isSensitiveName(p[len(p)-1].Name) &&
-			c.owner.Tag.Get("sensitive") != "false"
+		named := n.Kind == schema.NodeBranch && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && schema.IsSensitiveName(p[len(p)-1].Name) &&
+			c.Owner.Tag.Get("sensitive") != "false"
 		switch {
-		case c.sensitive() || named:
-			err = fmt.Errorf("'%s' cannot be decoded into %s (the value is sensitive and not shown)", key, gowalker.TypeText(n.typ))
+		case c.Sensitive() || named:
+			err = fmt.Errorf("'%s' cannot be decoded into %s (the value is sensitive and not shown)", key, gowalker.TypeText(n.Type))
 			return err, true
-		case mayHoldSensitive(n.typ, map[reflect.Type]bool{}):
-			err = fmt.Errorf("'%s' cannot be decoded into %s (it may hold a sensitive value, so the value is not shown)", key, gowalker.TypeText(n.typ))
+		case schema.MayHoldSensitive(n.Type, map[reflect.Type]bool{}):
+			err = fmt.Errorf("'%s' cannot be decoded into %s (it may hold a sensitive value, so the value is not shown)", key, gowalker.TypeText(n.Type))
 			return err, true
 		}
 		err = &decodeFailure{key: key, err: u}

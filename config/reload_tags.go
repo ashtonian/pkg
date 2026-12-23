@@ -7,13 +7,15 @@ import (
 	"slices"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 const (
-	// ReloadRestart is the default reload class: a process restart is required.
-	ReloadRestart = "restart"
-	// ReloadLive declares that an applier applies changes in place.
-	ReloadLive = "live"
+	// ReloadRestart, "restart", is the default reload class: a process restart
+	// is required.
+	ReloadRestart = schema.ReloadRestart
+	// ReloadLive, "live", declares that an applier applies changes in place.
+	ReloadLive = schema.ReloadLive
 )
 
 // WithReloadTags enables the schema's reload classes for change routing.
@@ -47,30 +49,30 @@ func RestartChanges(changes []Change) []Change {
 	return restartChanges
 }
 
-func hasReloadTags(root *schemaNode) bool {
-	seen := map[*schemaNode]bool{}
-	var walk func(*schemaNode) bool
-	walk = func(n *schemaNode) bool {
+func hasReloadTags(root *schema.Node) bool {
+	seen := map[*schema.Node]bool{}
+	var walk func(*schema.Node) bool
+	walk = func(n *schema.Node) bool {
 		if n == nil || seen[n] {
 			return false
 		}
 		seen[n] = true
-		for _, f := range n.fields {
-			if f.reload != "" || walk(f.node) {
+		for _, f := range n.Fields {
+			if f.Reload != "" || walk(f.Node) {
 				return true
 			}
 		}
-		r := n.remain
+		r := n.Remain
 		if r != nil {
-			if r.reload != "" {
+			if r.Reload != "" {
 				return true
 			}
-			m, err := r.node(metadataOf)
+			m, err := r.Node(schema.MetadataOf)
 			if err == nil && walk(m) {
 				return true
 			}
 		}
-		ok := walk(n.elem)
+		ok := walk(n.Elem)
 		return ok
 	}
 	ok := walk(root)
@@ -90,48 +92,48 @@ func (a *application) owner(p keypath.Path, f Field) int {
 
 func (a *application) checkReloadOwnership() error {
 	claimed := make([]bool, len(a.appliers))
-	walking := map[*schemaNode]bool{}
-	var walk func(*schemaNode, cursor) error
+	walking := map[*schema.Node]bool{}
+	var walk func(*schema.Node, schema.Cursor) error
 	// claim checks that an applier owns c, a value's key pattern.
-	var claim func(cursor) error
-	walk = func(n *schemaNode, c cursor) error {
+	var claim func(schema.Cursor) error
+	walk = func(n *schema.Node, c schema.Cursor) error {
 		if !walking[n] {
 			walking[n] = true
 			defer delete(walking, n)
-			switch n.kind {
-			case nodeBranch:
-				if len(n.fields) > 0 || n.remain != nil {
-					for _, f := range n.fields {
-						err := walk(f.node, c.intoField(f))
+			switch n.Kind {
+			case schema.NodeBranch:
+				if len(n.Fields) > 0 || n.Remain != nil {
+					for _, f := range n.Fields {
+						err := walk(f.Node, c.IntoField(f))
 						if err != nil {
 							return err
 						}
 					}
-					if n.remain == nil {
+					if n.Remain == nil {
 						return nil
 					}
-					m := n.remainMember(c.sensitive())
-					if m.kind == memberRemain {
-						err := claim(m.cursor(c)) // compared whole, at section[*]
+					m := n.RemainMember(c.Sensitive())
+					if m.Kind == schema.MemberRemain {
+						err := claim(m.Cursor(c)) // compared whole, at section[*]
 						return err
 					}
-					elem, err := m.node(metadataOf)
+					elem, err := m.Node(schema.MetadataOf)
 					if err != nil {
 						return err
 					}
-					err = walk(elem, m.cursor(c))
+					err = walk(elem, m.Cursor(c))
 					return err
 				}
-			case nodeMap, nodeList:
-				kind := n.typ.Kind()
+			case schema.NodeMap, schema.NodeList:
+				kind := n.Type.Kind()
 				if kind != reflect.Array {
-					err := walk(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem()))
+					err := walk(n.Elem, c.IntoEntry(keypath.Segment{Kind: keypath.SegAny}, n.Type.Elem()))
 					return err
 				}
-				typ := n.typ.Len()
+				typ := n.Type.Len()
 				if typ > 0 {
-					for i := range n.typ.Len() {
-						err := walk(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegIndex, Index: i}, n.typ.Elem()))
+					for i := range n.Type.Len() {
+						err := walk(n.Elem, c.IntoEntry(keypath.Segment{Kind: keypath.SegIndex, Index: i}, n.Type.Elem()))
 						if err != nil {
 							return err
 						}
@@ -143,23 +145,23 @@ func (a *application) checkReloadOwnership() error {
 		err := claim(c)
 		return err
 	}
-	claim = func(c cursor) error {
-		s := cmp.Or(c.owner.Reload, ReloadRestart)
+	claim = func(c schema.Cursor) error {
+		s := cmp.Or(c.Owner.Reload, ReloadRestart)
 		if s == ReloadRestart {
 			return nil
 		}
-		representative, err := a.representative(c.path)
+		representative, err := a.representative(c.Path)
 		if err != nil {
 			return err
 		}
 		owners := a.owners.of(representative)
 		if owners < 0 {
-			err = fmt.Errorf("%w: live key %s has no applier", ErrSchema, c.path)
+			err = fmt.Errorf("%w: live key %s has no applier", ErrSchema, c.Path)
 			return err
 		}
 		claimed[owners] = true
 		for _, prefix := range a.owners {
-			candidate, ok := instanceOf(prefix.path, c.path, representative)
+			candidate, ok := instanceOf(prefix.path, c.Path, representative)
 			if ok {
 				i := a.owners.of(candidate)
 				if i >= 0 {
@@ -169,7 +171,7 @@ func (a *application) checkReloadOwnership() error {
 		}
 		return nil
 	}
-	err := walk(a.root, cursor{})
+	err := walk(a.root, schema.Cursor{})
 	if err != nil {
 		return err
 	}
@@ -221,13 +223,13 @@ func (a *application) representative(pattern keypath.Path) (keypath.Path, error)
 		if seg.Kind != keypath.SegAny {
 			continue
 		}
-		c, n, err := a.root.walkTo(cursor{}, p[:i])
+		c, n, err := a.root.WalkTo(schema.Cursor{}, p[:i])
 		if err != nil {
 			err = fmt.Errorf("%w: checking reload ownership: %w", ErrSchema, err)
 			return nil, err
 		}
-		if n.kind == nodeMap || n.kind == nodeBranch {
-			matched := n.kind == nodeBranch && n.remainMember(c.sensitive()).kind == memberRemain
+		if n.Kind == schema.NodeMap || n.Kind == schema.NodeBranch {
+			matched := n.Kind == schema.NodeBranch && n.RemainMember(c.Sensitive()).Kind == schema.MemberRemain
 			if matched {
 				continue
 			}
@@ -240,14 +242,14 @@ func (a *application) representative(pattern keypath.Path) (keypath.Path, error)
 						break
 					}
 				}
-				matched = !collision && (n.kind == nodeMap || n.collects(keypath.MemberSegment(name)))
+				matched = !collision && (n.Kind == schema.NodeMap || n.Collects(keypath.MemberSegment(name)))
 				if matched {
 					break
 				}
 				name += "_"
 			}
 			p[i] = keypath.Segment{Kind: keypath.SegKey, Name: name}
-			if n.kind == nodeBranch {
+			if n.Kind == schema.NodeBranch {
 				p[i] = keypath.MemberSegment(name)
 			}
 		} else {

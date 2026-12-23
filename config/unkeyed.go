@@ -5,8 +5,8 @@ import (
 	"reflect"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // A typed section a source sets — a Server from WithDefaults or a provider —
@@ -28,7 +28,7 @@ type unkeyedFields struct {
 	section reflect.Type // past pointers
 	fields  []unkeyedField
 	// whole is the length of path's prefix naming the outermost map the
-	// merge holds with its own keys (see keysAsText), which any higher
+	// merge holds with its own keys (see schema.KeysAsText), which any higher
 	// source setting anything there replaces whole; 0 for none.
 	whole int
 }
@@ -167,7 +167,7 @@ func replaces(tree map[string]any, u unkeyedFields) bool {
 
 // apply sets each kept section's unkeyed fields on cfg, the decoded config
 // of root's type, addressable.
-func (s unkeyedSections) apply(root *schemaNode, cfg reflect.Value) {
+func (s unkeyedSections) apply(root *schema.Node, cfg reflect.Value) {
 	if len(s) == 0 {
 		return
 	}
@@ -180,7 +180,7 @@ func (s unkeyedSections) apply(root *schemaNode, cfg reflect.Value) {
 // map entry is not addressable, so it is copied, set and stored back. A
 // path the decoded config does not reach is left alone: nothing decoded
 // there for the section to belong to.
-func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keypath.Path) {
+func (u unkeyedFields) setAt(v reflect.Value, n *schema.Node, p keypath.Path) {
 	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return
@@ -196,33 +196,33 @@ func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keypath.Path) {
 	}
 	seg := p[0]
 	switch {
-	case n.kind == nodeBranch:
-		m, ok := n.memberAt(seg)
+	case n.Kind == schema.NodeBranch:
+		m, ok := n.MemberAt(seg)
 		if !ok {
 			return
 		}
-		slot, via, ok := m.slot(v)
+		slot, via, ok := m.Slot(v)
 		if !ok {
 			return
 		}
-		sn, err := m.slotNode(schemaOf)
+		sn, err := m.SlotNode(schema.Of)
 		if err != nil {
 			return
 		}
 		u.setAt(slot, sn, append(via, p[1:]...))
-	case seg.Kind == keypath.SegKey && n.kind == nodeMap && v.Kind() == reflect.Map:
-		k, ok := entryKey(v, seg.Name)
+	case seg.Kind == keypath.SegKey && n.Kind == schema.NodeMap && v.Kind() == reflect.Map:
+		k, ok := schema.EntryKey(v, seg.Name)
 		if !ok {
 			return
 		}
 		e := reflect.New(v.Type().Elem()).Elem()
 		e.Set(v.MapIndex(k))
-		u.setAt(e, n.elem, p[1:])
+		u.setAt(e, n.Elem, p[1:])
 		v.SetMapIndex(k, e)
-	case seg.Kind == keypath.SegIndex && (v.Kind() == reflect.Slice || v.Kind() == reflect.Array) && n.elem != nil:
+	case seg.Kind == keypath.SegIndex && (v.Kind() == reflect.Slice || v.Kind() == reflect.Array) && n.Elem != nil:
 		vLen := v.Len()
 		if seg.Index < vLen {
-			u.setAt(v.Index(seg.Index), n.elem, p[1:])
+			u.setAt(v.Index(seg.Index), n.Elem, p[1:])
 		}
 	}
 }

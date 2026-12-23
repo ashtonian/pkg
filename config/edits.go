@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // A key edit is one concrete key set to a value — CheckKey's key, each of
@@ -31,7 +32,7 @@ type edit struct {
 	// parent is the node holding path's last segment: the struct, map or
 	// list it selects from, or what the key reaches beneath — beneath a key
 	// a remain field collects, the node of the field's element type.
-	parent  *schemaNode
+	parent  *schema.Node
 	value   any
 	safe    string       // path as diagnostics may show it
 	aliased []string     // each field the key names by a former name, as a load reports it
@@ -42,58 +43,58 @@ type edit struct {
 }
 
 // resolveKey parses key and spells it canonically (see resolveSchemaPath).
-func resolveKey(schema *schemaNode, key string) (keypath.Path, *schemaNode, []string, *KeyError) {
+func resolveKey(root *schema.Node, key string) (keypath.Path, *schema.Node, []string, *KeyError) {
 	p, err := keypath.Parse(key)
 	if err != nil {
 		keyError := unparsedKeyError(key, err)
 		return nil, nil, nil, keyError
 	}
-	parent, aliased, ke := resolveSchemaPath(schema, p)
+	parent, aliased, ke := resolveSchemaPath(root, p)
 	return p, parent, aliased, ke
 }
 
 // resolveSchemaPath spells p, in place, the one way this package prints it: each
 // field segment as its field's key, a map entry by the text of the key it
-// decodes to (see keyCodec), and a key beneath an interface, or one a
+// decodes to (see schema.KeyCodec), and a key beneath an interface, or one a
 // remain field collects, as a field wherever it can be one. It returns the
 // node holding p's last segment and each field p names by a former name. A
 // key that is empty, is not concrete or names nothing config reads is an
 // Unknown *KeyError; one a section's remain field collects resolves as
-// walkTo resolves it (see schemaNode.collects).
-func resolveSchemaPath(schema *schemaNode, p keypath.Path) (parent *schemaNode, aliased []string, ke *KeyError) {
-	parent, aliased, ke = resolveKeyPath(schema, p, false)
+// WalkTo resolves it (see schema.Node.Collects).
+func resolveSchemaPath(root *schema.Node, p keypath.Path) (parent *schema.Node, aliased []string, ke *KeyError) {
+	parent, aliased, ke = resolveKeyPath(root, p, false)
 	return parent, aliased, ke
 }
 
 // resolveWrittenPath is resolveSchemaPath for a key as a source writes it,
 // which does not say whether each name is a struct's field or a map's
 // entry: each named segment is read as the one its place in schema holds.
-func resolveWrittenPath(schema *schemaNode, p keypath.Path) *KeyError {
-	_, _, ke := resolveKeyPath(schema, p, true)
+func resolveWrittenPath(root *schema.Node, p keypath.Path) *KeyError {
+	_, _, ke := resolveKeyPath(root, p, true)
 	return ke
 }
 
-func resolveKeyPath(schema *schemaNode, p keypath.Path, asWritten bool) (parent *schemaNode, aliased []string, ke *KeyError) {
+func resolveKeyPath(root *schema.Node, p keypath.Path, asWritten bool) (parent *schema.Node, aliased []string, ke *KeyError) {
 	if len(p) == 0 {
-		ke = newKeyError(schema, p, true, notRead(p, "a key names one value, not the whole config"))
+		ke = newKeyError(root, p, true, schema.NotRead(p, "a key names one value, not the whole config"))
 		return nil, nil, ke
 	}
 	unknown := func(err error) *KeyError {
-		unknown := newKeyError(schema, p, true, err)
+		unknown := newKeyError(root, p, true, err)
 		return unknown
 	}
-	n := schema
+	n := root
 	for i := range p {
 		s := &p[i]
 		if s.Kind == keypath.SegAny {
-			ke = unknown(notConcrete(p))
+			ke = unknown(schema.NotConcrete(p))
 			return nil, nil, ke
 		}
 		parent = n
 		named := s.Kind == keypath.SegField || s.Kind == keypath.SegKey
 		if asWritten && named {
 			*s = keypath.MemberSegment(s.Name)
-			if n.kind == nodeMap {
+			if n.Kind == schema.NodeMap {
 				s.Kind = keypath.SegKey
 			}
 		}
@@ -103,16 +104,16 @@ func resolveKeyPath(schema *schemaNode, p keypath.Path, asWritten bool) (parent 
 			return nil, nil, ke
 		}
 		if former != "" {
-			aliased = append(aliased, aliasNote(schema, p[:i].Field(former), p[:i+1]))
+			aliased = append(aliased, aliasNote(root, p[:i].Field(former), p[:i+1]))
 		}
 		// The cursor starts at p[:i], so a fault names where it is.
-		_, next, err := n.walkTo(cursor{path: slices.Clip(p[:i])}, p[i:i+1])
+		_, next, err := n.WalkTo(schema.Cursor{Path: slices.Clip(p[:i])}, p[i:i+1])
 		if err != nil {
-			var f *keyFault
-			if errors.As(err, &f) && n.kind == nodeBranch && s.Kind == keypath.SegField {
+			var f *schema.KeyFault
+			if errors.As(err, &f) && n.Kind == schema.NodeBranch && s.Kind == keypath.SegField {
 				closest := closestField(n, s.Name)
 				if closest != "" {
-					f.suggestion = p[:i].Field(closest)
+					f.Suggestion = p[:i].Field(closest)
 				}
 			}
 			ke = unknown(err)
@@ -127,30 +128,30 @@ func resolveKeyPath(schema *schemaNode, p keypath.Path, asWritten bool) (parent 
 // this package prints it: a field by its key, not a former name or another
 // letter case; a key n's remain field collects, or one beneath an
 // interface, as a field wherever it can be one; and a map entry by the text
-// of the key it decodes to (see keyCodec), which must read back to that key.
+// of the key it decodes to (see schema.KeyCodec), which must read back to that key.
 // [*] and an index are left as written. former is the former name a field
 // was named by, or "". resolveSchemaPath and applierPrefix spell every
 // segment through it, so a key and an applier's prefix are spelled alike.
-func spellSegment(n *schemaNode, p keypath.Path, i int) (former string, err error) {
+func spellSegment(n *schema.Node, p keypath.Path, i int) (former string, err error) {
 	s := &p[i]
 	switch {
-	case n.kind == nodeDynamic && s.Kind == keypath.SegKey, n.kind == nodeBranch && n.collects(*s):
+	case n.Kind == schema.NodeDynamic && s.Kind == keypath.SegKey, n.Kind == schema.NodeBranch && n.Collects(*s):
 		*s = keypath.MemberSegment(s.Name)
-	case n.kind == nodeBranch && s.Kind == keypath.SegField:
-		// A field spelled as a map key is left as written: walkTo refuses
+	case n.Kind == schema.NodeBranch && s.Kind == keypath.SegField:
+		// A field spelled as a map key is left as written: WalkTo refuses
 		// it.
-		f, alias := n.lookup(s.Name)
+		f, alias := n.Lookup(s.Name)
 		if f != nil {
 			written := s.Name
-			s.Name = f.key
+			s.Name = f.Key
 			if alias {
 				return written, nil
 			}
 		}
-	case n.kind == nodeMap && s.Kind == keypath.SegKey:
-		text, err := n.keys.canonical(s.Name)
+	case n.Kind == schema.NodeMap && s.Kind == keypath.SegKey:
+		text, err := n.Keys.Canonical(s.Name)
 		if err != nil {
-			err = notRead(p, "%s is keyed by %s, which the entry's key does not decode into", p[:i], typeText{n.typ.Key()})
+			err = schema.NotRead(p, "%s is keyed by %s, which the entry's key does not decode into", p[:i], schema.TypeText{Type: n.Type.Key()})
 			return "", err
 		}
 		s.Name = text
@@ -160,8 +161,8 @@ func spellSegment(n *schemaNode, p keypath.Path, i int) (former string, err erro
 
 // aliasNote is how a load reports a key written under a former field name:
 // the key as written and as it is now, or only the part diagnostics may show.
-func aliasNote(schema *schemaNode, written, now keypath.Path) string {
-	safe := diagnosticPath(schema, now)
+func aliasNote(root *schema.Node, written, now keypath.Path) string {
+	safe := schema.DiagnosticPath(root, now)
 	if len(safe) < len(now) {
 		note := safe.String() + " (sensitive contents)"
 		return note
@@ -179,14 +180,14 @@ func aliasNote(schema *schemaNode, written, now keypath.Path) string {
 // neither can be the one meant — one whose value does not rewrite, and one
 // the batch leaves nothing to set (see unsettable). Each edit owns its
 // value.
-func prepareEdits(schema *schemaNode, entries map[string]any) (edits []edit, refused []*KeyError) {
+func prepareEdits(root *schema.Node, entries map[string]any) (edits []edit, refused []*KeyError) {
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
-		p, parent, aliased, ke := resolveKey(schema, key)
+		p, parent, aliased, ke := resolveKey(root, key)
 		if ke != nil {
 			refused = append(refused, ke)
 			continue
 		}
-		edits = append(edits, edit{path: p, parent: parent, value: copyInput(entries[key]), safe: shownKey(schema, p), aliased: aliased})
+		edits = append(edits, edit{path: p, parent: parent, value: copyInput(entries[key]), safe: shownKey(root, p), aliased: aliased})
 	}
 	slices.SortStableFunc(edits, func(a, b edit) int {
 		paths := comparePaths(a.path, b.path)
@@ -199,26 +200,26 @@ func prepareEdits(schema *schemaNode, entries map[string]any) (edits []edit, ref
 			same++
 		}
 		if same > i+1 {
-			refused = append(refused, newKeyError(schema, edits[i].path, false, refuse("the key is set more than once, under different spellings")))
+			refused = append(refused, newKeyError(root, edits[i].path, false, refuse("the key is set more than once, under different spellings")))
 		} else {
 			kept = append(kept, edits[i])
 		}
 		i = same
 	}
-	edits, failed := rewriteEdits(schema, kept)
-	edits, unset := unsettable(schema, edits)
+	edits, failed := rewriteEdits(root, kept)
+	edits, unset := unsettable(root, edits)
 	refused = sortKeyErrors(slices.Concat(refused, failed, unset))
 	return edits, refused
 }
 
 // rewriteEdits rewrites each edit's value (see rewrite), refusing those that
 // do not rewrite.
-func rewriteEdits(schema *schemaNode, edits []edit) (kept []edit, refused []*KeyError) {
+func rewriteEdits(root *schema.Node, edits []edit) (kept []edit, refused []*KeyError) {
 	kept = edits[:0]
 	for _, e := range edits {
-		err := e.rewrite(schema)
+		err := e.rewrite(root)
 		if err != nil {
-			refused = append(refused, newKeyError(schema, e.path, false, err))
+			refused = append(refused, newKeyError(root, e.path, false, err))
 			continue
 		}
 		kept = append(kept, e)
@@ -231,7 +232,7 @@ func rewriteEdits(schema *schemaNode, edits []edit) (kept []edit, refused []*Key
 // elements, where the key selects one — a number, a string, null — and a key
 // selecting an element of a value where an earlier key selects a field or
 // entry of it, which no one value can hold both of. The earlier edit stands.
-func unsettable(schema *schemaNode, edits []edit) (kept []edit, refused []*KeyError) {
+func unsettable(root *schema.Node, edits []edit) (kept []edit, refused []*KeyError) {
 	kept = edits[:0]
 	var open []int // kept edits whose key holds the edit being looked at, outermost first
 	for _, e := range edits {
@@ -242,7 +243,7 @@ func unsettable(schema *schemaNode, edits []edit) (kept []edit, refused []*KeyEr
 			h := kept[open[len(open)-1]]
 			next := e.path[len(h.path)]
 			if !canSelect(h.value, next) {
-				refused = append(refused, newKeyError(schema, e.path, false, refuse("%s is set to a value with no %s beneath it", h.path, shownText(selects(next)))))
+				refused = append(refused, newKeyError(root, e.path, false, refuse("%s is set to a value with no %s beneath it", h.path, schema.ShownText(selects(next)))))
 				continue
 			}
 		}
@@ -250,7 +251,7 @@ func unsettable(schema *schemaNode, edits []edit) (kept []edit, refused []*KeyEr
 			prev := kept[len(kept)-1].path
 			c := commonPrefix(prev, e.path)
 			if c < len(prev) && c < len(e.path) && (prev[c].Kind == keypath.SegIndex) != (e.path[c].Kind == keypath.SegIndex) {
-				refused = append(refused, newKeyError(schema, e.path, false, refuse("keys beneath %s select both its elements and its keys", e.path[:c])))
+				refused = append(refused, newKeyError(root, e.path, false, refuse("keys beneath %s select both its elements and its keys", e.path[:c])))
 				continue
 			}
 		}
@@ -268,7 +269,7 @@ func canSelect(value any, s keypath.Segment) bool {
 		return false
 	}
 	if s.Kind == keypath.SegIndex {
-		ok := isList(v)
+		ok := schema.IsList(v)
 		return ok
 	}
 	ok := v.Kind() == reflect.Map
@@ -379,30 +380,30 @@ func joinKeyErrors(errs []*KeyError) error {
 // sections whole (see keyWalk). The value is rewritten where it sits, inside
 // its parent, so its field's tags apply. The keys inside it that no field
 // reads are recorded in e.unknown.
-func (e *edit) rewrite(schema *schemaNode) error {
-	w := keyWalk{schema: schema}
+func (e *edit) rewrite(root *schema.Node) error {
+	w := keyWalk{schema: root}
 	last := e.path[len(e.path)-1]
 	at := e.path[:len(e.path)-1]
-	value, _ := stringKeysIn(e.value)
+	value, _ := schema.StringKeysIn(e.value)
 	if e.parent != nil {
-		switch e.parent.kind {
-		case nodeBranch:
-			out := w.structMap(e.parent.typ, reflect.ValueOf(map[string]any{last.Name: value}), at)
+		switch e.parent.Kind {
+		case schema.NodeBranch:
+			out := w.structMap(e.parent.Type, reflect.ValueOf(map[string]any{last.Name: value}), at)
 			m, ok := out.(map[string]any)
 			if ok {
 				value = m[last.Name]
 			}
-		case nodeMap, nodeList:
-			value = w.value(e.parent.typ.Elem(), value, e.path)
+		case schema.NodeMap, schema.NodeList:
+			value = w.value(e.parent.Type.Elem(), value, e.path)
 		}
 	}
 	e.value, e.unknown, e.unkeyed = value, w.unknown, w.unkeyed
 	switch {
 	case len(w.twice) > 0:
-		err := refuse("keys spelled two ways set one key: %s", shownText(strings.Join(w.twice, ", ")))
+		err := refuse("keys spelled two ways set one key: %s", schema.ShownText(strings.Join(w.twice, ", ")))
 		return err
 	case len(w.notJSON) > 0:
-		err := refuse("format:\"json\" values that are not JSON: %s", shownText(strings.Join(w.notJSON, ", ")))
+		err := refuse("format:\"json\" values that are not JSON: %s", schema.ShownText(strings.Join(w.notJSON, ", ")))
 		return err
 	}
 	return nil
@@ -422,12 +423,12 @@ func editsUnkeyed(edits []edit) []unkeyedFields {
 // at each index. It reads below only for the length of a list an edit
 // indexes, calls it at most once and changes neither below nor the edits. An
 // edit whose index it refuses is left out, in refused.
-func setEdits(schema *schemaNode, below func() map[string]any, edits []edit) (tree map[string]any, refused []*KeyError) {
+func setEdits(root *schema.Node, below func() map[string]any, edits []edit) (tree map[string]any, refused []*KeyError) {
 	t := newEditTree(below)
 	for i := range edits {
 		err := t.set(&edits[i])
 		if err != nil {
-			refused = append(refused, newKeyError(schema, edits[i].path, false, err))
+			refused = append(refused, newKeyError(root, edits[i].path, false, err))
 		}
 	}
 	return t.tree, refused
@@ -518,17 +519,17 @@ func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 }
 
 // setEntry is set in typed, a map with its own keys an earlier edit of a key
-// holding e's set (see keysAsText): it replaces what lies below whole, and
+// holding e's set (see schema.KeysAsText): it replaces what lies below whole, and
 // e sets the entry its key's text reads as.
 func (e *edit) setEntry(typed reflect.Value, i int) (any, error) {
-	c := keyCodecOf(typed.Type().Key())
+	c := schema.KeyCodecOf(typed.Type().Key())
 	if c == nil {
-		err := refuse("%s is keyed by %s, which has no text to select an entry by", e.path[:i], typeText{typed.Type().Key()})
+		err := refuse("%s is keyed by %s, which has no text to select an entry by", e.path[:i], schema.TypeText{Type: typed.Type().Key()})
 		return nil, err
 	}
-	k, err := c.parse(e.path[i].Name)
+	k, err := c.Parse(e.path[i].Name)
 	if err != nil {
-		err = refuse("%s is keyed by %s, which the entry's key does not decode into", e.path[:i], typeText{typed.Type().Key()})
+		err = refuse("%s is keyed by %s, which the entry's key does not decode into", e.path[:i], schema.TypeText{Type: typed.Type().Key()})
 		return nil, err
 	}
 	var at any
@@ -540,7 +541,7 @@ func (e *edit) setEntry(typed reflect.Value, i int) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	setEntry := setMapValue(typed, k, reflect.ValueOf(&child).Elem()).Interface()
+	setEntry := schema.SetMapValue(typed, k, reflect.ValueOf(&child).Elem()).Interface()
 	return setEntry, nil
 }
 
@@ -568,7 +569,7 @@ func (e *edit) setElement(tree any, beneath func() any, i int) (any, error) {
 	edits, editing := tree.(listEdit)
 	if tree != nil && !editing {
 		rv := reflect.ValueOf(tree)
-		if !isList(rv) {
+		if !schema.IsList(rv) {
 			err := refuse("keys beneath %s select both its elements and its keys", e.path[:i])
 			return nil, err
 		}
@@ -627,7 +628,7 @@ func entryOf(v any, key string) any {
 // inputElem is v's element at index i, when v is a list that long.
 func inputElem(v any, i int) any {
 	l := reflect.ValueOf(v)
-	matched := !l.IsValid() || !isList(l) || i >= l.Len()
+	matched := !l.IsValid() || !schema.IsList(l) || i >= l.Len()
 	if matched {
 		return nil
 	}

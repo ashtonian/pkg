@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"errors"
@@ -7,14 +7,15 @@ import (
 	"runtime"
 	"slices"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
 // tagKeys are the struct tag keys config reads.
-var tagKeys = []string{"alias", "default", "desc", "env", "envref", "example", "format", "koanf", "reload", "secret", "sensitive", "sep", "validate"}
+var tagKeys = []string{"alias", "default", "desc", "env", "envref", "example", "format", "koanf", "reload", "secret", "sensitive", "sep", "validate"} //nolint:gochecknoglobals // immutable table
 
-// foreignTagDeclarer is config.ForeignTagDeclarer.
-type foreignTagDeclarer interface {
+// ForeignTagDeclarer is config.ForeignTagDeclarer.
+type ForeignTagDeclarer interface {
 	ForeignTagKeys() []string
 }
 
@@ -28,7 +29,7 @@ type misspeltTagKey struct {
 }
 
 func (m misspeltTagKey) err() error {
-	err := fmt.Errorf("%w: field %s of %s has tag key %q; did you mean %q? List a key another library reads in %s's ForeignTagKeys method", ErrSchema, m.field, gowalker.TypeText(m.declaring), m.written, m.meant, gowalker.TypeText(m.declaring))
+	err := fmt.Errorf("%w: field %s of %s has tag key %q; did you mean %q? List a key another library reads in %s's ForeignTagKeys method", cfgerr.ErrSchema, m.field, gowalker.TypeText(m.declaring), m.written, m.meant, gowalker.TypeText(m.declaring))
 	return err
 }
 
@@ -58,9 +59,9 @@ func misspeltTagKeys(shape *gowalker.Shape, foreign map[reflect.Type][]string) [
 func foreignTagKeys(t reflect.Type, cache map[reflect.Type][]string) []string {
 	keys, ok := cache[t]
 	if !ok {
-		matched := declaresMethod(t, "ForeignTagKeys") && reflect.PointerTo(t).Implements(reflect.TypeFor[foreignTagDeclarer]())
+		matched := declaresMethod(t, "ForeignTagKeys") && reflect.PointerTo(t).Implements(reflect.TypeFor[ForeignTagDeclarer]())
 		if matched {
-			keys = reflect.New(t).Interface().(foreignTagDeclarer).ForeignTagKeys()
+			keys = reflect.New(t).Interface().(ForeignTagDeclarer).ForeignTagKeys()
 		}
 		cache[t] = keys
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -92,7 +93,7 @@ type Change struct {
 // pointer anywhere in either config — inside a value compared whole
 // included — are ErrSchema errors.
 func Diff[T any](old, next *T) ([]Change, error) {
-	root, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
 	}
@@ -116,13 +117,13 @@ func rootValue[T any](cfg *T) reflect.Value {
 	return elem
 }
 
-func compareOrd(a, b []ordSeg) int {
+func compareOrd(a, b []schema.OrdSeg) int {
 	for i := range min(len(a), len(b)) {
-		c := cmp.Compare(a[i].n, b[i].n)
+		c := cmp.Compare(a[i].N, b[i].N)
 		if c != 0 {
 			return c
 		}
-		c = strings.Compare(a[i].s, b[i].s)
+		c = strings.Compare(a[i].S, b[i].S)
 		if c != 0 {
 			return c
 		}
@@ -136,9 +137,9 @@ func compareOrd(a, b []ordSeg) int {
 // allocated for a key that compares equal beyond what reflection needs to
 // read a map. The delta emit receives is the walk's own: valid only during
 // the call.
-func compare(root *schemaNode, a, b reflect.Value, emit func(*delta)) error {
+func compare(root *schema.Node, a, b reflect.Value, emit func(*delta)) error {
 	w := &comparer{emit: emit}
-	w.node(root, frame{}, a, b)
+	w.node(root, schema.Frame{}, a, b)
 	return w.err
 }
 
@@ -146,13 +147,13 @@ func compare(root *schemaNode, a, b reflect.Value, emit func(*delta)) error {
 // the node of the key's declared type and f the frame there. A key whose
 // node is unknown — its path cannot be followed on the new side — is
 // compared whole and redacted.
-func compareFrom(at keyRef, n *schemaNode, f frame, a, b side, emit func(*delta)) error {
+func compareFrom(at keyRef, n *schema.Node, f schema.Frame, a, b schema.Side, emit func(*delta)) error {
 	w := &comparer{emit: emit, path: slices.Clone(at.path), ord: slices.Clone(at.ord)}
 	if n == nil {
 		if !w.checked(a) || !w.checked(b) || sameValue(a, b) {
 			return w.err
 		}
-		w.report(deltaValue, a.present != b.present || a.isNil != b.isNil, true, true, a, b)
+		w.report(deltaValue, a.Present != b.Present || a.IsNil != b.IsNil, true, true, a, b)
 		return w.err
 	}
 	w.resolved(n, f, a, b)
@@ -162,9 +163,9 @@ func compareFrom(at keyRef, n *schemaNode, f frame, a, b side, emit func(*delta)
 // compareEvery walks v, a config of root's schema, and calls emit for every
 // key it holds, equal to itself: a delta whose two sides are one value, by
 // the rules a comparison follows.
-func compareEvery(root *schemaNode, v reflect.Value, emit func(*delta)) error {
+func compareEvery(root *schema.Node, v reflect.Value, emit func(*delta)) error {
 	w := &comparer{emit: emit, every: true}
-	w.node(root, frame{}, v, v)
+	w.node(root, schema.Frame{}, v, v)
 	return w.err
 }
 
@@ -175,7 +176,7 @@ type comparer struct {
 	// every reports every key, equal or not.
 	every bool
 	path  keypath.Path
-	ord   []ordSeg
+	ord   []schema.OrdSeg
 	// above holds, per side, the maps, slices and struct pointers the walk
 	// is inside, so one met again is compared whole rather than walked
 	// forever.
@@ -193,19 +194,19 @@ type ancestor struct {
 	typ  reflect.Type
 }
 
-func ancestorOf(s side) (ancestor, bool) {
-	if !s.v.IsValid() || s.isNil {
+func ancestorOf(s schema.Side) (ancestor, bool) {
+	if !s.V.IsValid() || s.IsNil {
 		return ancestor{}, false
 	}
 	switch {
-	case s.v.Kind() == reflect.Map:
-		a := ancestor{addr: s.v.Pointer(), typ: s.v.Type()}
+	case s.V.Kind() == reflect.Map:
+		a := ancestor{addr: s.V.Pointer(), typ: s.V.Type()}
 		return a, true
-	case s.v.Kind() == reflect.Slice:
-		a := ancestor{addr: s.v.Pointer(), len: s.v.Len(), typ: s.v.Type()}
+	case s.V.Kind() == reflect.Slice:
+		a := ancestor{addr: s.V.Pointer(), len: s.V.Len(), typ: s.V.Type()}
 		return a, true
-	case s.v.CanAddr():
-		a := ancestor{addr: s.v.Addr().Pointer(), typ: s.v.Type()}
+	case s.V.CanAddr():
+		a := ancestor{addr: s.V.Addr().Pointer(), typ: s.V.Type()}
 		return a, true
 	}
 	return ancestor{}, false
@@ -224,7 +225,7 @@ const (
 // are the walk's buffers; a receiver that keeps them copies them.
 type delta struct {
 	path       keypath.Path
-	ord        []ordSeg
+	ord        []schema.OrdSeg
 	mode       deltaMode
 	structural bool
 	// whole reports a key compared whole: nothing beneath it, on either
@@ -232,7 +233,7 @@ type delta struct {
 	whole     bool
 	sensitive bool
 	cycle     [2]bool // deltaCycle: which side leads back to itself
-	sides     [2]side
+	sides     [2]schema.Side
 }
 
 // value describes side i (0 old, 1 new) of d.
@@ -255,7 +256,7 @@ func (d *delta) value(i int) Value {
 }
 
 // change is d as a [Change] of a config whose schema is root.
-func (d *delta) change(root *schemaNode) Change {
+func (d *delta) change(root *schema.Node) Change {
 	change := Change{
 		Key:        d.path.String(),
 		Structural: d.structural,
@@ -268,16 +269,16 @@ func (d *delta) change(root *schemaNode) Change {
 
 // ownerOf is the declared field that owns key p of a config whose schema is
 // root, as [FieldFor] reports it. p is a key a walk found, so it resolves.
-func ownerOf(root *schemaNode, p keypath.Path) Field {
-	c, _, err := root.walkTo(cursor{}, p)
+func ownerOf(root *schema.Node, p keypath.Path) Field {
+	c, _, err := root.WalkTo(schema.Cursor{}, p)
 	if err != nil {
 		return Field{}
 	}
-	owner := Field(c.owner)
+	owner := Field(c.Owner)
 	return owner
 }
 
-func (w *comparer) push(s keypath.Segment, o ordSeg) {
+func (w *comparer) push(s keypath.Segment, o schema.OrdSeg) {
 	w.path = append(w.path, s)
 	w.ord = append(w.ord, o)
 }
@@ -287,7 +288,7 @@ func (w *comparer) pop() {
 	w.ord = w.ord[:len(w.ord)-1]
 }
 
-func (w *comparer) report(mode deltaMode, structural, whole, sensitive bool, sa, sb side) {
+func (w *comparer) report(mode deltaMode, structural, whole, sensitive bool, sa, sb schema.Side) {
 	w.d = delta{
 		path:       w.path,
 		ord:        w.ord,
@@ -295,20 +296,20 @@ func (w *comparer) report(mode deltaMode, structural, whole, sensitive bool, sa,
 		structural: structural,
 		whole:      whole,
 		sensitive:  sensitive,
-		sides:      [2]side{sa, sb},
+		sides:      [2]schema.Side{sa, sb},
 	}
 	w.emit(&w.d)
 }
 
-func (w *comparer) reportCycle(cycle [2]bool, sa, sb side) {
+func (w *comparer) reportCycle(cycle [2]bool, sa, sb schema.Side) {
 	w.d = delta{
 		path:       w.path,
 		ord:        w.ord,
 		mode:       deltaCycle,
-		structural: sa.present != sb.present || sa.isNil != sb.isNil,
+		structural: sa.Present != sb.Present || sa.IsNil != sb.IsNil,
 		whole:      true,
 		cycle:      cycle,
-		sides:      [2]side{sa, sb},
+		sides:      [2]schema.Side{sa, sb},
 	}
 	w.emit(&w.d)
 }
@@ -321,22 +322,22 @@ func (w *comparer) fail(err error) {
 
 // node compares a and b, two values of n's declared type, at the walk's
 // position, which f makes sensitive or not.
-func (w *comparer) node(n *schemaNode, f frame, a, b reflect.Value) {
-	w.resolved(n, f, resolve(a), resolve(b))
+func (w *comparer) node(n *schema.Node, f schema.Frame, a, b reflect.Value) {
+	w.resolved(n, f, schema.Resolve(a), schema.Resolve(b))
 }
 
-func (w *comparer) resolved(n *schemaNode, f frame, sa, sb side) {
-	if w.err != nil || !sa.present && !sb.present {
+func (w *comparer) resolved(n *schema.Node, f schema.Frame, sa, sb schema.Side) {
+	if w.err != nil || !sa.Present && !sb.Present {
 		return
 	}
 	switch {
-	case n.kind == nodeLeaf:
+	case n.Kind == schema.NodeLeaf:
 		w.leaf(n, f, sa, sb)
-	case f.sensitive() && n.kind != nodeBranch:
+	case f.Sensitive() && n.Kind != schema.NodeBranch:
 		// A map, list or interface whose keys may be secrets: compared
 		// whole, never listed.
 		w.whole(sa, sb)
-	case n.kind == nodeDynamic:
+	case n.Kind == schema.NodeDynamic:
 		w.dynamic(f, sa, sb)
 	default:
 		w.container(n, f, sa, sb)
@@ -344,29 +345,29 @@ func (w *comparer) resolved(n *schemaNode, f frame, sa, sb side) {
 }
 
 // leaf compares two values of n's type, decoded whole.
-func (w *comparer) leaf(n *schemaNode, f frame, sa, sb side) {
-	if n.opaqueUnsafe && (!w.checked(sa) || !w.checked(sb)) || w.same(sa, sb) {
+func (w *comparer) leaf(n *schema.Node, f schema.Frame, sa, sb schema.Side) {
+	if n.OpaqueUnsafe && (!w.checked(sa) || !w.checked(sb)) || w.same(sa, sb) {
 		return
 	}
-	w.report(deltaValue, false, false, f.sensitive(), sa, sb)
+	w.report(deltaValue, false, false, f.Sensitive(), sa, sb)
 }
 
 // whole compares two sensitive maps, lists or interfaces without listing
 // what they hold.
-func (w *comparer) whole(sa, sb side) {
+func (w *comparer) whole(sa, sb schema.Side) {
 	if !w.checked(sa) || !w.checked(sb) || w.same(sa, sb) {
 		return
 	}
-	w.report(deltaValue, sa.present != sb.present || sa.isNil != sb.isNil, true, true, sa, sb)
+	w.report(deltaValue, sa.Present != sb.Present || sa.IsNil != sb.IsNil, true, true, sa, sb)
 }
 
 // dynamic compares the values two interfaces hold: values of one type key
 // by key, anything else whole.
-func (w *comparer) dynamic(f frame, sa, sb side) {
-	var nodes [2]*schemaNode
-	for i, s := range [2]side{sa, sb} {
-		if s.v.IsValid() {
-			n, err := schemaOf(s.v.Type())
+func (w *comparer) dynamic(f schema.Frame, sa, sb schema.Side) {
+	var nodes [2]*schema.Node
+	for i, s := range [2]schema.Side{sa, sb} {
+		if s.V.IsValid() {
+			n, err := schema.Of(s.V.Type())
 			if err != nil {
 				w.fail(err)
 				return
@@ -375,7 +376,7 @@ func (w *comparer) dynamic(f frame, sa, sb side) {
 		}
 	}
 	if nodes[0] != nil && nodes[0] == nodes[1] {
-		f.beneathInterface = true
+		f.BeneathInterface = true
 		w.resolved(nodes[0], f, sa, sb)
 		return
 	}
@@ -384,7 +385,7 @@ func (w *comparer) dynamic(f frame, sa, sb side) {
 		return
 	}
 	if !composite(sa) && !composite(sb) {
-		w.report(deltaValue, false, true, f.sensitive(), sa, sb)
+		w.report(deltaValue, false, true, f.Sensitive(), sa, sb)
 		return
 	}
 	w.report(deltaShape, true, true, false, sa, sb)
@@ -392,7 +393,7 @@ func (w *comparer) dynamic(f frame, sa, sb side) {
 
 // container compares two structs, maps or lists of n's type: their shape
 // at their key, then the keys beneath them.
-func (w *comparer) container(n *schemaNode, f frame, sa, sb side) {
+func (w *comparer) container(n *schema.Node, f schema.Frame, sa, sb schema.Side) {
 	ka, okA := ancestorOf(sa)
 	kb, okB := ancestorOf(sb)
 	cycle := [2]bool{okA && slices.Contains(w.above[0], ka), okB && slices.Contains(w.above[1], kb)}
@@ -403,8 +404,8 @@ func (w *comparer) container(n *schemaNode, f frame, sa, sb side) {
 		w.reportCycle(cycle, sa, sb)
 		return
 	}
-	if len(w.path) > 0 && (w.every || sa.present != sb.present || sa.isNil != sb.isNil) {
-		w.report(deltaShape, sa.present != sb.present || sa.isNil != sb.isNil, false, false, sa, sb)
+	if len(w.path) > 0 && (w.every || sa.Present != sb.Present || sa.IsNil != sb.IsNil) {
+		w.report(deltaShape, sa.Present != sb.Present || sa.IsNil != sb.IsNil, false, false, sa, sb)
 	}
 	if okA {
 		w.above[0] = append(w.above[0], ka)
@@ -414,28 +415,28 @@ func (w *comparer) container(n *schemaNode, f frame, sa, sb side) {
 		w.above[1] = append(w.above[1], kb)
 		defer func() { w.above[1] = w.above[1][:len(w.above[1])-1] }()
 	}
-	switch n.kind {
-	case nodeBranch:
-		for m, vals := range n.members(sa, sb, n.remainWhole(f.sensitive())) {
-			mn, err := m.node(schemaOf)
+	switch n.Kind {
+	case schema.NodeBranch:
+		for m, vals := range n.Members(sa, sb, n.RemainWhole(f.Sensitive())) {
+			mn, err := m.Node(schema.Of)
 			if err != nil {
 				w.fail(err)
 				return
 			}
-			w.push(m.seg, m.ord)
-			w.node(mn, m.frame(f), vals[0], vals[1])
+			w.push(m.Seg, m.Ord)
+			w.node(mn, m.Frame(f), vals[0], vals[1])
 			w.pop()
 		}
-	case nodeMap:
-		for name, vals := range joinEntries(readMap(n.keys, sa), readMap(n.keys, sb)) {
-			w.push(keypath.EntrySegment(name, f.beneathInterface), ordSeg{s: name})
-			w.node(n.elem, f.entry(name, n.typ.Elem()), vals[0], vals[1])
+	case schema.NodeMap:
+		for name, vals := range schema.JoinEntries(schema.ReadMap(n.Keys, sa), schema.ReadMap(n.Keys, sb)) {
+			w.push(keypath.EntrySegment(name, f.BeneathInterface), schema.OrdSeg{S: name})
+			w.node(n.Elem, f.Entry(name, n.Type.Elem()), vals[0], vals[1])
 			w.pop()
 		}
-	case nodeList:
+	case schema.NodeList:
 		for i := range max(listLen(sa), listLen(sb)) {
-			w.push(keypath.Segment{Kind: keypath.SegIndex, Index: i}, ordSeg{n: i})
-			w.node(n.elem, f, elementOf(sa, i), elementOf(sb, i))
+			w.push(keypath.Segment{Kind: keypath.SegIndex, Index: i}, schema.OrdSeg{N: i})
+			w.node(n.Elem, f, elementOf(sa, i), elementOf(sb, i))
 			w.pop()
 		}
 	}
@@ -443,18 +444,18 @@ func (w *comparer) container(n *schemaNode, f frame, sa, sb side) {
 
 // same reports two sides the walk need not report: equal ones, unless it
 // reports every key.
-func (w *comparer) same(a, b side) bool {
+func (w *comparer) same(a, b schema.Side) bool {
 	same := !w.every && sameValue(a, b)
 	return same
 }
 
 // checked reports whether s can be compared by content, recording the
 // error when it cannot.
-func (w *comparer) checked(s side) bool {
-	if !s.v.IsValid() || s.isNil {
+func (w *comparer) checked(s schema.Side) bool {
+	if !s.V.IsValid() || s.IsNil {
 		return true
 	}
-	t := uncomparableIn(s.v)
+	t := uncomparableIn(s.V)
 	if t != nil {
 		w.fail(fmt.Errorf("%w: %s holds a %s, which cannot be compared", ErrSchema, w.path.OrRoot(), gowalker.TypeText(t)))
 		return false
@@ -466,64 +467,64 @@ func (w *comparer) checked(s side) bool {
 // node of its declared type, and the frame that makes it sensitive. A key
 // beneath a missing or nil container is absent, its node nil when the path
 // cannot be followed.
-func locate(root *schemaNode, v reflect.Value, p keypath.Path) (side, *schemaNode, frame) {
-	n, f, s := root, frame{}, resolve(v)
+func locate(root *schema.Node, v reflect.Value, p keypath.Path) (schema.Side, *schema.Node, schema.Frame) {
+	n, f, s := root, schema.Frame{}, schema.Resolve(v)
 	for _, seg := range p {
-		if n.kind == nodeDynamic {
-			if !s.v.IsValid() {
-				return side{}, nil, f
+		if n.Kind == schema.NodeDynamic {
+			if !s.V.IsValid() {
+				return schema.Side{}, nil, f
 			}
-			dn, err := schemaOf(s.v.Type())
+			dn, err := schema.Of(s.V.Type())
 			if err != nil {
-				return side{}, nil, f
+				return schema.Side{}, nil, f
 			}
-			n, f.beneathInterface = dn, true
+			n, f.BeneathInterface = dn, true
 		}
-		switch n.kind {
-		case nodeBranch:
-			m, ok := n.memberAt(seg)
+		switch n.Kind {
+		case schema.NodeBranch:
+			m, ok := n.MemberAt(seg)
 			if !ok {
-				return side{}, nil, f
+				return schema.Side{}, nil, f
 			}
-			mn, err := m.node(schemaOf)
+			mn, err := m.Node(schema.Of)
 			if err != nil {
-				return side{}, nil, f
+				return schema.Side{}, nil, f
 			}
-			s, n, f = resolve(m.in(s)), mn, m.frame(f)
-		case nodeMap:
-			s, n, f = resolve(entryOfSide(n.keys, s, seg.Name)), n.elem, f.entry(seg.Name, n.typ.Elem())
-		case nodeList:
-			s, n = resolve(elementOf(s, seg.Index)), n.elem
+			s, n, f = schema.Resolve(m.In(s)), mn, m.Frame(f)
+		case schema.NodeMap:
+			s, n, f = schema.Resolve(schema.EntryOfSide(n.Keys, s, seg.Name)), n.Elem, f.Entry(seg.Name, n.Type.Elem())
+		case schema.NodeList:
+			s, n = schema.Resolve(elementOf(s, seg.Index)), n.Elem
 		default:
-			return side{}, nil, f
+			return schema.Side{}, nil, f
 		}
 	}
 	return s, n, f
 }
 
-func listLen(s side) int {
-	if !s.v.IsValid() || s.isNil {
+func listLen(s schema.Side) int {
+	if !s.V.IsValid() || s.IsNil {
 		return 0
 	}
-	v := s.v.Len()
+	v := s.V.Len()
 	return v
 }
 
-func elementOf(s side, i int) reflect.Value {
+func elementOf(s schema.Side, i int) reflect.Value {
 	n := listLen(s)
 	if i >= n {
 		return reflect.Value{}
 	}
-	index := s.v.Index(i)
+	index := s.V.Index(i)
 	return index
 }
 
 // composite reports a side holding a struct, map or list.
-func composite(s side) bool {
-	if !s.v.IsValid() {
+func composite(s schema.Side) bool {
+	if !s.V.IsValid() {
 		return false
 	}
-	kind := s.v.Kind()
+	kind := s.V.Kind()
 	switch kind {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array:
 		return true
@@ -533,41 +534,41 @@ func composite(s side) bool {
 
 // sameValue reports whether two sides hold equal values: by kind for a
 // scalar, by reflect.DeepEqual for anything else.
-func sameValue(a, b side) bool {
-	if a.present != b.present || a.isNil != b.isNil {
+func sameValue(a, b schema.Side) bool {
+	if a.Present != b.Present || a.IsNil != b.IsNil {
 		return false
 	}
-	if !a.v.IsValid() || !b.v.IsValid() {
-		ok := a.v.IsValid() == b.v.IsValid()
+	if !a.V.IsValid() || !b.V.IsValid() {
+		ok := a.V.IsValid() == b.V.IsValid()
 		return ok
 	}
-	v := a.v.Type()
-	vType := b.v.Type()
+	v := a.V.Type()
+	vType := b.V.Type()
 	if v != vType {
 		return false
 	}
-	kind := a.v.Kind()
+	kind := a.V.Kind()
 	switch kind {
 	case reflect.Bool:
-		ok := a.v.Bool() == b.v.Bool()
+		ok := a.V.Bool() == b.V.Bool()
 		return ok
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		ok := a.v.Int() == b.v.Int()
+		ok := a.V.Int() == b.V.Int()
 		return ok
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		ok := a.v.Uint() == b.v.Uint()
+		ok := a.V.Uint() == b.V.Uint()
 		return ok
 	case reflect.Float32, reflect.Float64:
-		ok := a.v.Float() == b.v.Float()
+		ok := a.V.Float() == b.V.Float()
 		return ok
 	case reflect.Complex64, reflect.Complex128:
-		ok := a.v.Complex() == b.v.Complex()
+		ok := a.V.Complex() == b.V.Complex()
 		return ok
 	case reflect.String:
-		ok := a.v.String() == b.v.String()
+		ok := a.V.String() == b.V.String()
 		return ok
 	}
-	deepEqual := reflect.DeepEqual(a.v.Interface(), b.v.Interface())
+	deepEqual := reflect.DeepEqual(a.V.Interface(), b.V.Interface())
 	return deepEqual
 }
 
@@ -576,7 +577,7 @@ func sameValue(a, b side) bool {
 // which a config cannot mean — or nil when there is none.
 func uncomparableIn(v reflect.Value) reflect.Type {
 	vType := v.Type()
-	if !mayHoldUncomparable(vType) {
+	if !schema.MayHoldUncomparable(vType) {
 		return nil
 	}
 	value := (&uncomparableSearch{}).value(v)
@@ -591,7 +592,7 @@ type uncomparableSearch struct {
 
 func (s *uncomparableSearch) value(v reflect.Value) reflect.Type {
 	vType := v.Type()
-	if !mayHoldUncomparable(vType) {
+	if !schema.MayHoldUncomparable(vType) {
 		return nil
 	}
 	kind := v.Kind()
@@ -662,25 +663,25 @@ func (s *uncomparableSearch) visited(v reflect.Value) bool {
 }
 
 // uncheckedValue reports a side whose text would show what the walk did not
-// inspect: see uncheckedHolder.
-func uncheckedValue(s side) bool {
-	ok := s.v.IsValid() && !s.isNil && uncheckedHolder(s.v)
+// inspect: see schema.UncheckedHolder.
+func uncheckedValue(s schema.Side) bool {
+	ok := s.V.IsValid() && !s.IsNil && schema.UncheckedHolder(s.V)
 	return ok
 }
 
 // shape describes a struct, map, list or interface by presence and type.
-func shape(s side) Value {
-	v := Value{Present: s.present, Nil: s.isNil, Type: s.typeName()}
-	if s.present && !s.isNil && s.v.IsValid() {
-		kind := s.v.Kind()
+func shape(s schema.Side) Value {
+	v := Value{Present: s.Present, Nil: s.IsNil, Type: s.TypeName()}
+	if s.Present && !s.IsNil && s.V.IsValid() {
+		kind := s.V.Kind()
 		switch kind {
 		case reflect.Map:
-			vLen := s.v.Len()
+			vLen := s.V.Len()
 			if vLen == 0 {
 				v.Text = "{}"
 			}
 		case reflect.Slice, reflect.Array:
-			vLen := s.v.Len()
+			vLen := s.V.Len()
 			if vLen == 0 {
 				v.Text = "[]"
 			}
@@ -691,29 +692,29 @@ func shape(s side) Value {
 
 // cycleSide describes a container compared whole because it leads back to
 // one it lies within.
-func cycleSide(s side) Value {
-	if !s.present {
+func cycleSide(s schema.Side) Value {
+	if !s.Present {
 		return Value{}
 	}
-	v := Value{Present: true, Nil: s.isNil, Type: s.typeName(), Text: redact.CyclePlaceholder}
+	v := Value{Present: true, Nil: s.IsNil, Type: s.TypeName(), Text: redact.CyclePlaceholder}
 	return v
 }
 
 // describe describes a value, its text withheld when hide.
-func describe(s side, hide bool) Value {
-	v := Value{Present: s.present, Nil: s.isNil, Type: s.typeName()}
+func describe(s schema.Side, hide bool) Value {
+	v := Value{Present: s.Present, Nil: s.IsNil, Type: s.TypeName()}
 	switch {
-	case !s.present, s.isNil && !s.v.IsValid():
+	case !s.Present, s.IsNil && !s.V.IsValid():
 	case hide:
 		v.Text, v.Redacted = redact.Placeholder, true
-	case s.isNil:
+	case s.IsNil:
 	default:
-		masked, changed := redact.ByteText(s.v)
+		masked, changed := redact.ByteText(s.V)
 		if changed {
 			v.Text, v.Redacted = masked, true
 			break
 		}
-		v.Text = fmt.Sprintf("%v", s.v.Interface())
+		v.Text = fmt.Sprintf("%v", s.V.Interface())
 		masked = redact.Text(v.Text)
 		v.Text, v.Redacted = masked, masked != v.Text
 	}

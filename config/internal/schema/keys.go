@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"encoding"
@@ -11,14 +11,15 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 )
 
+//nolint:gochecknoglobals // immutable reflect types
 var (
 	mapstructureUnmarshaler = reflect.TypeFor[mapstructure.Unmarshaler]()
 	textUnmarshaler         = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
-// opaque reports a type decoding hands its input whole: it decodes itself,
+// Opaque reports a type decoding hands its input whole: it decodes itself,
 // or it is an interface.
-func opaque(t reflect.Type) bool {
+func Opaque(t reflect.Type) bool {
 	kind := t.Kind()
 	if kind == reflect.Interface {
 		return true
@@ -28,18 +29,18 @@ func opaque(t reflect.Type) bool {
 	return ok
 }
 
-func isList(v reflect.Value) bool {
+func IsList(v reflect.Value) bool {
 	ok := v.Kind() == reflect.Slice || v.Kind() == reflect.Array
 	return ok
 }
 
-// keysAsText reports a map key type whose text, as its keyCodec writes it,
+// KeysAsText reports a map key type whose text, as its KeyCodec writes it,
 // decodes back to the key whatever a load's decode hooks: a predeclared
 // string or integer type. A source carries a map keyed by any other type
 // with its own keys, and it replaces what lies beneath it whole: a caller's
 // decode hook may read a named type its own way ("red" for a color whose
 // codec writes "1"), which no text the codec writes would survive.
-func keysAsText(t reflect.Type) bool {
+func KeysAsText(t reflect.Type) bool {
 	pkgPath := t.PkgPath()
 	if pkgPath != "" {
 		return false
@@ -55,7 +56,7 @@ func keysAsText(t reflect.Type) bool {
 }
 
 // A sep rewrite can turn a typed map's string into a list.
-func setMapValue(out, key, val reflect.Value) reflect.Value {
+func SetMapValue(out, key, val reflect.Value) reflect.Value {
 	valType := val.Type()
 	elem := out.Type().Elem()
 	if !valType.AssignableTo(elem) {
@@ -69,8 +70,8 @@ func setMapValue(out, key, val reflect.Value) reflect.Value {
 	return out
 }
 
-// stringValue is the text v holds, when it holds a string.
-func stringValue(v reflect.Value) (string, bool) {
+// StringValue is the text v holds, when it holds a string.
+func StringValue(v reflect.Value) (string, bool) {
 	kind := v.Kind()
 	if kind == reflect.Interface {
 		v = v.Elem()
@@ -83,8 +84,8 @@ func stringValue(v reflect.Value) (string, bool) {
 	return vString, true
 }
 
-// aliasNames returns the former keys a field's alias tag lists.
-func aliasNames(tag reflect.StructTag) []string {
+// AliasNames returns the former keys a field's alias tag lists.
+func AliasNames(tag reflect.StructTag) []string {
 	v, ok := tag.Lookup("alias")
 	if !ok {
 		return nil
@@ -93,22 +94,22 @@ func aliasNames(tag reflect.StructTag) []string {
 	return names
 }
 
-// textKeyed is data with each map keyed by any (map[Any]any), held in a map
+// TextKeyed is data with each map keyed by any (map[any]any), held in a map
 // or list of it, keyed by its keys' text, so that it merges as the
 // map[string]any it stands for. data is only read; what needs no change is
 // shared with it.
-func textKeyed(data map[string]any) map[string]any {
-	out, _ := stringKeysIn(data)
+func TextKeyed(data map[string]any) map[string]any {
+	out, _ := StringKeysIn(data)
 	keyed := out.(map[string]any)
 	return keyed
 }
 
-func stringKeysIn(v any) (any, bool) {
+func StringKeysIn(v any) (any, bool) {
 	switch x := v.(type) {
 	case map[string]any:
 		var out map[string]any
 		for k, e := range x {
-			n, changed := stringKeysIn(e)
+			n, changed := StringKeysIn(e)
 			if changed {
 				if out == nil {
 					out = maps.Clone(x)
@@ -123,7 +124,7 @@ func stringKeysIn(v any) (any, bool) {
 	case map[any]any:
 		out := make(map[string]any, len(x))
 		for k, e := range x {
-			n, _ := stringKeysIn(e)
+			n, _ := StringKeysIn(e)
 			out[fmt.Sprintf("%v", k)] = n
 		}
 		return out, true
@@ -133,7 +134,7 @@ func stringKeysIn(v any) (any, bool) {
 		for i, e := range x {
 			switch e.(type) {
 			case map[string]any, map[any]any:
-				n, changed := stringKeysIn(e)
+				n, changed := StringKeysIn(e)
 				if changed {
 					if out == nil {
 						out = slices.Clone(x)

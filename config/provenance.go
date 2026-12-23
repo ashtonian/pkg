@@ -12,8 +12,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // SourceKind names the kind of source that set a value.
@@ -300,7 +300,7 @@ func (m *originMerge) node(val any) *originNode {
 			}
 		}
 	default:
-		n.list = isList(reflect.ValueOf(val))
+		n.list = schema.IsList(reflect.ValueOf(val))
 		if m.provenance {
 			n.children, n.elems = structureOf(val, n.src, n.rank)
 		}
@@ -325,7 +325,7 @@ func structureOf(val any, src Source, rank int) (map[string]*originNode, []*orig
 	case v.Kind() == reflect.Map && !v.IsNil():
 		children := make(map[string]*originNode, v.Len())
 		for it := v.MapRange(); it.Next(); {
-			children[entryName(it.Key())] = setBy(it.Value().Interface(), src, rank)
+			children[schema.EntryName(it.Key())] = setBy(it.Value().Interface(), src, rank)
 		}
 		return children, nil
 	case v.Kind() == reflect.Slice && !v.IsNil(), v.Kind() == reflect.Array:
@@ -348,7 +348,7 @@ func (n *originNode) fill(merged any, filled *elementDefaults) int {
 	case n.children != nil && v.IsValid() && v.Kind() == reflect.Map && v.Len() > 0:
 		count := 0
 		for it := v.MapRange(); it.Next(); {
-			key := entryName(it.Key())
+			key := schema.EntryName(it.Key())
 			child := n.children[key]
 			if child != nil {
 				count += child.fill(it.Value().Interface(), filled)
@@ -359,7 +359,7 @@ func (n *originNode) fill(merged any, filled *elementDefaults) int {
 			}
 		}
 		return count
-	case n.elems != nil && v.IsValid() && isList(v) && v.Len() > 0:
+	case n.elems != nil && v.IsValid() && schema.IsList(v) && v.Len() > 0:
 		count := 0
 		for i := range min(v.Len(), len(n.elems)) {
 			count += n.elems[i].fill(v.Index(i).Interface(), filled)
@@ -516,14 +516,14 @@ func reshaped(n *originNode) Origin {
 // that set it and the prefix it was read under; flat maps each flat key to
 // its variable. A value no variable is found for is the layer's, named by
 // pattern.
-func envLabeler(pattern string, flat map[string]envVariable) labeler {
+func envLabeler(pattern string, flat map[string]schema.EnvVariable) labeler {
 	l := labeler{byPath: func(path []string) Source {
 		// A key beneath one a variable set whole — a map's entries, a JSON
 		// value's keys — is that variable's.
 		for i := len(path); i > 0; i-- {
 			v, ok := flat[strings.Join(path[:i], ".")]
 			if ok {
-				source := Source{Kind: SourceEnv, Name: v.name, Prefix: v.prefix}
+				source := Source{Kind: SourceEnv, Name: v.Name, Prefix: v.Prefix}
 				return source
 			}
 		}
@@ -538,7 +538,7 @@ func envLabeler(pattern string, flat map[string]envVariable) labeler {
 // annotation must name a key of root that tree holds, by selectors of the
 // right kind — a field, or a map entry — and no two may name one key with
 // different sources.
-func annotationLabeler(root *schemaNode, tree map[string]any, annotations map[string]Source, fallback Source) (labeler, error) {
+func annotationLabeler(root *schema.Node, tree map[string]any, annotations map[string]Source, fallback Source) (labeler, error) {
 	byPath := make(map[string]Source, len(annotations))
 	named := make(map[string]string, len(annotations)) // raw path → the annotation naming it
 	for _, key := range slices.Sorted(maps.Keys(annotations)) {
@@ -548,8 +548,8 @@ func annotationLabeler(root *schemaNode, tree map[string]any, annotations map[st
 			return labeler{}, err
 		}
 		p = annotationPath(root, p)
-		shown := diagnosticPath(root, p)
-		_, _, err = root.walkTo(cursor{}, p)
+		shown := schema.DiagnosticPath(root, p)
+		_, _, err = root.WalkTo(schema.Cursor{}, p)
 		if err != nil {
 			if len(shown) < len(p) {
 				err = fmt.Errorf("annotation %s: invalid key within sensitive contents", shown)
@@ -592,30 +592,30 @@ func annotationLabeler(root *schemaNode, tree map[string]any, annotations map[st
 
 // Annotations follow the same field spelling and aliases as provider data,
 // a key a remain field collects written as its element type reads it.
-func annotationPath(root *schemaNode, p keypath.Path) keypath.Path {
+func annotationPath(root *schema.Node, p keypath.Path) keypath.Path {
 	n := root
 	for i := range p {
-		switch n.kind {
-		case nodeBranch:
-			if n.collects(p[i]) {
-				m, _ := n.memberAt(p[i])
-				elem, err := m.node(metadataOf)
+		switch n.Kind {
+		case schema.NodeBranch:
+			if n.Collects(p[i]) {
+				m, _ := n.MemberAt(p[i])
+				elem, err := m.Node(schema.MetadataOf)
 				if err != nil {
 					return p
 				}
-				p[i], n = m.seg, elem
+				p[i], n = m.Seg, elem
 				continue
 			}
 			if p[i].Kind != keypath.SegField {
 				return p
 			}
-			f, _ := n.lookup(p[i].Name)
+			f, _ := n.Lookup(p[i].Name)
 			if f == nil {
 				return p
 			}
-			p[i].Name, n = f.key, f.node
-		case nodeMap, nodeList:
-			n = n.elem
+			p[i].Name, n = f.Key, f.Node
+		case schema.NodeMap, schema.NodeList:
+			n = n.Elem
 		default:
 			return p
 		}
@@ -642,7 +642,7 @@ func rawPresent(tree map[string]any, path []string) bool {
 // types a decode hook rebuilt, and the stages that changed the decoded
 // config.
 type originRecorder struct {
-	schema *schemaNode
+	schema *schema.Node
 	tree   *originNode
 	// rebuilt are the types a custom decode hook gave a map or list other
 	// than the one it was handed: what is in them cannot be traced.
@@ -663,8 +663,8 @@ type stageChanges struct {
 	under []keypath.Path
 }
 
-func newOriginRecorder(schema *schemaNode) *originRecorder {
-	recorder := &originRecorder{schema: schema, tree: newOriginRoot(), rebuilt: map[reflect.Type]bool{}}
+func newOriginRecorder(root *schema.Node) *originRecorder {
+	recorder := &originRecorder{schema: root, tree: newOriginRoot(), rebuilt: map[reflect.Type]bool{}}
 	return recorder
 }
 
@@ -674,7 +674,7 @@ func (r *originRecorder) observeHook(hook mapstructure.DecodeHookFunc) mapstruct
 	observeHook := func(from, to reflect.Value) (any, error) {
 		out, err := mapstructure.DecodeHookExec(hook, from, to)
 		if err == nil && replacedStructure(from, out) {
-			r.rebuilt[derefType(to.Type())] = true
+			r.rebuilt[schema.DerefType(to.Type())] = true
 		}
 		return out, err
 	}
@@ -766,7 +766,7 @@ func (r *originRecorder) originAt(decoded reflect.Value, p keypath.Path) Origin 
 	o, found := r.tree.originOf(p)
 	if !found {
 		at, _, _ := locate(r.schema, decoded, p)
-		if at.present && !at.isNil && at.v.IsValid() && !at.v.IsZero() {
+		if at.Present && !at.IsNil && at.V.IsValid() && !at.V.IsZero() {
 			o = Origin{Input: Source{Kind: SourceUnknown}} // a decoder made it
 		} else {
 			o = Origin{Input: Source{Kind: SourceZero}, Exact: true}
@@ -784,13 +784,13 @@ func (r *originRecorder) originAt(decoded reflect.Value, p keypath.Path) Origin 
 // exact when each key's is.
 func (r *originRecorder) collectedOrigin(cfg, decoded reflect.Value, p keypath.Path) Origin {
 	s, n, _ := locate(r.schema, cfg, p)
-	if n == nil || n.kind != nodeBranch || n.remain == nil {
+	if n == nil || n.Kind != schema.NodeBranch || n.Remain == nil {
 		unknown := Origin{Input: Source{Kind: SourceUnknown}}
 		return unknown
 	}
 	var out Origin
-	for i, k := range n.collected(s).keys {
-		o := r.originAt(decoded, p.Member(k.name))
+	for i, k := range n.Collected(s).Keys {
+		o := r.originAt(decoded, p.Member(k.Name))
 		switch {
 		case i == 0:
 			out = Origin{Input: o.Input, Exact: o.Exact}
@@ -806,33 +806,33 @@ func (r *originRecorder) collectedOrigin(cfg, decoded reflect.Value, p keypath.P
 // the way to key p: for its declared type, or one it lies within.
 func (r *originRecorder) rebuiltAt(p keypath.Path) bool {
 	n := r.schema
-	if r.rebuilt[n.typ] {
+	if r.rebuilt[n.Type] {
 		return true
 	}
 	for _, s := range p {
-		switch n.kind {
-		case nodeBranch:
-			m, ok := n.memberAt(s)
+		switch n.Kind {
+		case schema.NodeBranch:
+			m, ok := n.MemberAt(s)
 			if !ok {
 				return false
 			}
-			mn, err := m.slotNode(schemaOf)
+			mn, err := m.SlotNode(schema.Of)
 			if err != nil {
 				return false
 			}
-			if m.kind != memberField && r.rebuilt[mn.typ] {
+			if m.Kind != schema.MemberField && r.rebuilt[mn.Type] {
 				return true // the remain field's map
 			}
-			n, err = m.node(schemaOf)
+			n, err = m.Node(schema.Of)
 			if err != nil {
 				return false
 			}
-		case nodeMap, nodeList:
-			n = n.elem
+		case schema.NodeMap, schema.NodeList:
+			n = n.Elem
 		default:
 			return false // beneath a value decoded whole or an interface: judged at it
 		}
-		if r.rebuilt[n.typ] {
+		if r.rebuilt[n.Type] {
 			return true
 		}
 	}
@@ -841,11 +841,11 @@ func (r *originRecorder) rebuiltAt(p keypath.Path) bool {
 
 // emptyContainer reports a struct, map or list with nothing beneath it to
 // attribute: nil, or a map or list with no entries.
-func emptyContainer(s side) bool {
-	if s.isNil {
+func emptyContainer(s schema.Side) bool {
+	if s.IsNil {
 		return true
 	}
-	ok := s.v.IsValid() && (s.v.Kind() == reflect.Map || s.v.Kind() == reflect.Slice) && s.v.Len() == 0
+	ok := s.V.IsValid() && (s.V.Kind() == reflect.Map || s.V.Kind() == reflect.Slice) && s.V.Len() == 0
 	return ok
 }
 

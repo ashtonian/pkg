@@ -68,8 +68,8 @@ func TestCredentialDefaultsAreWithheldInsteadOfChangingTemplates(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.True(t, rows[0].Withheld)
 	assert.Empty(t, rows[0].Default)
-	schema := jsonSchemaOf[config](t)
-	assert.NotContains(t, prop(t, schema, "endpoint"), "default")
+	doc := jsonSchemaOf[config](t)
+	assert.NotContains(t, prop(t, doc, "endpoint"), "default")
 	var buf bytes.Buffer
 	require.NoError(t, PrintTemplate[config]("", WithFormat(FormatJSON), WithWriter(&buf)))
 	assert.NotContains(t, buf.String(), "example-password")

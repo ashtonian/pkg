@@ -1,7 +1,6 @@
 package config
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,16 +68,4 @@ func TestLoad_EnvDestinations(t *testing.T) {
 	assert.Equal(t, map[string]entry{"read_replica": {MaxConns: 8}}, got.Pools)
 	assert.Equal(t, map[string]string{"team_name": "core"}, got.Labels, "a map key keeps its underscores")
 	assert.Equal(t, map[string]any{"a_b": "c"}, got.Extra)
-}
-
-func TestEnvSchema_ReadReportsUnmatched(t *testing.T) {
-	type cfg struct {
-		Host string `koanf:"host"`
-	}
-	s := newEnvSchema(fieldsOf(reflect.TypeFor[cfg]()), []string{"APP"})
-	values, from, unmatched, err := s.read([]string{"APP_HOST=h", "APP_HOTS=typo", "OTHER_HOST=x", "APP_NOEQUALS"})
-	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"host": "h"}, values)
-	assert.Equal(t, map[string]envVariable{"host": {name: "APP_HOST", prefix: "APP"}}, from)
-	assert.Equal(t, []string{"APP_HOTS"}, unmatched)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/go-playground/validator/v10"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // fieldErrorSummary builds a compact summary of validation field errors
@@ -16,16 +17,16 @@ import (
 // naming each field by its key in cfg, the validated config.
 func fieldErrorSummary(cfg reflect.Value, ve validator.ValidationErrors) string {
 	parts := make([]string, 0, len(ve))
-	root, _ := rootSchema(cfg.Type())
+	root, _ := schema.Root(cfg.Type())
 	for _, fe := range ve {
 		tag := fe.Tag()
 		key := validationKey(cfg, root, fe.StructNamespace(), fe.Namespace())
 		p, exact := validatorKey(cfg, fe.StructNamespace())
 		showParam := false
 		if root != nil {
-			c, n, err := root.walkTo(cursor{}, p)
+			c, n, err := root.WalkTo(schema.Cursor{}, p)
 			if err == nil && exact {
-				showParam = !c.sensitive() && !mayHoldSensitive(n.typ, map[reflect.Type]bool{})
+				showParam = !c.Sensitive() && !schema.MayHoldSensitive(n.Type, map[reflect.Type]bool{})
 			}
 		}
 		feParam := fe.Param()
@@ -66,7 +67,7 @@ var (
 // The second result is false when the param must be withheld: a rule
 // comparing against a value of a sensitive field would reveal it. A field
 // the param names that cannot be found keeps its Go name.
-func keyedParam(cfg reflect.Value, root *schemaNode, fe validator.FieldError) (string, bool) {
+func keyedParam(cfg reflect.Value, root *schema.Node, fe validator.FieldError) (string, bool) {
 	tokens, fields := ruleFieldParams(fe)
 	if fields == nil {
 		param := fe.Param()
@@ -79,8 +80,8 @@ func keyedParam(cfg reflect.Value, root *schemaNode, fe validator.FieldError) (s
 		}
 		tag := fe.Tag()
 		if fieldValueParamRules[tag] && root != nil {
-			c, n, err := root.walkTo(cursor{}, p)
-			if err != nil || c.sensitive() || mayHoldSensitive(n.typ, map[reflect.Type]bool{}) {
+			c, n, err := root.WalkTo(schema.Cursor{}, p)
+			if err != nil || c.Sensitive() || schema.MayHoldSensitive(n.Type, map[reflect.Type]bool{}) {
 				return "", false
 			}
 		}
@@ -148,11 +149,11 @@ func parentNamespace(ns string) (string, bool) {
 
 // validationKey names the field of cfg at the validator's struct namespace
 // structNS by its key, cut short above the keys of a sensitive container
-// (see [diagnosticPath]). ns is the validator's own name for the field,
+// (see [schema.DiagnosticPath]). ns is the validator's own name for the field,
 // named by when structNS reaches no key of cfg.
-func validationKey(cfg reflect.Value, root *schemaNode, structNS, ns string) string {
+func validationKey(cfg reflect.Value, root *schema.Node, structNS, ns string) string {
 	p, exact := validatorKey(cfg, structNS)
-	safe := diagnosticPath(root, p)
+	safe := schema.DiagnosticPath(root, p)
 	if len(safe) < len(p) {
 		key := safe.OrRoot()
 		return key
@@ -180,7 +181,7 @@ func validationKey(cfg reflect.Value, root *schemaNode, structNS, ns string) str
 // a remain field's: each of its entries is a key of the struct holding it,
 // so Config.Plugins.Extra[x] is plugins.x. The validator prints a map key with
 // %v, a String method included, so the key is found by that text and named
-// by its own (see keyCodec): levels["1"], not levels["info"]. exact is false
+// by its own (see schema.KeyCodec): levels["1"], not levels["info"]. exact is false
 // when the namespace cannot be placed exactly, two keys printing alike
 // included, and so is a remain field's entry another field reads.
 func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
@@ -190,10 +191,10 @@ func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 	}
 	var p keypath.Path
 	beneathInterface := false
-	var collector *schemaNode // the struct whose remain field holds the next entry
+	var collector *schema.Node // the struct whose remain field holds the next entry
 	for rest != "" {
 		var throughInterface bool
-		v, throughInterface = derefNoting(v)
+		v, throughInterface = schema.DerefNoting(v)
 		beneathInterface = beneathInterface || throughInterface
 		switch {
 		case v.Kind() == reflect.Struct:
@@ -206,17 +207,17 @@ func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 			// a squashed one contributes no key.
 			holder := v.Type()
 			for _, i := range f.Index {
-				v = derefValue(v)
+				v = schema.DerefValue(v)
 				kind := v.Kind()
 				if kind != reflect.Struct {
 					return p, false
 				}
 				hop := v.Type().Field(i)
-				key, skip := fieldKey(hop)
+				key, skip := schema.FieldKey(hop)
 				switch {
-				case skip && koanfTag(hop).Has("remain"):
-					n, err := metadataOf(holder)
-					if err != nil || n.remain == nil {
+				case skip && schema.KoanfTag(hop).Has("remain"):
+					n, err := schema.MetadataOf(holder)
+					if err != nil || n.Remain == nil {
 						return p, false
 					}
 					collector = n
@@ -241,11 +242,11 @@ func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 				return p, false
 			}
 			k := byText[key]
-			name := entryName(k)
+			name := schema.EntryName(k)
 			switch {
 			case collector == nil:
 				p = p.Entry(name, beneathInterface)
-			case collector.collects(keypath.MemberSegment(name)):
+			case collector.Collects(keypath.MemberSegment(name)):
 				p, collector = p.Member(name), nil
 			default:
 				return p, false
@@ -273,7 +274,7 @@ func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 // struct type it validates and a dot — a generic type's name holds its type
 // arguments, dots included — and with nothing for an unnamed struct type.
 func belowValidatorRoot(t reflect.Type, ns string) (string, bool) {
-	name := derefType(t).Name()
+	name := schema.DerefType(t).Name()
 	if name == "" {
 		ok := ns != ""
 		return ns, ok

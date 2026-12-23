@@ -4,12 +4,13 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // decodeInput decodes tree, keyed as root's fields are, into out through
 // hook. The metadata names the keys nothing read; a failure is a
 // *decodeFailures.
-func decodeInput(hook mapstructure.DecodeHookFunc, root *schemaNode, tree map[string]any, out any) (mapstructure.Metadata, error) {
+func decodeInput(hook mapstructure.DecodeHookFunc, root *schema.Node, tree map[string]any, out any) (mapstructure.Metadata, error) {
 	var md mapstructure.Metadata
 	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		DecodeHook: hook, WeaklyTypedInput: true,
@@ -52,7 +53,7 @@ type placedFailure struct {
 
 // placeDecodeFailures places every *mapstructure.DecodeError in err, a
 // decode of tree.
-func placeDecodeFailures(root *schemaNode, tree any, err error) []placedFailure {
+func placeDecodeFailures(root *schema.Node, tree any, err error) []placedFailure {
 	var out []placedFailure
 	var walk func(error)
 	walk = func(e error) {

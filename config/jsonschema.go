@@ -14,9 +14,9 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // JSONSchemaDraft is the dialect JSONSchema writes.
@@ -69,7 +69,7 @@ const JSONSchemaDraft = "https://json-schema.org/draft/2020-12/schema"
 // struct, or whose keys cannot be told apart, is an ErrSchema error.
 func JSONSchema[T any](envPrefixes ...string) (json.RawMessage, error) {
 	t := reflect.TypeFor[T]()
-	root, err := rootSchema(t)
+	root, err := schema.Root(t)
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +79,12 @@ func JSONSchema[T any](envPrefixes ...string) (json.RawMessage, error) {
 		return nil, err
 	}
 	g.defaults = defaults
-	doc := g.object(root, cursor{}, defaults.value, rootEnvNames(envPrefixList(envPrefixes)))
+	doc := g.object(root, schema.Cursor{}, defaults.value, schema.RootEnvNames(schema.EnvPrefixList(envPrefixes)))
 	if g.err != nil {
 		return nil, g.err
 	}
 	doc["$schema"] = JSONSchemaDraft
-	doc["title"] = gowalker.TypeText(derefType(t))
+	doc["title"] = gowalker.TypeText(schema.DerefType(t))
 	if len(g.defs) > 0 {
 		doc["$defs"] = g.defs
 	}
@@ -100,7 +100,7 @@ type schemaGen struct {
 	defaults  declaredDefaults
 	err       error
 	defs      map[string]any
-	recursive map[*schemaNode]bool
+	recursive map[*schema.Node]bool
 	defining  map[defKey]bool
 	names     map[defKey]string // each $defs entry's name
 	taken     map[string]bool
@@ -110,14 +110,14 @@ type schemaGen struct {
 // passes down to everything inside — the reload class its keys inherit and
 // whether they are sensitive — which changes the entry's annotations.
 type defKey struct {
-	node    *schemaNode
+	node    *schema.Node
 	reload  string
 	tagged  bool
 	covered bool
 }
 
-func newDefKey(n *schemaNode, c cursor) defKey {
-	k := defKey{node: n, reload: c.owner.Reload, tagged: c.tagged, covered: c.covered}
+func newDefKey(n *schema.Node, c schema.Cursor) defKey {
+	k := defKey{node: n, reload: c.Owner.Reload, tagged: c.Tagged, covered: c.Covered}
 	return k
 }
 
@@ -137,7 +137,7 @@ func (g *schemaGen) defName(k defKey) string {
 			return r
 		}
 		return '_'
-	}, gowalker.TypeText(n.typ))
+	}, gowalker.TypeText(n.Type))
 	name := base
 	for i := 2; g.taken[name]; i++ {
 		name = base + "_" + strconv.Itoa(i)
@@ -148,12 +148,12 @@ func (g *schemaGen) defName(k defKey) string {
 
 // recursiveNodes finds the struct, map and list nodes a type reaches again
 // from within themselves: each is written under $defs.
-func recursiveNodes(root *schemaNode) map[*schemaNode]bool {
-	out := map[*schemaNode]bool{}
-	onPath := map[*schemaNode]bool{}
-	done := map[*schemaNode]bool{}
-	var walk func(n *schemaNode)
-	walk = func(n *schemaNode) {
+func recursiveNodes(root *schema.Node) map[*schema.Node]bool {
+	out := map[*schema.Node]bool{}
+	onPath := map[*schema.Node]bool{}
+	done := map[*schema.Node]bool{}
+	var walk func(n *schema.Node)
+	walk = func(n *schema.Node) {
 		if onPath[n] {
 			out[n] = true
 			return
@@ -162,13 +162,13 @@ func recursiveNodes(root *schemaNode) map[*schemaNode]bool {
 			return
 		}
 		onPath[n] = true
-		switch n.kind {
-		case nodeBranch:
-			for _, f := range n.fields {
-				walk(f.node)
+		switch n.Kind {
+		case schema.NodeBranch:
+			for _, f := range n.Fields {
+				walk(f.Node)
 			}
-		case nodeMap, nodeList:
-			walk(n.elem)
+		case schema.NodeMap, schema.NodeList:
+			walk(n.Elem)
 		}
 		delete(onPath, n)
 		done[n] = true
@@ -180,24 +180,24 @@ func recursiveNodes(root *schemaNode) map[*schemaNode]bool {
 // object describes a struct: its keys, with defaults from val, the struct
 // its tag defaults decode to (invalid beneath a nil pointer), and the
 // variables beneath env.
-func (g *schemaGen) object(n *schemaNode, c cursor, val reflect.Value, env envNames) map[string]any {
+func (g *schemaGen) object(n *schema.Node, c schema.Cursor, val reflect.Value, env schema.EnvNames) map[string]any {
 	matched := val.IsValid() && val.Kind() != reflect.Struct
 	if matched {
 		val = reflect.Value{} // a nil pointer: no defaults beneath it
 	}
-	props := make(map[string]any, len(n.fields))
-	for _, f := range n.fields {
-		fc := c.intoField(f)
+	props := make(map[string]any, len(n.Fields))
+	for _, f := range n.Fields {
+		fc := c.IntoField(f)
 		var fv reflect.Value
 		if val.IsValid() {
-			fv, _ = f.value(val)
+			fv, _ = f.Value(val)
 		}
-		s := g.field(f, fc, fv, env.field(f.key))
-		props[f.key] = s
-		for _, a := range aliasNames(f.sf.Tag) {
+		s := g.field(f, fc, fv, env.Field(f.Key))
+		props[f.Key] = s
+		for _, a := range schema.AliasNames(f.StructField.Tag) {
 			alias := maps.Clone(s)
 			alias["deprecated"] = true
-			alias["description"] = "Renamed to " + f.key + "."
+			alias["description"] = "Renamed to " + f.Key + "."
 			delete(alias, "x-config-env") // variables are named by the key, never an alias
 			props[a] = alias
 		}
@@ -205,40 +205,40 @@ func (g *schemaGen) object(n *schemaNode, c cursor, val reflect.Value, env envNa
 	object := map[string]any{
 		"type":                 "object",
 		"properties":           props,
-		"additionalProperties": n.acceptsUnknown,
+		"additionalProperties": n.AcceptsUnknown,
 	}
 	return object
 }
 
 // field describes one key: its value's schema, then what the field's tags
 // add; env names the key's variables.
-func (g *schemaGen) field(f *schemaField, c cursor, fv reflect.Value, env envNames) map[string]any {
-	s := orNull(g.node(f.node, c, derefValue(fv), env), f.sf.Type)
-	if jsonFormat(f.sf.Tag) {
+func (g *schemaGen) field(f *schema.NodeField, c schema.Cursor, fv reflect.Value, env schema.EnvNames) map[string]any {
+	s := orNull(g.node(f.Node, c, schema.DerefValue(fv), env), f.StructField.Type)
+	if schema.JsonFormat(f.StructField.Tag) {
 		// A file may hold the value or, as a variable must, its JSON text.
 		s = map[string]any{"anyOf": []any{s, map[string]any{"type": "string", "contentMediaType": "application/json"}}}
 	}
-	desc := f.sf.Tag.Get("desc")
+	desc := f.StructField.Tag.Get("desc")
 	if desc != "" {
 		s["description"] = desc
 	}
-	s["x-reload"] = c.owner.Reload
-	if c.owner.EnvRef {
+	s["x-reload"] = c.Owner.Reload
+	if c.Owner.EnvRef {
 		s["x-env-ref"] = true
 	}
-	names := env.set(f.sf.Tag, f.sf.Type)
+	names := env.Set(f.StructField.Tag, f.StructField.Type)
 	if len(names) > 0 {
 		s["x-config-env"] = names
 	}
-	sensitive := c.sensitive() || mayHoldSensitive(f.sf.Type, map[reflect.Type]bool{})
-	if c.sensitive() {
+	sensitive := c.Sensitive() || schema.MayHoldSensitive(f.StructField.Type, map[reflect.Type]bool{})
+	if c.Sensitive() {
 		s["writeOnly"] = true
 	}
-	_, has := f.sf.Tag.Lookup("default")
-	matched := (has || g.defaults.has(c.path)) && !sensitive && (f.node.kind != nodeBranch || derefValue(fv).Kind() != reflect.Struct) && fv.IsValid()
+	_, has := f.StructField.Tag.Lookup("default")
+	matched := (has || g.defaults.has(c.Path)) && !sensitive && (f.Node.Kind != schema.NodeBranch || schema.DerefValue(fv).Kind() != reflect.Struct) && fv.IsValid()
 	if matched {
-		w := &valueTree{visiting: map[visit]bool{}}
-		node := w.value(fv, site{})
+		w := &valueTree{visiting: map[schema.Visit]bool{}}
+		node := w.value(fv, schema.Site{})
 		if !node.hasRedaction() {
 			s["default"] = node.plain()
 		}
@@ -246,18 +246,18 @@ func (g *schemaGen) field(f *schemaField, c cursor, fv reflect.Value, env envNam
 			g.err = w.err
 		}
 	}
-	ex, has := f.sf.Tag.Lookup("example")
+	ex, has := f.StructField.Tag.Lookup("example")
 	if has && !sensitive {
-		v, err := decodeTag(f.sf.Type, f.sf.Tag, ex)
+		v, err := schema.DecodeTag(f.StructField.Type, f.StructField.Tag, ex)
 		if err == nil {
-			w := &valueTree{visiting: map[visit]bool{}}
-			s["examples"] = []any{w.value(v, site{}).plain()}
+			w := &valueTree{visiting: map[schema.Visit]bool{}}
+			s["examples"] = []any{w.value(v, schema.Site{}).plain()}
 			if g.err == nil {
 				g.err = w.err
 			}
 		}
 	}
-	rules(s, f.node, f.sf.Tag.Get("validate"), !sensitive, f.sf.Type)
+	rules(s, f.Node, f.StructField.Tag.Get("validate"), !sensitive, f.StructField.Type)
 	return s
 }
 
@@ -291,8 +291,8 @@ var (
 // holds within itself is a reference to its $defs entry for c's policy,
 // written the first time a path reaches it; a sensitive map or list has
 // nothing inside to describe, and so nothing to refer to.
-func (g *schemaGen) node(n *schemaNode, c cursor, val reflect.Value, env envNames) map[string]any {
-	if !g.recursive[n] || n.kind != nodeBranch && c.sensitive() {
+func (g *schemaGen) node(n *schema.Node, c schema.Cursor, val reflect.Value, env schema.EnvNames) map[string]any {
+	if !g.recursive[n] || n.Kind != schema.NodeBranch && c.Sensitive() {
 		node := g.body(n, c, val, env)
 		return node
 	}
@@ -301,65 +301,65 @@ func (g *schemaGen) node(n *schemaNode, c cursor, val reflect.Value, env envName
 	_, defined := g.defs[name]
 	if !defined && !g.defining[k] {
 		g.defining[k] = true
-		g.defs[name] = g.body(n, c, reflect.Value{}, envNames{})
+		g.defs[name] = g.body(n, c, reflect.Value{}, schema.EnvNames{})
 		delete(g.defining, k)
 	}
 	ref := map[string]any{"$ref": "#/$defs/" + name}
-	switch n.kind {
-	case nodeMap:
+	switch n.Kind {
+	case schema.NodeMap:
 		ref["type"] = "object"
-	case nodeList:
+	case schema.NodeList:
 		ref["type"] = "array"
 	}
 	return ref
 }
 
 // body describes a value of n's type at c in place.
-func (g *schemaGen) body(n *schemaNode, c cursor, val reflect.Value, env envNames) map[string]any {
-	switch n.kind {
-	case nodeBranch:
+func (g *schemaGen) body(n *schema.Node, c schema.Cursor, val reflect.Value, env schema.EnvNames) map[string]any {
+	switch n.Kind {
+	case schema.NodeBranch:
 		body := g.object(n, c, val, env)
 		return body
-	case nodeMap:
+	case schema.NodeMap:
 		s := map[string]any{"type": "object"}
-		if c.sensitive() {
+		if c.Sensitive() {
 			return s // its entries are compared whole: describe nothing inside
 		}
-		entryEnv := env.entries(n.typ)
-		entry := orNull(g.node(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem()), elementDefaultValue(n.elem), entryEnv), n.typ.Elem())
-		names := entryEnv.set("", n.typ.Elem())
-		if len(names) > 0 && n.elem.kind != nodeBranch {
+		entryEnv := env.Entries(n.Type)
+		entry := orNull(g.node(n.Elem, c.IntoEntry(keypath.Segment{Kind: keypath.SegAny}, n.Type.Elem()), elementDefaultValue(n.Elem), entryEnv), n.Type.Elem())
+		names := entryEnv.Set("", n.Type.Elem())
+		if len(names) > 0 && n.Elem.Kind != schema.NodeBranch {
 			entry["x-config-env"] = names
 		}
 		s["additionalProperties"] = entry
 		return s
-	case nodeList:
+	case schema.NodeList:
 		s := map[string]any{"type": "array"}
-		kind := n.typ.Kind()
+		kind := n.Type.Kind()
 		if kind == reflect.Array {
-			s["minItems"], s["maxItems"] = n.typ.Len(), n.typ.Len()
+			s["minItems"], s["maxItems"] = n.Type.Len(), n.Type.Len()
 		}
-		if c.sensitive() {
+		if c.Sensitive() {
 			return s
 		}
-		s["items"] = orNull(g.node(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem()), elementDefaultValue(n.elem), envNames{}), n.typ.Elem())
+		s["items"] = orNull(g.node(n.Elem, c.IntoEntry(keypath.Segment{Kind: keypath.SegAny}, n.Type.Elem()), elementDefaultValue(n.Elem), schema.EnvNames{}), n.Type.Elem())
 		return s
-	case nodeDynamic:
-		body := map[string]any{"x-config-type": gowalker.TypeText(n.typ)}
+	case schema.NodeDynamic:
+		body := map[string]any{"x-config-type": gowalker.TypeText(n.Type)}
 		return body
 	}
-	body := leafSchema(n.typ)
+	body := leafSchema(n.Type)
 	return body
 }
 
 // elementDefaultValue decodes an element struct's defaults — its tags and
 // what its Defaulters set — which the load fills into every entry;
 // anything else has none.
-func elementDefaultValue(n *schemaNode) reflect.Value {
-	if n.kind != nodeBranch {
+func elementDefaultValue(n *schema.Node) reflect.Value {
+	if n.Kind != schema.NodeBranch {
 		return reflect.Value{}
 	}
-	v, err := decodedDefaults(n.typ)
+	v, err := decodedDefaults(n.Type)
 	if err != nil {
 		return reflect.Value{} // a broken element default fails every load that creates an entry
 	}
@@ -368,54 +368,54 @@ func elementDefaultValue(n *schemaNode) reflect.Value {
 
 // leafSchema describes a value decoded whole.
 func leafSchema(t reflect.Type) map[string]any {
-	if t == durationType {
-		schema := map[string]any{"type": "string", "x-config-type": "time.Duration"}
-		return schema
+	if t == schema.DurationType {
+		doc := map[string]any{"type": "string", "x-config-type": "time.Duration"}
+		return doc
 	}
 	p := reflect.PointerTo(t)
 	switch {
 	case p.Implements(decoderType):
-		schema := map[string]any{"x-config-type": gowalker.TypeText(t)}
-		return schema
+		doc := map[string]any{"x-config-type": gowalker.TypeText(t)}
+		return doc
 	case p.Implements(textUnmarshalerType):
-		schema := map[string]any{"type": "string", "x-config-type": gowalker.TypeText(t)}
-		return schema
+		doc := map[string]any{"type": "string", "x-config-type": gowalker.TypeText(t)}
+		return doc
 	}
 	kind := t.Kind()
 	switch kind {
 	case reflect.Bool:
-		schema := map[string]any{"type": "boolean"}
-		return schema
+		doc := map[string]any{"type": "boolean"}
+		return doc
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		schema := map[string]any{"type": "integer"}
-		return schema
+		doc := map[string]any{"type": "integer"}
+		return doc
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		schema := map[string]any{"type": "integer", "minimum": 0}
-		return schema
+		doc := map[string]any{"type": "integer", "minimum": 0}
+		return doc
 	case reflect.Float32, reflect.Float64:
-		schema := map[string]any{"type": "number"}
-		return schema
+		doc := map[string]any{"type": "number"}
+		return doc
 	case reflect.String:
-		schema := map[string]any{"type": "string"}
-		return schema
+		doc := map[string]any{"type": "string"}
+		return doc
 	case reflect.Slice:
 		elem := t.Elem().Kind()
 		if elem == reflect.Uint8 {
-			schema := map[string]any{"type": "string", "x-config-type": gowalker.TypeText(t)}
-			return schema
+			doc := map[string]any{"type": "string", "x-config-type": gowalker.TypeText(t)}
+			return doc
 		}
 	case reflect.Map:
-		schema := map[string]any{"type": "object", "x-config-type": gowalker.TypeText(t)}
-		return schema
+		doc := map[string]any{"type": "object", "x-config-type": gowalker.TypeText(t)}
+		return doc
 	}
-	schema := map[string]any{"x-config-type": gowalker.TypeText(t)}
-	return schema
+	doc := map[string]any{"x-config-type": gowalker.TypeText(t)}
+	return doc
 }
 
 // rules adds what a `validate` tag says that JSON Schema can state, and
 // lists every rule's name. Without values, rules that name a value — an
 // enum, a const — are left out.
-func rules(s map[string]any, n *schemaNode, tag string, values bool, declared reflect.Type) {
+func rules(s map[string]any, n *schema.Node, tag string, values bool, declared reflect.Type) {
 	if tag == "" {
 		return
 	}
@@ -510,7 +510,7 @@ func rules(s map[string]any, n *schemaNode, tag string, values bool, declared re
 
 // translateRule states one rule in JSON Schema terms where its meaning on
 // n's kind of value is plain.
-func translateRule(s map[string]any, n *schemaNode, name, param string) {
+func translateRule(s map[string]any, n *schema.Node, name, param string) {
 	if s["x-config-type"] == "time.Duration" {
 		switch name {
 		case "min", "max", "gte", "lte", "gt", "lt", "len", "eq":
@@ -543,7 +543,7 @@ func translateRule(s map[string]any, n *schemaNode, name, param string) {
 		kind = "string"
 	case t == "array":
 		kind = "array"
-	case t == "object" && n.kind == nodeMap:
+	case t == "object" && n.Kind == schema.NodeMap:
 		kind = "object"
 	}
 	if kind == "" {
@@ -562,7 +562,7 @@ func translateRule(s map[string]any, n *schemaNode, name, param string) {
 	}
 	var v any
 	if s["type"] == "integer" {
-		matched := n.typ.Kind() >= reflect.Uint && n.typ.Kind() <= reflect.Uintptr
+		matched := n.Type.Kind() >= reflect.Uint && n.Type.Kind() <= reflect.Uintptr
 		if matched {
 			value, err := strconv.ParseUint(param, 10, 64)
 			if err != nil {

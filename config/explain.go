@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // explainRow is one key of an explanation.
@@ -48,7 +49,7 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 	}
 
 	var rows []explainRow
-	root, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		return err
 	}

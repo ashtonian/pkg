@@ -12,6 +12,7 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -53,21 +54,21 @@ type usageRow = UsageEntry
 // refuses for its tags — a malformed default, a misspelt tag key — returns
 // the same ErrSchema.
 func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
-	root, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
 	}
 	// Defaults are decoded only when a Defaulter sets some: a row a tag
 	// alone defaults shows the tag as written.
-	inCode := schemaSetsDefaults(root, map[*schemaNode]bool{})
+	inCode := schemaSetsDefaults(root, map[*schema.Node]bool{})
 	var defaults declaredDefaults
 	if inCode {
-		defaults, err = readDefaults(root.typ)
+		defaults, err = readDefaults(root.Type)
 		if err != nil {
 			return nil, err
 		}
 	}
-	rows, err := usageRows(root, envPrefixList(envPrefixes), defaults)
+	rows, err := usageRows(root, schema.EnvPrefixList(envPrefixes), defaults)
 	if err != nil || !inCode {
 		return rows, err
 	}
@@ -90,7 +91,7 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 			continue
 		}
 		r.hasDefault = true
-		if r.Sensitive || mayHoldSensitive(r.Field.Type, map[reflect.Type]bool{}) {
+		if r.Sensitive || schema.MayHoldSensitive(r.Field.Type, map[reflect.Type]bool{}) {
 			r.Default, r.Withheld = "", true
 			continue
 		}
@@ -104,23 +105,23 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 
 // schemaSetsDefaults reports whether a Defaulter sets a default anywhere
 // in n: in the root's sections or in a collection's element type.
-func schemaSetsDefaults(n *schemaNode, seen map[*schemaNode]bool) bool {
+func schemaSetsDefaults(n *schema.Node, seen map[*schema.Node]bool) bool {
 	if n == nil || seen[n] {
 		return false
 	}
 	seen[n] = true
-	switch n.kind {
-	case nodeBranch:
-		if setsDefaults(n.typ) {
+	switch n.Kind {
+	case schema.NodeBranch:
+		if setsDefaults(n.Type) {
 			return true
 		}
-		for _, f := range n.fields {
-			if schemaSetsDefaults(f.node, seen) {
+		for _, f := range n.Fields {
+			if schemaSetsDefaults(f.Node, seen) {
 				return true
 			}
 		}
-	case nodeMap, nodeList:
-		ok := schemaSetsDefaults(n.elem, seen)
+	case schema.NodeMap, schema.NodeList:
+		ok := schemaSetsDefaults(n.Elem, seen)
 		return ok
 	}
 	return false
@@ -129,35 +130,35 @@ func schemaSetsDefaults(n *schemaNode, seen map[*schemaNode]bool) bool {
 // defaultsAt is the defaults that path, a key or a [*] pattern, takes its
 // default from, and path relative to them: root's, or below a [*] those of
 // the element type, read once into elements.
-func defaultsAt(root *schemaNode, defaults declaredDefaults, path keypath.Path, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keypath.Path, error) {
+func defaultsAt(root *schema.Node, defaults declaredDefaults, path keypath.Path, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keypath.Path, error) {
 	d, rel, n := defaults, path, root
 	for i, s := range path {
 		if n == nil {
 			break
 		}
 		switch {
-		case s.Kind == keypath.SegAny && n.elem != nil:
-			n = n.elem
-			if n.kind != nodeBranch {
+		case s.Kind == keypath.SegAny && n.Elem != nil:
+			n = n.Elem
+			if n.Kind != schema.NodeBranch {
 				return declaredDefaults{}, nil, nil
 			}
-			_, ok := elements[n.typ]
+			_, ok := elements[n.Type]
 			if !ok {
-				read, err := readDefaults(n.typ)
+				read, err := readDefaults(n.Type)
 				if err != nil {
 					return declaredDefaults{}, nil, err
 				}
-				elements[n.typ] = read
+				elements[n.Type] = read
 			}
-			d, rel = elements[n.typ], path[i+1:]
-		case n.kind == nodeBranch:
-			f := n.byKey[s.Name]
+			d, rel = elements[n.Type], path[i+1:]
+		case n.Kind == schema.NodeBranch:
+			f := n.ByKey[s.Name]
 			if f == nil {
 				return d, rel, nil
 			}
-			n = f.node
+			n = f.Node
 		default:
-			n = n.elem
+			n = n.Elem
 		}
 	}
 	return d, rel, nil
@@ -230,10 +231,10 @@ func PrintUsage[T any](envPrefix string, opts ...PrintOption) error {
 
 // usageRows describes every key of root, a map's entries through its
 // element: a sensitive map covers all of them.
-func usageRows(root *schemaNode, prefixes []string, defaults declaredDefaults) ([]UsageEntry, error) {
+func usageRows(root *schema.Node, prefixes []string, defaults declaredDefaults) ([]UsageEntry, error) {
 	var rows []UsageEntry
 	var resultErr error
-	add := func(f layerField, key string, env envNames, pattern bool) {
+	add := func(f schema.Field, key string, env schema.EnvNames, pattern bool) {
 		if resultErr != nil {
 			return
 		}
@@ -245,73 +246,73 @@ func usageRows(root *schemaNode, prefixes []string, defaults declaredDefaults) (
 		row.pattern = pattern
 		rows = append(rows, row)
 	}
-	walking := map[*schemaNode]bool{}
-	var walk func(*schemaNode, cursor, envNames, bool)
-	walk = func(n *schemaNode, c cursor, env envNames, pattern bool) {
+	walking := map[*schema.Node]bool{}
+	var walk func(*schema.Node, schema.Cursor, schema.EnvNames, bool)
+	walk = func(n *schema.Node, c schema.Cursor, env schema.EnvNames, pattern bool) {
 		if resultErr != nil || walking[n] {
 			return
 		}
 		walking[n] = true
 		defer delete(walking, n)
-		switch n.kind {
-		case nodeBranch:
-			for _, f := range n.fields {
-				next := c.intoField(f)
-				fieldEnv := env.field(f.key)
-				if f.node.kind == nodeBranch && jsonFormat(f.sf.Tag) {
-					add(next.owner, next.path.String(), fieldEnv, pattern)
+		switch n.Kind {
+		case schema.NodeBranch:
+			for _, f := range n.Fields {
+				next := c.IntoField(f)
+				fieldEnv := env.Field(f.Key)
+				if f.Node.Kind == schema.NodeBranch && schema.JsonFormat(f.StructField.Tag) {
+					add(next.Owner, next.Path.String(), fieldEnv, pattern)
 				}
-				walk(f.node, next, fieldEnv, pattern)
+				walk(f.Node, next, fieldEnv, pattern)
 			}
-		case nodeMap, nodeList:
-			_, has := c.owner.Tag.Lookup("default")
-			expand := n.kind == nodeMap || n.elem.kind == nodeBranch || n.elem.kind == nodeMap || n.elem.kind == nodeList
-			if has || defaults.has(c.path) || variableSetsField(c.owner.Tag, c.owner.Type) || !expand {
-				add(c.owner, c.path.String(), env, pattern)
+		case schema.NodeMap, schema.NodeList:
+			_, has := c.Owner.Tag.Lookup("default")
+			expand := n.Kind == schema.NodeMap || n.Elem.Kind == schema.NodeBranch || n.Elem.Kind == schema.NodeMap || n.Elem.Kind == schema.NodeList
+			if has || defaults.has(c.Path) || schema.VariableSetsField(c.Owner.Tag, c.Owner.Type) || !expand {
+				add(c.Owner, c.Path.String(), env, pattern)
 			}
 			if !expand {
 				return
 			}
-			var elemEnv envNames // a list element has no variable
-			if n.kind == nodeMap {
-				elemEnv = env.entries(n.typ)
+			var elemEnv schema.EnvNames // a list element has no variable
+			if n.Kind == schema.NodeMap {
+				elemEnv = env.Entries(n.Type)
 			}
-			next := c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem())
-			if n.elem.kind != nodeBranch {
-				next.owner.Tag = reflect.StructTag(fmt.Sprintf("desc:%q", c.owner.Tag.Get("desc")))
+			next := c.IntoEntry(keypath.Segment{Kind: keypath.SegAny}, n.Type.Elem())
+			if n.Elem.Kind != schema.NodeBranch {
+				next.Owner.Tag = reflect.StructTag(fmt.Sprintf("desc:%q", c.Owner.Tag.Get("desc")))
 			}
-			walk(n.elem, next, elemEnv, true)
+			walk(n.Elem, next, elemEnv, true)
 		default:
-			add(c.owner, c.path.String(), env, pattern)
+			add(c.Owner, c.Path.String(), env, pattern)
 		}
 	}
-	walk(root, cursor{}, rootEnvNames(prefixes), false)
+	walk(root, schema.Cursor{}, schema.RootEnvNames(prefixes), false)
 	return rows, resultErr
 }
 
 // usageRowOf describes f, shown as key, at env.
-func usageRowOf(f layerField, key string, env envNames) (usageRow, error) {
+func usageRowOf(f schema.Field, key string, env schema.EnvNames) (usageRow, error) {
 	row := usageRow{
 		Key:         key,
 		Type:        gowalker.TypeText(f.Type),
 		Required:    requiredBeforeOmission(f.Tag.Get("validate")),
 		Sensitive:   f.Sensitive,
 		Description: f.Tag.Get("desc"),
-		Field:       Field(cloneField(f)), Reload: f.Reload, Deprecated: aliasNames(f.Tag),
+		Field:       Field(schema.CloneField(f)), Reload: f.Reload, Deprecated: schema.AliasNames(f.Tag),
 	}
 	var err error
 	row.Allowed, row.Bounds, err = usageConstraints(f)
 	if err != nil {
 		return usageRow{}, err
 	}
-	names := env.set(f.Tag, f.Type)
+	names := env.Set(f.Tag, f.Type)
 	if len(names) > 0 {
 		row.EnvVars, row.Env = names, names[0]
 		if len(names) > 1 {
 			row.AlsoEnv = slices.Clone(names[1:])
 		}
 	}
-	row.JSON = jsonFormat(f.Tag)
+	row.JSON = schema.JsonFormat(f.Tag)
 	ex, ok := f.PrintableExample()
 	if ok {
 		row.Example = ex

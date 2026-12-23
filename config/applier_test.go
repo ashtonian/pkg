@@ -18,6 +18,7 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 type appLog struct {
@@ -156,7 +157,7 @@ func TestApplier_OwnershipIsMostSpecific(t *testing.T) {
 		WithApplier(Applier[cfg]{Name: "any-b", Prefixes: []string{"a[*].b"}, Apply: noop}),
 		WithApplier(Applier[cfg]{Name: "x-c", Prefixes: []string{`a["x"].c`}, Apply: noop}),
 	})
-	root, err := rootSchema(reflect.TypeFor[cfg]())
+	root, err := schema.Root(reflect.TypeFor[cfg]())
 	require.NoError(t, err)
 	app, err := newApplication(root, ro.appliers)
 	require.NoError(t, err)

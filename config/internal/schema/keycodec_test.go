@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"fmt"
@@ -32,7 +32,7 @@ func (k *countedKey) UnmarshalText(b []byte) error {
 // key's UnmarshalText, which may be costly, runs once per read, and twice
 // only for text naming the key another way.
 func TestKeyCodec_ReadsCanonicalTextOnce(t *testing.T) {
-	c := keyCodecOf(reflect.TypeFor[countedKey]())
+	c := KeyCodecOf(reflect.TypeFor[countedKey]())
 	for text, reads := range map[string]int32{"42": 1, "+42": 2} {
 		countedKeyReads.Store(0)
 		key, canonical, err := c.read(text)
@@ -71,7 +71,7 @@ func TestKeyCodec_ReadsConcurrently(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := keyCodecOf(tc.typ)
+			c := KeyCodecOf(tc.typ)
 			texts := make([]string, 0, len(tc.cases))
 			for text := range tc.cases {
 				texts = append(texts, text)

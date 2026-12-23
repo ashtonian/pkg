@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"fmt"
@@ -10,65 +10,65 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// ordSeg is one step of a walk position: a field's declaration position, an
+// OrdSeg is one step of a walk position: a field's declaration position, an
 // element's index, or an entry's key.
-type ordSeg struct {
-	n int
-	s string
+type OrdSeg struct {
+	N int
+	S string
 }
 
-// frame is what a walk position inherits from above it: what makes its keys
-// sensitive, the rule cursor.sensitive applies — a field or squashed struct
+// Frame is what a walk position inherits from above it: what makes its keys
+// sensitive, the rule Cursor.Sensitive applies — a field or squashed struct
 // tagged sensitive, or a credential-like field name or map key above a
 // value — and whether an interface holds it, which names its map entries as
 // members (keypath.Path.Member).
-type frame struct {
+type Frame struct {
 	tagged           bool
 	covered          bool
-	beneathInterface bool
+	BeneathInterface bool
 }
 
-func (f frame) sensitive() bool {
+func (f Frame) Sensitive() bool {
 	sensitive := f.tagged || f.covered
 	return sensitive
 }
 
-func (f frame) field(fld *schemaField) frame {
-	field := frame{
+func (f Frame) field(fld *NodeField) Frame {
+	field := Frame{
 		tagged:           f.tagged || fld.tagged,
-		covered:          f.covered || fld.named && fld.node.kind != nodeBranch,
-		beneathInterface: f.beneathInterface,
+		covered:          f.covered || fld.named && fld.Node.Kind != NodeBranch,
+		BeneathInterface: f.BeneathInterface,
 	}
 	return field
 }
 
-func (f frame) entry(name string, typ reflect.Type) frame {
+func (f Frame) Entry(name string, typ reflect.Type) Frame {
 	if !f.covered {
-		f.covered = isSensitiveName(name) && textCapable(typ)
+		f.covered = IsSensitiveName(name) && TextCapable(typ)
 	}
 	return f
 }
 
-// side is a value as found: present or absent, and when present, nil or not.
-type side struct {
-	v       reflect.Value // the dereferenced value; invalid when absent or nil
-	present bool
-	isNil   bool
+// Side is a value as found: present or absent, and when present, nil or not.
+type Side struct {
+	V       reflect.Value // the dereferenced value; invalid when absent or nil
+	Present bool
+	IsNil   bool
 }
 
-func (s side) typeName() string {
-	if s.v.IsValid() {
-		typeName := gowalker.TypeText(s.v.Type())
+func (s Side) TypeName() string {
+	if s.V.IsValid() {
+		typeName := gowalker.TypeText(s.V.Type())
 		return typeName
 	}
 	return ""
 }
 
-// resolve dereferences v, a value of some declared type, through pointers and
+// Resolve dereferences v, a value of some declared type, through pointers and
 // interfaces. The bound stops a pointer that points at itself.
-func resolve(v reflect.Value) side {
+func Resolve(v reflect.Value) Side {
 	if !v.IsValid() {
-		return side{}
+		return Side{}
 	}
 	for range maxPointerDepth {
 		matched := v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface
@@ -76,92 +76,92 @@ func resolve(v reflect.Value) side {
 			break
 		}
 		if v.IsNil() {
-			s := side{present: true, isNil: true}
+			s := Side{Present: true, IsNil: true}
 			return s
 		}
 		v = v.Elem()
 	}
 	matched := (v.Kind() == reflect.Map || v.Kind() == reflect.Slice) && v.IsNil()
 	if matched {
-		s := side{v: v, present: true, isNil: true}
+		s := Side{V: v, Present: true, IsNil: true}
 		return s
 	}
-	s := side{v: v, present: true}
+	s := Side{V: v, Present: true}
 	return s
 }
 
 // fieldOf is f's value in a struct side, or invalid when the side has no
 // struct or an embedded pointer on the way is nil.
-func fieldOf(s side, f *schemaField) reflect.Value {
-	if !s.v.IsValid() || s.isNil {
+func fieldOf(s Side, f *NodeField) reflect.Value {
+	if !s.V.IsValid() || s.IsNil {
 		return reflect.Value{}
 	}
-	v, err := f.value(s.v)
+	v, err := f.Value(s.V)
 	if err != nil {
 		return reflect.Value{}
 	}
 	return v
 }
 
-// mapRead is a map side's entries sorted by key, each value copied out once
+// MapRead is a map side's entries sorted by key, each value copied out once
 // into one slice, so reading an entry allocates nothing.
-type mapRead struct {
-	keys []mapKey
+type MapRead struct {
+	Keys []MapKey
 	vals reflect.Value // a slice of the map's element type
 }
 
 // at is the value of the i-th entry in key order.
-func (r mapRead) at(i int) reflect.Value {
-	index := r.vals.Index(r.keys[i].i)
+func (r MapRead) at(i int) reflect.Value {
+	index := r.vals.Index(r.Keys[i].i)
 	return index
 }
 
-type mapKey struct {
-	name string
+type MapKey struct {
+	Name string
 	i    int // the entry's value in vals
 }
 
-func readMap(c *keyCodec, s side) mapRead {
-	matched := !s.v.IsValid() || s.isNil || s.v.Len() == 0
+func ReadMap(c *KeyCodec, s Side) MapRead {
+	matched := !s.V.IsValid() || s.IsNil || s.V.Len() == 0
 	if matched {
-		return mapRead{}
+		return MapRead{}
 	}
-	n := s.v.Len()
-	t := s.v.Type()
-	r := mapRead{keys: make([]mapKey, 0, n), vals: reflect.MakeSlice(reflect.SliceOf(t.Elem()), n, n)}
+	n := s.V.Len()
+	t := s.V.Type()
+	r := MapRead{Keys: make([]MapKey, 0, n), vals: reflect.MakeSlice(reflect.SliceOf(t.Elem()), n, n)}
 	k := reflect.New(t.Key()).Elem()
 	var it reflect.MapIter
-	it.Reset(s.v)
+	it.Reset(s.V)
 	for i := 0; it.Next(); i++ {
 		k.SetIterKey(&it)
 		r.vals.Index(i).SetIterValue(&it)
-		r.keys = append(r.keys, mapKey{name: entryText(c, k), i: i})
+		r.Keys = append(r.Keys, MapKey{Name: entryText(c, k), i: i})
 	}
-	slices.SortFunc(r.keys, func(a, b mapKey) int {
-		count := strings.Compare(a.name, b.name)
+	slices.SortFunc(r.Keys, func(a, b MapKey) int {
+		count := strings.Compare(a.Name, b.Name)
 		return count
 	})
 	return r
 }
 
-// entryOfSide is the value of map side s's entry name, read by its key's
+// EntryOfSide is the value of map side s's entry name, read by its key's
 // codec c; invalid when there is none.
-func entryOfSide(c *keyCodec, s side, name string) reflect.Value {
-	matched := !s.v.IsValid() || s.isNil || s.v.Kind() != reflect.Map
+func EntryOfSide(c *KeyCodec, s Side, name string) reflect.Value {
+	matched := !s.V.IsValid() || s.IsNil || s.V.Kind() != reflect.Map
 	if matched {
 		return reflect.Value{}
 	}
-	k, err := c.parse(name)
+	k, err := c.Parse(name)
 	if err != nil {
 		return reflect.Value{}
 	}
-	ofSide := s.v.MapIndex(k)
+	ofSide := s.V.MapIndex(k)
 	return ofSide
 }
 
 // entryText is key k's text by codec c; one whose MarshalText fails is
 // named by how it prints, so the change is still reported.
-func entryText(c *keyCodec, k reflect.Value) string {
+func entryText(c *KeyCodec, k reflect.Value) string {
 	text, err := c.text(k)
 	if err == nil {
 		return text
@@ -172,9 +172,9 @@ func entryText(c *keyCodec, k reflect.Value) string {
 
 var uncomparableTypes sync.Map //nolint:gochecknoglobals // reflect.Type → bool; process-wide cache, bounded by the program's types
 
-// mayHoldUncomparable reports whether a value of type t can hold a func,
+// MayHoldUncomparable reports whether a value of type t can hold a func,
 // channel or unsafe pointer: one that is, or holds an interface that could.
-func mayHoldUncomparable(t reflect.Type) bool {
+func MayHoldUncomparable(t reflect.Type) bool {
 	v, ok := uncomparableTypes.Load(t)
 	if ok {
 		matched := v.(bool)
@@ -211,16 +211,16 @@ func typeMayHoldUncomparable(t reflect.Type, visiting map[reflect.Type]bool) boo
 	return false
 }
 
-// derefValue follows pointers and interfaces to the value they hold, stopping
+// DerefValue follows pointers and interfaces to the value they hold, stopping
 // at a nil one.
-func derefValue(v reflect.Value) reflect.Value {
-	v, _ = derefNoting(v)
+func DerefValue(v reflect.Value) reflect.Value {
+	v, _ = DerefNoting(v)
 	return v
 }
 
-// derefNoting is derefValue, also reporting whether it passed through an
+// DerefNoting is DerefValue, also reporting whether it passed through an
 // interface.
-func derefNoting(v reflect.Value) (out reflect.Value, throughInterface bool) {
+func DerefNoting(v reflect.Value) (out reflect.Value, throughInterface bool) {
 	for range maxPointerDepth {
 		matched := (v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface) || v.IsNil()
 		if matched {

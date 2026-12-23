@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"iter"
@@ -14,7 +14,7 @@ import (
 // accesstoken does. Shorter words match only whole, so Monkey and Keyspace are
 // not keys. This is a fixed-size array, not a slice, so no caller can append
 // to or reassign the set.
-var credentialWords = [...]string{
+var credentialWords = [...]string{ //nolint:gochecknoglobals // immutable table
 	"password", "passwd", "pwd", "pass", "passphrase",
 	"secret", "token", "key", "apikey", "accesskey", "secretkey", "privatekey",
 	"credential", "cred", "auth", "authorization",
@@ -26,10 +26,10 @@ var credentialWords = [...]string{
 // turkey.
 const compoundSuffixMin = 5
 
-// isSensitiveName reports whether name, a Go field name or a map key, names a
+// IsSensitiveName reports whether name, a Go field name or a map key, names a
 // credential: whether one of its words is a credential word. It allocates
 // nothing: map keys are judged on every diff and redacted print.
-func isSensitiveName(name string) bool {
+func IsSensitiveName(name string) bool {
 	for word := range nameWords(name) {
 		if credentialWord(word) {
 			return true

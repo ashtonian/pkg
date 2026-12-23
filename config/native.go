@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // mapstructure and the validator name the field a failure is about in their
@@ -19,12 +20,12 @@ import (
 // was decoded. It returns the key it proved, what the tree holds there, how
 // many bytes of name that key accounts for, and whether it accounts for all
 // of them.
-func treeKey(root *schemaNode, tree any, name string) (p keypath.Path, at any, used int, exact bool) {
+func treeKey(root *schema.Node, tree any, name string) (p keypath.Path, at any, used int, exact bool) {
 	n, data := root, tree
 	for used < len(name) {
 		rest := name[used:]
-		switch n.kind {
-		case nodeBranch:
+		switch n.Kind {
+		case schema.NodeBranch:
 			if p != nil {
 				if rest[0] != '.' {
 					return p, data, used, false
@@ -39,26 +40,26 @@ func treeKey(root *schemaNode, tree any, name string) (p keypath.Path, at any, u
 			default:
 				return p, data, used, false
 			}
-			f := n.byKey[key]
+			f := n.ByKey[key]
 			if f == nil {
 				return p, data, used, false
 			}
 			used += len(name[used:]) - len(rest) + len(key)
-			p, n, data = p.Field(key), f.node, treeChild(data, key)
-		case nodeMap:
+			p, n, data = p.Field(key), f.Node, treeChild(data, key)
+		case schema.NodeMap:
 			key, size, ok := matchBracket(rest, treeKeys(data))
 			if !ok {
 				return p, data, used, false
 			}
 			used += size
-			p, n, data = p.Key(key), n.elem, treeEntry(data, key)
-		case nodeList:
+			p, n, data = p.Key(key), n.Elem, treeEntry(data, key)
+		case schema.NodeList:
 			i, size, ok := parseBracketIndex(rest)
 			if !ok {
 				return p, data, used, false
 			}
 			used += size
-			p, n, data = p.Index(i), n.elem, treeElement(data, i)
+			p, n, data = p.Index(i), n.Elem, treeElement(data, i)
 		default:
 			return p, data, used, false // beneath a value decoded whole: its keys are its own
 		}
@@ -72,13 +73,13 @@ func treeKey(root *schemaNode, tree any, name string) (p keypath.Path, at any, u
 // given the struct's closest field as its suggestion. A source key the tree
 // does not hold exactly once where the prefix ends is named by the prefix,
 // and at the root by the root's name, $.
-func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
+func unusedKey(root *schema.Node, tree any, name string) UnknownKey {
 	p, at, used, exact := treeKey(root, tree, name)
 	probe := p
 	if !exact {
 		probe = p.Field("")
 	}
-	safe := diagnosticPath(root, probe)
+	safe := schema.DiagnosticPath(root, probe)
 	if len(safe) < len(probe) {
 		key := UnknownKey{Key: safe.OrRoot()}
 		return key
@@ -96,8 +97,8 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 	if last.Kind != keypath.SegField {
 		return k
 	}
-	_, n, err := root.walkTo(cursor{}, p)
-	if err == nil && n.kind == nodeBranch {
+	_, n, err := root.WalkTo(schema.Cursor{}, p)
+	if err == nil && n.Kind == schema.NodeBranch {
 		field := closestField(n, last.Name)
 		if field != "" {
 			k.Suggestion = p.Field(field).String()
@@ -108,7 +109,7 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 
 // unusedKeyPath is the whole key a mapstructure name for an unused key
 // names, when the tree proves it (see unusedMember).
-func unusedKeyPath(root *schemaNode, tree any, name string) (keypath.Path, bool) {
+func unusedKeyPath(root *schema.Node, tree any, name string) (keypath.Path, bool) {
 	p, at, used, exact := treeKey(root, tree, name)
 	named, proven := unusedMember(p, at, name, used, exact)
 	return named, proven
@@ -140,10 +141,10 @@ func unusedMember(p keypath.Path, at any, name string, used int, exact bool) (ke
 // nothing among unrelated keys. A field as many edits away as the longer of
 // the two is long is unrelated; at least one character must also match in
 // place, so x finds nothing beside db. A tie goes to the key that sorts first.
-func closestField(n *schemaNode, key string) string {
-	field := closest(key, func(yield func(string) bool) {
-		for _, f := range n.fields {
-			if !yield(f.key) {
+func closestField(n *schema.Node, key string) string {
+	field := schema.Closest(key, func(yield func(string) bool) {
+		for _, f := range n.Fields {
+			if !yield(f.Key) {
 				return
 			}
 		}
@@ -223,10 +224,10 @@ func parseBracketIndex(s string) (index, size int, ok bool) {
 }
 
 // The merged tree holds a struct or map as map[string]any, a typed map a
-// source set with its own keys as that map (see keysAsText), and a list as
+// source set with its own keys as that map (see schema.KeysAsText), and a list as
 // []any; decoding also takes a map for a one-element list and a list of
 // maps for one map, so the helpers read those shapes too. An entry is named
-// by its key as written, or a typed key by its text (see keyCodec).
+// by its key as written, or a typed key by its text (see schema.KeyCodec).
 
 func treeChild(data any, key string) any {
 	e, _ := mapEntry(data, key)

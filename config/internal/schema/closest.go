@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"iter"
@@ -6,9 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-// closest is the candidate key most likely misspells, by closestField's
+// Closest is the candidate key most likely misspells, by closestField's
 // rules, or "".
-func closest(key string, candidates iter.Seq[string]) string {
+func Closest(key string, candidates iter.Seq[string]) string {
 	key = strings.ToLower(key)
 	keyLen := utf8.RuneCountInString(key)
 	best, bestDist := "", max(2, keyLen/3)+1

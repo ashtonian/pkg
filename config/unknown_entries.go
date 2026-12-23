@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // WithUnknownEntries lets the source set keys no field reads — the rows a
@@ -192,7 +193,7 @@ func holdsRaw(tree any, raw []string) bool {
 // names name in tree: the key treeKey proves, through the one element of a
 // list a map stands for as decoding reads it, and then the key no field
 // took.
-func unusedPath(root *schemaNode, tree any, name string) []string {
+func unusedPath(root *schema.Node, tree any, name string) []string {
 	p, _, used, exact := treeKey(root, tree, name)
 	var raw []string
 	data := tree

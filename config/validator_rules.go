@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -19,12 +20,12 @@ import (
 // keys without dive, an empty rule — which it would otherwise panic on in
 // the middle of a load. Each tag is parsed once per type, and no rule runs.
 func defaultRules(t reflect.Type) error {
-	e := schemaMetadata(t)
-	if e.err != nil {
-		return e.err
+	e := schema.EntryOf(t)
+	if e.Err != nil {
+		return e.Err
 	}
-	e.rules.Do(func() { e.rulesErr = unreadableRules(e.node.typ) })
-	return e.rulesErr
+	e.Rules.Do(func() { e.RulesErr = unreadableRules(e.Node.Type) })
+	return e.RulesErr
 }
 
 // unreadableRules parses, with the default validator's own parser (v), the
@@ -214,7 +215,7 @@ func misappliedDive(t reflect.Type, rules []string) string {
 		if validatedAsOther(t) {
 			return ""
 		}
-		t = derefType(t)
+		t = schema.DerefType(t)
 		step := stepOf(rule)
 		switch step {
 		case stepStop, stepStructOnly:
@@ -268,7 +269,7 @@ func misappliedDive(t reflect.Type, rules []string) string {
 // validatedAsOther reports whether v validates a value of t, or a value t
 // points to, as the ValidatorValue it returns rather than as itself.
 func validatedAsOther(t reflect.Type) bool {
-	base := derefType(t)
+	base := schema.DerefType(t)
 	for {
 		typeFor := reflect.TypeFor[validator.Valuer]()
 		if t.Implements(typeFor) {

@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 type layeredDB struct {
@@ -79,8 +81,8 @@ func TestEnvPrefixes_Precedence(t *testing.T) {
 // Prefixes are read as WithEnvPrefix reads one: a trailing "_" is optional,
 // and empty or repeated prefixes are left out.
 func TestEnvPrefixes_List(t *testing.T) {
-	assert.Equal(t, []string{"APP_WORKER", "APP"}, envPrefixList([]string{"APP_WORKER_", "", "APP", "APP_", "APP_WORKER"}))
-	assert.Nil(t, envPrefixList([]string{"", "_"}))
+	assert.Equal(t, []string{"APP_WORKER", "APP"}, schema.EnvPrefixList([]string{"APP_WORKER_", "", "APP", "APP_", "APP_WORKER"}))
+	assert.Nil(t, schema.EnvPrefixList([]string{"", "_"}))
 
 	got, err := Load[layeredCfg](t.Context(), WithEnvPrefixes("", "APP_"), environ("APP_DB_HOST=h"))
 	require.NoError(t, err)
@@ -354,7 +356,7 @@ func TestEnvPrefixes_Diagnostics(t *testing.T) {
 
 	raw, err := JSONSchema[layeredCfg]("APP_WORKER", "APP")
 	require.NoError(t, err)
-	var schema struct {
+	var doc struct {
 		Properties map[string]struct {
 			Env        []string `json:"x-config-env"`
 			Properties map[string]struct {
@@ -367,12 +369,12 @@ func TestEnvPrefixes_Diagnostics(t *testing.T) {
 			} `json:"anyOf"`
 		} `json:"properties"`
 	}
-	require.NoError(t, json.Unmarshal(raw, &schema))
-	assert.Equal(t, []string{"APP_WORKER_PORT", "APP_PORT", "PORT"}, schema.Properties["port"].Env)
-	assert.Equal(t, []string{"APP_WORKER_DB_HOST", "APP_DB_HOST"}, schema.Properties["db"].Properties["host"].Env)
-	assert.Nil(t, schema.Properties["db"].Env, "no variable sets a section whole")
-	assert.Equal(t, []string{"APP_WORKER_LABELS", "APP_LABELS"}, schema.Properties["labels"].Env)
-	assert.Equal(t, []string{"APP_WORKER_LABELS_<KEY>", "APP_LABELS_<KEY>"}, schema.Properties["labels"].AnyOf[0].AdditionalProperties.Env)
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	assert.Equal(t, []string{"APP_WORKER_PORT", "APP_PORT", "PORT"}, doc.Properties["port"].Env)
+	assert.Equal(t, []string{"APP_WORKER_DB_HOST", "APP_DB_HOST"}, doc.Properties["db"].Properties["host"].Env)
+	assert.Nil(t, doc.Properties["db"].Env, "no variable sets a section whole")
+	assert.Equal(t, []string{"APP_WORKER_LABELS", "APP_LABELS"}, doc.Properties["labels"].Env)
+	assert.Equal(t, []string{"APP_WORKER_LABELS_<KEY>", "APP_LABELS_<KEY>"}, doc.Properties["labels"].AnyOf[0].AdditionalProperties.Env)
 
 	raw, err = JSONSchema[layeredCfg]()
 	require.NoError(t, err)

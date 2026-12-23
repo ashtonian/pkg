@@ -12,6 +12,7 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -198,7 +199,7 @@ type applierHook struct {
 // publication's changes alone. Guarded by the reloader's slot.
 type application struct {
 	reloadTags bool
-	root       *schemaNode
+	root       *schema.Node
 	appliers   []*applierState
 	owners     ownership
 	// boot is the first load, for the keys no applier owns: it never
@@ -218,7 +219,7 @@ type applierState struct {
 	status ApplierStatus // counters and the last outcome
 }
 
-func newApplication(root *schemaNode, hooks []applierHook) (*application, error) {
+func newApplication(root *schema.Node, hooks []applierHook) (*application, error) {
 	a := &application{root: root}
 	names := map[string]bool{}
 	for i, h := range hooks {
@@ -272,27 +273,27 @@ func newApplication(root *schemaNode, hooks []applierHook) (*application, error)
 // its section (plugins.foo); one a sensitive remain field collects is not,
 // since Diff compares that field whole, at section[*], which a prefix may
 // name.
-func applierPrefix(root *schemaNode, s string) (keypath.Path, error) {
+func applierPrefix(root *schema.Node, s string) (keypath.Path, error) {
 	p, err := keypath.Parse(s)
 	if err != nil {
 		return nil, err
 	}
-	at, n := cursor{}, root
+	at, n := schema.Cursor{}, root
 	for i := 1; i <= len(p); i++ {
 		seg := &p[i-1]
-		if n.kind == nodeBranch {
-			whole := n.remainWhole(at.sensitive())
+		if n.Kind == schema.NodeBranch {
+			whole := n.RemainWhole(at.Sensitive())
 			switch {
 			case seg.Kind == keypath.SegAny && whole:
 				// The remain field's keys, compared whole: Diff's section[*].
-			case seg.Kind == keypath.SegAny && n.remain != nil:
-				err = fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", ErrKey, p, at.path.OrRoot(), at.path.OrRoot())
+			case seg.Kind == keypath.SegAny && n.Remain != nil:
+				err = fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", ErrKey, p, at.Path.OrRoot(), at.Path.OrRoot())
 				return nil, err
 			case seg.Kind == keypath.SegAny:
-				err = fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", ErrKey, p, at.path.OrRoot())
+				err = fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", ErrKey, p, at.Path.OrRoot())
 				return nil, err
-			case n.collects(*seg) && whole:
-				err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, at.path.Any())
+			case n.Collects(*seg) && whole:
+				err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, at.Path.Any())
 				return nil, err
 			}
 		}
@@ -300,16 +301,16 @@ func applierPrefix(root *schemaNode, s string) (keypath.Path, error) {
 		if err != nil {
 			return nil, err
 		}
-		c, next, err := root.walkTo(cursor{}, p[:i])
+		c, next, err := root.WalkTo(schema.Cursor{}, p[:i])
 		if err != nil {
 			return nil, err
 		}
-		if len(c.path) < i {
-			err = fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", ErrKey, p, c.path.OrRoot())
+		if len(c.Path) < i {
+			err = fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", ErrKey, p, c.Path.OrRoot())
 			return nil, err
 		}
-		if i < len(p) && next.kind != nodeBranch && c.sensitive() {
-			err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, c.path)
+		if i < len(p) && next.Kind != schema.NodeBranch && c.Sensitive() {
+			err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, c.Path)
 			return nil, err
 		}
 		at, n = c, next
@@ -421,12 +422,12 @@ type published struct {
 	keyRef
 	key    string
 	whole  bool
-	held   heldValue // the previous value
-	now    side      // the new value: a view into the new config
+	held   heldValue   // the previous value
+	now    schema.Side // the new value: a view into the new config
 	change Change
 }
 
-func newPublished(root *schemaNode, d *delta) published {
+func newPublished(root *schema.Node, d *delta) published {
 	p := published{
 		keyRef: keyRef{path: slices.Clone(d.path), ord: slices.Clone(d.ord)},
 		key:    d.path.String(),
@@ -454,30 +455,30 @@ type heldValue struct {
 // holdSide detaches side i of d.
 func holdSide(d *delta, i int) heldValue {
 	s := d.sides[i]
-	h := heldValue{present: s.present, isNil: s.isNil}
-	if s.v.IsValid() {
-		h.typ = s.v.Type()
+	h := heldValue{present: s.Present, isNil: s.IsNil}
+	if s.V.IsValid() {
+		h.typ = s.V.Type()
 	}
 	if d.mode == deltaShape && !d.whole {
 		h.shape = true
 		return h
 	}
-	if s.v.IsValid() {
-		h.v = reflect.ValueOf(s.v.Interface())
+	if s.V.IsValid() {
+		h.v = reflect.ValueOf(s.V.Interface())
 	}
 	return h
 }
 
 // side is h as a comparison side.
-func (h heldValue) side() side {
-	s := side{v: h.v, present: h.present, isNil: h.isNil}
+func (h heldValue) side() schema.Side {
+	s := schema.Side{V: h.v, Present: h.present, IsNil: h.isNil}
 	return s
 }
 
 // same reports whether h holds what s does.
-func (h heldValue) same(s side) bool {
+func (h heldValue) same(s schema.Side) bool {
 	if h.shape {
-		same := h.present == s.present && h.isNil == s.isNil
+		same := h.present == s.Present && h.isNil == s.IsNil
 		return same
 	}
 	same := sameValue(h.side(), s)
@@ -539,7 +540,7 @@ func (d ackDiff) atOrBeneath(p keypath.Path) []*ackEntry {
 
 // rebaser moves acknowledgements from one published config to the next.
 type rebaser struct {
-	root *schemaNode
+	root *schema.Node
 	prev reflect.Value // the config published before
 	next reflect.Value // the config being published
 }
@@ -666,11 +667,11 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 		err := fmt.Errorf("config: acknowledged key %s is not in the previous config", c.key)
 		return heldValue{}, err
 	}
-	slot := reflect.New(anyType).Elem()
-	if base.v.IsValid() {
-		slot.Set(deepcopy.Value(base.v))
+	slot := reflect.New(schema.AnyType).Elem()
+	if base.V.IsValid() {
+		slot.Set(deepcopy.Value(base.V))
 	}
-	present := base.present
+	present := base.Present
 	for _, e := range within {
 		rel := e.path[len(c.path):]
 		if len(rel) == 0 {
@@ -682,10 +683,10 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 			return heldValue{}, err
 		}
 	}
-	s := resolve(slot)
-	h := heldValue{present: present, isNil: present && s.isNil}
-	if s.v.IsValid() {
-		h.typ, h.v = s.v.Type(), reflect.ValueOf(s.v.Interface())
+	s := schema.Resolve(slot)
+	h := heldValue{present: present, isNil: present && s.IsNil}
+	if s.V.IsValid() {
+		h.typ, h.v = s.V.Type(), reflect.ValueOf(s.V.Interface())
 	}
 	return h, nil
 }
@@ -720,26 +721,26 @@ func writeHeld(slot reflect.Value, rel keypath.Path, h heldValue) error {
 		v.Set(inner)
 		return nil
 	}
-	n, err := schemaOf(v.Type())
+	n, err := schema.Of(v.Type())
 	if err != nil {
 		return err
 	}
 	seg, rest := rel[0], rel[1:]
-	switch n.kind {
-	case nodeBranch:
-		m, ok := n.memberAt(seg)
+	switch n.Kind {
+	case schema.NodeBranch:
+		m, ok := n.MemberAt(seg)
 		if !ok {
 			err = fmt.Errorf("%s has no key %s", gowalker.TypeText(v.Type()), keypath.Path{seg})
 			return err
 		}
-		slot, via, ok := m.slot(v)
+		slot, via, ok := m.Slot(v)
 		if !ok {
 			return nil // beneath a nil embedded pointer
 		}
 		err = writeHeld(slot, append(via, rest...), h)
 		return err
-	case nodeMap:
-		key, err := n.keys.parse(seg.Name)
+	case schema.NodeMap:
+		key, err := n.Keys.Parse(seg.Name)
 		if err != nil {
 			err = fmt.Errorf("%s is keyed by %s, which entry %q does not decode into: %w", gowalker.TypeText(v.Type()), gowalker.TypeText(v.Type().Key()), seg.Name, err)
 			return err
@@ -770,7 +771,7 @@ func writeHeld(slot reflect.Value, rel keypath.Path, h heldValue) error {
 		}
 		v.SetMapIndex(key, elem)
 		return nil
-	case nodeList:
+	case schema.NodeList:
 		i := seg.Index
 		if len(rest) == 0 && !h.present {
 			matched := v.Kind() == reflect.Slice && i < v.Len()
@@ -808,8 +809,8 @@ func setHeld(slot reflect.Value, h heldValue) error {
 		slot.Set(reflect.Zero(slot.Type()))
 		return nil
 	case h.shape:
-		cur := resolve(slot)
-		matched := cur.v.IsValid() && !cur.isNil && cur.v.Type() == h.typ
+		cur := schema.Resolve(slot)
+		matched := cur.V.IsValid() && !cur.IsNil && cur.V.Type() == h.typ
 		if matched {
 			return nil // the container is there; what it holds is written key by key
 		}
@@ -864,18 +865,18 @@ func setResolved(slot, v reflect.Value) error {
 
 // describeAt describes s, the value at a key of node n that f makes
 // sensitive or not, as Diff would.
-func describeAt(n *schemaNode, f frame, s side) Value {
+func describeAt(n *schema.Node, f schema.Frame, s schema.Side) Value {
 	switch {
 	case n == nil:
 		v := describe(s, true)
 		return v
-	case n.kind == nodeLeaf:
-		v := describe(s, f.sensitive() || uncheckedValue(s))
+	case n.Kind == schema.NodeLeaf:
+		v := describe(s, f.Sensitive() || uncheckedValue(s))
 		return v
-	case f.sensitive() && n.kind != nodeBranch:
+	case f.Sensitive() && n.Kind != schema.NodeBranch:
 		v := describe(s, true)
 		return v
-	case composite(s), n.kind != nodeDynamic:
+	case composite(s), n.Kind != schema.NodeDynamic:
 		v := shape(s)
 		return v
 	}

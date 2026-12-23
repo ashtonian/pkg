@@ -19,6 +19,7 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/clock"
 	"github.com/ashtonian/pkg/config/internal/filewatch"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // Reloader holds the current configuration and replaces it when a source
@@ -44,7 +45,7 @@ type Reloader[T any] struct {
 	// whole while holding slot and read lock-free, so a reader never sees a
 	// config with another moment's stats.
 	state atomic.Pointer[Snapshot[T]]
-	root  *schemaNode
+	root  *schema.Node
 	// app accounts for the appliers; nil without any. Guarded by slot.
 	app *application
 	// load runs the loader once.
@@ -192,7 +193,7 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 // newReloader builds a Reloader whose events go to inherited — the load
 // options' logger, nil for none — unless WithReloadLogger set one.
 func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles []string) (*Reloader[T], error) {
-	root, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		err = fmt.Errorf("config: a reloader compares the configs it publishes: %w", err)
 		return nil, err

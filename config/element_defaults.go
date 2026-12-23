@@ -7,6 +7,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // elementDefaults applies the defaults of a map's or slice's element struct
@@ -53,9 +54,9 @@ func newElementDefaults(hook mapstructure.DecodeHookFunc, record bool) *elementD
 // fill fills the element defaults of t's collections into data. A
 // Defaulter element type that cannot run fails with ErrSchema.
 func (e *elementDefaults) fill(t reflect.Type, data any) error {
-	t = derefType(t)
+	t = schema.DerefType(t)
 	v := reflect.ValueOf(data)
-	if !v.IsValid() || opaque(t) {
+	if !v.IsValid() || schema.Opaque(t) {
 		return nil
 	}
 	switch {
@@ -66,14 +67,14 @@ func (e *elementDefaults) fill(t reflect.Type, data any) error {
 				return err
 			}
 		}
-	case t.Kind() == reflect.Map && isList(v):
+	case t.Kind() == reflect.Map && schema.IsList(v):
 		for i := range v.Len() {
 			err := e.fill(t, v.Index(i).Interface())
 			if err != nil {
 				return err
 			}
 		}
-	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && isList(v):
+	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && schema.IsList(v):
 		for i := range v.Len() {
 			err := e.element(t.Elem(), v.Index(i).Interface())
 			if err != nil {
@@ -88,14 +89,14 @@ func (e *elementDefaults) fill(t reflect.Type, data any) error {
 		if !ok {
 			return nil
 		}
-		n, err := schemaOf(t)
+		n, err := schema.Of(t)
 		if err != nil {
 			return nil
 		}
-		for _, f := range n.fields {
-			child, matched := m[f.key]
+		for _, f := range n.Fields {
+			child, matched := m[f.Key]
 			if matched {
-				err = e.fill(f.sf.Type, child)
+				err = e.fill(f.StructField.Type, child)
 				if err != nil {
 					return err
 				}
@@ -109,9 +110,9 @@ func (e *elementDefaults) fill(t reflect.Type, data any) error {
 // place: its Defaulters' first, then its tags beneath them. An entry that is
 // not a map — null included — is left alone.
 func (e *elementDefaults) element(elem reflect.Type, entry any) error {
-	st := derefType(elem)
+	st := schema.DerefType(elem)
 	m, ok := entry.(map[string]any)
-	matched := !ok || st.Kind() != reflect.Struct || opaque(st)
+	matched := !ok || st.Kind() != reflect.Struct || schema.Opaque(st)
 	if matched {
 		err := e.fill(elem, entry)
 		return err
@@ -121,7 +122,7 @@ func (e *elementDefaults) element(elem reflect.Type, entry any) error {
 		return err
 	}
 	e.fillAbsent(m, code)
-	for path, def := range defaultsFrom(fieldsOf(st)) {
+	for path, def := range schema.DefaultsFrom(schema.FieldsOf(st)) {
 		e.setIfAbsent(m, strings.Split(path, "."), def)
 	}
 	err = e.fill(st, m)
@@ -136,15 +137,15 @@ func (e *elementDefaults) codeOf(st reflect.Type) (map[string]any, error) {
 	}
 	var code map[string]any
 	if setsDefaults(st) {
-		schema, err := schemaOf(st)
+		root, err := schema.Of(st)
 		if err != nil {
 			return nil, err
 		}
 		tags, unrecorded := map[string]any{}, &elementDefaults{}
-		for path, def := range defaultsFrom(fieldsOf(st)) {
+		for path, def := range schema.DefaultsFrom(schema.FieldsOf(st)) {
 			unrecorded.setIfAbsent(tags, strings.Split(path, "."), def)
 		}
-		code, err = codeDefaults(st, schema, tags, e.hook)
+		code, err = codeDefaults(st, root, tags, e.hook)
 		if err != nil {
 			return nil, err
 		}

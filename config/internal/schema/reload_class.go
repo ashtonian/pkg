@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"fmt"
@@ -6,9 +6,16 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ashtonian/pkg/gowalker"
-
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/gowalker"
+)
+
+// The reload classes config itself gives a meaning; any other tag is the
+// caller's own.
+const (
+	ReloadRestart = "restart"
+	ReloadLive    = "live"
 )
 
 // fieldReload is the reload class of a field declared sf, reached through
@@ -44,7 +51,7 @@ func checkReloadTags(view *gowalker.Schema) error {
 			own = true
 			matched := value == "" || len(strings.Fields(value)) != 1 || strings.TrimSpace(value) != value
 			if matched {
-				err := fmt.Errorf("%w: %s field %s has invalid reload class %q", ErrSchema, p.OrRoot(), f.Name, value)
+				err := fmt.Errorf("%w: %s field %s has invalid reload class %q", cfgerr.ErrSchema, p.OrRoot(), f.Name, value)
 				return err
 			}
 			return nil
@@ -58,7 +65,7 @@ func checkReloadTags(view *gowalker.Schema) error {
 		// The declared view skips a remain field, whose class the keys it
 		// collects take.
 		for _, d := range shape.Declarations() {
-			matched := len(d.InlineParents) == 0 && koanfTag(d.GoField).Has("remain")
+			matched := len(d.InlineParents) == 0 && KoanfTag(d.GoField).Has("remain")
 			if matched {
 				err := tagged(d.GoField)
 				if err != nil {
@@ -69,7 +76,7 @@ func checkReloadTags(view *gowalker.Schema) error {
 		other, ok := paths[shape.Type()]
 		matched := ok && own && other != p.OrRoot()
 		if matched {
-			err := fmt.Errorf("%w: %s declares reload tags and is shared by %s and %s; put the tags on the owning fields", ErrSchema, gowalker.TypeText(shape.Type()), other, p.OrRoot())
+			err := fmt.Errorf("%w: %s declares reload tags and is shared by %s and %s; put the tags on the owning fields", cfgerr.ErrSchema, gowalker.TypeText(shape.Type()), other, p.OrRoot())
 			return err
 		}
 		paths[shape.Type()] = p.OrRoot()
@@ -93,7 +100,7 @@ func checkReloadTags(view *gowalker.Schema) error {
 		return gowalker.Continue, nil
 	}, gowalker.WithDeclaredView())
 	if err != nil {
-		err = fmt.Errorf("%w: checking reload tags of %s: %w", ErrSchema, gowalker.TypeText(view.Type()), err)
+		err = fmt.Errorf("%w: checking reload tags of %s: %w", cfgerr.ErrSchema, gowalker.TypeText(view.Type()), err)
 		return err
 	}
 	return failed

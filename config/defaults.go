@@ -10,6 +10,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -36,30 +37,30 @@ type typeDefaults struct {
 
 // defaultsOf is what t, whose schema is schema, declares as its defaults. Its
 // Defaulters are handed the tags decoded through hook.
-func defaultsOf(t reflect.Type, schema *schemaNode, hook mapstructure.DecodeHookFunc) (typeDefaults, error) {
+func defaultsOf(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookFunc) (typeDefaults, error) {
 	var declared typeDefaults
-	flat := defaultsFrom(fieldsOf(t))
+	flat := schema.DefaultsFrom(schema.FieldsOf(t))
 	if len(flat) > 0 {
-		w := keyWalk{schema: schema}
+		w := keyWalk{schema: root}
 		tags, err := w.source(tagDefaultsName, t, nestDotted(settledMap(flat)))
 		if err != nil {
 			return typeDefaults{}, err
 		}
 		declared.tags, declared.aliased = tags, w.aliased
 	}
-	v := derefType(t)
+	v := schema.DerefType(t)
 	if !setsDefaults(v) {
 		return declared, nil
 	}
 	// A copy: a caller's decode hook may change what it is handed.
 	tags := map[string]any{}
 	mergeTrees(declared.tags, tags)
-	code, err := codeDefaults(t, schema, tags, hook)
+	code, err := codeDefaults(t, root, tags, hook)
 	if err != nil {
 		return typeDefaults{}, err
 	}
 	if len(code) > 0 {
-		declared.code = textKeyed(code)
+		declared.code = schema.TextKeyed(code)
 	}
 	return declared, nil
 }
@@ -67,8 +68,8 @@ func defaultsOf(t reflect.Type, schema *schemaNode, hook mapstructure.DecodeHook
 // codeDefaults is what t's Defaulters change in a value holding tags, t's
 // tag defaults: a tree of the values they set, keyed as the fields are, nil
 // when t has no Defaulter or they change nothing.
-func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, hook mapstructure.DecodeHookFunc) (map[string]any, error) {
-	t = derefType(t)
+func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook mapstructure.DecodeHookFunc) (map[string]any, error) {
+	t = schema.DerefType(t)
 	if !setsDefaults(t) {
 		return nil, nil
 	}
@@ -77,7 +78,7 @@ func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, hook 
 		return nil, err
 	}
 	before := reflect.New(t)
-	_, err = decodeInput(hook, schema, tags, before.Interface())
+	_, err = decodeInput(hook, root, tags, before.Interface())
 	if err != nil {
 		err = fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), ErrValidation, err)
 		return nil, err
@@ -87,7 +88,7 @@ func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, hook 
 	run := &defaulterRun{path: map[reflect.Type]bool{}}
 	run.run(after.Elem())
 	run.release()
-	tree, _ := changedDefaults(schema, before.Elem(), after.Elem())
+	tree, _ := changedDefaults(root, before.Elem(), after.Elem())
 	m, _ := tree.(map[string]any)
 	return m, nil
 }
@@ -124,7 +125,7 @@ func setsDefaultsOf(t reflect.Type, walking map[reflect.Type]bool) bool {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
 		}
-		v := derefType(sf.Type)
+		v := schema.DerefType(sf.Type)
 		if setsDefaultsOf(v, walking) {
 			return true
 		}
@@ -172,7 +173,7 @@ func checkDefaultersOf(t reflect.Type, walking map[reflect.Type]bool) error {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
 		}
-		err := checkDefaultersOf(derefType(sf.Type), walking)
+		err := checkDefaultersOf(schema.DerefType(sf.Type), walking)
 		if err != nil {
 			return err
 		}
@@ -194,7 +195,7 @@ func embeddedDefaulters(t reflect.Type) []string {
 		if !sf.Anonymous {
 			continue
 		}
-		et := derefType(sf.Type)
+		et := schema.DerefType(sf.Type)
 		matched := et.Kind() == reflect.Interface && et.Implements(defaulterType) ||
 			reflect.PointerTo(et).Implements(defaulterType) || len(embeddedDefaulters(et)) > 0
 		if matched {
@@ -241,7 +242,7 @@ func (r *defaulterRun) fields(v reflect.Value) {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
 		}
-		embedded := sf.Anonymous && derefType(sf.Type).Kind() == reflect.Struct
+		embedded := sf.Anonymous && schema.DerefType(sf.Type).Kind() == reflect.Struct
 		kind := f.Kind()
 		if kind == reflect.Pointer {
 			elem := f.Type().Elem()
@@ -280,8 +281,8 @@ func (r *defaulterRun) release() {
 // of the rest stay beneath; a map entry or list element of a struct type is
 // the fields its SetDefaults left set, so the element's own defaults fill the
 // rest; an absent a compares b with nothing.
-func changedDefaults(n *schemaNode, a, b reflect.Value) (any, bool) {
-	a, b = derefValue(a), derefValue(b)
+func changedDefaults(n *schema.Node, a, b reflect.Value) (any, bool) {
+	a, b = schema.DerefValue(a), schema.DerefValue(b)
 	if absent(b) {
 		ok := !absent(a)
 		return nil, ok
@@ -290,33 +291,33 @@ func changedDefaults(n *schemaNode, a, b reflect.Value) (any, bool) {
 	if matched {
 		return nil, false
 	}
-	switch n.kind {
-	case nodeBranch:
-		if n.keyless() {
+	switch n.Kind {
+	case schema.NodeBranch:
+		if n.Keyless() {
 			input := b.Interface()
 			return input, true
 		}
 		if absent(a) {
-			a = reflect.New(n.typ).Elem()
+			a = reflect.New(n.Type).Elem()
 		}
 		out := map[string]any{}
-		for _, f := range n.fields {
-			fa, _ := f.value(a)
-			fb, _ := f.value(b)
-			child, ok := changedDefaults(f.node, fa, fb)
+		for _, f := range n.Fields {
+			fa, _ := f.Value(a)
+			fb, _ := f.Value(b)
+			child, ok := changedDefaults(f.Node, fa, fb)
 			if ok {
-				out[f.key] = child
+				out[f.Key] = child
 			}
 		}
 		return out, true // an empty one still makes the section present
-	case nodeMap:
+	case schema.NodeMap:
 		if b.IsNil() {
 			ok := !absent(a) && !a.IsNil()
 			return nil, ok
 		}
-		kt := n.typ.Key()
+		kt := n.Type.Key()
 		kind := kt.Kind()
-		if kind != reflect.String && !keysAsText(kt) {
+		if kind != reflect.String && !schema.KeysAsText(kt) {
 			input := defaultInput(n, b) // carried with its own keys, as a source carries it
 			return input, true
 		}
@@ -335,26 +336,26 @@ func changedDefaults(n *schemaNode, a, b reflect.Value) (any, bool) {
 			if !absent(a) {
 				was = a.MapIndex(it.Key())
 			}
-			k := entryName(it.Key())
-			child, ok := changedDefaults(n.elem, was, it.Value())
+			k := schema.EntryName(it.Key())
+			child, ok := changedDefaults(n.Elem, was, it.Value())
 			if ok || !was.IsValid() {
 				out[k] = child
 			}
 		}
 		return out, true
-	case nodeList:
+	case schema.NodeList:
 		kind := b.Kind()
 		if kind == reflect.Slice && b.IsNil() {
 			ok := !absent(a) && !a.IsNil()
 			return nil, ok
 		}
-		if n.elem.kind != nodeBranch {
+		if n.Elem.Kind != schema.NodeBranch {
 			input := defaultInput(n, b)
 			return input, true
 		}
 		out := make([]any, b.Len())
 		for i := range b.Len() {
-			out[i], _ = changedDefaults(n.elem, reflect.Value{}, b.Index(i))
+			out[i], _ = changedDefaults(n.Elem, reflect.Value{}, b.Index(i))
 		}
 		return out, true
 	}
@@ -373,8 +374,8 @@ func absent(v reflect.Value) bool {
 // keys' text would not decode back; a section, its fields by key. Anything
 // else, a map that decodes itself or a section without keys included, is v
 // itself.
-func defaultInput(n *schemaNode, v reflect.Value) any {
-	v = derefValue(v)
+func defaultInput(n *schema.Node, v reflect.Value) any {
+	v = schema.DerefValue(v)
 	if absent(v) {
 		return nil
 	}
@@ -384,24 +385,24 @@ func defaultInput(n *schemaNode, v reflect.Value) any {
 		return input
 	}
 	switch {
-	case n.kind == nodeBranch && !n.keyless():
-		out := make(map[string]any, len(n.fields))
-		for _, f := range n.fields {
-			fv, err := f.value(v)
+	case n.Kind == schema.NodeBranch && !n.Keyless():
+		out := make(map[string]any, len(n.Fields))
+		for _, f := range n.Fields {
+			fv, err := f.Value(v)
 			if err == nil {
-				out[f.key] = defaultInput(f.node, fv)
+				out[f.Key] = defaultInput(f.Node, fv)
 			}
 		}
 		return out
-	case n.kind == nodeList:
+	case n.Kind == schema.NodeList:
 		out := make([]any, v.Len())
 		for i := range v.Len() {
-			out[i] = defaultInput(n.elem, v.Index(i))
+			out[i] = defaultInput(n.Elem, v.Index(i))
 		}
 		return out
-	case v.Kind() == reflect.Map && n.elem != nil:
+	case v.Kind() == reflect.Map && n.Elem != nil:
 		m, ok := textKeyedMap(v, func(_ string, e reflect.Value) any {
-			entry := defaultInput(n.elem, e)
+			entry := defaultInput(n.Elem, e)
 			return entry
 		})
 		if ok {
@@ -409,7 +410,7 @@ func defaultInput(n *schemaNode, v reflect.Value) any {
 		}
 		out := reflect.MakeMapWithSize(reflect.MapOf(v.Type().Key(), reflect.TypeFor[any]()), v.Len())
 		for it := v.MapRange(); it.Next(); {
-			e := defaultInput(n.elem, it.Value())
+			e := defaultInput(n.Elem, it.Value())
 			out.SetMapIndex(it.Key(), reflect.ValueOf(&e).Elem())
 		}
 		input := out.Interface()

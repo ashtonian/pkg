@@ -171,9 +171,9 @@ func TestSetDefaults_Metadata(t *testing.T) {
 	assert.True(t, byKey["password"].Withheld)
 	assert.Empty(t, byKey["password"].Default)
 
-	schema := jsonSchemaOf[workerConfig](t)
-	assert.Equal(t, "worker", prop(t, prop(t, schema, "queue"), "channel")["default"])
-	assert.NotContains(t, prop(t, schema, "password"), "default")
+	doc := jsonSchemaOf[workerConfig](t)
+	assert.Equal(t, "worker", prop(t, prop(t, doc, "queue"), "channel")["default"])
+	assert.NotContains(t, prop(t, doc, "password"), "default")
 
 	var buf bytes.Buffer
 	require.NoError(t, PrintTemplate[workerConfig]("APP", WithFormat(FormatJSON), WithWriter(&buf)))
@@ -360,9 +360,9 @@ func TestSetDefaults_NullStructsAndLists(t *testing.T) {
 	got, err := Decode[defaultsBranches](t.Context(), tree)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	schema := jsonSchemaOf[defaultsBranches](t)
-	assert.Contains(t, prop(t, schema, "off"), "default")
-	assert.Equal(t, "declared", prop(t, prop(t, schema, "on"), "label")["default"])
+	doc := jsonSchemaOf[defaultsBranches](t)
+	assert.Contains(t, prop(t, doc, "off"), "default")
+	assert.Equal(t, "declared", prop(t, prop(t, doc, "on"), "label")["default"])
 
 	got, err = Load[defaultsBranches](t.Context(),
 		WithBaseProvider(confmap.Provider(map[string]any{"on.count": 1}, "."), nil))

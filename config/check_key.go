@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // CheckKey checks one concrete key with all other fields at their declared
@@ -91,11 +93,11 @@ func DecodeKey[T any](ctx context.Context, key string, value any, opts ...Option
 // load refuses for anything but its validate tags, such as a misspelt tag
 // key, matches ErrSchema.
 func CanonicalKey[T any](key string) (string, error) {
-	schema, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		return "", err
 	}
-	p, _, _, ke := resolveKey(schema, key)
+	p, _, _, ke := resolveKey(root, key)
 	if ke != nil {
 		return "", ke
 	}
@@ -228,7 +230,7 @@ func (e *EditsError) Unwrap() []error {
 
 type keyChecker struct {
 	root     reflect.Type
-	schema   *schemaNode
+	schema   *schema.Node
 	defaults map[string]any
 	// unkeyed is the koanf:"-" fields of the defaults' typed sections,
 	// which a candidate holds as a load would.

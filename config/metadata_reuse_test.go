@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
@@ -30,7 +32,7 @@ func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
 	if err != nil || again[0].Path != "db.port" || !slices.Equal(again[0].Index, []int{0, 0}) || !slices.Equal(again[2].Index, []int{1}) {
 		t.Fatal(again, err)
 	}
-	variables := variableFields(reflect.TypeFor[cfg]())
+	variables := schema.VariableFields(reflect.TypeFor[cfg]())
 	var paths []string
 	for _, f := range variables {
 		paths = append(paths, f.Path)
@@ -39,7 +41,7 @@ func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
 		t.Fatal(variables)
 	}
 	variables[0].Index[0] = 99
-	got := variableFields(reflect.TypeFor[cfg]())
+	got := schema.VariableFields(reflect.TypeFor[cfg]())
 	if got[0].Index[0] != 0 {
 		t.Fatal(got)
 	}
@@ -167,40 +169,4 @@ func BenchmarkMatchFields(b *testing.B) {
 			}
 		}
 	})
-}
-
-// A type's schema compiles the type once: its sections, collection elements
-// included, are nodes of that compiled graph, and their accessors read a
-// section or element in hand.
-func TestSchema_CompilesOnlyTheRoot(t *testing.T) {
-	type section struct {
-		Port int `koanf:"port"`
-	}
-	type entry struct {
-		Name string `koanf:"name"`
-	}
-	type cfg struct {
-		Server section            `koanf:"server"`
-		Items  []entry            `koanf:"items"`
-		ByName map[string]*entry  `koanf:"by_name"`
-		Nested map[string][]entry `koanf:"nested"`
-	}
-	before := configView.CacheStats().Entries
-	root, err := rootSchema(reflect.TypeFor[cfg]())
-	if err != nil {
-		t.Fatal(err)
-	}
-	compiled := configView.CacheStats().Entries - before
-	if compiled != 1 {
-		t.Errorf("building the schema compiled %d types", compiled)
-	}
-	items := root.byKey["items"].node.elem
-	if items != root.byKey["by_name"].node.elem || items != root.byKey["nested"].node.elem.elem {
-		t.Error("one element type has several nodes")
-	}
-	name, err := items.byKey["name"].value(reflect.ValueOf(entry{Name: "x"}))
-	unexpected := err != nil || name.Interface() != "x"
-	if unexpected {
-		t.Errorf("an element's field reads %v, %v", name, err)
-	}
 }

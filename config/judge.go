@@ -124,7 +124,7 @@ type judge struct {
 	// entryAt indexes the entries of each layer set entry by entry, by key
 	// (see pathKey).
 	entryAt []map[string]int
-	// byKey is every candidate, sorted by key: the candidates beneath a key
+	// ByKey is every candidate, sorted by key: the candidates beneath a key
 	// are a range of it, since a key's pathKey begins every pathKey beneath.
 	byKey []keyedCandidate
 	// from is the first layer with a candidate; base and unkeyed are the

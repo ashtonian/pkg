@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -55,10 +56,10 @@ func validateDefault(ctx context.Context, cfg any) (err error) {
 		root := reflect.ValueOf(cfg)
 		var where string
 		if len(at) > 0 {
-			schema, _ := rootSchema(root.Type())
-			where = " at " + validationKey(root, schema, string(at), string(at))
+			node, _ := schema.Root(root.Type())
+			where = " at " + validationKey(root, node, string(at), string(at))
 		}
-		err = fmt.Errorf("validating config: %w: a validate tag of %s does not apply to its field%s: %s", ErrSchema, gowalker.TypeText(derefType(root.Type())), where, panicText(r))
+		err = fmt.Errorf("validating config: %w: a validate tag of %s does not apply to its field%s: %s", ErrSchema, gowalker.TypeText(schema.DerefType(root.Type())), where, panicText(r))
 	}()
 	err = defaultValidator().StructFilteredCtx(ctx, cfg, enter)
 	returned = true

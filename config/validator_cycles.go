@@ -9,6 +9,7 @@ import (
 	"github.com/go-playground/validator/v10"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // refuseCycles refuses cfg, a pointer to a config struct, when it holds a
@@ -316,8 +317,8 @@ func (w *cycleWalk) key(at pathEntry) string {
 		key := keypath.Path(nil).OrRoot()
 		return key
 	}
-	schema, _ := rootSchema(w.root.Type())
-	key := validationKey(w.root, schema, string(w.structNS[:at.structNS]), string(w.ns[:at.ns]))
+	root, _ := schema.Root(w.root.Type())
+	key := validationKey(w.root, root, string(w.structNS[:at.structNS]), string(w.ns[:at.ns]))
 	return key
 }
 
@@ -347,12 +348,12 @@ func validatorValue(v reflect.Value) (reflect.Value, bool) {
 // hold none, and are never walked. It is decided once per type, and kept on
 // the struct's schema entry.
 func mayHoldCycle(t reflect.Type) bool {
-	e := schemaMetadata(t)
-	e.cycles.Do(func() {
+	e := schema.EntryOf(t)
+	e.Cycles.Do(func() {
 		w := cycleTypeWalk{onPath: map[typeState]bool{}, done: map[typeState]bool{}}
-		e.mayCycle = w.value(t, nil)
+		e.MayCycle = w.value(t, nil)
 	})
-	return e.mayCycle
+	return e.MayCycle
 }
 
 // cycleTypeWalk is one mayHoldCycle walk: [cycleWalk]'s, on types. onPath

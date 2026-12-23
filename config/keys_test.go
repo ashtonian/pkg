@@ -563,22 +563,6 @@ func TestStrictKeys_SuggestsTheClosestField(t *testing.T) {
 	}, unknown.Keys)
 }
 
-func TestEditDistance(t *testing.T) {
-	for _, tt := range []struct {
-		a, b string
-		want int
-	}{
-		{"", "", 0},
-		{"port", "port", 0},
-		{"prot", "port", 1},
-		{"ssh-key", "ssh_key", 1},
-		{"timout", "timeout", 1},
-		{"größe", "grösse", 2},
-	} {
-		assert.Equal(t, tt.want, editDistance(tt.a, tt.b), "%q → %q", tt.a, tt.b)
-	}
-}
-
 // Validation errors name map entries by their quoted key, whatever the key
 // holds.
 func TestValidation_NamesMapEntriesByKey(t *testing.T) {

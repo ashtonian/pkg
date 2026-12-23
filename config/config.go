@@ -11,6 +11,8 @@ import (
 	"slices"
 
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // Load builds a configuration of type T: it merges the sources in
@@ -96,7 +98,7 @@ type fileDigests map[string][sha256.Size]byte
 type merger struct {
 	merged     map[string]any // the merge so far, the merger's own (see merge_input.go)
 	root       reflect.Type
-	schema     *schemaNode
+	schema     *schema.Node
 	sources    []string
 	aliased    []string    // keys sources set under an alias tag's name, by source
 	origins    *originNode // nil unless the load attributes values or finds shadowed inputs
@@ -110,8 +112,8 @@ type merger struct {
 }
 
 // newMerger returns a merger that has merged nothing.
-func newMerger(root reflect.Type, schema *schemaNode) *merger {
-	l := &merger{merged: map[string]any{}, root: root, schema: schema}
+func newMerger(root reflect.Type, node *schema.Node) *merger {
+	l := &merger{merged: map[string]any{}, root: root, schema: node}
 	return l
 }
 
@@ -293,11 +295,11 @@ func abandoned(ctx context.Context) error {
 	return nil
 }
 
-// loadSchema is rootSchema for a load or a key check: when the default
+// loadSchema is schema.Root for a load or a key check: when the default
 // validator judges the load, it also refuses the validate tags that
 // validator cannot read.
-func loadSchema(t reflect.Type, o *options) (*schemaNode, error) {
-	root, err := rootSchema(t)
+func loadSchema(t reflect.Type, o *options) (*schema.Node, error) {
+	root, err := schema.Root(t)
 	if err != nil {
 		return nil, err
 	}
@@ -337,25 +339,25 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
 	}
-	schema, err := loadSchema(root, o)
+	node, err := loadSchema(root, o)
 	if err != nil {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
 	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
-	l := newMerger(root, schema)
+	l := newMerger(root, node)
 	l.keyClaims = o.keyClaims
 	var rec *originRecorder
 	switch {
 	case o.provenance:
-		rec = newOriginRecorder(schema)
+		rec = newOriginRecorder(node)
 		l.origins, l.provenance = rec.tree, true
 	case o.findsShadowed():
 		l.origins = newOriginRoot()
 	}
 	if o.findsShadowed() {
-		l.inputs = newInputs(schema, l.origins, o.inputDigests)
+		l.inputs = newInputs(node, l.origins, o.inputDigests)
 	}
 	hook := o.decodeHook(nil)
 	err = l.addSchemaDefaults(hook)
@@ -426,18 +428,18 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if rec != nil {
 		hook = o.decodeHook(rec.observeHook)
 	}
-	md, err := decodeInput(hook, schema, merged, cfg)
+	md, err := decodeInput(hook, node, merged, cfg)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
 		return none, err
 	}
-	l.unkeyed.apply(schema, reflect.ValueOf(cfg).Elem())
+	l.unkeyed.apply(node, reflect.ValueOf(cfg).Elem())
 	err = abandoned(ctx)
 	if err != nil {
 		return none, err
 	}
 	if len(unmatchedEnv) > 0 {
-		references, referenceErr := referencedVariables(schema, reflect.ValueOf(cfg))
+		references, referenceErr := referencedVariables(node, reflect.ValueOf(cfg))
 		if referenceErr != nil {
 			return none, referenceErr
 		}
@@ -453,9 +455,9 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		return none, err
 	}
-	unclaimed := o.keyClaims.unclaimed(schema, merged, md.Unused)
+	unclaimed := o.keyClaims.unclaimed(node, merged, md.Unused)
 	claimed, unused, additional := l.claimUnknown(merged, defaults, unclaimed, layers)
-	unknown, err := o.unknownInput(ctx, root, schema, merged, unused, env, unmatchedEnv, additional)
+	unknown, err := o.unknownInput(ctx, root, node, merged, unused, env, unmatchedEnv, additional)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
 		return none, err
@@ -585,7 +587,7 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 // variables under its prefixes that it did not match.
 type sourcesRead struct {
 	files        fileDigests
-	env          envSchema
+	env          schema.Env
 	unmatchedEnv []string
 }
 
@@ -639,15 +641,15 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 	}
 	if len(o.envPrefixes) > 0 {
 		// Named from T's fields so a key with an underscore in it
-		// (koanf:"max_conns") keeps it; see envSchema.
-		read.env = newEnvSchema(variableFields(l.root), o.envPrefixes)
-		values, from, unmatched, err := read.env.read(o.environ())
+		// (koanf:"max_conns") keeps it; see schema.Env.
+		read.env = schema.NewEnv(schema.VariableFields(l.root), o.envPrefixes)
+		values, from, unmatched, err := read.env.Read(o.environ())
 		if err != nil {
 			err = fmt.Errorf("loading env vars: %w: %w", ErrValidation, err)
 			return nil, read, err
 		}
 		read.unmatchedEnv = unmatched
-		y, err := l.prepareFlat("env "+read.env.pattern(), values, envLabeler(read.env.pattern(), from))
+		y, err := l.prepareFlat("env "+read.env.Pattern(), values, envLabeler(read.env.Pattern(), from))
 		if err != nil {
 			return nil, read, err
 		}

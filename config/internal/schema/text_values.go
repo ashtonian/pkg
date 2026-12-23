@@ -1,4 +1,4 @@
-package config
+package schema
 
 import (
 	"encoding"
@@ -26,7 +26,7 @@ func plainInput(from, to reflect.Type, data any) (any, error) {
 	case from == reflect.TypeFor[json.Number]() && numberKind(to.Kind()):
 		input, err := jsontext.Number(data.(json.Number))
 		return input, err
-	case from.Kind() == reflect.String && from != reflect.TypeFor[string]() && to == durationType:
+	case from.Kind() == reflect.String && from != reflect.TypeFor[string]() && to == DurationType:
 		input := reflect.ValueOf(data).String()
 		return input, nil
 	}
@@ -43,16 +43,16 @@ func textBetween(from, to reflect.Type, data any) (any, error) {
 		from = from.Elem()
 	}
 	matched := from.Kind() == reflect.Struct && to.Kind() == reflect.Struct && from != to &&
-		marshalsText(from) && reflect.PointerTo(to).Implements(textUnmarshaler)
+		MarshalsText(from) && reflect.PointerTo(to).Implements(textUnmarshaler)
 	if !matched {
 		return data, nil
 	}
-	v := derefValue(reflect.ValueOf(data))
+	v := DerefValue(reflect.ValueOf(data))
 	isNil := v.Kind() != reflect.Struct
 	if isNil {
 		return data, nil
 	}
-	m, _ := textMarshaler(v)
+	m, _ := TextMarshaler(v)
 	text, err := m.MarshalText()
 	if err != nil {
 		return nil, err
@@ -75,9 +75,9 @@ func numberKind(k reflect.Kind) bool {
 // as a list or a map when its field is one, leaving each element or value to
 // decode on its own.
 
-// listElements is the elements a list keeps of parts (see
+// ListElements is the elements a list keeps of parts (see
 // config.ListElements).
-func listElements(parts []string) []string {
+func ListElements(parts []string) []string {
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
@@ -99,14 +99,14 @@ func splitText(s, sep string) []string {
 		text := []string{s}
 		return text
 	}
-	text := listElements(strings.Split(s, sep))
+	text := ListElements(strings.Split(s, sep))
 	return text
 }
 
 // stringToSlice splits a string bound for a slice on commas: "1, 2" fills a
 // []int and "1s,2s" a []time.Duration. A []byte, or a slice type that
 // decodes itself, takes the string whole. A field with a sep tag is split
-// before decoding instead (see splitList), so this sees only the others —
+// before decoding instead (see SplitList), so this sees only the others —
 // after any WithDecodeHook hook, which can split them its own way.
 func stringToSlice(from, to reflect.Type, data any) (any, error) {
 	matched := from.Kind() != reflect.String || to.Kind() != reflect.Slice || to.Elem().Kind() == reflect.Uint8 || decodesItself(to)
@@ -129,9 +129,9 @@ func stringToMap(from, to reflect.Type, data any) (any, error) {
 	return toMap, err
 }
 
-// splitList is s as the elements of a list a sep tag splits it into (see
+// SplitList is s as the elements of a list a sep tag splits it into (see
 // splitText), as decoding input.
-func splitList(s, sep string) []any {
+func SplitList(s, sep string) []any {
 	parts := splitText(s, sep)
 	out := make([]any, len(parts))
 	for i, p := range parts {
@@ -144,20 +144,20 @@ func splitList(s, sep string) []any {
 // sep tag there splits it into, or the value it holds as JSON under
 // format:"json".
 func tagText(tag reflect.StructTag, s string) (any, error) {
-	if jsonFormat(tag) {
+	if JsonFormat(tag) {
 		text, err := jsontext.Parse([]byte(s))
 		return text, err
 	}
 	sep, ok := tag.Lookup("sep")
 	if ok {
-		text := splitList(s, sep)
+		text := SplitList(s, sep)
 		return text, nil
 	}
 	return s, nil
 }
 
-// jsonFormat reports a field whose strings hold JSON: format:"json".
-func jsonFormat(tag reflect.StructTag) bool {
+// JsonFormat reports a field whose strings hold JSON: format:"json".
+func JsonFormat(tag reflect.StructTag) bool {
 	ok := tag.Get("format") == "json"
 	return ok
 }
@@ -165,22 +165,22 @@ func jsonFormat(tag reflect.StructTag) bool {
 // textMap reports a map one string can fill: string keys, values that are
 // not structs, and no decoding of its own.
 func textMap(t reflect.Type) bool {
-	ok := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String && !isBranch(derefType(t.Elem())) && !decodesItself(t)
+	ok := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String && !IsBranch(DerefType(t.Elem())) && !decodesItself(t)
 	return ok
 }
 
-// decodeTag decodes s, the text of a tag of a field of type t whose tags are
+// DecodeTag decodes s, the text of a tag of a field of type t whose tags are
 // tag, into a new value of type t as a tag default decodes: split by a sep
 // tag or parsed as JSON, weakly typed, through the built-in hooks, with every
 // key a field's.
-func decodeTag(t reflect.Type, tag reflect.StructTag, s string) (reflect.Value, error) {
+func DecodeTag(t reflect.Type, tag reflect.StructTag, s string) (reflect.Value, error) {
 	in, err := tagText(tag, s)
 	if err != nil {
 		return reflect.Value{}, err
 	}
 	out := reflect.New(t)
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       builtinDecodeHook(),
+		DecodeHook:       BuiltinDecodeHook(),
 		WeaklyTypedInput: true,
 		ErrorUnused:      true,
 		TagName:          "koanf",
@@ -197,27 +197,27 @@ func decodeTag(t reflect.Type, tag reflect.StructTag, s string) (reflect.Value, 
 	return elem, nil
 }
 
-// variableSetsField reports a field one environment variable can set whole:
+// VariableSetsField reports a field one environment variable can set whole:
 // any field whose strings are JSON, else as variableSets says.
-func variableSetsField(tag reflect.StructTag, t reflect.Type) bool {
-	ok := jsonFormat(tag) || variableSets(t)
+func VariableSetsField(tag reflect.StructTag, t reflect.Type) bool {
+	ok := JsonFormat(tag) || variableSets(t)
 	return ok
 }
 
 // variableSets reports a value one environment variable can set whole: not
 // a section, a list of sections, or a map a string cannot fill.
 func variableSets(t reflect.Type) bool {
-	t = derefType(t)
+	t = DerefType(t)
 	switch {
 	case decodesItself(t):
 		return true
-	case isBranch(t):
+	case IsBranch(t):
 		return false
 	case t.Kind() == reflect.Map:
 		ok := textMap(t)
 		return ok
 	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
-		ok := !isBranch(derefType(t.Elem()))
+		ok := !IsBranch(DerefType(t.Elem()))
 		return ok
 	}
 	return true
@@ -252,9 +252,9 @@ func parseMapEntries(s string) (map[string]any, error) {
 	return out, nil
 }
 
-var durationType = reflect.TypeFor[time.Duration]() //nolint:gochecknoglobals // immutable reflect type
+var DurationType = reflect.TypeFor[time.Duration]() //nolint:gochecknoglobals // immutable reflect type
 
-func textMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
+func TextMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
 	m, ok := v.Interface().(encoding.TextMarshaler)
 	if ok {
 		return m, true
@@ -273,10 +273,10 @@ func textMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
 
 var textMarshalerTyp = reflect.TypeFor[encoding.TextMarshaler]() //nolint:gochecknoglobals // immutable reflect type
 
-// marshalsText reports a type that is, or whose pointer is, a
+// MarshalsText reports a type that is, or whose pointer is, a
 // TextMarshaler: only a type with methods can be, so a parser's scalars are
 // never boxed to ask.
-func marshalsText(t reflect.Type) bool {
+func MarshalsText(t reflect.Type) bool {
 	if t.Implements(textMarshalerTyp) {
 		return true
 	}

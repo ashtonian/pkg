@@ -10,9 +10,9 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // ErrSecretNotFound is what a [SecretsFrom] fetch function wraps when the
@@ -67,7 +67,7 @@ func SecretsFrom(fetch func(ctx context.Context, ref string) (string, error)) Se
 			err := fmt.Errorf("config: SecretsFrom needs a pointer to a config struct, got %s", gowalker.TypeText(reflect.TypeOf(target)))
 			return err
 		}
-		root, err := rootSchema(v.Elem().Type())
+		root, err := schema.Root(v.Elem().Type())
 		if err != nil {
 			return err
 		}
@@ -109,33 +109,33 @@ func parseSecretTag(tag string) (secretTag, bool) {
 }
 
 // branch sets the secrets of struct value v, at key p.
-func (s *secretSetter) branch(ctx context.Context, p keypath.Path, n *schemaNode, v reflect.Value) {
-	for _, f := range n.fields {
+func (s *secretSetter) branch(ctx context.Context, p keypath.Path, n *schema.Node, v reflect.Value) {
+	for _, f := range n.Fields {
 		if s.err != nil {
 			return
 		}
-		key := p.Field(f.key)
-		tag, ok := parseSecretTag(f.sf.Tag.Get("secret"))
+		key := p.Field(f.Key)
+		tag, ok := parseSecretTag(f.StructField.Tag.Get("secret"))
 		if ok {
-			fv, err := f.value(v)
+			fv, err := f.Value(v)
 			if err == nil {
 				s.set(ctx, key, tag, fv)
 			}
 			continue
 		}
-		switch f.node.kind {
-		case nodeBranch:
-			fv, err := f.value(v)
+		switch f.Node.Kind {
+		case schema.NodeBranch:
+			fv, err := f.Value(v)
 			if err != nil {
 				continue // behind a nil pointer: a section no source configured
 			}
-			fv = derefValue(fv)
+			fv = schema.DerefValue(fv)
 			kind := fv.Kind()
 			if kind == reflect.Struct {
-				s.branch(ctx, key, f.node, fv)
+				s.branch(ctx, key, f.Node, fv)
 			}
-		case nodeMap, nodeList:
-			at, ref, secretBeneathOK := secretBeneath(key.Any(), f.node.elem, map[*schemaNode]bool{})
+		case schema.NodeMap, schema.NodeList:
+			at, ref, secretBeneathOK := secretBeneath(key.Any(), f.Node.Elem, map[*schema.Node]bool{})
 			if secretBeneathOK {
 				s.err = fmt.Errorf("config: %s has secret:%q inside a map or list, where one ref cannot name every entry", at, ref)
 			}
@@ -144,26 +144,26 @@ func (s *secretSetter) branch(ctx context.Context, p keypath.Path, n *schemaNode
 }
 
 // secretBeneath finds a secret tag anywhere beneath n, at key p.
-func secretBeneath(p keypath.Path, n *schemaNode, seen map[*schemaNode]bool) (keypath.Path, string, bool) {
+func secretBeneath(p keypath.Path, n *schema.Node, seen map[*schema.Node]bool) (keypath.Path, string, bool) {
 	if seen[n] {
 		return nil, "", false
 	}
 	seen[n] = true
-	switch n.kind {
-	case nodeBranch:
-		for _, f := range n.fields {
-			tag, ok := parseSecretTag(f.sf.Tag.Get("secret"))
+	switch n.Kind {
+	case schema.NodeBranch:
+		for _, f := range n.Fields {
+			tag, ok := parseSecretTag(f.StructField.Tag.Get("secret"))
 			if ok {
-				field := p.Field(f.key)
+				field := p.Field(f.Key)
 				return field, tag.ref, true
 			}
-			at, ref, ok := secretBeneath(p.Field(f.key), f.node, seen)
+			at, ref, ok := secretBeneath(p.Field(f.Key), f.Node, seen)
 			if ok {
 				return at, ref, true
 			}
 		}
-	case nodeMap, nodeList:
-		path, s, ok := secretBeneath(p.Any(), n.elem, seen)
+	case schema.NodeMap, schema.NodeList:
+		path, s, ok := secretBeneath(p.Any(), n.Elem, seen)
 		return path, s, ok
 	}
 	return nil, "", false
@@ -212,7 +212,7 @@ func (s *secretSetter) set(ctx context.Context, key keypath.Path, tag secretTag,
 		value = memberText(member)
 	}
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       builtinDecodeHook(),
+		DecodeHook:       schema.BuiltinDecodeHook(),
 		WeaklyTypedInput: true,
 		Result:           field.Addr().Interface(),
 	})

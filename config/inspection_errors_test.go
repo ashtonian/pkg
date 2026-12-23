@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 var inspectionDecodeCalls atomic.Int32
@@ -66,7 +67,7 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {
-			_, err := rootSchema(reflect.TypeFor[cfg]())
+			_, err := schema.Root(reflect.TypeFor[cfg]())
 			if err != nil {
 				t.Error(err)
 			}

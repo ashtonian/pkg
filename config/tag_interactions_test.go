@@ -18,6 +18,7 @@ import (
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 func TestMapDefault_ElementEntriesMerge(t *testing.T) {
@@ -88,7 +89,7 @@ func TestAlias_RefusesCaseFoldCollisions(t *testing.T) {
 		}](),
 	}
 	for _, typ := range types {
-		_, err := rootSchema(typ)
+		_, err := schema.Root(typ)
 		require.ErrorIs(t, err, ErrSchema)
 	}
 }
@@ -257,11 +258,6 @@ func TestJSONParser_RejectsInexactIntegers(t *testing.T) {
 	var pe *ParseError
 	require.ErrorAs(t, err, &pe)
 	assert.NotContains(t, pe.Err.Error(), "1e400")
-}
-
-func TestClosestField_RequiresSharedPosition(t *testing.T) {
-	assert.Empty(t, closest("abc", func(yield func(string) bool) { yield("bca") }))
-	assert.Equal(t, "a", closest("abc", func(yield func(string) bool) { yield("abcxx"); yield("a") }))
 }
 
 func TestTags_ReloadDiffAndApplier(t *testing.T) {
@@ -453,7 +449,7 @@ func TestTags_ValidateElementsOfNonStringMaps(t *testing.T) {
 		}](),
 	}
 	for _, typ := range types {
-		_, err := rootSchema(typ)
+		_, err := schema.Root(typ)
 		require.ErrorIs(t, err, ErrSchema)
 		assert.NotContains(t, err.Error(), "FAKE_EXAMPLE")
 	}

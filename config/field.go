@@ -1,6 +1,10 @@
 package config
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
+)
 
 // Field is one leaf key of a configuration struct: the unit a default tag, an
 // environment variable or a CLI flag sets.
@@ -33,7 +37,7 @@ type Field struct {
 // prefix — a prefix [WithEnvPrefix] or [WithEnvPrefixes] was given, with or
 // without its trailing "_". It is empty when prefix is.
 func (f Field) EnvVar(prefix string) string {
-	envVar := layerField(f).EnvVar(prefix)
+	envVar := schema.Field(f).EnvVar(prefix)
 	return envVar
 }
 
@@ -43,14 +47,14 @@ func (f Field) EnvVar(prefix string) string {
 // names its env tag lists, read as written. With no prefix the environment
 // is not read, and there are none.
 func (f Field) EnvVars(prefixes ...string) []string {
-	names := layerField(f).EnvVars(prefixes...)
+	names := schema.Field(f).EnvVars(prefixes...)
 	return names
 }
 
 // PrintableExample returns f's `example` tag and true when diagnostics may
 // print it: under the rule [Field.PrintableDefault] applies to a default.
 func (f Field) PrintableExample() (string, bool) {
-	example, ok := layerField(f).PrintableExample()
+	example, ok := schema.Field(f).PrintableExample()
 	return example, ok
 }
 
@@ -60,7 +64,7 @@ func (f Field) PrintableExample() (string, bool) {
 // interface, whose entries only a decoded value reveals, or a struct, slice
 // or array holding a sensitive field or one of those.
 func (f Field) PrintableDefault() (string, bool) {
-	def, ok := layerField(f).PrintableDefault()
+	def, ok := schema.Field(f).PrintableDefault()
 	return def, ok
 }
 
@@ -91,7 +95,7 @@ func (f Field) PrintableDefault() (string, bool) {
 // ambiguous, has no fields. Use [FieldsChecked] to distinguish an empty
 // catalog from an invalid schema.
 func Fields[T any]() []Field {
-	fields := fieldsAs[Field](reflect.TypeFor[T]())
+	fields := schema.FieldsAs[Field](reflect.TypeFor[T]())
 	return fields
 }
 
@@ -100,7 +104,7 @@ func Fields[T any]() []Field {
 // it does not decode defaults or examples. Load validates those separately.
 // The returned slice and field indexes are caller-owned copies of cached metadata.
 func FieldsChecked[T any]() ([]Field, error) {
-	fields, err := fieldsCheckedAs[Field](reflect.TypeFor[T]())
+	fields, err := schema.FieldsCheckedAs[Field](reflect.TypeFor[T]())
 	return fields, err
 }
 
@@ -121,7 +125,7 @@ func FieldsChecked[T any]() ([]Field, error) {
 // does not have, a selector of the wrong kind, an index past a fixed array's
 // end, or a key that does not parse is an ErrKey error.
 func FieldFor[T any](key string) (Field, error) {
-	f, err := fieldFor(reflect.TypeFor[T](), key)
+	f, err := schema.FieldFor(reflect.TypeFor[T](), key)
 	if err != nil {
 		return Field{}, err
 	}
@@ -136,7 +140,7 @@ func FieldFor[T any](key string) (Field, error) {
 // operator wrote, rather than DB.MaxConns. A field tagged koanf:"-" keeps its
 // Go name, because "-" tells the validator to skip the field.
 func FieldName(f reflect.StructField) string {
-	name := structFieldName(f)
+	name := schema.FieldName(f)
 	return name
 }
 
@@ -159,7 +163,7 @@ func FieldName(f reflect.StructField) string {
 //	config.DefaultsFromTags[AppConfig]()
 //	// {"server.host": "localhost", "server.port": "8080", "debug": "false"}
 func DefaultsFromTags[T any]() map[string]any {
-	defaults := defaultsFrom(fieldsOf(reflect.TypeFor[T]()))
+	defaults := schema.DefaultsFrom(schema.FieldsOf(reflect.TypeFor[T]()))
 	return defaults
 }
 
@@ -171,7 +175,7 @@ func DefaultsFromTags[T any]() map[string]any {
 // integration that splits a list flag itself, as Kong does, passes the
 // elements through it for the flag to set the list the variable would.
 func ListElements(parts []string) []string {
-	elements := listElements(parts)
+	elements := schema.ListElements(parts)
 	return elements
 }
 
@@ -195,6 +199,6 @@ type ForeignTagDeclarer interface {
 
 // The schema calls a ForeignTagDeclarer through a method set of its own.
 var (
-	_ foreignTagDeclarer = ForeignTagDeclarer(nil)
-	_ ForeignTagDeclarer = foreignTagDeclarer(nil)
+	_ schema.ForeignTagDeclarer = ForeignTagDeclarer(nil)
+	_ ForeignTagDeclarer        = schema.ForeignTagDeclarer(nil)
 )

@@ -11,6 +11,8 @@ import (
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // echoText fails to decode, quoting its input the way time.Parse and many
@@ -122,7 +124,7 @@ func TestTreeKey(t *testing.T) {
 		Other  inner            `koanf:"other"`
 		Both   inner            `koanf:"both"`
 	}
-	root, err := rootSchema(reflect.TypeFor[cfg]())
+	root, err := schema.Root(reflect.TypeFor[cfg]())
 	require.NoError(t, err)
 	tree := map[string]any{
 		"pools":  []any{map[string]any{"port": 1}},

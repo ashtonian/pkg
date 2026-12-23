@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // KeyOf returns the key of the field that field points at inside cfg:
@@ -60,18 +61,18 @@ func MatchFields[T any](cfg *T, targets []reflect.Value) ([]Field, error) {
 		err := fmt.Errorf("%w: nil config", ErrKey)
 		return nil, err
 	}
-	root, err := rootMetadata(reflect.TypeFor[T]())
+	root, err := schema.RootMetadata(reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
 	}
-	self := visit{ptr: reflect.ValueOf(cfg).Pointer(), typ: reflect.TypeFor[T]()}
-	matcher := fieldMatcher{wanted: map[visit]*fieldMatch{}, visiting: map[visit]bool{}}
+	self := schema.Visit{Ptr: reflect.ValueOf(cfg).Pointer(), Type: reflect.TypeFor[T]()}
+	matcher := fieldMatcher{wanted: map[schema.Visit]*fieldMatch{}, visiting: map[schema.Visit]bool{}}
 	slots := make([]*fieldMatch, len(targets))
 	for i, target := range targets {
 		if !target.IsValid() || !target.CanAddr() {
 			continue
 		}
-		at := visit{ptr: target.Addr().Pointer(), typ: target.Type()}
+		at := schema.Visit{Ptr: target.Addr().Pointer(), Type: target.Type()}
 		if at == self {
 			continue
 		}
@@ -83,7 +84,7 @@ func MatchFields[T any](cfg *T, targets []reflect.Value) ([]Field, error) {
 		slots[i] = match
 	}
 	if len(matcher.wanted) > 0 {
-		matcher.branch(cursor{}, root, reflect.ValueOf(cfg).Elem())
+		matcher.branch(schema.Cursor{}, root, reflect.ValueOf(cfg).Elem())
 	}
 	results := make([]Field, len(targets))
 	for i, match := range slots {
@@ -101,44 +102,44 @@ func MatchFields[T any](cfg *T, targets []reflect.Value) ([]Field, error) {
 }
 
 type fieldMatch struct {
-	field layerField
+	field schema.Field
 	count int
 }
 
 type fieldMatcher struct {
-	wanted   map[visit]*fieldMatch
-	visiting map[visit]bool
+	wanted   map[schema.Visit]*fieldMatch
+	visiting map[schema.Visit]bool
 }
 
-func (f *fieldMatcher) branch(c cursor, n *schemaNode, v reflect.Value) {
+func (f *fieldMatcher) branch(c schema.Cursor, n *schema.Node, v reflect.Value) {
 	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return
 		}
 		v = v.Elem()
 	}
-	at := visit{ptr: v.Addr().Pointer(), typ: v.Type()}
+	at := schema.Visit{Ptr: v.Addr().Pointer(), Type: v.Type()}
 	if f.visiting[at] {
 		return
 	}
 	f.visiting[at] = true
 	defer delete(f.visiting, at)
-	for _, sf := range n.fields {
-		fv, err := sf.value(v)
+	for _, sf := range n.Fields {
+		fv, err := sf.Value(v)
 		if err != nil {
 			continue
 		}
-		match := f.wanted[visit{ptr: fv.Addr().Pointer(), typ: fv.Type()}]
-		if match == nil && sf.node.kind != nodeBranch {
+		match := f.wanted[schema.Visit{Ptr: fv.Addr().Pointer(), Type: fv.Type()}]
+		if match == nil && sf.Node.Kind != schema.NodeBranch {
 			continue
 		}
-		next := c.intoField(sf)
+		next := c.IntoField(sf)
 		if match != nil {
-			match.field = next.owner
+			match.field = next.Owner
 			match.count++
 		}
-		if sf.node.kind == nodeBranch {
-			f.branch(next, sf.node, fv)
+		if sf.Node.Kind == schema.NodeBranch {
+			f.branch(next, sf.Node, fv)
 		}
 	}
 }
@@ -146,5 +147,5 @@ func (f *fieldMatcher) branch(c cursor, n *schemaNode, v reflect.Value) {
 // keyRef is a key with its walk position.
 type keyRef struct {
 	path keypath.Path
-	ord  []ordSeg
+	ord  []schema.OrdSeg
 }

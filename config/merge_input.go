@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // The merge is a plain map the load owns. Merging copies what it takes from a
@@ -191,7 +192,7 @@ func copyInput(v any) any {
 // inputLen is v's length, when v is a list.
 func inputLen(v any) int {
 	l := reflect.ValueOf(v)
-	if !l.IsValid() || !isList(l) {
+	if !l.IsValid() || !schema.IsList(l) {
 		return 0
 	}
 	lLen := l.Len()
@@ -222,7 +223,7 @@ func mapEntry(v any, text string) (e any, ok bool) {
 	if kind != reflect.Map {
 		return nil, false
 	}
-	k, ok := entryKey(m, text)
+	k, ok := schema.EntryKey(m, text)
 	if !ok {
 		return nil, false
 	}
@@ -244,7 +245,7 @@ func mapEntryNames(v any) []string {
 	}
 	names := make([]string, 0, m.Len())
 	for it := m.MapRange(); it.Next(); {
-		names = append(names, entryName(it.Key()))
+		names = append(names, schema.EntryName(it.Key()))
 	}
 	return names
 }
