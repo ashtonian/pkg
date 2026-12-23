@@ -14,6 +14,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/jsontext"
 )
 
 func TestMapDefault_ElementEntriesMerge(t *testing.T) {
@@ -240,7 +242,7 @@ func TestAlias_ProviderAnnotationsFollowRewrite(t *testing.T) {
 
 func TestJSONParser_RejectsInexactIntegers(t *testing.T) {
 	for _, number := range []string{"18446744073709551617", "-9223372036854775809"} {
-		_, err := jsonParser{}.Unmarshal([]byte(`{"number":` + number + `}`))
+		_, err := jsontext.Parser{}.Unmarshal([]byte(`{"number":` + number + `}`))
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), number)
 	}

@@ -11,19 +11,21 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+
+	"github.com/ashtonian/pkg/config/internal/jsontext"
 )
 
 // plainInput hands the built-in hooks after it the values they assert. A
 // json.Number — what a source decoding JSON with UseNumber holds — bound for
 // a number is the number config's own JSON parser makes of it (see
-// jsonNumber), so a time.Duration takes it as a file's number; bound for
+// jsontext.Number), so a time.Duration takes it as a file's number; bound for
 // anything else it stays text. Any other value of a named string type bound
 // for a time.Duration is its string. mapstructure's duration hook asserts a
 // string and would panic on either.
 func plainInput(from, to reflect.Type, data any) (any, error) {
 	switch {
 	case from == reflect.TypeFor[json.Number]() && numberKind(to.Kind()):
-		input, err := jsonNumber(data.(json.Number))
+		input, err := jsontext.Number(data.(json.Number))
 		return input, err
 	case from.Kind() == reflect.String && from != reflect.TypeFor[string]() && to == durationType:
 		input := reflect.ValueOf(data).String()
@@ -149,7 +151,7 @@ func splitList(s, sep string) []any {
 // format:"json".
 func tagText(tag reflect.StructTag, s string) (any, error) {
 	if jsonFormat(tag) {
-		text, err := parseJSON([]byte(s))
+		text, err := jsontext.Parse([]byte(s))
 		return text, err
 	}
 	sep, ok := tag.Lookup("sep")

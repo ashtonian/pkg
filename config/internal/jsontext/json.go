@@ -1,4 +1,4 @@
-package config
+package jsontext
 
 import (
 	"bytes"
@@ -10,13 +10,13 @@ import (
 	"strings"
 )
 
-// jsonParser parses .json config files: one JSON object, read as
+// Parser parses .json config files: one JSON object, read as
 // encoding/json reads it, keeping what a plain decode into map[string]any
 // loses. An integer decodes as an integer, as it does from YAML, rather than
 // as a float64 that cannot hold every int64. A key set twice in one object
 // fails rather than the last one silently winning. An error opens with the
 // line it is on, so the file's ParseError names it.
-type jsonParser struct{}
+type Parser struct{}
 
 // jsonMaxDepth bounds nesting, and with it the reader's recursion: not every
 // supported Go release's decoder bounds it for the token API.
@@ -24,7 +24,7 @@ const jsonMaxDepth = 1000
 
 var errJSONEnd = errors.New("unexpected end of JSON input")
 
-func (jsonParser) Unmarshal(b []byte) (map[string]any, error) {
+func (Parser) Unmarshal(b []byte) (map[string]any, error) {
 	v, err := readJSON(b, jsonReader.document)
 	if err != nil {
 		return nil, err
@@ -33,9 +33,9 @@ func (jsonParser) Unmarshal(b []byte) (map[string]any, error) {
 	return entries, nil
 }
 
-// parseJSON reads b as one JSON value of any kind — a format:"json" field's
-// string — as jsonParser reads a file.
-func parseJSON(b []byte) (any, error) {
+// Parse reads b as one JSON value of any kind — a format:"json" field's
+// string — as Parser reads a file.
+func Parse(b []byte) (any, error) {
 	v, err := readJSON(b, jsonReader.only)
 	return v, err
 }
@@ -51,7 +51,7 @@ func readJSON[T any](b []byte, read func(jsonReader) (T, error)) (any, error) {
 	return v, nil
 }
 
-func (jsonParser) Marshal(m map[string]any) ([]byte, error) {
+func (Parser) Marshal(m map[string]any) ([]byte, error) {
 	data, err := json.Marshal(m)
 	return data, err
 }
@@ -125,7 +125,7 @@ func (r jsonReader) value(depth int) (any, error) {
 		return nil, err
 	case json.Number:
 		var number any
-		number, err = jsonNumber(t)
+		number, err = Number(t)
 		return number, err
 	default: // string, bool, nil
 		return t, nil
@@ -177,10 +177,10 @@ func (r jsonReader) array(depth int) ([]any, error) {
 	return list, nil
 }
 
-// jsonNumber is n as the YAML parser would type it: int when it is an
+// Number is n as the YAML parser would type it: int when it is an
 // integer that fits, int64 or uint64 when it is one that does not, float64
 // for decimal or exponent notation. Larger integer literals are refused.
-func jsonNumber(n json.Number) (any, error) {
+func Number(n json.Number) (any, error) {
 	s := string(n)
 	i, err := strconv.ParseInt(s, 10, 64)
 	if err == nil {

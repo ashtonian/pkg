@@ -15,6 +15,8 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/jsontext"
 )
 
 // Option configures [Load] and the pipeline a [Reloader] re-runs.
@@ -130,7 +132,7 @@ func builtinFileParsers() map[string]Parser {
 		"":      yamlParser{},
 		".yaml": yamlParser{},
 		".yml":  yamlParser{},
-		".json": jsonParser{},
+		".json": jsontext.Parser{},
 	}
 	return parsers
 }

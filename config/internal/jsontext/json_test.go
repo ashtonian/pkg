@@ -1,4 +1,4 @@
-package config
+package jsontext
 
 import (
 	"strings"
@@ -11,7 +11,7 @@ import (
 // Values decode as the YAML parser types them, integers exactly, and the
 // escapes and documents only JSON allows parse.
 func TestJSONParser_Values(t *testing.T) {
-	got, err := jsonParser{}.Unmarshal([]byte(`{
+	got, err := Parser{}.Unmarshal([]byte(`{
 		"int": 9007199254740993,
 		"neg": -3,
 		"uint": 18446744073709551615,
@@ -38,7 +38,7 @@ func TestJSONParser_Values(t *testing.T) {
 	}, got)
 
 	deep := `{"a": ` + strings.Repeat("[", jsonMaxDepth-1) + strings.Repeat("]", jsonMaxDepth-1) + `}`
-	_, err = jsonParser{}.Unmarshal([]byte(deep))
+	_, err = Parser{}.Unmarshal([]byte(deep))
 	require.NoError(t, err, "nesting up to the limit parses")
 }
 
@@ -65,7 +65,7 @@ func TestJSONParser_Rejects(t *testing.T) {
 		{"too deep", `{"a": ` + strings.Repeat("[", jsonMaxDepth) + strings.Repeat("]", jsonMaxDepth) + `}`, "line 1:", "nested more than 1000 deep"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := jsonParser{}.Unmarshal([]byte(tt.doc))
+			_, err := Parser{}.Unmarshal([]byte(tt.doc))
 			require.Error(t, err)
 			assert.True(t, strings.HasPrefix(err.Error(), tt.line), "%q opens with %q", err, tt.line)
 			assert.Contains(t, err.Error(), tt.msg)
@@ -75,9 +75,9 @@ func TestJSONParser_Rejects(t *testing.T) {
 
 func TestJSONParser_MarshalRoundTrips(t *testing.T) {
 	in := map[string]any{"a": 1, "b": []any{"x"}}
-	b, err := jsonParser{}.Marshal(in)
+	b, err := Parser{}.Marshal(in)
 	require.NoError(t, err)
-	out, err := jsonParser{}.Unmarshal(b)
+	out, err := Parser{}.Unmarshal(b)
 	require.NoError(t, err)
 	assert.Equal(t, in, out)
 }

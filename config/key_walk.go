@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+
+	"github.com/ashtonian/pkg/config/internal/jsontext"
 )
 
 // keyWalk rewrites one source's tree so every key naming a struct field is
@@ -184,7 +186,7 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keypath.Path) 
 		raw := written[k]
 		s, ok := stringValue(raw)
 		if ok && jsonFormat(tag) {
-			parsed, err := parseJSON([]byte(s))
+			parsed, err := jsontext.Parse([]byte(s))
 			if err != nil {
 				w.notJSON = append(w.notJSON, w.jsonProblem(path.Field(key), s, err))
 				out.SetMapIndex(reflect.ValueOf(key).Convert(out.Type().Key()), raw)
