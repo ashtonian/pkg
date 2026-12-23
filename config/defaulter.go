@@ -1,5 +1,9 @@
 package config
 
+import (
+	"github.com/ashtonian/pkg/config/internal/defaults"
+)
+
 // Defaulter is a config type that sets defaults in code, for what a default
 // tag cannot say: a shared section that each program embedding it sets
 // differently, or one type at several paths with different defaults.
@@ -37,6 +41,6 @@ type Defaulter interface {
 
 // The defaults layer calls a Defaulter through a method set of its own.
 var (
-	_ defaultSetter = Defaulter(nil)
-	_ Defaulter     = defaultSetter(nil)
+	_ defaults.Setter = Defaulter(nil)
+	_ Defaulter       = defaults.Setter(nil)
 )

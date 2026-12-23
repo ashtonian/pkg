@@ -12,6 +12,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
@@ -344,7 +345,7 @@ func structureOf(val any, src Source, rank int) (map[string]*originNode, []*orig
 // holds that n does not — the defaults — to the element's tags or its
 // Defaulters, as filled recorded. It returns how many values merged holds:
 // about the number of keys with an origin.
-func (n *originNode) fill(merged any, filled *elementDefaults) int {
+func (n *originNode) fill(merged any, filled *defaults.Elements) int {
 	v := reflect.ValueOf(merged)
 	switch {
 	case n.children != nil && v.IsValid() && v.Kind() == reflect.Map && v.Len() > 0:
@@ -374,9 +375,9 @@ func (n *originNode) fill(merged any, filled *elementDefaults) int {
 // filledOrigin is the origin of val, which element defaults filled in at key
 // of m: the kind filled recorded there, else inherited, and so on beneath.
 // After every source merged, no source outranks what fills in.
-func filledOrigin(m reflect.Value, key string, val any, inherited Source, filled *elementDefaults) *originNode {
+func filledOrigin(m reflect.Value, key string, val any, inherited Source, filled *defaults.Elements) *originNode {
 	src := inherited
-	kind, ok := filled.filledKind(m, key)
+	kind, ok := filled.FilledKind(m, key)
 	if ok {
 		src = defaultSource(kind)
 	}
@@ -395,9 +396,9 @@ func filledOrigin(m reflect.Value, key string, val any, inherited Source, filled
 
 // defaultSource is the source a load reports for a key an element default of
 // that kind filled.
-func defaultSource(kind defaultKind) Source {
+func defaultSource(kind defaults.Kind) Source {
 	src := Source{Kind: SourceTag}
-	if kind == defaultFromCode {
+	if kind == defaults.FromCode {
 		src.Kind = SourceCodeDefaults
 	}
 	return src

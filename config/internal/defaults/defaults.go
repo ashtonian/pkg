@@ -1,4 +1,4 @@
-package config
+package defaults
 
 import (
 	"fmt"
@@ -9,59 +9,60 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// defaultSetter is what a Defaulter has, as this layer calls it.
-type defaultSetter interface {
+// Setter is what a Defaulter has, as this layer calls it.
+type Setter interface {
 	SetDefaults()
 }
 
-var defaulterType = reflect.TypeFor[defaultSetter]() //nolint:gochecknoglobals // immutable reflect type
+var defaulterType = reflect.TypeFor[Setter]() //nolint:gochecknoglobals // immutable reflect type
 
-// tagDefaultsName is what an error or a warning calls a type's default tags.
-const tagDefaultsName = "struct-tag defaults"
+// TagsName is what an error or a warning calls a type's default tags.
+const TagsName = "struct-tag defaults"
 
-// typeDefaults is what a config type declares as its defaults, in the two
+// TypeDefaults is what a config type declares as its defaults, in the two
 // layers a load merges them in, the lowest first. Each is a tree as a source's
 // merges, nil when the type declares none of its kind.
-type typeDefaults struct {
-	tags map[string]any // the default tags' values
-	code map[string]any // what its Defaulters change over them
-	// aliased is the keys a default tag's JSON sets under an alias tag's
+type TypeDefaults struct {
+	Tags map[string]any // the default tags' values
+	Code map[string]any // what its Defaulters change over them
+	// Aliased is the keys a default tag's JSON sets under an alias tag's
 	// name.
-	aliased []string
+	Aliased []string
 }
 
-// defaultsOf is what t, whose schema is schema, declares as its defaults. Its
+// Of is what t, whose schema is root, declares as its defaults. Its
 // Defaulters are handed the tags decoded through hook.
-func defaultsOf(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookFunc) (typeDefaults, error) {
-	var declared typeDefaults
+func Of(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookFunc) (TypeDefaults, error) {
+	var declared TypeDefaults
 	flat := schema.DefaultsFrom(schema.FieldsOf(t))
 	if len(flat) > 0 {
 		w := input.KeyWalk{Schema: root}
-		tags, err := w.Source(tagDefaultsName, t, input.NestDotted(input.SettledMap(flat)))
+		tags, err := w.Source(TagsName, t, input.NestDotted(input.SettledMap(flat)))
 		if err != nil {
-			return typeDefaults{}, err
+			return TypeDefaults{}, err
 		}
-		declared.tags, declared.aliased = tags, w.Aliased
+		declared.Tags, declared.Aliased = tags, w.Aliased
 	}
 	v := schema.DerefType(t)
-	if !setsDefaults(v) {
+	if !SetsDefaults(v) {
 		return declared, nil
 	}
 	// A copy: a caller's decode hook may change what it is handed.
 	tags := map[string]any{}
-	input.Merge(declared.tags, tags)
+	input.Merge(declared.Tags, tags)
 	code, err := codeDefaults(t, root, tags, hook)
 	if err != nil {
-		return typeDefaults{}, err
+		return TypeDefaults{}, err
 	}
 	if len(code) > 0 {
-		declared.code = schema.TextKeyed(code)
+		declared.Code = schema.TextKeyed(code)
 	}
 	return declared, nil
 }
@@ -71,7 +72,7 @@ func defaultsOf(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookF
 // when t has no Defaulter or they change nothing.
 func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook mapstructure.DecodeHookFunc) (map[string]any, error) {
 	t = schema.DerefType(t)
-	if !setsDefaults(t) {
+	if !SetsDefaults(t) {
 		return nil, nil
 	}
 	err := checkDefaulters(t)
@@ -81,7 +82,7 @@ func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook m
 	before := reflect.New(t)
 	_, err = input.Decode(hook, root, tags, before.Interface())
 	if err != nil {
-		err = fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), ErrValidation, err)
+		err = fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), cfgerr.ErrValidation, err)
 		return nil, err
 	}
 	after := reflect.New(t)
@@ -94,10 +95,10 @@ func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook m
 	return m, nil
 }
 
-// setsDefaults reports whether a value of t sets defaults in code: t is a
+// SetsDefaults reports whether a value of t sets defaults in code: t is a
 // Defaulter, or a struct holding one outside its maps and lists. Element
 // types set the defaults of their own entries.
-func setsDefaults(t reflect.Type) bool {
+func SetsDefaults(t reflect.Type) bool {
 	v, ok := setsDefaultsCache.Load(t)
 	if ok {
 		matched := v.(bool)
@@ -159,10 +160,10 @@ func checkDefaultersOf(t reflect.Type, walking map[reflect.Type]bool) error {
 	embedded := embeddedDefaulters(t)
 	switch {
 	case t.Kind() != reflect.Interface && t.Implements(defaulterType) && len(embedded) == 0:
-		err := fmt.Errorf("%w: %s.SetDefaults has a value receiver, so it cannot change the config; declare it on *%s", ErrSchema, gowalker.TypeText(t), gowalker.TypeText(t))
+		err := fmt.Errorf("%w: %s.SetDefaults has a value receiver, so it cannot change the config; declare it on *%s", cfgerr.ErrSchema, gowalker.TypeText(t), gowalker.TypeText(t))
 		return err
 	case t.Kind() == reflect.Struct && len(embedded) > 0 && !reflect.PointerTo(t).Implements(defaulterType):
-		err := fmt.Errorf("%w: %s embeds %s, whose SetDefaults methods collide, so none runs; declare %s.SetDefaults calling each", ErrSchema, gowalker.TypeText(t), strings.Join(embedded, " and "), gowalker.TypeText(t))
+		err := fmt.Errorf("%w: %s embeds %s, whose SetDefaults methods collide, so none runs; declare %s.SetDefaults calling each", cfgerr.ErrSchema, gowalker.TypeText(t), strings.Join(embedded, " and "), gowalker.TypeText(t))
 		return err
 	}
 	kind := t.Kind()
@@ -230,7 +231,7 @@ func (r *defaulterRun) run(v reflect.Value) {
 	}
 	matched := v.CanAddr() && reflect.PointerTo(t).Implements(defaulterType) && v.Addr().CanInterface()
 	if matched {
-		v.Addr().Interface().(defaultSetter).SetDefaults()
+		v.Addr().Interface().(Setter).SetDefaults()
 	}
 }
 
@@ -248,7 +249,7 @@ func (r *defaulterRun) fields(v reflect.Value) {
 		if kind == reflect.Pointer {
 			elem := f.Type().Elem()
 			if f.IsNil() {
-				if !f.CanSet() || r.path[elem] || !setsDefaults(elem) {
+				if !f.CanSet() || r.path[elem] || !SetsDefaults(elem) {
 					continue
 				}
 				f.Set(reflect.New(elem))

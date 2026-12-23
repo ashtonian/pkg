@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -360,7 +361,7 @@ func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed in
 // the keys of tree no field read. A failure to decode is ErrValidation.
 func (c *keyChecker) decodeTree(tree map[string]any, unkeyed input.UnkeyedSections) (out reflect.Value, md mapstructure.Metadata, err error) {
 	hook := c.options.decodeHook(nil)
-	err = newElementDefaults(hook, false).fill(c.root, tree)
+	err = defaults.NewElements(hook, false).Fill(c.root, tree)
 	if err != nil {
 		return reflect.Value{}, md, err
 	}

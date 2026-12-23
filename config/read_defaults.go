@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -91,14 +92,14 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 		return declaredDefaults{}, err
 	}
 	hook := schema.BuiltinDecodeHook()
-	declared, err := defaultsOf(t, root, hook)
+	declared, err := defaults.Of(t, root, hook)
 	if err != nil {
 		return declaredDefaults{}, err
 	}
 	tree := map[string]any{}
-	input.Merge(declared.tags, tree)
-	input.Merge(declared.code, tree)
-	err = newElementDefaults(hook, false).fill(t, tree)
+	input.Merge(declared.Tags, tree)
+	input.Merge(declared.Code, tree)
+	err = defaults.NewElements(hook, false).Fill(t, tree)
 	if err != nil {
 		return declaredDefaults{}, err
 	}
@@ -106,8 +107,8 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
 	}
-	defaults := declaredDefaults{root: root, value: v, tree: tree, code: declared.code}
-	return defaults, err
+	out := declaredDefaults{root: root, value: v, tree: tree, code: declared.Code}
+	return out, err
 }
 
 func decodeDefaultTree(hook mapstructure.DecodeHookFunc, t reflect.Type, root *schema.Node, tree map[string]any) (reflect.Value, error) {

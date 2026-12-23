@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -241,16 +242,16 @@ func (l *merger) prepareFlat(name string, flat map[string]any, label labeler) (*
 // then what its Defaulters change. The Defaulters are handed the tags decoded
 // through hook.
 func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) error {
-	declared, err := defaultsOf(l.root, l.schema, hook)
+	declared, err := defaults.Of(l.root, l.schema, hook)
 	if err != nil {
 		return err
 	}
-	if declared.tags != nil {
-		l.noteAliased(tagDefaultsName, declared.aliased)
-		l.merge(tagDefaultsName, declared.tags, constant(Source{Kind: SourceTag}))
+	if declared.Tags != nil {
+		l.noteAliased(defaults.TagsName, declared.Aliased)
+		l.merge(defaults.TagsName, declared.Tags, constant(Source{Kind: SourceTag}))
 	}
-	if declared.code != nil {
-		l.merge("SetDefaults", declared.code, constant(Source{Kind: SourceCodeDefaults}))
+	if declared.Code != nil {
+		l.merge("SetDefaults", declared.Code, constant(Source{Kind: SourceCodeDefaults}))
 	}
 	return nil
 }
@@ -385,9 +386,9 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, err
 	}
 	// A source's claim on an unknown key looks for the defaults here.
-	var defaults map[string]any
+	var below map[string]any
 	if o.claimsUnknown() {
-		defaults = input.SettledMap(l.merged)
+		below = input.SettledMap(l.merged)
 	}
 	err = l.mergeLayers(ctx, layers, verdicts)
 	if err != nil {
@@ -414,8 +415,8 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	}
 
 	merged := l.merged
-	elements := newElementDefaults(hook, rec != nil)
-	err = elements.fill(root, merged)
+	elements := defaults.NewElements(hook, rec != nil)
+	err = elements.Fill(root, merged)
 	if err != nil {
 		return none, err
 	}
@@ -457,7 +458,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, err
 	}
 	unclaimed := o.keyClaims.unclaimed(node, merged, md.Unused)
-	claimed, unused, additional := l.claimUnknown(merged, defaults, unclaimed, layers)
+	claimed, unused, additional := l.claimUnknown(merged, below, unclaimed, layers)
 	unknown, err := o.unknownInput(ctx, root, node, merged, unused, env, unmatchedEnv, additional)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
@@ -579,7 +580,7 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 		err = validateDefault(ctx, cfg)
 		return err
 	}
-	err := validate(ctx, o.validator, cfg)
+	err := runValidator(ctx, o.validator, cfg)
 	return err
 }
 
@@ -714,7 +715,8 @@ type ctxValidator interface {
 	StructCtx(ctx context.Context, v any) error
 }
 
-func validate(ctx context.Context, v Validator, cfg any) error {
+// runValidator checks cfg by v, with the load's ctx when v takes one.
+func runValidator(ctx context.Context, v Validator, cfg any) error {
 	cv, ok := v.(ctxValidator)
 	if ok {
 		err := cv.StructCtx(ctx, cfg)

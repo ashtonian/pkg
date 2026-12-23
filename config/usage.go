@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -61,14 +62,14 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 	// Defaults are decoded only when a Defaulter sets some: a row a tag
 	// alone defaults shows the tag as written.
 	inCode := schemaSetsDefaults(root, map[*schema.Node]bool{})
-	var defaults declaredDefaults
+	var declared declaredDefaults
 	if inCode {
-		defaults, err = readDefaults(root.Type)
+		declared, err = readDefaults(root.Type)
 		if err != nil {
 			return nil, err
 		}
 	}
-	rows, err := usageRows(root, schema.EnvPrefixList(envPrefixes), defaults)
+	rows, err := usageRows(root, schema.EnvPrefixList(envPrefixes), declared)
 	if err != nil || !inCode {
 		return rows, err
 	}
@@ -79,7 +80,7 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		d, rel, err := defaultsAt(root, defaults, path, elements)
+		d, rel, err := defaultsAt(root, declared, path, elements)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +113,7 @@ func schemaSetsDefaults(n *schema.Node, seen map[*schema.Node]bool) bool {
 	seen[n] = true
 	switch n.Kind {
 	case schema.NodeBranch:
-		if setsDefaults(n.Type) {
+		if defaults.SetsDefaults(n.Type) {
 			return true
 		}
 		for _, f := range n.Fields {
@@ -130,8 +131,8 @@ func schemaSetsDefaults(n *schema.Node, seen map[*schema.Node]bool) bool {
 // defaultsAt is the defaults that path, a key or a [*] pattern, takes its
 // default from, and path relative to them: root's, or below a [*] those of
 // the element type, read once into elements.
-func defaultsAt(root *schema.Node, defaults declaredDefaults, path keypath.Path, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keypath.Path, error) {
-	d, rel, n := defaults, path, root
+func defaultsAt(root *schema.Node, declared declaredDefaults, path keypath.Path, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keypath.Path, error) {
+	d, rel, n := declared, path, root
 	for i, s := range path {
 		if n == nil {
 			break
@@ -231,7 +232,7 @@ func PrintUsage[T any](envPrefix string, opts ...PrintOption) error {
 
 // usageRows describes every key of root, a map's entries through its
 // element: a sensitive map covers all of them.
-func usageRows(root *schema.Node, prefixes []string, defaults declaredDefaults) ([]UsageEntry, error) {
+func usageRows(root *schema.Node, prefixes []string, declared declaredDefaults) ([]UsageEntry, error) {
 	var rows []UsageEntry
 	var resultErr error
 	add := func(f schema.Field, key string, env schema.EnvNames, pattern bool) {
@@ -267,7 +268,7 @@ func usageRows(root *schema.Node, prefixes []string, defaults declaredDefaults) 
 		case schema.NodeMap, schema.NodeList:
 			_, has := c.Owner.Tag.Lookup("default")
 			expand := n.Kind == schema.NodeMap || n.Elem.Kind == schema.NodeBranch || n.Elem.Kind == schema.NodeMap || n.Elem.Kind == schema.NodeList
-			if has || defaults.has(c.Path) || schema.VariableSetsField(c.Owner.Tag, c.Owner.Type) || !expand {
+			if has || declared.has(c.Path) || schema.VariableSetsField(c.Owner.Tag, c.Owner.Type) || !expand {
 				add(c.Owner, c.Path.String(), env, pattern)
 			}
 			if !expand {
