@@ -96,15 +96,15 @@ func Decode[T any](ctx context.Context, data map[string]any, opts ...Option) (*T
 // bytes it parsed.
 type fileDigests map[string][sha256.Size]byte
 
-// loader merges one load's sources into merged. Each source's tree is read
+// merger collects one load's sources into merged. Each source's tree is read
 // whole and its struct keys rewritten into the fields' own spelling
 // (keyWalk), so precedence holds whatever letter case a source used. Every
 // source is read and prepared before any merges (see layers.go).
 // With provenance or shadowed-input reporting, origins records what set
 // each value as the trees merge; with shadowed-input reporting, inputs
 // records what each non-default source set.
-type loader struct {
-	merged     map[string]any // the merge so far, the loader's own (see merge_input.go)
+type merger struct {
+	merged     map[string]any // the merge so far, the merger's own (see merge_input.go)
 	root       reflect.Type
 	schema     *schemaNode
 	sources    []string
@@ -119,21 +119,21 @@ type loader struct {
 	keyClaims keyClaims
 }
 
-// newLoader is a loader that has merged nothing.
-func newLoader(root reflect.Type, schema *schemaNode) *loader {
-	l := &loader{merged: map[string]any{}, root: root, schema: schema}
+// newMerger returns a merger that has merged nothing.
+func newMerger(root reflect.Type, schema *schemaNode) *merger {
+	l := &merger{merged: map[string]any{}, root: root, schema: schema}
 	return l
 }
 
 // rewrite is data as it merges: maps keyed by anything but strings keyed
 // by their text, and every key naming a field spelled as the field is.
-func (l *loader) rewrite(name string, data map[string]any) (map[string]any, error) {
+func (l *merger) rewrite(name string, data map[string]any) (map[string]any, error) {
 	rewrite, err := l.walk(&keyWalk{schema: l.schema}, name, data)
 	return rewrite, err
 }
 
 // walk is rewrite through w, which then holds what the walk recorded.
-func (l *loader) walk(w *keyWalk, name string, data map[string]any) (map[string]any, error) {
+func (l *merger) walk(w *keyWalk, name string, data map[string]any) (map[string]any, error) {
 	tree := w.tree(l.root, textKeyed(data))
 	if len(w.twice) > 0 {
 		err := fmt.Errorf("loading %s: %w: keys spelled two ways set one key: %s", name, ErrValidation, strings.Join(w.twice, ", "))
@@ -154,13 +154,13 @@ func (l *loader) walk(w *keyWalk, name string, data map[string]any) (map[string]
 // tree. A source's rank is its position in the merge. Without provenance the
 // origins serve shadow detection alone, which defaults never take part in:
 // they merge first, so they hold nothing a source set.
-func (l *loader) merge(name string, tree map[string]any, label labeler) {
+func (l *merger) merge(name string, tree map[string]any, label labeler) {
 	l.mergeSource(name, tree, nil, label)
 }
 
 // mergeSource is merge for a source whose walk recorded unkeyed, the
 // koanf:"-" fields of the typed sections it sets.
-func (l *loader) mergeSource(name string, tree map[string]any, unkeyed []unkeyedFields, label labeler) {
+func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []unkeyedFields, label labeler) {
 	mergeTrees(tree, l.merged)
 	l.unkeyed.merge(tree, unkeyed)
 	rank := len(l.sources)
@@ -179,7 +179,7 @@ func (l *loader) mergeSource(name string, tree map[string]any, unkeyed []unkeyed
 // *ParseError. When the load attributes values, an OriginProvider's
 // annotations name the source of each value; any other provider is src's
 // own.
-func (l *loader) readProvider(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
+func (l *merger) readProvider(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
 	if p.entries != nil {
 		provider, err := l.readEntries(ctx, name, p, src)
 		return provider, err
@@ -226,7 +226,7 @@ func (l *loader) readProvider(ctx context.Context, name string, p providerSource
 }
 
 // addFlat adds a map keyed by dot-path, as prepareFlat prepares it.
-func (l *loader) addFlat(name string, flat map[string]any, label labeler) error {
+func (l *merger) addFlat(name string, flat map[string]any, label labeler) error {
 	y, err := l.prepareFlat(name, flat, label)
 	if err != nil {
 		return err
@@ -237,18 +237,18 @@ func (l *loader) addFlat(name string, flat map[string]any, label labeler) error 
 
 // prepareFlat is prepare for a map keyed by dot-path, nested from a copy:
 // nesting writes into the maps flat holds.
-func (l *loader) prepareFlat(name string, flat map[string]any, label labeler) (*layer, error) {
+func (l *merger) prepareFlat(name string, flat map[string]any, label labeler) (*layer, error) {
 	nested := nestDotted(settledMap(flat))
 	prepareFlat, err := l.prepare(name, nested, label)
 	return prepareFlat, err
 }
 
-// loaded is one load's outcome: the config, the config files it read and
-// what they held — which a Reloader needs to keep an optional file from
+// loadResult is one load's outcome: the config, the config files it read and
+// what they held — which a Loaded needs to keep an optional file from
 // vanishing unnoticed and to tell whether a file changed since — with
 // provenance, where each key's value came from, and when the load finds
 // them, the shadowed inputs and every source's inputs.
-type loaded[T any] struct {
+type loadResult[T any] struct {
 	cfg      *T
 	files    fileDigests
 	origins  map[string]Origin
@@ -290,8 +290,8 @@ func abandoned(ctx context.Context) error {
 // the secret populator, a post-load hook, the validator — so a load whose
 // context has ended starts none of them, and one that ends inside such a
 // stage fails as abandoned.
-func load[T any](ctx context.Context, o *options) (loaded[T], error) {
-	none := loaded[T]{}
+func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
+	none := loadResult[T]{}
 	err := abandoned(ctx)
 	if err != nil {
 		return none, err
@@ -318,7 +318,7 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
-	l := newLoader(root, schema)
+	l := newMerger(root, schema)
 	l.keyClaims = o.keyClaims
 	var rec *originRecorder
 	switch {
@@ -494,7 +494,7 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		return none, validateConfigErr
 	}
 
-	out := loaded[T]{cfg: cfg, files: files, unknown: unknown, shadowed: shadowed, inputs: l.inputs}
+	out := loadResult[T]{cfg: cfg, files: files, unknown: unknown, shadowed: shadowed, inputs: l.inputs}
 	if rec != nil {
 		out.origins, err = rec.origins(cv)
 		if err != nil {
@@ -584,7 +584,7 @@ type sourcesRead struct {
 // order: the base providers, the config files, the environment and the
 // override providers. Nothing merges until every source is read (see
 // layers.go).
-func (l *loader) readLayers(ctx context.Context, o *options) ([]*layer, sourcesRead, error) {
+func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesRead, error) {
 	read := sourcesRead{files: fileDigests{}}
 	var layers []*layer
 	for i, src := range o.base {

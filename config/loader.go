@@ -1,0 +1,134 @@
+package config
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
+	"log/slog"
+	"slices"
+)
+
+// Loader runs [Load]'s pipeline with one set of options any number of times.
+// Each load returns a [Loaded], which remembers what the load read, so that
+// [Loaded.Reload] can say what changed since. A [Reloader] is built on one;
+// a caller that decides for itself when to load again can use it directly.
+//
+// A Loader does not change once built: its methods may be called from several
+// goroutines, as far as the providers and hooks among its options allow.
+type Loader[T any] struct {
+	opts       []Option
+	provenance bool
+	// digestKey keys the digests of what each source set, so that a load is
+	// compared with an earlier one without keeping a value.
+	digestKey []byte
+	files     []string
+	logger    *slog.Logger
+}
+
+// NewLoader returns a Loader for the config type T and opts, the options
+// [Load] takes. It reads nothing.
+func NewLoader[T any](opts ...Option) *Loader[T] {
+	owned := slices.Clone(opts)
+	o := buildOptions(owned)
+	digestKey := make([]byte, sha256.Size)
+	_, _ = rand.Read(digestKey) // never fails: crypto/rand crashes the program instead
+	loader := &Loader[T]{opts: owned, digestKey: digestKey, files: o.filePaths(), logger: o.logger}
+	return loader
+}
+
+// withProvenance is l recording origins, for a reloader [WithProvenance].
+func (l *Loader[T]) withProvenance() *Loader[T] {
+	recording := new(*l)
+	recording.provenance = true
+	return recording
+}
+
+// Files returns the config files the options name, in the order they merge,
+// whether or not they exist: what to watch for a change.
+func (l *Loader[T]) Files() []string {
+	files := slices.Clone(l.files)
+	return files
+}
+
+// Logger returns the logger [WithLogger] gave, nil when it gave none.
+func (l *Loader[T]) Logger() *slog.Logger {
+	return l.logger
+}
+
+// Load runs the pipeline as [Load] does and fails as it does. The result's
+// Snapshot lists the inputs a higher-precedence source outranks.
+func (l *Loader[T]) Load(ctx context.Context) (*Loaded[T], error) {
+	loaded, err := l.load(ctx, nil)
+	return loaded, err
+}
+
+// load runs the pipeline and, after prev, requires the files prev read and
+// lists what changed since; prev is nil for a first load.
+func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T]) (*Loaded[T], error) {
+	o := buildOptions(l.opts)
+	o.provenance = l.provenance
+	o.inputDigests = l.digestKey
+	if prev != nil {
+		o.requireFiles(prev.files)
+	}
+	result, err := load[T](ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	loaded := &Loaded[T]{
+		Snapshot: Snapshot[T]{Config: result.cfg, Provenance: result.origins, UnknownKeys: result.unknown, Shadowed: result.shadowed},
+		loader:   l,
+		files:    result.files,
+	}
+	if result.inputs == nil {
+		return loaded, nil // a zero Loader's: no options, so no source to compare
+	}
+	if prev != nil {
+		loaded.ShadowedChanges = result.inputs.changedSince(prev.inputs)
+	}
+	loaded.inputs = result.inputs.bySource()
+	return loaded, nil
+}
+
+// Loaded is what one load by a [Loader] read. It holds no source's values
+// beyond the config itself: what it remembers of them is keyed digests.
+type Loaded[T any] struct {
+	// Snapshot is the config, and what [LoadSnapshot] reports with it except
+	// the provenance.
+	Snapshot Snapshot[T]
+	// ShadowedChanges lists the inputs that changed since the load this one
+	// reloaded, while a higher-precedence source holds their key: a key a
+	// source set anew, changed or removed to no effect. It is nil for a load
+	// [Loader.Load] returned.
+	ShadowedChanges []Shadow
+
+	loader *Loader[T]
+	files  fileDigests
+	inputs map[string]sourceInputs
+}
+
+// Reload runs the pipeline again and returns what it read this time, with
+// ShadowedChanges filled in. l does not change, so a caller that rejects the
+// result reloads l again.
+//
+// A config file l read is required: a reload that finds it gone fails with
+// [ErrFileRead] rather than quietly reverting its keys to lower-precedence
+// values.
+func (l *Loaded[T]) Reload(ctx context.Context) (*Loaded[T], error) {
+	if l.loader == nil {
+		err := fmt.Errorf("%w: Reload of a Loaded that no Loader returned", ErrOption)
+		return nil, err
+	}
+	loaded, err := l.loader.load(ctx, l)
+	return loaded, err
+}
+
+// FileDigest returns the SHA-256 of the bytes the load parsed from the config
+// file at path, one of [Loader.Files], and whether the load read that file.
+// Comparing it with the file now tells whether the file has changed since,
+// which a watch started after the load cannot.
+func (l *Loaded[T]) FileDigest(path string) ([sha256.Size]byte, bool) {
+	digest, read := l.files[path]
+	return digest, read
+}

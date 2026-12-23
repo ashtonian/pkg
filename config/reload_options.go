@@ -207,3 +207,12 @@ func WithReloadLogger(logger *slog.Logger) ReloadOption {
 	}
 	return reloadOption
 }
+
+// withClock makes a Reloader keep time by c. Tests use it to drive a file
+// watch: fsnotify's reader blocks in a system call, which keeps a
+// testing/synctest bubble from ever going idle, so that time cannot be
+// virtual.
+func withClock(c clock) ReloadOption {
+	reloadOption := func(o *reloadOptions) { o.clock = c }
+	return reloadOption
+}

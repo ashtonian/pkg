@@ -236,7 +236,7 @@ fields, err := config.FieldsChecked[Settings]()
 
 | Job | Entry points |
 |---|---|
-| Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand) |
+| Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand), `NewLoader` (the same options again, compared with the load before) |
 | Reload and apply | `NewReloader`, `NewReloaderFunc`, `Applier`; a `Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
 | Print and generate | `PrintRedacted`, `PrintUsage`, `PrintEnv`, `PrintTemplate`, `PrintExplain`, `JSONSchema`, `Diff`, `RedactText` |
 | Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
@@ -316,7 +316,7 @@ metrics-library dependency.
 
 | File | Responsibility |
 |---|---|
-| `config.go`, `options.go`, `layers.go` | `Load` pipeline and source options; every source read and prepared as a layer, then the layers merged in rank order |
+| `config.go`, `options.go`, `layers.go`, `loader.go` | `Load` pipeline and source options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
 | `validator_cycles.go` | The default validator's cycle check: whether a config type can hold a cycle on go-playground's paths, decided once per type, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
 | `defaults.go`, `element_defaults.go`, `decode_input.go`, `check_key.go`, `key_errors.go`, `source_validation.go`, `judge.go`, `unknown_entries.go` | Shared defaults/decoding, key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`), the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, `WithInvalidEntries`' judging of entries against the final configuration, and `WithUnknownEntries`' claim on the unknown keys one source set |
 | `merge_input.go`, `keys.go`, `edits.go`, `unkeyed.go` | The merge rule every source follows (a map merges by key, typed or not; a list edit sets elements), source trees in that shape, key edits (canonical keys, a batch resolved, rewritten and checked against itself, then set as a source), and the `koanf:"-"` fields of typed sections carried beside the merge |

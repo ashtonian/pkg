@@ -51,7 +51,7 @@ func WithUnknownEntries(report func(ctx context.Context, unknown []UnknownKey) e
 // defaults is the merge of the defaults the layers merged over. claimed
 // holds each layer's keys, by layer index; rest and additional are the
 // load's, unused names and keys.
-func (l *loader) claimUnknown(merged, defaults map[string]any, unused []string, layers []*layer) (claimed [][]UnknownKey, rest []string, additional []UnknownKey) {
+func (l *merger) claimUnknown(merged, defaults map[string]any, unused []string, layers []*layer) (claimed [][]UnknownKey, rest []string, additional []UnknownKey) {
 	claimed = make([][]UnknownKey, len(layers))
 	if !slices.ContainsFunc(layers, func(y *layer) bool { return y.claimsUnknown }) {
 		for _, y := range layers {
