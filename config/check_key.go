@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -51,7 +52,7 @@ func CheckKey[T any](ctx context.Context, key string, value any, opts ...Option)
 // WithDefaults or of value, holds its koanf:"-" fields as in a load. On any error it returns
 // nil. The returned configuration and its collections are caller-owned.
 func DecodeKey[T any](ctx context.Context, key string, value any, opts ...Option) (*T, error) {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +151,7 @@ func CanonicalKey[T any](key string) (string, error) {
 // populator, post-load hook or unknown-input handler runs. On any error the
 // result is nil.
 func DecodeEdits[T any](ctx context.Context, baseline *T, edits map[string]any, opts ...Option) (*T, error) {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +283,7 @@ func (c *keyChecker) apply(ctx context.Context, base map[string]any, below input
 	unkeyed := below.Over(tree, editsUnkeyed(edits))
 	input.Merge(tree, base)
 	result, unknown, err := c.decode(ctx, base, unkeyed)
-	ctxErr := ended(ctx)
+	ctxErr := cfgerr.Ended(ctx)
 	if ctxErr != nil && (err != nil || unknown != nil) {
 		return nil, nil, nil, ctxErr
 	}

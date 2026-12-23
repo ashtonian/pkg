@@ -17,6 +17,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/clock"
 	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/filewatch"
@@ -265,13 +266,13 @@ func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles [
 // applier that already ran keeps what it applied, and the error names it
 // (see [AbandonedApplyError]).
 func (r *Reloader[T]) loadInitial(ctx context.Context) error {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		err = fmt.Errorf("config initial load abandoned: %w", err)
 		return err
 	}
 	a, err := r.runLoad(ctx)
-	ctxErr := ended(ctx)
+	ctxErr := cfgerr.Ended(ctx)
 	if ctxErr != nil {
 		matched := err != nil && !errors.Is(err, ctx.Err())
 		if matched {
@@ -308,7 +309,7 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 		}
 		snap.Appliers, snap.PendingRestart = r.app.account(p)
 	}
-	err = ended(ctx)
+	err = cfgerr.Ended(ctx)
 	if err != nil {
 		err = abandonedInitial(applied, err)
 		return err
@@ -471,14 +472,14 @@ func (r *Reloader[T]) release() { <-r.slot }
 // when the context ends after the sources were read, say inside a post-load
 // hook that went on to return nil.
 func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadResult[T], error) {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		err = fmt.Errorf("config reload abandoned: %w", err)
 		return nil, err
 	}
 	a, err := r.runLoad(ctx)
 	cfg := a.cfg
-	ctxErr := ended(ctx)
+	ctxErr := cfgerr.Ended(ctx)
 	if ctxErr != nil {
 		// Say nothing about the sources, which may be fine.
 		matched := err != nil && !errors.Is(err, ctx.Err())
@@ -494,7 +495,7 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 	if err == nil {
 		err = diff.Compare(r.root, diff.RootValue(prev.Config), diff.RootValue(cfg), func(d *diff.Delta) {
 			if r.app == nil {
-				changes = append(changes, asChange(d.Change(r.root)))
+				changes = append(changes, publishedChange(d.Change(r.root)))
 				return
 			}
 			p := newPublished(r.root, d)
@@ -512,7 +513,7 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 		r.notifyReloadError(ctx, trigger, reloadErr)
 		return nil, reloadErr
 	}
-	ctxErr = ended(ctx)
+	ctxErr = cfgerr.Ended(ctx)
 	if ctxErr != nil {
 		// Ended while the configs were compared: still nothing published.
 		err = fmt.Errorf("config reload abandoned: %w", ctxErr)

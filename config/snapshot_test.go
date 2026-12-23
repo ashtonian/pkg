@@ -3,8 +3,6 @@ package config
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -14,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // The config, its generation and its stats are published together: a failed
@@ -121,35 +121,6 @@ func TestReloadStats_ReturnsCopies(t *testing.T) {
 	assert.NotEqual(t, "changed", s.LastError.Message)
 }
 
-func TestDiagnose(t *testing.T) {
-	assert.Nil(t, Diagnose(nil))
-	tests := []struct {
-		err  error
-		kind string
-	}{
-		{ErrValidation, KindValidation},
-		{ErrFileRead, KindFileRead},
-		{ErrFileParse, KindFileParse},
-		{ErrSource, KindSource},
-		{ErrSecretProvider, KindSecretProvider},
-		{ErrPostLoad, KindPostLoad},
-		{ErrSchema, KindSchema},
-		{ErrKey, KindKey},
-		{ErrOption, KindOption},
-		{ErrReloadInProgress, KindUnknown},
-		{errors.New("other"), KindUnknown},
-	}
-	for _, tt := range tests {
-		t.Run(tt.kind, func(t *testing.T) {
-			err := fmt.Errorf("%w: %w", ErrReload, fmt.Errorf("loading: %w", tt.err))
-			p := Diagnose(err)
-			require.NotNil(t, p)
-			assert.Equal(t, tt.kind, p.Kind)
-			assert.Equal(t, err.Error(), p.Message)
-		})
-	}
-}
-
 // A success callback receives the trigger, both configs and the same result
 // Reload returns.
 func TestWithOnReloadSuccess_Event(t *testing.T) {
@@ -230,4 +201,14 @@ func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 	changed := poll()
 	assert.Contains(t, changed, "level=INFO")
 	assert.Contains(t, changed, "generation=3 changed_keys=[port]")
+}
+
+// The reloader converts and copies these two structs itself, so a field
+// added to either must be added there too.
+func TestSnapshot_CopiesCarryEveryField(t *testing.T) {
+	configtest.AssertCarried(t, publishedChange)
+	configtest.AssertCarried(t, func(e UnknownKeysError) UnknownKeysError {
+		copied := cloneUnknown(&e)
+		return *copied
+	})
 }

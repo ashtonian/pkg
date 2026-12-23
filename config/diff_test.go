@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type fieldForInner struct {
@@ -88,4 +90,8 @@ func TestSchema_RejectsKeysThatCannotBeToldApart(t *testing.T) {
 	require.ErrorIs(t, err, ErrSchema)
 	_, err = Diff[int](nil, nil)
 	require.ErrorIs(t, err, ErrSchema)
+}
+
+func TestDiff_ChangeCarriesEveryField(t *testing.T) {
+	configtest.AssertCarried(t, asChange)
 }

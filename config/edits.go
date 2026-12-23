@@ -99,7 +99,7 @@ func resolveKeyPath(root *schema.Node, p keypath.Path, asWritten bool) (parent *
 				s.Kind = keypath.SegKey
 			}
 		}
-		former, err := spellSegment(n, p, i)
+		former, err := schema.SpellSegment(n, p, i)
 		if err != nil {
 			ke = unknown(err)
 			return nil, nil, ke
@@ -123,41 +123,6 @@ func resolveKeyPath(root *schema.Node, p keypath.Path, asWritten bool) (parent *
 		n = next
 	}
 	return parent, aliased, nil
-}
-
-// spellSegment spells p[i], a segment of a key at n, in place, the one way
-// this package prints it: a field by its key, not a former name or another
-// letter case; a key n's remain field collects, or one beneath an
-// interface, as a field wherever it can be one; and a map entry by the text
-// of the key it decodes to (see schema.KeyCodec), which must read back to that key.
-// [*] and an index are left as written. former is the former name a field
-// was named by, or "". resolveSchemaPath and applierPrefix spell every
-// segment through it, so a key and an applier's prefix are spelled alike.
-func spellSegment(n *schema.Node, p keypath.Path, i int) (former string, err error) {
-	s := &p[i]
-	switch {
-	case n.Kind == schema.NodeDynamic && s.Kind == keypath.SegKey, n.Kind == schema.NodeBranch && n.Collects(*s):
-		*s = keypath.MemberSegment(s.Name)
-	case n.Kind == schema.NodeBranch && s.Kind == keypath.SegField:
-		// A field spelled as a map key is left as written: WalkTo refuses
-		// it.
-		f, alias := n.Lookup(s.Name)
-		if f != nil {
-			written := s.Name
-			s.Name = f.Key
-			if alias {
-				return written, nil
-			}
-		}
-	case n.Kind == schema.NodeMap && s.Kind == keypath.SegKey:
-		text, err := n.Keys.Canonical(s.Name)
-		if err != nil {
-			err = schema.NotRead(p, "%s is keyed by %s, which the entry's key does not decode into", p[:i], schema.TypeText{Type: n.Type.Key()})
-			return "", err
-		}
-		s.Name = text
-	}
-	return "", nil
 }
 
 // aliasNote is how a load reports a key written under a former field name:

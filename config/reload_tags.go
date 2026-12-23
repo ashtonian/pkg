@@ -10,14 +10,6 @@ import (
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
-const (
-	// ReloadRestart, "restart", is the default reload class: a process restart
-	// is required.
-	ReloadRestart = schema.ReloadRestart
-	// ReloadLive, "live", declares that an applier applies changes in place.
-	ReloadLive = schema.ReloadLive
-)
-
 // WithReloadTags enables the schema's reload classes for change routing.
 // Restart keys are withheld from appliers and reported in PendingRestart.
 // Other classes, including caller-defined labels, are live. A schema with no
@@ -37,16 +29,6 @@ func WithReloadTagChecks() ReloadOption {
 		o.reloadTagChecks = true
 	}
 	return reloadOption
-}
-
-// RestartChanges returns caller-owned changes whose resolved class is restart.
-// It is an offline declaration check, independent of runtime applier ownership.
-func RestartChanges(changes []Change) []Change {
-	restartChanges := cloneChanges(slices.DeleteFunc(slices.Clone(changes), func(c Change) bool {
-		del := c.Field.Reload != ReloadRestart
-		return del
-	}))
-	return restartChanges
 }
 
 func hasReloadTags(root *schema.Node) bool {
