@@ -111,27 +111,40 @@ The configuration names every directory, and
 tracked tree: it fails when a module or composite action is missing, or when a
 listed directory holds none. A change that adds one adds its directory there.
 
-A Dependabot pull request gets no checks of its own, and nothing runs its branch
-automatically. That is deliberate: CI runs on self-hosted runners with the repository's
-secrets, and a dependency update is code from outside the repository. For each one:
+A Dependabot pull request runs nothing by itself: the Actions policy refuses every run
+Dependabot starts. That is deliberate: CI runs on self-hosted runners with the repository's
+secrets, and a dependency update is code from outside the repository. The owner's push to its
+branch is what runs CI, since `ci.yml` and `release-notes.yml` admit a pull request Dependabot
+opened once the owner is the actor. A dispatched run on the branch is no substitute: its checks
+can pass on the head commit while the pull request stays blocked. For each one:
 
 1. Review the diff: the requirement and lockfile or `go.sum` changes, and the linked
    release notes. A new dependency, or a module path that changed, needs more care than a
    version bump.
-2. If the branch is behind `main`, comment `@dependabot rebase` on the pull request and wait
-   for Dependabot's push.
-3. Run CI on the branch: `gh workflow run ci.yml -R ashtonian/pkg --ref <head branch>` (the
-   branch is `dependabot/…`). A dispatched run runs every job at full scope and reports on
-   the head commit, so the pull request shows the checks.
-4. Merge with a signed merge commit. The merge push reuses the dispatched run's passing jobs
-   under the acceptance rules above, which for a dispatched run require the merge to have the
-   head's tree: the branch already contained `main` (step 2). Otherwise the push runs its own
-   scoped jobs. The merge subject decides the release as [Releases](MAINTAINING.md#releases) describes:
-   Dependabot's `chore(deps): …` releases nothing.
+2. Merge `main` into the branch with a signed merge commit and push it. The push runs CI and
+   the commit check on the pull request, as on any of the owner's.
 
-A new push to the branch, from a rebase or Dependabot's next update, needs a new run. An update to
-go-ci-actions moves every pin of one of its actions together; the release targets then fetch the
-release tools at the new pin.
+   ```bash
+   gh pr checkout <number> -R ashtonian/pkg
+   git fetch origin main
+   git merge -S --no-edit origin/main
+   git push
+   ```
+
+   When the branch already contains `main`, the merge makes no commit and there is nothing to
+   push: wait for `main` to move, or push an empty signed commit,
+   `git commit --allow-empty -S -m "chore: run CI on the dependency update"`.
+3. Once `Preserve complete validation coverage` passes, merge with a signed merge commit:
+   `gh pr merge <number> --merge --subject "<title> (#<number>)" --body ""`. The push reuses the
+   pull request run's passing jobs as [CI](MAINTAINING.md#ci) describes. The merge subject
+   decides the release as [Releases](MAINTAINING.md#releases) describes: Dependabot's
+   `chore(deps): …` releases nothing.
+
+Dependabot stops rebasing a pull request once someone else has pushed to it, so keeping the
+branch current is the owner's from then on. A push of Dependabot's, such as the one
+`@dependabot recreate` makes, runs nothing: repeat step 2. An update to go-ci-actions moves every
+pin of one of its actions together; the release targets then fetch the release tools at the new
+pin.
 
 ### Lint baseline
 

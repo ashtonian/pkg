@@ -2,16 +2,16 @@ name: ci
 
 on:
   pull_request:
-  # The repository's Actions policy runs workflows for the owner only, so a
-  # pull request a bot opens (Dependabot's, or a release PR opened with
-  # GITHUB_TOKEN) gets no checks. Run them on its branch with
-  # `gh workflow run ci.yml --ref <branch>`; they report on the head
-  # commit, so the pull request shows them.
+  # The repository's Actions policy starts a run only for the owner, so a
+  # pull request a bot opens runs nothing by itself. The owner's push to a
+  # Dependabot pull request runs it (the scope job's gate). A dispatched run,
+  # `gh workflow run ci.yml --ref <branch>`, checks a branch in full; GitHub
+  # counts no dispatched run's checks toward a pull request's required check.
   workflow_dispatch:
   # `make release-merge` pushes the release PR's merge commit to
   # release-merge/<number> before main. This run checks that commit in full,
-  # since its branch has no green run to measure from, and records it; the
-  # target lands the same commit on main once the run passes, and the push to
+  # since its branch has no green run to measure from, and records it: its
+  # required check is what lets main take the same commit, and the push to
   # main reuses its jobs.
   push:
     branches: ['release-merge/**']
@@ -71,7 +71,13 @@ env:
 jobs:
   scope:
     name: CI change scope
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
+    # The runners' one gate: every other job but vulncheck, which has its
+    # own, needs this one, so none runs when it is skipped. It admits a run
+    # the owner (4212452) started, and on a pull request only a branch of
+    # this repository that the owner or Dependabot (49699333) opened.
+    # Dependabot's own pushes start no run, so the owner pushes to its pull
+    # request once they have reviewed it (CONTRIBUTING.md, Dependency updates).
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.user.id == 4212452 || github.event.pull_request.user.id == 49699333)))
     runs-on: arc-pkg-light
     timeout-minutes: 10
     permissions:
@@ -212,7 +218,7 @@ jobs:
   test:
     needs: scope
     name: test (ubuntu-latest)
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"test"')
+    if: contains(needs.scope.outputs.jobs, '"test"')
     permissions:
       contents: read
       id-token: write
@@ -251,7 +257,7 @@ jobs:
   test-darwin:
     needs: scope
     name: test (macos-latest)
-    if: vars.MACOS_CI != 'off' && github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"test-darwin"')
+    if: vars.MACOS_CI != 'off' && contains(needs.scope.outputs.jobs, '"test-darwin"')
     permissions:
       contents: read
       id-token: write
@@ -282,7 +288,7 @@ jobs:
   cookbook-integration:
     needs: scope
     name: cookbook integration (SQLite, PostgreSQL 19, Vault, moto)
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"cookbook-integration"')
+    if: contains(needs.scope.outputs.jobs, '"cookbook-integration"')
     permissions:
       contents: read
       id-token: write
@@ -360,7 +366,7 @@ jobs:
   minimum-go:
     needs: scope
     name: httpx (go 1.26)
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"minimum-go"')
+    if: contains(needs.scope.outputs.jobs, '"minimum-go"')
     permissions:
       contents: read
       id-token: write
@@ -388,7 +394,7 @@ jobs:
   modules:
     needs: scope
     name: module archives, examples and release tooling
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"modules"')
+    if: contains(needs.scope.outputs.jobs, '"modules"')
     permissions:
       contents: read
       id-token: write
@@ -419,7 +425,7 @@ jobs:
   lint:
     needs: scope
     name: lint (go 1.27.0 floor)
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"lint"')
+    if: contains(needs.scope.outputs.jobs, '"lint"')
     permissions:
       contents: read
       id-token: write
@@ -459,20 +465,34 @@ jobs:
   accepted:
     name: Preserve complete validation coverage
     needs: [scope, test, test-darwin, cookbook-integration, minimum-go, modules, lint]
-    # The receipt names the commit this run checked; the merge push reads which
-    # jobs passed from GitHub. A dispatched run on a bot's pull request branch
-    # checks every job in full and records too, and so does a staged release
-    # merge's run, on the merge commit the push to main then lands.
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-merge/'))) && !cancelled() && needs.scope.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
-    runs-on: arc-pkg-light
+    # The one check the ruleset on main requires. GitHub counts a skipped
+    # check as passed, so always() runs this whatever the other jobs did, a run
+    # cancelled by hand included, and its first step fails it unless the scope
+    # passed and no other job failed or was cancelled; acceptance's record
+    # mode alone would take a skipped scope. A skipped job passes: one the
+    # scope left out, or test-darwin under MACOS_CI=off. On a staged
+    # release merge's push it is the check main requires of that commit.
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-merge/'))) }}
+    # The scope is skipped in a run its gate does not admit, which is refused
+    # on a runner of GitHub's.
+    runs-on: ${{ needs.scope.result == 'skipped' && 'ubuntu-latest' || 'arc-pkg-light' }}
     timeout-minutes: 5
     permissions:
       contents: read
       id-token: write
     steps:
+      - name: Require the change scope and every job it selected
+        if: ${{ needs.scope.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          echo '::error::A job this run needs failed, was cancelled or did not run; see the run. Nothing is accepted.'
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The receipt names the commit this run checked; the merge push reads
+      # which jobs passed from GitHub. A dispatched run records the branch head,
+      # and a staged release merge's run the merge commit itself, which the push
+      # to main then lands.
       - uses: ashtonian/go-ci-actions/acceptance@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           mode: record

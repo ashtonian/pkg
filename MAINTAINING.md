@@ -5,7 +5,13 @@ commits and documentation checks.
 
 ## CI
 
-GitHub Actions runs workflows here only for the repository owner. The repository's Actions policy "Owner-only workflow execution" (Settings, Actions, Policies; `gh api repos/ashtonian/pkg/actions/policies`) enforces it: its only allowed actor is the owner, and its allowed events are `push`, `pull_request`, `workflow_dispatch`, `schedule`, `release`, `workflow_call` and `workflow_run`. A run another actor starts ends in `startup_failure` with `Actor is not allowed to trigger Actions workflows`; a workflow on any other event ends in `startup_failure` with `Event '<event>' is not allowed to trigger Actions workflows`, so a workflow change that adds an event adds it to the policy first. Pull requests opened by a bot, such as Dependabot updates or a release PR opened without the `RELEASE_PLEASE_TOKEN` secret, therefore get no checks: run CI on the branch with `gh workflow run ci.yml -R ashtonian/pkg --ref <branch>`, and the pull request shows the results. [Dependency updates](CONTRIBUTING.md#dependency-updates) gives the procedure for Dependabot's.
+GitHub Actions runs workflows here only for the repository owner. The repository's Actions policy "Owner-only workflow execution" (Settings, Actions, Policies; `gh api repos/ashtonian/pkg/actions/policies`) enforces it: its only allowed actor is the owner, and its allowed events are `push`, `pull_request`, `workflow_dispatch`, `schedule`, `release`, `workflow_call` and `workflow_run`. A run another actor starts ends in `startup_failure` with `Actor is not allowed to trigger Actions workflows`; a workflow on any other event ends in `startup_failure` with `Event '<event>' is not allowed to trigger Actions workflows`, so a workflow change that adds an event adds it to the policy first. A pull request a bot opens, such as Dependabot's or the release PR, therefore runs nothing by itself. The owner runs a Dependabot pull request's checks by pushing to it ([Dependency updates](CONTRIBUTING.md#dependency-updates)), and `make release-merge` runs CI on the release PR's merge commit by pushing it to a staging branch ([Merging a release](#merging-a-release)). `gh workflow run ci.yml -R ashtonian/pkg --ref <branch>` checks any branch in full.
+
+A ruleset on `main` requires one check, `Preserve complete validation coverage`, from GitHub Actions, and has no bypass actors: `main` takes only a commit or a pull request whose check passed, the owner's included (`gh api repos/ashtonian/pkg/rules/branches/main` prints the rule). `ci.yml`'s `accepted` job reports it on every pull request, dispatch and staged release merge. It runs whatever the other jobs did, because GitHub counts a required check whose job was skipped as passed, and fails unless the change scope passed and no other job failed or was cancelled. A job the scope left out counts as passed, and so does `test-darwin` under `MACOS_CI=off`.
+
+- **`Preserve complete validation coverage` stays `Expected` on a pull request**: no run that counts has started on its head. GitHub counts no dispatched run's checks toward a pull request's required check. On a bot's pull request, or after another account's push, the owner pushes to the branch.
+- **It fails with `A job this run needs failed, was cancelled or did not run`**: open the run. When a job failed, fix it or rerun it. When `CI change scope` was skipped, its gate does not admit the pull request: it takes only a branch of this repository that the owner or Dependabot opened. Once an outside contribution is reviewed, push its commits to a branch here and open a pull request from that.
+- **A push to `main` is refused with `Required status check "Preserve complete validation coverage" is expected`**: the commit has no passing check. Open a pull request.
 
 CI runs what a change reaches. Its change-scope job runs go-ci-actions `scope`, configured
 in `ci.yml`. A pull request is measured from the base its merge commit merges into, and a
@@ -71,7 +77,7 @@ or not, so a change to any of them runs it. The suites run once each:
   (`tools/ci_expressions.py`, following GitHub's expression reference). A job without a
   status function runs only once every job it needs, directly or through others, succeeded.
   The jobs that call one (`always()`, `cancelled()`, `failure()`, `success()`) are listed
-  there with the upstream results they run after: `accepted` after jobs the scope skipped, and
+  there with the upstream results they run after: `accepted` whatever any job's result, and
   `release-sums` after `release-please` whatever its result. A status function in any other
   gate, or in a step of a workflow or a composite action, fails the test.
 - Lint vets every reached package and test on Go 1.27.0, the declared floor, so it is also
@@ -95,9 +101,8 @@ or not, so a change to any of them runs it. The suites run once each:
 
 A single merge onto `main` reuses the passing jobs of the run that checked it (go-ci-actions
 `acceptance`). That run records a receipt naming the run, the commit it checked out, the
-workflow and a digest of the repository variables: a pull request's run, a run dispatched
-on a bot's pull request branch for the branch head, or a staged release merge's run for the
-merge commit itself. The push uses one only on its first attempt, when the merge sits on
+workflow and a digest of the repository variables: a pull request's run, a dispatched run
+for the branch head, or a staged release merge's run for the merge commit itself. The push uses one only on its first attempt, when the merge sits on
 `before`, the push's base has a green run, and the run's latest attempt passed within seven
 days: for a release, the staged run on the very commit `main` takes, whose jobs cover the
 push whole; otherwise the PR run on GitHub's merge of the head into `before` (a dispatched
@@ -171,7 +176,7 @@ Merge the release PR with `make release-merge`, never by hand. No CI runs on the
 1. It checks the release PR, as `make release-pr-check` does alone.
 2. It makes and signs the merge of the head it checked onto the `main` it read, and pushes it to `release-merge/<number>`, the release PR's number.
 3. That push runs `ci.yml`, in full, since the branch has no green run to measure from. The target waits up to an hour for the newest run on that very commit to pass, printing what it waits for as that changes.
-4. It pushes the same commit to `main` and deletes the staging branch, in one push, and the push's CI reuses the staged run's jobs ([CI](#ci)).
+4. It pushes the same commit to `main` and deletes the staging branch, in one push. The ruleset takes it because the commit carries its passing check, and the push's CI reuses the staged run's jobs ([CI](#ci)).
 
 Run the target again to keep waiting, or once a failed job's rerun has passed: it lands the merge it staged while that is still the one to release, and stages a new one otherwise. When `release-pr` rebuilds the release PR, its head moves, and the next run stages the new merge. A run deletes the staging branch of a merge `main` or the release branch has moved past, and that of any release PR no longer open. go-ci-actions' `--skip-ci-check`, which pushes the merge unstaged, is not wired here: a release gets CI on its merge commit before its tags exist.
 
