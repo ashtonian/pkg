@@ -302,13 +302,15 @@ depends on, and the same declaration gets the same `ErrSchema` wherever it
 is reached. A `,remain` field's element type is a type of the config like
 any field's: each tier checks it, and the element types of remain fields
 within it, as it checks the struct holding the field, so a load refuses
-what `Diff` would refuse in it.
+what `Diff` would refuse in it. A function whose type parameter is the
+config type refuses a pointer to a struct there at every tier; `Fields` and
+`DefaultsFromTags`, which return no error, return nothing for one.
 
 | Tier | Checks | Entry points |
 |---|---|---|
 | Structural | The graph builds: keys valid and unique, tags readable, reload tags valid | `Fields`, `FieldsChecked`, `FieldFor`, `KeyOf`, `KeyOfValue`, `MatchFields`, `inspect.Tree`, `inspect.TreeFunc` without a callback, `DefaultsFromTags` |
 | Declared | Structural, and no tag key misspells one config reads | `inspect.PrintRedacted`, `inspect.RedactedMap`, `inspect.RedactedMapChecked`, `inspect.RedactedTree`, `inspect.RedactedTreeChecked`, `inspect.TreeFunc` with a callback |
-| Schema | Declared, and every config tag's value is one config can use | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, reloaders, `inspect.Usage`, `inspect.PrintUsage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `inspect.PrintEnv`, `inspect.PrintExplain`, `Diff` |
+| Schema | Declared, every config tag's value is one config can use, and no unexported field has one | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, reloaders, `inspect.Usage`, `inspect.PrintUsage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `inspect.PrintEnv`, `inspect.PrintExplain`, `Diff` |
 | Load | Schema, and the default validator parses every `validate` tag it reads on every validation, and can take each of its dives | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `reload.New` |
 
 The structural tier is what raw inspection needs to diagnose a type whose

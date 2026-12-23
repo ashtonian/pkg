@@ -210,6 +210,17 @@ func (*foreignPointerColumn) ForeignTagKeys() []string {
 	return keys
 }
 
+// ForeignColumn is foreignColumn for a struct embedding it as a section,
+// which decoding fills only when its type is exported.
+type ForeignColumn struct {
+	Name string `koanf:"name" defaults:"id"`
+}
+
+func (ForeignColumn) ForeignTagKeys() []string {
+	keys := []string{"defaults"}
+	return keys
+}
+
 // promotedSquashed, promotedSection and promotedPointer embed a declarer and
 // misspell default on a field of their own.
 type promotedSquashed struct {
@@ -218,7 +229,7 @@ type promotedSquashed struct {
 }
 
 type promotedSection struct {
-	foreignColumn `koanf:"col"`
+	ForeignColumn `koanf:"col"`
 	Port          int `koanf:"port" defaults:"80"`
 }
 

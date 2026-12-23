@@ -299,8 +299,25 @@ func (n *Node) EachBranch(visit func(*Node)) {
 	walk(n)
 }
 
-// RootMetadata is structural inspection without load-time tag decoding.
+// RefusePointer refuses t as a config type when it is a pointer to a config
+// struct: every entry point hands out a *T, which would then point at a
+// pointer that nothing fills. It is nil for any other type.
+func RefusePointer(t reflect.Type) error {
+	config := DerefType(t)
+	if t == config || !IsBranch(config) {
+		return nil
+	}
+	err := fmt.Errorf("%w: %s is a pointer; use the struct type %s", cfgerr.ErrSchema, gowalker.TypeText(t), gowalker.TypeText(config))
+	return err
+}
+
+// RootMetadata is structural inspection without load-time tag decoding, for
+// a type that must be a struct and not a pointer to one.
 func RootMetadata(t reflect.Type) (*Node, error) {
+	err := RefusePointer(t)
+	if err != nil {
+		return nil, err
+	}
 	n, err := MetadataOf(t)
 	if err != nil {
 		return nil, err
@@ -334,8 +351,12 @@ func (e *Entry) tagValues() error {
 	return e.validation
 }
 
-// Root is Of for a type that must be a struct.
+// Root is Of for a type that must be a struct and not a pointer to one.
 func Root(t reflect.Type) (*Node, error) {
+	err := RefusePointer(t)
+	if err != nil {
+		return nil, err
+	}
 	n, err := Of(t)
 	if err != nil {
 		return nil, err
@@ -472,6 +493,7 @@ func remainder(shape *gowalker.Shape) (*gowalker.Declaration, error) {
 // validateTags checks every field the view selects, through the structs it
 // squashes, shadowed ones included, and the remain field n's keys reach:
 // its declaration, and its sensitive tag, which the keys it collects take.
+// An unexported field the view leaves out may carry no tag config reads.
 func (b *schemaBuilder) validateTags(n *Node) {
 	if n.remainErr != nil {
 		b.fail(n.remainErr)
@@ -483,11 +505,30 @@ func (b *schemaBuilder) validateTags(n *Node) {
 			err = checkTags(d.DeclaringType, d.GoField)
 		case KoanfTag(d.GoField).Has("remain"):
 			err = checkSensitiveTag(d.DeclaringType, d.GoField)
+		case !d.GoField.IsExported():
+			err = checkUnexported(d)
 		}
 		if err != nil {
 			b.fail(err)
 		}
 	}
+}
+
+// checkUnexported refuses a tag config reads on d, an unexported field:
+// decoding cannot set the field, so the tag would be ignored without a word.
+// One tagged koanf:"-" says that itself.
+func checkUnexported(d gowalker.Declaration) error {
+	key := KoanfTag(d.GoField)
+	if key.Name == "-" {
+		return nil
+	}
+	for tagKey := range d.TagKeys() {
+		if slices.Contains(tagKeys, tagKey) {
+			err := fmt.Errorf("%w: field %s of %s is tagged %s, but decoding cannot set an unexported field; export it or drop the tag", cfgerr.ErrSchema, d.GoField.Name, gowalker.TypeText(d.DeclaringType), tagKey)
+			return err
+		}
+	}
+	return nil
 }
 
 // checkSensitiveTag refuses a sensitive tag on field f of t other than

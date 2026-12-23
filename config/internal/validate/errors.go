@@ -18,7 +18,7 @@ import (
 // naming each field by its key in cfg, the validated config.
 func fieldErrorSummary(cfg reflect.Value, ve validator.ValidationErrors) string {
 	parts := make([]string, 0, len(ve))
-	root, _ := schema.Root(cfg.Type())
+	root, _ := schema.Root(schema.DerefType(cfg.Type()))
 	for _, fe := range ve {
 		tag := fe.Tag()
 		key := validationKey(cfg, root, fe.StructNamespace(), fe.Namespace())

@@ -127,10 +127,10 @@ func buildOptions(opts []Option) *options {
 }
 
 // builtinFileParsers are the parsers files take unless [WithFileParser]
-// replaces them; "" is every file no longer suffix matches.
+// replaces them. None is for "": a file no suffix matches is YAML (see
+// fileParser).
 func builtinFileParsers() map[string]Parser {
 	parsers := map[string]Parser{
-		"":      yamlParser{},
 		".yaml": yamlParser{},
 		".yml":  yamlParser{},
 		".json": jsontext.Parser{},
@@ -138,9 +138,10 @@ func builtinFileParsers() map[string]Parser {
 	return parsers
 }
 
-// fileParser is the parser for the file at path: the one registered for
-// the longest suffix of its name, YAML when none is.
-func (o *options) fileParser(path string) Parser {
+// fileParser is the parser for the file at path: the one registered for the
+// longest suffix of its name. registered is false when none is, and the
+// parser is then YAML's.
+func (o *options) fileParser(path string) (p Parser, registered bool) {
 	name := strings.ToLower(filepath.Base(path))
 	var best Parser
 	bestLen := -1
@@ -150,9 +151,9 @@ func (o *options) fileParser(path string) Parser {
 		}
 	}
 	if best == nil {
-		return yamlParser{}
+		return yamlParser{}, false
 	}
-	return best
+	return best, true
 }
 
 // requireFiles marks every configured file that loaded as required, so that
@@ -239,7 +240,8 @@ func withFiles(paths []string, required bool) Option {
 //
 // The JSON parser reads one object. Integers decode as integers, a key set
 // twice in one object fails the load, and a parse error names its line. The
-// YAML parser reads one document and refuses a file holding more.
+// YAML parser reads one document and refuses a file holding more. The error
+// for a file read as YAML only because its suffix has no parser says so.
 func WithFileParser(suffix string, p Parser) Option {
 	suffix = strings.ToLower(suffix)
 	if suffix != "" && !strings.HasPrefix(suffix, ".") {
@@ -556,11 +558,17 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 	return hook
 }
 
-// checkHookTypes reports a post-load hook written for a type other than cfg.
+// checkHookTypes reports a post-load hook written for a type other than cfg,
+// or for a pointer to a config type.
 func (o *options) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.postLoad {
+		err := schema.RefusePointer(h.target.Elem())
+		if err != nil {
+			err = fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, err)
+			return err
+		}
 		if h.target != cfg {
-			err := fmt.Errorf("%w: hook %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			err = fmt.Errorf("%w: hook %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
 			return err
 		}
 	}

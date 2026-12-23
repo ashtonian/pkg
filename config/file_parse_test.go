@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -109,8 +110,61 @@ func TestYAML_RefusedDocumentKeepsItsLine(t *testing.T) {
 			var pe *ParseError
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.line, pe.Line)
+			assert.False(t, pe.Unregistered)
 			assert.Contains(t, pe.Error(), hiddenMessage)
 			assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 		})
 	}
+}
+
+// failingParser rejects everything.
+type failingParser struct{ kvParser }
+
+func (failingParser) Unmarshal([]byte) (map[string]any, error) {
+	err := errors.New("line 1: no")
+	return nil, err
+}
+
+// A file read as YAML only because its suffix has no parser says so when it
+// does not parse, and nothing says so when the caller chose the parser.
+func TestFileParser_UnregisteredSuffixIsNamed(t *testing.T) {
+	const toml = "[server]\nport = 1\n"
+	for name, tc := range map[string]struct {
+		file string
+		opts []Option
+		want string
+	}{
+		"no parser for the suffix": {"c.toml", nil, "; it was read as YAML: no parser is registered for .toml (see WithFileParser)"},
+		"upper case":               {"C.TOML", nil, "; it was read as YAML: no parser is registered for .toml (see WithFileParser)"},
+		"no suffix":                {"config", nil, "; it was read as YAML: its name has no suffix (see WithFileParser)"},
+		"the suffix's removed":     {"c.yaml", []Option{WithFileParser(".yaml", nil)}, "; it was read as YAML: no parser is registered for .yaml (see WithFileParser)"},
+		"the default's removed":    {"c.toml", []Option{WithFileParser("", nil)}, "; it was read as YAML: no parser is registered for .toml (see WithFileParser)"},
+		"built in":                 {"c.yaml", nil, ""},
+		"registered":               {"c.toml", []Option{WithFileParser(".toml", failingParser{})}, ""},
+		"registered for the rest":  {"c.toml", []Option{WithFileParser("", failingParser{})}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, path, err := loadNamed(t, tc.file, toml, tc.opts...)
+			require.ErrorIs(t, err, ErrFileParse)
+			var pe *ParseError
+			require.ErrorAs(t, err, &pe)
+			assert.Equal(t, path+" does not parse at line 1"+hiddenMessage+tc.want, pe.Error())
+			assert.Equal(t, tc.want != "", pe.Unregistered)
+		})
+	}
+}
+
+func TestFileParser_UnregisteredSuffixIsYAML(t *testing.T) {
+	cfg, _, err := loadNamed(t, "app.conf", "port: 3\n")
+	require.NoError(t, err)
+	assert.Equal(t, 3, cfg.Port)
+}
+
+// A provider's bytes have no suffix to register.
+func TestParseError_ProviderHasNoSuffix(t *testing.T) {
+	_, err := Load[yamlConfig](t.Context(), WithBaseProvider(configtest.RawBytes("x"), failingParser{}))
+	require.ErrorIs(t, err, ErrSource)
+	var pe *ParseError
+	require.ErrorAs(t, err, &pe)
+	assert.Equal(t, "base provider 0 does not parse at line 1"+hiddenMessage, pe.Error())
 }
