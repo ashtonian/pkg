@@ -183,6 +183,7 @@ func TestGet_DecodesByMediaType(t *testing.T) {
 		{name: "another suffix", contentType: "application/problem+cbor", body: jsonUser},
 		{name: "json without the suffix's plus", contentType: "application/notjson", body: jsonUser},
 		{name: "a malformed +json type", contentType: "application/hal+json; charset", body: jsonUser},
+		{name: "no Content-Type", body: jsonUser},
 
 		{name: "JSON selected, a +json type", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.JSON}, wantName: "Alice"},
 		{name: "XML selected, a +json type", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.XML}},
@@ -194,7 +195,10 @@ func TestGet_DecodesByMediaType(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", tt.contentType)
+				w.Header()["Content-Type"] = nil // Keep net/http from guessing one.
+				if tt.contentType != "" {
+					w.Header().Set("Content-Type", tt.contentType)
+				}
 				_, err := io.WriteString(w, tt.body)
 				if err != nil {
 					t.Errorf("writing the response: %v", err)
@@ -225,6 +229,16 @@ func TestGet_DecodesByMediaType(t *testing.T) {
 				t.Fatalf("decoded %+v, want %+v", user, want)
 			}
 		})
+	}
+}
+
+// An empty 200 carries nothing to decode, so it needs no media type.
+func TestGet_EmptyBodyWithoutContentType(t *testing.T) {
+	srv := respondWith(t, http.StatusOK, "", "")
+
+	user, resp, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL)
+	if err != nil || resp.StatusCode != http.StatusOK || user != (reqTestUser{}) {
+		t.Fatalf("Get = %+v, %v; want the zero value and no error", user, err)
 	}
 }
 

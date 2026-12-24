@@ -116,6 +116,8 @@ func TestTypedHelpersFinishTheBody(t *testing.T) {
 		{name: "HEAD", method: http.MethodHead, status: 200, contentType: ContentTypeJSON},
 		{name: "reset content with a body", status: 205, contentType: ContentTypeJSON, body: item},
 		{name: "no codec", status: 200, contentType: "text/plain", body: item, fails: true, wantErr: ErrNoCodec},
+		{name: "no media type", status: 200, body: item, fails: true, wantErr: ErrNoCodec},
+		{name: "no media type and a read that brought nothing", status: 200, readErr: errReset, fails: true, wantErr: errReset, wantBodyErr: errReset},
 		{name: "malformed media type", status: 200, contentType: "json", body: item, fails: true, wantErr: ErrNoCodec},
 
 		{name: "over the limit", status: 200, contentType: ContentTypeJSON, body: item, opts: limit, fails: true, wantErr: ErrResponseTooLarge, wantBody: item[:4], wantBodyErr: ErrResponseTooLarge},

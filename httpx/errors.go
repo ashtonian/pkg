@@ -27,7 +27,8 @@ var (
 	// ErrAuthRefresh is returned when token refresh fails.
 	ErrAuthRefresh = errors.New("httpx: auth token refresh failed")
 
-	// ErrNoCodec is returned when no codec is registered for the response content type.
+	// ErrNoCodec is returned when no codec is registered for the response
+	// content type, or when a response has a body and names no usable type.
 	ErrNoCodec = errors.New("httpx: no codec registered for content type")
 
 	// ErrInvalidConfig is wrapped by every construction-time validation

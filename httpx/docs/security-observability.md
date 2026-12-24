@@ -151,7 +151,7 @@ credential values, user IDs and arbitrary origin names.
 | POST/PATCH did not retry | Server-supported idempotency key, safe replay policy and body availability |
 | Unexpected cached value | Effective authority, all identity dimensions, `Vary`, freshness and `Cache-Status` |
 | `ErrResponseTooLarge` | Decoded response size; use a deliberate larger bound or stream it |
-| `ErrNoCodec` | Response content type and installed optional codec |
+| `ErrNoCodec` | Response content type, which may be missing or malformed, and installed optional codec |
 | Shutdown waits | Open bodies and cache background refreshes; cancel work and close the cache, or the builder's `Lifecycle`, before idle connections |
 
 See [errors](reference.md#errors), [auth options](reference.md#auth), and

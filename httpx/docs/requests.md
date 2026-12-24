@@ -151,10 +151,10 @@ back to the format it is written in: a `+json` type
 such as `application/vnd.api+json`, and `text/json` decode with the
 `application/json` codec, and a `+xml` type and `text/xml` with the
 `application/xml` one. A codec registered or selected for the exact type
-always wins. Any other type, or a `Content-Type` that `mime.ParseMediaType`
-rejects (malformed or conflicting parameters included), returns `ErrNoCodec`.
-HEAD, 204 and 205 return zero `T` without decoding. A missing content type
-also leaves the body undecoded.
+always wins. Any other type, a `Content-Type` that `mime.ParseMediaType`
+rejects (malformed or conflicting parameters included), or a body without a
+`Content-Type` returns `ErrNoCodec`. HEAD, 204 and 205 return zero `T` without
+decoding, and so does an empty body without a `Content-Type`.
 
 ### Statuses
 
