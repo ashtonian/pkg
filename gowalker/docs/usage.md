@@ -669,15 +669,53 @@ returns `ErrIndex`. Match errors with `errors.Is`.
 
 ## The value inside an interface
 
-A location declared `any` keeps that type: `GetAs[int]` on it returns `ErrType`
-even when it holds an int. `path.Deref()` selects what the interface, or a
-pointer, holds.
+`GetAs` reads what a location declared `any` holds, so a decoded JSON document,
+where every value is declared `any`, is read by path like a struct:
 
 ```go
 package main
 
 import (
-	"errors"
+	"encoding/json"
+	"fmt"
+
+	"github.com/ashtonian/pkg/gowalker"
+)
+
+func main() {
+	var doc map[string]any
+	err := json.Unmarshal([]byte(`{"user": {"name": "ada", "age": 36}}`), &doc)
+	if err != nil {
+		panic(err)
+	}
+	name, err := gowalker.GetAs[string](doc, `["user"]["name"]`)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(name)
+	_, err = gowalker.GetAs[int](doc, `["user"]["age"]`)
+	fmt.Println(err)
+}
+```
+
+Output:
+
+```text
+ada
+gowalker: get interface {}: incompatible type: the interface holds float64
+```
+
+The type must be the one the interface holds, or one it is assignable to:
+nothing is converted, and `encoding/json` decodes a number into an `any` as a
+float64. A pointer inside an interface is read as the pointer.
+
+`Get` keeps the declared type, and `Set` replaces the interface's whole value.
+`path.Deref()` selects what the interface, or a pointer, holds:
+
+```go
+package main
+
+import (
 	"fmt"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -687,35 +725,32 @@ import (
 type Row struct{ Value any }
 
 func main() {
-	row := Row{Value: 42}
 	schema, err := gowalker.Compile[Row]()
 	if err != nil {
 		panic(err)
 	}
-	declared, err := schema.ResolveText("Value")
-	if err != nil {
-		panic(err)
+	for _, location := range []path.Path{
+		path.Of(path.Field("Value")),
+		path.Of(path.Field("Value"), path.Deref()),
+	} {
+		accessor, err := schema.Resolve(location)
+		if err != nil {
+			panic(err)
+		}
+		value, err := accessor.Get(Row{Value: 42})
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(value.Type)
 	}
-	_, err = declared.GetAs[int](row)
-	fmt.Println(errors.Is(err, gowalker.ErrType))
-
-	concrete, err := schema.Resolve(path.Of(path.Field("Value"), path.Deref()))
-	if err != nil {
-		panic(err)
-	}
-	value, err := concrete.GetAs[int](row)
-	if err != nil {
-		panic(err)
-	}
-	fmt.Println(value)
 }
 ```
 
 Output:
 
 ```text
-true
-42
+interface {}
+int
 ```
 
 Pointers and interfaces in the middle of a path are followed automatically:

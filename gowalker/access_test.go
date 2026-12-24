@@ -2,6 +2,7 @@ package gowalker_test
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -336,9 +337,9 @@ func TestAccessorGetAs(t *testing.T) {
 	if err != nil || v != nil {
 		t.Fatal(v, err)
 	}
-	_, err = accessor(t, schema, "Dynamic").GetAs[int](row{Dynamic: 7})
-	if !errors.Is(err, gowalker.ErrType) {
-		t.Fatal("terminal interface was implicitly unboxed", err)
+	dynamic, err := accessor(t, schema, "Dynamic").GetAs[int](row{Dynamic: 7})
+	if err != nil || dynamic != 7 {
+		t.Fatal(dynamic, err)
 	}
 	missing := accessor(t, schemaFor[accessRoot](t, engine(t)), "Child.N")
 	_, err = missing.GetAs[int](accessRoot{})
@@ -348,6 +349,95 @@ func TestAccessorGetAs(t *testing.T) {
 	_, err = a.GetAs[count](struct{}{})
 	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
+	}
+}
+
+// GetAs reads what an interface holds, by its exact type: it converts nothing
+// and follows no pointer.
+func TestGetAsReadsInsideAnInterface(t *testing.T) {
+	type names []string
+	type row struct {
+		Value  any
+		Reader fmt.Stringer
+	}
+	n := 5
+	tests := []struct {
+		name string
+		read func() (any, error)
+		want any
+		text string // the error's, when the read is refused
+	}{
+		{name: "the type it holds", read: readAs[int](row{Value: 5}, "Value"), want: 5},
+		{name: "another number type", read: readAs[int](row{Value: int64(5)}, "Value"), text: "interface {}: incompatible type: the interface holds int64"},
+		{name: "text", read: readAs[int](row{Value: secretMarker}, "Value"), text: "interface {}: incompatible type: the interface holds string"},
+		{name: "an interface it implements", read: readAs[fmt.Stringer](row{Value: gowalker.Nil}, "Value"), want: gowalker.Nil},
+		{name: "an interface it does not implement", read: readAs[fmt.Stringer](row{Value: 5}, "Value"), text: "interface {}: incompatible type: the interface holds int"},
+		{name: "a type it is assignable to", read: readAs[names](row{Value: []string{"a"}}, "Value"), want: names{"a"}},
+		{name: "as declared", read: readAs[any](row{Value: 5}, "Value"), want: 5},
+		{name: "a named interface", read: readAs[gowalker.State](row{Reader: gowalker.Present}, "Reader"), want: gowalker.Present},
+		{name: "a pointer", read: readAs[*int](row{Value: &n}, "Value"), want: &n},
+		{name: "a pointer, as its pointee", read: readAs[int](row{Value: &n}, "Value"), text: "interface {}: incompatible type: the interface holds *int"},
+		{name: "a typed nil", read: readAs[*int](row{Value: (*int)(nil)}, "Value"), want: (*int)(nil)},
+		{name: "nil", read: readAs[int](row{}, "Value"), text: "interface {}: incompatible type: the interface is nil"},
+		{name: "nil, as declared", read: readAs[any](row{}, "Value"), want: nil},
+		{name: "nil, as another interface", read: readAs[fmt.Stringer](row{}, "Value"), text: "interface {}: incompatible type: the interface is nil"},
+		{name: "a type with a tag", read: readAs[int](row{Value: reflect.Zero(secretType).Interface()}, "Value"), text: "interface {}: incompatible type: the interface holds struct { Password string }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.read()
+			if tt.text != "" {
+				if !errors.Is(err, gowalker.ErrType) {
+					t.Fatalf("got %v, %v, want ErrType", got, err)
+				}
+				want := "gowalker: get " + tt.text
+				text := err.Error()
+				if text != want {
+					t.Errorf("text %q, want %q", text, want)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %#v, %v, want %#v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func readAs[T any](root any, text string) func() (any, error) {
+	read := func() (any, error) {
+		v, err := gowalker.GetAs[T](root, text)
+		return v, err
+	}
+	return read
+}
+
+// Every value of a decoded JSON document is declared any.
+func TestGetAsReadsADecodedJSONTree(t *testing.T) {
+	doc := map[string]any{"user": map[string]any{"name": "ada", "age": 36.0, "tags": []any{"x", "y"}, "manager": nil}}
+	name, err := gowalker.GetAs[string](&doc, `["user"]["name"]`)
+	if err != nil || name != "ada" {
+		t.Errorf("name %q, %v", name, err)
+	}
+	age, err := gowalker.GetAs[float64](doc, `["user"]["age"]`)
+	if err != nil || age != 36 {
+		t.Errorf("age %v, %v", age, err)
+	}
+	tag, err := gowalker.GetAs[string](&doc, `["user"]["tags"][1]`)
+	if err != nil || tag != "y" {
+		t.Errorf("tag %q, %v", tag, err)
+	}
+	tags, err := gowalker.GetAs[[]any](&doc, `["user"]["tags"]`)
+	if err != nil || len(tags) != 2 {
+		t.Errorf("tags %v, %v", tags, err)
+	}
+	_, err = gowalker.GetAs[string](&doc, `["user"]["manager"]`)
+	if !errors.Is(err, gowalker.ErrType) {
+		t.Errorf("null: %v, want ErrType", err)
+	}
+	_, err = gowalker.GetAs[string](&doc, `["user"]["email"]`)
+	if !errors.Is(err, gowalker.ErrMissing) {
+		t.Errorf("absent: %v, want ErrMissing", err)
 	}
 }
 

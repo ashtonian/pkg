@@ -364,6 +364,8 @@ func ExampleGet_states() {
 	// Labels["absent"] false false true
 }
 
+// GetAs reads what an interface holds, by its exact type. Get keeps the
+// declared type; a path.Deref step selects the contents for it.
 func ExampleAccessor_GetAs_interface() {
 	row := struct{ Value any }{Value: 42}
 	s, err := gowalker.Compile[struct{ Value any }]()
@@ -374,20 +376,29 @@ func ExampleAccessor_GetAs_interface() {
 	if err != nil {
 		panic(err)
 	}
-	_, err = declared.GetAs[int](&row)
-	fmt.Println(errors.Is(err, gowalker.ErrType))
-	concrete, err := s.Resolve(path.Of(path.Field("Value"), path.Deref()))
-	if err != nil {
-		panic(err)
-	}
-	value, err := concrete.GetAs[int](&row)
+	value, err := declared.GetAs[int](&row)
 	if err != nil {
 		panic(err)
 	}
 	fmt.Println(value)
+	_, err = declared.GetAs[int64](&row)
+	fmt.Println(err)
+	concrete, err := s.Resolve(path.Of(path.Field("Value"), path.Deref()))
+	if err != nil {
+		panic(err)
+	}
+	for _, accessor := range []*gowalker.Accessor{declared, concrete} {
+		v, getErr := accessor.Get(&row)
+		if getErr != nil {
+			panic(getErr)
+		}
+		fmt.Println(v.Type)
+	}
 	// Output:
-	// true
 	// 42
+	// gowalker: get interface {}: incompatible type: the interface holds int
+	// interface {}
+	// int
 }
 
 func ExampleField_Tags() {
