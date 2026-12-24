@@ -8,8 +8,8 @@ import (
 )
 
 // credentialWords are the words that make a field name or map key a
-// credential's. A name matches when one of its words (see nameWords) is one
-// of them or its plural, or — for the words of compoundSuffixMin letters or
+// credential's. A name matches when one of its words (see IsSensitiveName) is
+// one of them or its plural, or — for the words of compoundSuffixMin letters or
 // more — ends with one, as an unsplit compound such as dbpassword or
 // accesstoken does. Shorter words match only whole, so Monkey and Keyspace are
 // not keys. A word that names ordinary settings as often (session, cookie,
@@ -30,15 +30,28 @@ var credentialWords = [...]string{ //nolint:gochecknoglobals // immutable table
 const compoundSuffixMin = 5
 
 // IsSensitiveName reports whether name, a Go field name or a map key, names a
-// credential: whether one of its words is a credential word. It allocates
-// nothing: map keys are judged on every diff and redacted print.
+// credential: whether one of its words is a credential word. A name splits at
+// every character that is neither a letter nor a digit. Each run between is
+// judged whole, so that APIkey is apikey, and then by the words its letter case
+// spells (see caseWords). It allocates nothing: map keys are judged on every
+// diff and redacted print.
 func IsSensitiveName(name string) bool {
-	for word := range nameWords(name) {
-		if credentialWord(word) {
+	for run := range strings.FieldsFuncSeq(name, separatesWords) {
+		if credentialWord(run) {
 			return true
+		}
+		for word := range caseWords(run) {
+			if credentialWord(word) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func separatesWords(r rune) bool {
+	ok := !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	return ok
 }
 
 // credentialWord reports whether word, in any case, is a credential word or
@@ -67,40 +80,27 @@ func hasSuffixFold(s, suffix string) bool {
 	return ok
 }
 
-// nameWords yields the words of name, as substrings of it: name splits at
-// every character that is neither a letter nor a digit, between a lower-case
-// letter and an upper-case one, between a letter and a digit, and before the
-// last letter of an upper-case run that a lower-case letter follows, unless
-// that letter is the s of a plural acronym. HTTPAuthMode is HTTP Auth Mode,
-// APIKey is API Key, UserJWTs is User JWTs, db_password is db password and
+// caseWords yields the words of run, letters and digits only, as substrings of
+// it: run splits between a lower-case letter and an upper-case one, between a
+// letter and a digit, and before the last letter of an upper-case run that a
+// lower-case letter follows, unless that letter is the s of a plural acronym.
+// HTTPAuthMode is HTTP Auth Mode, APIKey is API Key, UserJWTs is User JWTs and
 // S3Secret is S 3 Secret; an all-capitals run such as APIKEY stays one word.
-func nameWords(name string) iter.Seq[string] {
+func caseWords(run string) iter.Seq[string] {
 	words := func(yield func(string) bool) {
-		start := -1 // the byte offset of the word being read, or -1 between words
+		start := 0
 		var prev rune
-		for i, r := range name {
-			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-				if start >= 0 && !yield(name[start:i]) {
+		for i, r := range run {
+			rest := run[i+utf8.RuneLen(r):]
+			if i > 0 && wordBoundary(prev, r, rest) {
+				if !yield(run[start:i]) {
 					return
 				}
-				start = -1
-				continue
-			}
-			matched := start >= 0 && wordBoundary(prev, r, name[i+utf8.RuneLen(r):])
-			if matched {
-				if !yield(name[start:i]) {
-					return
-				}
-				start = i
-			}
-			if start < 0 {
 				start = i
 			}
 			prev = r
 		}
-		if start >= 0 {
-			yield(name[start:])
-		}
+		yield(run[start:])
 	}
 	return words
 }
