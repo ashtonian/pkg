@@ -2,7 +2,9 @@ package configtest
 
 import (
 	"context"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -37,4 +39,22 @@ func (e *Environment) Environ() []string {
 func ReadEntries(entries map[string]any) func(context.Context) (map[string]any, error) {
 	read := func(context.Context) (map[string]any, error) { return entries, nil }
 	return read
+}
+
+// ClearEnv unsets every variable of the process's under prefix, for the
+// TestMain of a package whose tests load the process's own environment. A
+// machine or an image may set some, as .NET's images set APP_UID, and each
+// is one no key reads, which fails a load.
+func ClearEnv(prefix string) error {
+	for _, variable := range os.Environ() {
+		name, _, _ := strings.Cut(variable, "=")
+		if !strings.HasPrefix(name, prefix+"_") {
+			continue
+		}
+		err := os.Unsetenv(name)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

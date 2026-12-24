@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,23 @@ func Until(t testing.TB, message string, run func(ctx context.Context, logger *s
 		t.Fatalf("runtest: run ended without logging %q\n%s", message, logged)
 	}
 	return logged
+}
+
+// ClearEnv unsets every variable of the process's under prefix, for a
+// recipe's TestMain: one the machine or its image happens to set, as .NET's
+// images set APP_UID, is one no key reads, which fails the recipe's load.
+func ClearEnv(prefix string) error {
+	for _, variable := range os.Environ() {
+		name, _, _ := strings.Cut(variable, "=")
+		if !strings.HasPrefix(name, prefix+"_") {
+			continue
+		}
+		err := os.Unsetenv(name)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // logWatch keeps a JSON log and calls seen at each entry holding message.

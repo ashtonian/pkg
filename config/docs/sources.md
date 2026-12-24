@@ -549,6 +549,7 @@ unmarshaling config: configuration validation failed: environment variables no f
 - **Outside the prefix** nothing is looked at: `APPLE` is not under `APP`. An empty variable is not set, so it is never unknown.
 - **A shared prefix.** Claim the variables other programs read under it: another config type's with [`WithVariablesOf`](#layered-prefixes), names of your own with [`envref`, `WithKnownVariables` or `WithVariableFilter`](#variables-read-by-the-application). A `WithUnknownKeys` handler can accept what is left, and a load whose handler does logs the names at debug level.
 - **Kubernetes service links.** For a Service named like the prefix, Kubernetes sets `APP_SERVICE_HOST`, `APP_PORT_80_TCP` and more in the pods of its namespace, and `APP_PORT` itself to `tcp://…`. Set `enableServiceLinks: false` on the pod, or choose a prefix no Service is named after.
+- **Base images** can set a variable under a short prefix too: .NET's runtime images set `APP_UID`. Claim it with `WithKnownVariables("APP_UID")`, or choose a longer prefix.
 - **A list of structs** has no variable for an element. `APP_ITEMS_0_PORT` is reported with what sets the list instead: `a list of structs takes one JSON value from a field tagged format:"json"; set APP_ITEMS`.
 
 ### Layered prefixes
