@@ -9,6 +9,7 @@ and deflate are built into the core.
 |---|---|---|
 | [`github.com/ashtonian/pkg/httpx/compress/brotli`](brotli/README.md) | `br` | `github.com/andybalholm/brotli` |
 
-Importing a compressor module registers it for the whole program: every
-compression layer then offers it in `Accept-Encoding`. See [compression and
+Importing a compressor module changes no client. A compression layer offers
+a module's coding in `Accept-Encoding`, and decodes it, when the layer is
+given the compressor with `httpx.WithCompressor`. See [compression and
 codecs](../docs/codecs-compression.md).
