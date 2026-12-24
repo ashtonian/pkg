@@ -227,15 +227,15 @@ func TestCacheWaiterCancelsAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := slowly(cacheable("b"))
 		ct := newCache(t, o)
-		short, cancel := context.WithTimeout(t.Context(), fetchTime/3)
-		defer cancel()
 
 		results := together(3, func(i int) outcome {
-			if i == 1 {
-				got := call(short, ct)
+			if i != 1 {
+				got := call(t.Context(), ct)
 				return got
 			}
-			got := call(t.Context(), ct)
+			short, cancel := context.WithTimeout(t.Context(), fetchTime/3)
+			defer cancel()
+			got := call(short, ct)
 			return got
 		})
 
