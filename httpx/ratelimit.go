@@ -20,6 +20,7 @@ type RateLimitTransport struct {
 	burst      int
 	wait       bool
 	maxBuckets int
+	hook       MetricsHook
 
 	buckets *originStates[*rate.Limiter]
 }
@@ -56,6 +57,7 @@ func NewRateLimitTransport(base http.RoundTripper, rps float64, burst int, opts 
 	if err != nil {
 		return nil, err
 	}
+	t.hook = metricsHookOrNoop(t.hook)
 	t.buckets = newOriginStates(t.maxBuckets, func(Origin) *rate.Limiter {
 		limiter := rate.NewLimiter(t.rps, t.burst)
 		return limiter
@@ -77,6 +79,12 @@ func WithMaxBuckets(n int) RateLimitOption {
 	return rateLimitOption
 }
 
+// WithRateLimitHook sets the metrics hook that receives OnRateLimited.
+func WithRateLimitHook(hook MetricsHook) RateLimitOption {
+	rateLimitOption := func(t *RateLimitTransport) { t.hook = hook }
+	return rateLimitOption
+}
+
 // RoundTrip implements http.RoundTripper.
 func (t *RateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	origin := OriginOf(req.URL)
@@ -84,6 +92,7 @@ func (t *RateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if !t.wait {
 		if !bucket.Allow() {
 			closeRequestBody(req)
+			t.hook.OnRateLimited(req)
 			err := fmt.Errorf("%w: %s", ErrRateLimited, origin)
 			return nil, err
 		}
@@ -98,6 +107,7 @@ func (t *RateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 			err = fmt.Errorf("httpx: rate limit wait for %s: %w", origin, ctxErr)
 			return nil, err
 		}
+		t.hook.OnRateLimited(req)
 		err = fmt.Errorf("%w: %s: %s", ErrRateLimited, origin, err.Error())
 		return nil, err
 	}

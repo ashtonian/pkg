@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -362,6 +364,59 @@ func ExampleWithAttemptTimeout() {
 		if errors.Is(err, httpx.ErrAttemptTimeout) {
 			fmt.Println("three attempts went unanswered for 25s each")
 		}
+		if err != nil {
+			return err
+		}
+		body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
+		err = errors.Join(readErr, resp.Body.Close())
+		if err != nil {
+			return err
+		}
+		fmt.Printf("HTTP %d: %s\n", resp.StatusCode, body)
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: HTTP 200: ok
+}
+
+// A retry budget caps what retries and hedges add to the requests a client
+// sends. The first attempt fails here, and the budget allows its retry.
+func ExampleNewRetryBudget() {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) error {
+		budget, err := httpx.NewRetryBudget(0.2, 10)
+		if err != nil {
+			return err
+		}
+		client, err := httpx.NewClient(
+			httpx.WithRetry(),
+			httpx.WithHedging(200*time.Millisecond),
+			httpx.WithBudget(budget),
+		)
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return err
 		}
@@ -854,6 +909,52 @@ func (pathHook) LogRequest(req *http.Request) {
 }
 
 func (pathHook) LogResponse(*http.Request, *http.Response, time.Duration, error) {}
+
+// The slog hook writes one entry for each response to the logger it is given.
+func ExampleNewSlogLoggingHook() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+	endpoint := server.URL
+	// An application passes its own logger. This one leaves out what differs
+	// from run to run, so the entry can be shown.
+	repeatable := func(_ []string, attr slog.Attr) slog.Attr {
+		switch attr.Key {
+		case slog.TimeKey, "url", "duration":
+			return slog.Attr{}
+		}
+		return attr
+	}
+	handler := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{ReplaceAttr: repeatable})
+	logger := slog.New(handler)
+
+	run := func(ctx context.Context) error {
+		client, err := httpx.NewClient(
+			httpx.WithLogging(httpx.NewSlogLoggingHook(logger)),
+		)
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		err = resp.Body.Close()
+		return err
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: level=INFO msg="outbound http response" method=GET status=200
+}
 
 // The redactor rewrites the URL the hook sees; the request keeps its path.
 func ExampleWithURLRedactor() {

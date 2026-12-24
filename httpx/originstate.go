@@ -5,8 +5,8 @@ import (
 	"sync"
 )
 
-// DefaultMaxOrigins bounds how many origins CircuitTransport and
-// RateLimitTransport keep state for.
+// DefaultMaxOrigins bounds how many origins CircuitTransport,
+// RateLimitTransport and a RetryBudget keep state for.
 const DefaultMaxOrigins = 1024
 
 // originStates keeps one value per origin, created on first use and

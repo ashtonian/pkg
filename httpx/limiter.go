@@ -1,7 +1,6 @@
 package httpx
 
 import (
-	"context"
 	"net/http"
 	"time"
 )
@@ -10,10 +9,10 @@ import (
 // slot from before it is sent until its response body is read to the end or
 // closed; callers must close response bodies to free their slot.
 type LimiterTransport struct {
-	base      http.RoundTripper
-	sem       chan struct{}
-	timeout   time.Duration
-	onBlocked func()
+	base    http.RoundTripper
+	sem     chan struct{}
+	timeout time.Duration
+	hook    MetricsHook
 }
 
 // LimiterOption configures a LimiterTransport.
@@ -42,6 +41,7 @@ func NewLimiterTransport(base http.RoundTripper, maxConcurrent int, opts ...Limi
 		err := invalidConfig("limiter: WithAcquireTimeout must be >= 0, got %s", t.timeout)
 		return nil, err
 	}
+	t.hook = metricsHookOrNoop(t.hook)
 
 	return t, nil
 }
@@ -55,10 +55,10 @@ func WithAcquireTimeout(d time.Duration) LimiterOption {
 	return limiterOption
 }
 
-// WithOnBlocked sets a callback for when a request blocks waiting for a slot.
-func WithOnBlocked(fn func()) LimiterOption {
+// WithLimiterHook sets the metrics hook that receives OnLimiterBlocked.
+func WithLimiterHook(hook MetricsHook) LimiterOption {
 	limiterOption := func(t *LimiterTransport) {
-		t.onBlocked = fn
+		t.hook = hook
 	}
 	return limiterOption
 }
@@ -66,7 +66,7 @@ func WithOnBlocked(fn func()) LimiterOption {
 // RoundTrip implements http.RoundTripper.
 func (t *LimiterTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Try to acquire a slot
-	err := t.acquire(req.Context())
+	err := t.acquire(req)
 	if err != nil {
 		closeRequestBody(req)
 		return nil, err
@@ -83,7 +83,7 @@ func (t *LimiterTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return roundTrip, nil
 }
 
-func (t *LimiterTransport) acquire(ctx context.Context) error {
+func (t *LimiterTransport) acquire(req *http.Request) error {
 	// Fast path: try to acquire immediately
 	select {
 	case t.sem <- struct{}{}:
@@ -92,10 +92,8 @@ func (t *LimiterTransport) acquire(ctx context.Context) error {
 		// Need to wait
 	}
 
-	// Notify that we're blocked
-	if t.onBlocked != nil {
-		t.onBlocked()
-	}
+	t.hook.OnLimiterBlocked(req)
+	ctx := req.Context()
 
 	// Wait for a slot with optional timeout
 	if t.timeout > 0 {

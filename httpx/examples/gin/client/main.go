@@ -66,30 +66,21 @@ type APIError struct {
 // Hooks
 // ---------------------------------------------------------------------------
 
+// metricsHook counts with httpx's CountingHook and logs the cache events.
+// Embedding it leaves the retry event to CountingHook, so this program
+// builds against every httpx release whatever OnRetry's parameters are.
 type metricsHook struct {
+	httpx.CountingHook
 	logger    *slog.Logger
-	requests  atomic.Int64
-	cacheHits atomic.Int64
-	cacheMiss atomic.Int64
-	retries   atomic.Int64
 	totalTime atomic.Int64
 }
 
-func (h *metricsHook) OnRequest(*http.Request) { h.requests.Add(1) }
-func (h *metricsHook) OnResponse(_ *http.Request, _ *http.Response, d time.Duration, _ error) {
+func (h *metricsHook) OnResponse(req *http.Request, resp *http.Response, d time.Duration, err error) {
+	h.CountingHook.OnResponse(req, resp, d, err)
 	h.totalTime.Add(d.Milliseconds())
 }
-func (h *metricsHook) OnRetry(req *http.Request, attempt int, err error) {
-	h.retries.Add(1)
-	h.logger.WarnContext(req.Context(), "retrying request",
-		slog.Int("attempt", attempt),
-		slog.String("method", req.Method),
-		slog.String("path", req.URL.Path),
-		slog.Any("error", err),
-	)
-}
 func (h *metricsHook) OnCacheHit(req *http.Request, fresh bool) {
-	h.cacheHits.Add(1)
+	h.CountingHook.OnCacheHit(req, fresh)
 	tag := "fresh"
 	if !fresh {
 		tag = "stale"
@@ -97,16 +88,16 @@ func (h *metricsHook) OnCacheHit(req *http.Request, fresh bool) {
 	h.logger.DebugContext(req.Context(), "cache hit", slog.String("freshness", tag), slog.String("path", req.URL.Path))
 }
 func (h *metricsHook) OnCacheMiss(req *http.Request) {
-	h.cacheMiss.Add(1)
+	h.CountingHook.OnCacheMiss(req)
 	h.logger.DebugContext(req.Context(), "cache miss", slog.String("path", req.URL.Path))
 }
 func (h *metricsHook) Summary() {
 	fmt.Println("\n=== Metrics Summary ===")
-	fmt.Printf("  Requests:     %d\n", h.requests.Load())
-	fmt.Printf("  Cache Hits:   %d\n", h.cacheHits.Load())
-	fmt.Printf("  Cache Misses: %d\n", h.cacheMiss.Load())
-	fmt.Printf("  Retries:      %d\n", h.retries.Load())
-	requests := h.requests.Load()
+	fmt.Printf("  Requests:     %d\n", h.Requests.Load())
+	fmt.Printf("  Cache Hits:   %d\n", h.CacheHits.Load())
+	fmt.Printf("  Cache Misses: %d\n", h.CacheMisses.Load())
+	fmt.Printf("  Retries:      %d\n", h.Retries.Load())
+	requests := h.Requests.Load()
 	if requests > 0 {
 		fmt.Printf("  Avg Latency:  %dms\n", h.totalTime.Load()/requests)
 	}

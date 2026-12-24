@@ -89,6 +89,96 @@ func TestExplicitLayerHooksOverrideTheClientHook(t *testing.T) {
 	})
 }
 
+// alwaysFailing answers 500 to every request.
+func alwaysFailing() http.RoundTripper {
+	failing := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: http.NoBody, Request: r}
+		return response, nil
+	})
+	return failing
+}
+
+// getAndClose sends one GET and closes what comes back. A refused request is
+// the event these tests count, so its error is not a failure.
+func getAndClose(t *testing.T, c *http.Client) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return
+	}
+	closeErr := resp.Body.Close()
+	if closeErr != nil {
+		t.Error(closeErr)
+	}
+}
+
+// The hook given to WithMetrics receives the breaker's, the rate limiter's,
+// the limiter's and the hedging layer's events, each once per occurrence.
+func TestClientMetricsHookSeesEveryLayer(t *testing.T) {
+	t.Run("breaker and rate limit", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hook := &CountingHook{}
+			c := must(NewClient(
+				WithTransport(alwaysFailing()),
+				WithCircuitBreaker(WithFailureThreshold(1)),
+				WithRateLimit(1, 1),
+				WithMetrics(hook),
+			))
+			// The first request fails and opens the breaker. The second
+			// finds the bucket empty, outside the breaker.
+			getAndClose(t, c)
+			getAndClose(t, c)
+			changes, refused := hook.CircuitStateChanges.Load(), hook.RateLimited.Load()
+			if changes != 1 || refused != 1 {
+				t.Fatalf("state changes=%d rate limited=%d, want 1 and 1", changes, refused)
+			}
+		})
+	})
+	t.Run("limiter and hedging", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hook := &CountingHook{}
+			c := must(NewClient(
+				WithTransport(&slowUpstream{latency: 200 * time.Millisecond}),
+				WithLimiter(1),
+				WithHedging(50*time.Millisecond),
+				WithMetrics(hook),
+			))
+			// The hedge is sent at 50ms and waits for the one slot, which
+			// the first attempt holds until it answers.
+			getAndClose(t, c)
+			hedges, blocked, wins := hook.Hedges.Load(), hook.LimiterBlocked.Load(), hook.HedgeWins.Load()
+			if hedges != 1 || blocked != 1 || wins != 0 {
+				t.Fatalf("hedges=%d blocked=%d hedge wins=%d, want 1, 1 and 0", hedges, blocked, wins)
+			}
+		})
+	})
+	t.Run("a layer's own hook replaces it there", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clientHook, breakerHook, rateHook := &CountingHook{}, &CountingHook{}, &CountingHook{}
+			c := must(NewClient(
+				WithTransport(alwaysFailing()),
+				WithCircuitBreaker(WithFailureThreshold(1), WithCircuitHook(breakerHook)),
+				WithRateLimit(1, 1, WithRateLimitHook(rateHook)),
+				WithMetrics(clientHook),
+			))
+			getAndClose(t, c)
+			getAndClose(t, c)
+			unexpected := clientHook.CircuitStateChanges.Load() != 0 || clientHook.RateLimited.Load() != 0
+			if unexpected {
+				t.Fatal("the client hook still received a layer's events")
+			}
+			changes, refused := breakerHook.CircuitStateChanges.Load(), rateHook.RateLimited.Load()
+			if changes != 1 || refused != 1 {
+				t.Fatalf("layer hooks: state changes=%d rate limited=%d, want 1 and 1", changes, refused)
+			}
+		})
+	})
+}
+
 // causeHook records retry causes.
 type causeHook struct {
 	CountingHook
@@ -96,7 +186,8 @@ type causeHook struct {
 	causes []RetryCause
 }
 
-func (h *causeHook) OnRetryCause(_ *http.Request, _ int, cause RetryCause, _ error) {
+func (h *causeHook) OnRetry(req *http.Request, attempt int, cause RetryCause, err error) {
+	h.CountingHook.OnRetry(req, attempt, cause, err)
 	h.mu.Lock()
 	h.causes = append(h.causes, cause)
 	h.mu.Unlock()
@@ -124,7 +215,7 @@ func TestMultiHookForwardsRetryCauses(t *testing.T) {
 		}
 		unexpected := causes.Retries.Load() != 1 || plain.Retries.Load() != 1
 		if unexpected {
-			t.Fatal("every hook still receives OnRetry")
+			t.Fatal("every hook receives OnRetry")
 		}
 	})
 }

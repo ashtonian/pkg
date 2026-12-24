@@ -95,11 +95,32 @@ func TestCountingHook(t *testing.T) {
 		t.Errorf("expected 2 responses, 1 error")
 	}
 
-	hook.OnRetry(req, 1, nil)
-	hook.OnRetry(req, 2, nil)
+	hook.OnRetry(req, 1, RetryCauseStatus, nil)
+	hook.OnRetry(req, 2, RetryCauseNetwork, http.ErrHandlerTimeout)
 	retries := hook.Retries.Load()
 	if retries != 2 {
 		t.Errorf("expected 2 retries, got %d", hook.Retries.Load())
+	}
+
+	hook.OnCircuitStateChange(Origin{}, StateClosed, StateOpen)
+	hook.OnLimiterBlocked(req)
+	hook.OnRateLimited(req)
+	hook.OnHedge(req, 2)
+	hook.OnHedgeWon(req, 2)
+	unexpected = hook.CircuitStateChanges.Load() != 1 || hook.LimiterBlocked.Load() != 1 || hook.RateLimited.Load() != 1
+	if unexpected {
+		t.Errorf("state changes=%d blocked=%d rate limited=%d, want 1 each",
+			hook.CircuitStateChanges.Load(), hook.LimiterBlocked.Load(), hook.RateLimited.Load())
+	}
+	unexpected = hook.Hedges.Load() != 1 || hook.HedgeWins.Load() != 1
+	if unexpected {
+		t.Errorf("hedges=%d hedge wins=%d, want 1 each", hook.Hedges.Load(), hook.HedgeWins.Load())
+	}
+	hook.OnRetryBudgetExhausted(req)
+	hook.OnHedgeBudgetExhausted(req)
+	unexpected = hook.RetryBudgetExhausted.Load() != 1 || hook.HedgeBudgetExhausted.Load() != 1
+	if unexpected {
+		t.Errorf("retries refused=%d hedges refused=%d, want 1 each", hook.RetryBudgetExhausted.Load(), hook.HedgeBudgetExhausted.Load())
 	}
 
 	hook.OnCacheHit(req, true)
@@ -162,7 +183,7 @@ func TestMultiHook(t *testing.T) {
 		t.Error("expected both hooks to receive response")
 	}
 
-	multi.OnRetry(req, 1, nil)
+	multi.OnRetry(req, 1, RetryCauseStatus, nil)
 	unexpected = hook1.Retries.Load() != 1 || hook2.Retries.Load() != 1
 	if unexpected {
 		t.Error("expected both hooks to receive retry")
@@ -178,5 +199,29 @@ func TestMultiHook(t *testing.T) {
 	unexpected = hook1.CacheMisses.Load() != 1 || hook2.CacheMisses.Load() != 1
 	if unexpected {
 		t.Error("expected both hooks to receive cache miss")
+	}
+
+	multi.OnCircuitStateChange(Origin{}, StateClosed, StateOpen)
+	multi.OnLimiterBlocked(req)
+	multi.OnRateLimited(req)
+	multi.OnHedge(req, 2)
+	multi.OnHedgeWon(req, 2)
+	multi.OnRetryBudgetExhausted(req)
+	multi.OnHedgeBudgetExhausted(req)
+	for i, hook := range []*CountingHook{hook1, hook2} {
+		unexpected = hook.CircuitStateChanges.Load() != 1 || hook.LimiterBlocked.Load() != 1 || hook.RateLimited.Load() != 1
+		if unexpected {
+			t.Errorf("hook %d: state changes=%d blocked=%d rate limited=%d, want 1 each",
+				i, hook.CircuitStateChanges.Load(), hook.LimiterBlocked.Load(), hook.RateLimited.Load())
+		}
+		unexpected = hook.Hedges.Load() != 1 || hook.HedgeWins.Load() != 1
+		if unexpected {
+			t.Errorf("hook %d: hedges=%d hedge wins=%d, want 1 each", i, hook.Hedges.Load(), hook.HedgeWins.Load())
+		}
+		unexpected = hook.RetryBudgetExhausted.Load() != 1 || hook.HedgeBudgetExhausted.Load() != 1
+		if unexpected {
+			t.Errorf("hook %d: retries refused=%d hedges refused=%d, want 1 each",
+				i, hook.RetryBudgetExhausted.Load(), hook.HedgeBudgetExhausted.Load())
+		}
 	}
 }

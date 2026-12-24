@@ -47,6 +47,27 @@ and `Content-Location` receive URL redaction too, as do request URLs,
 response bodies and TLS state are excluded. Hooks receive a detached sanitized
 error with no original cause available through `errors.Unwrap` or `errors.As`.
 
+`NewSlogLoggingHook(logger)` is the hook for a service that logs through
+`log/slog`. It writes those snapshots and nothing else, with the request's
+context, so a handler that adds ids from the context adds them here too:
+
+```go
+client, err := httpx.NewClient(
+	httpx.WithLogging(httpx.NewSlogLoggingHook(logger)),
+)
+```
+
+| Entry | Level | Attributes |
+|---|---|---|
+| `outbound http response` | `Info`; `Warn` for an error or a 5xx status | `method`, `url`, `duration`, `status` when there is a response, `error` when there is one |
+| `outbound http request` | `Debug` | `method`, `url`, `headers` |
+
+With `Debug` enabled the response entry also has the response's `headers`.
+The messages are fixed strings. At a logger's `Warn` level a healthy client
+writes nothing. The logging layer is outermost in `NewClient`, so there is one
+response entry per call whatever the retries beneath it did. A nil logger logs
+nothing; the hook never falls back to `slog.Default()`.
+
 **The caller's error is not redacted.** The caller receives the original
 transport error for programmatic inspection. From an `http.Client` that is a
 `*url.Error`, whose text holds the request URL with its whole query string, so
@@ -121,19 +142,43 @@ remain visible. Arbitrary header values, context values and non-URL error
 text still need application-specific handling; URL redaction cannot infer
 which of that text is private.
 
-Metrics, retry and cache hooks receive live requests. Use them to count
+A metrics hook receives live requests, from every layer. Use it to count
 bounded categories; do not dump their headers, URLs or errors to logs. Use
 the dedicated logging hook for redacted request/response records.
 
 ## Metrics
 
-`NewMetricsTransport` reports round-trip events. In an explicit chain, pass
-the hook to `WithRetryHook` and `WithCacheHook` to receive those layers'
-events too. The client builder's `WithMetrics` wires all three automatically.
-`CountingHook` tracks counts atomically; `LatencyHook` keeps
-running aggregates and a bounded recent-sample window; `MultiHook` fans out.
-Implement `RetryCauseHook` for `status`, `network`, `timeout` and `unknown`
-retry categories. Export these to your preferred metrics system.
+`NewMetricsTransport` reports round-trip events, and one `MetricsHook`
+receives every other layer's events as well:
+
+- **`OnRetry`**: a retry and its cause, one of `status`, `network`, `timeout`
+  and `unknown`.
+- **`OnCacheHit`, `OnCacheMiss`**: what the cache answered.
+- **`OnCircuitStateChange`**: an origin's breaker opening, probing or
+  closing.
+- **`OnLimiterBlocked`**: a request that waits for a concurrency slot.
+- **`OnRateLimited`**: a request refused with `ErrRateLimited`.
+- **`OnHedge`, `OnHedgeWon`**: a hedge sent, and a hedge whose response was
+  the one returned.
+- **`OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted`**: a retry or a hedge
+  that the origin's [retry budget](resilience.md#retry-budgets) did not
+  allow, so it was not sent.
+
+The client builder's `WithMetrics` hands the hook to every layer. In an
+explicit chain, pass it to each layer's own option: `WithRetryHook`,
+`WithCacheHook`, `WithCircuitHook`, `WithLimiterHook`, `WithRateLimitHook`
+and `WithHedgingHook`.
+
+Methods may be added to `MetricsHook` when a layer gains an event. Embed
+`BaseMetricsHook`, whose methods do nothing, and define the ones to count,
+so the implementation still compiles when that happens. `CountingHook`
+tracks counts atomically; `LatencyHook` keeps running aggregates and a
+bounded recent-sample window; `MultiHook` fans out. Export these to your
+preferred metrics system.
+
+Every hook method is a plain call on the request that caused the event. A
+hook that blocks holds that request, and one that panics takes it down;
+nothing recovers it.
 
 Latency measures the wrapped `RoundTrip` call. With the builder's outer
 metrics layer, it includes retry/admission waits and any body buffering by
@@ -147,12 +192,13 @@ credential values, user IDs and arbitrary origin names.
 
 | Symptom | Check |
 |---|---|
-| `ErrCircuitOpen` | Origin state, recent failure classifications and transition callbacks |
+| `ErrCircuitOpen` | Origin state, recent failure classifications and the `OnCircuitStateChange` events |
 | `ErrRateLimited` | Attempt rate including retries/hedges, burst and `WithWait` |
 | `ErrLimiterTimeout` | Whether callers close response bodies; slot acquisition deadline |
 | `ErrAttemptTimeout` | Origin latency and upload time against `WithAttemptTimeout`, which `NewStandard` sets to 9 s and a longer `WithTimeout` does not raise; time spent waiting for a limiter slot or rate token counts too |
 | A stalled origin is never retried | Whether `WithAttemptTimeout` is set and leaves room for every attempt within the client timeout |
 | POST/PATCH did not retry | Server-supported idempotency key, safe replay policy and body availability |
+| A failed request was not retried with attempts left | `OnRetryBudgetExhausted`, or `CountingHook.RetryBudgetExhausted`: the origin's [retry budget](resilience.md#retry-budgets) is spent. If the origin is failing, that is the budget working. If it is healthy and the client sends little, raise `minPerSecond` |
 | Unexpected cached value | Effective authority, all identity dimensions, `Vary`, freshness and `Cache-Status` |
 | `ErrResponseTooLarge` | Decoded response size; use a deliberate larger bound or stream it |
 | `ErrNoCodec` | Response content type, which may be missing or malformed, and installed optional codec |

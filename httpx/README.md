@@ -224,8 +224,29 @@ client, err := httpx.NewStandard(
 )
 ```
 
-See [retries](docs/resilience.md#retries) for the replay and body rules and
-[attempt timeouts](docs/resilience.md#attempt-timeouts) for what the bound covers.
+The attempt limit bounds one request. A `RetryBudget` bounds the client: it
+caps retries, and hedges, at a share of the requests sent to each origin, so
+one that starts failing is not sent three times its load. It is off by
+default.
+
+```go
+budget, err := httpx.NewRetryBudget(0.2, 10)
+if err != nil {
+	return err
+}
+client, err := httpx.NewClient(
+	httpx.WithRetry(),
+	httpx.WithHedging(200*time.Millisecond),
+	httpx.WithBudget(budget),
+)
+```
+
+`0.2, 10` allows one retry or hedge for every five requests, and ten a second
+whatever the traffic.
+
+See [retries](docs/resilience.md#retries) for the replay and body rules,
+[attempt timeouts](docs/resilience.md#attempt-timeouts) for what the bound covers
+and [retry budgets](docs/resilience.md#retry-budgets) for what a budget counts.
 
 ### Fail fast and hedge
 
@@ -471,8 +492,9 @@ See [bounded response cleanup](docs/requests.md#bounded-response-cleanup).
 
 ### Observe and redact
 
-`WithMetrics` feeds one `MetricsHook` from the metrics, retry and cache
-layers; `CountingHook`, `LatencyHook` and `MultiHook` are ready to use.
+`WithMetrics` feeds one `MetricsHook` from every layer the client builds;
+`CountingHook`, `LatencyHook` and `MultiHook` are ready to use. For your own,
+embed `BaseMetricsHook` and define the events to count.
 
 ```go
 hook := &httpx.LatencyHook{}
@@ -483,6 +505,8 @@ A `LoggingHook` receives detached snapshots. A header or query parameter with a
 credential word in its name, such as `X-Vault-Token` or `?jwt=`, is redacted;
 `WithSensitiveHeaders` hides more and `WithLoggedHeaders` shows an ordinary name
 the rule catches. `WithURLRedactor` also rewrites what the logged URL shows.
+`NewSlogLoggingHook(logger)` writes the snapshots to a `log/slog` logger: one
+entry per response at `Info`, or at `Warn` for an error or a 5xx status.
 
 ```go
 transport, err := httpx.NewLoggingTransport(base, hook,
@@ -550,22 +574,25 @@ defaults are:
 | Breaker stays open | 30 s |
 | Breaker closes after | 2 successful probes |
 | Hedged attempts | 2 per call |
+| Retry budget | off; counts over 10 s (`DefaultBudgetWindow`) |
 | Cached body | 1 MiB (`DefaultMaxCacheBodyBytes`) |
 | Cache retention | 24 h |
 | Background revalidation | 8 at once, 30 s each |
 | `MemoryCache` | 1024 entries, 64 MiB |
 | Typed decode | 10 MiB (`DefaultMaxResponseBytes`) |
 | Token refresh | 30 s before expiry, 30 s timeout |
-| Origins with a breaker or rate budget | 1024 (`DefaultMaxOrigins`) |
+| Origins with a breaker, a rate budget or a retry budget | 1024 (`DefaultMaxOrigins`) |
 
 ## Operations
 
 - **Runtime state.** `CircuitTransport.State(origin)` reports an origin's
   breaker; `LimiterTransport.InFlight` and `Capacity` and `MemoryCache.Len`
   and `Bytes` suit gauges.
-- **Metrics.** A `MetricsHook` receives requests, responses, retries and cache
-  hits and misses; a `RetryCauseHook` also gets each retry's cause. Keep labels
-  bounded: no raw URLs, credentials or user IDs.
+- **Metrics.** One `MetricsHook` receives requests, responses, retries with
+  their cause, cache hits and misses, breaker state changes, waits for a
+  concurrency slot, rate-limit refusals, hedges, and the retries and hedges
+  a retry budget did not allow. Keep labels bounded: no raw URLs, credentials
+  or user IDs.
 - **Cache storage failures.** `WithOnCacheError` receives each `CacheError`.
   A store failure on a write or an invalidation disables that key's
   coordination stripe, though a write refused with `ErrCacheCapacity` does
@@ -586,7 +613,8 @@ defaults are:
   carries, such as an mTLS certificate, needs a store of its own.
 - **Untrusted URLs** belong behind an `EgressPolicy`, which checks the
   resolved address rather than the name.
-- **Logs** get redacted copies through `LoggingHook`. Other hooks receive the
+- **Logs** get redacted copies through `LoggingHook`, and
+  `NewSlogLoggingHook` writes them to `log/slog`. Other hooks receive the
   live request: do not log from them.
 - **Replay** of a POST or PATCH needs an explicit signal, since an opt-in does
   not make the server deduplicate.

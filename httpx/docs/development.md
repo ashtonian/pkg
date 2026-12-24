@@ -62,7 +62,7 @@ not an application throughput guarantee.
 | `lifecycle.go` | `Lifecycle`, `WithLifecycle`, `Chain.BuildWithLifecycle` / `ClientWithLifecycle`: what a build owns and how it is released |
 | `egress.go` | `EgressPolicy`, `WithEgressPolicy`, resolved-address enforcement |
 | `base.go` | `NewBaseTransport` and `BaseOption`s (timeout matrix, pooling) |
-| `transport.go` | Shared interfaces (`CacheStore`, `CachedResponse`, `MetricsHook`, `LoggingHook`, `AuthProvider`), content types, `RetryCause` |
+| `transport.go` | Shared interfaces (`CacheStore`, `CachedResponse`, `MetricsHook`, `LoggingHook`, `AuthProvider`), `BaseMetricsHook`, content types, `RetryCause` |
 | `origin.go` | `Origin`, `ParseOrigin`, `OriginOf` |
 | `originstate.go` | Bounded per-origin LRU registry behind the breaker and rate limiter |
 | `compression.go` | `CompressionTransport`, lazy decoding, gzip and zlib-deflate compressors |
@@ -73,6 +73,7 @@ not an application throughput guarantee.
 | `circuitbreaker.go` | `CircuitTransport`, `State`, per-origin gobreaker breakers |
 | `retry.go` | `RetryTransport`: safe-replay gate, backoff, `Retry-After` |
 | `hedging.go` | `HedgingTransport`, `AdaptiveHedgingTransport` |
+| `budget.go` | `RetryBudget`: the per-origin window that caps retries and hedges |
 | `limiter.go` | `LimiterTransport` |
 | `ratelimit.go` | `RateLimitTransport` |
 | `token.go` | `TokenSource`, `RefreshingTokenSource`, shared refresh and shutdown |
@@ -80,6 +81,7 @@ not an application throughput guarantee.
 | `auth.go` | `AuthTransport`, `AuthBinding` and the providers |
 | `metrics.go` | `MetricsTransport`, `CountingHook`, `LatencyHook`, `MultiHook` |
 | `logging.go` | `LoggingTransport`, redaction, `StructuredLoggingHook`, `LogEntry` |
+| `logging_slog.go` | `NewSlogLoggingHook`: the snapshots as `log/slog` entries |
 | `cache_identity.go` | The cache's partition: which request headers are in the key, the keys an unsafe request invalidates, and `Set-Cookie` removal |
 | `credential_names.go` | Which header and query parameter names are a credential's: the word rule and the exact lists |
 | `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |
