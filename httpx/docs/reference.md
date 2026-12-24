@@ -46,7 +46,7 @@ Constructors validate durations, counts, levels, thresholds and required provide
 | `WithCompression(opts...)` | `...CompressionOption` | off (`NewStandard`: on) | Adds response compression negotiation and decoding |
 | `WithCache(store, opts...)` | `CacheStore`, `...CacheOption` | off | Adds `CacheTransport`; a nil store uses `NewMemoryCache()` |
 | `WithCircuitBreaker(opts...)` | `...CircuitOption` | off | Adds `CircuitTransport` |
-| `WithRetry(opts...)` | `...RetryOption` | off (`NewStandard`: 3 attempts) | Adds `RetryTransport` |
+| `WithRetry(opts...)` | `...RetryOption` | off (`NewStandard`: 3 attempts, 9 s each) | Adds `RetryTransport` |
 | `WithHedging(delay, opts...)` | `time.Duration`, `...HedgingOption` | off | Adds `HedgingTransport`; `delay > 0` |
 | `WithLimiter(n, opts...)` | `int`, `...LimiterOption` | off | Adds `LimiterTransport`; `n >= 1` in-flight requests |
 | `WithRateLimit(rps, burst, opts...)` | `float64`, `int`, `...RateLimitOption` | off | Adds `RateLimitTransport`; `rps > 0`, `burst >= 1` per origin |
@@ -87,7 +87,7 @@ option not listed keeps its default. `Append` adds layers outside a preset and
   miss is. Build it with a `Lifecycle` as well.
 
 None of them is `NewStandard`, which adds no breaker or cache and sets a
-30-second client timeout.
+9-second attempt timeout and a 30-second client timeout.
 
 ### Base transport
 
@@ -168,7 +168,7 @@ the affected coordination stripe. See [storage failures](caching.md#storage-fail
 | `WithMaxAttempts(n)` | `int` | 3 | Attempts including the first |
 | `WithBackoff(initial, max, mult)` | `time.Duration`, `time.Duration`, `float64` | 100 ms, 10 s, 2.0 | Exponential backoff. A server's `Retry-After` is a floor under it; one above `max` is not retried |
 | `WithJitter(j)` | `float64` | 0.1 | Fractional variation above/below exponential backoff, within [0, 1], capped by max wait; only added on top of a `Retry-After` that sets the wait, where the cap does not apply |
-| `WithAttemptTimeout(d)` | `time.Duration` | 0 (no bound but the base transport's) | Most time an attempt may take to return response headers, waits in the layers inside the retry included; the body is not bounded. Applies to requests sent only once too. [Attempt timeouts](resilience.md#attempt-timeouts) |
+| `WithAttemptTimeout(d)` | `time.Duration` | 0 (no bound but the base transport's); `NewStandard`: 9 s | Most time an attempt may take to return response headers, the request body's upload and waits in the layers inside the retry included; the response body is not bounded. Applies to requests sent only once too. [Attempt timeouts](resilience.md#attempt-timeouts) |
 | `WithRetryOn(codes...)` | `...int` | 429, 502, 503, 504 | Statuses that retry, replacing the default set; transient network errors still retry. An alternative to `WithRetryIf`: the last of the two applies |
 | `WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and timeouts (dial, TLS handshake, response header, attempt) | Full retry predicate. An alternative to `WithRetryOn`: the last of the two applies |
 | `WithRetryNonIdempotent()` | — | off | Also replay POST / PATCH without `Idempotency-Key` |

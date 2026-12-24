@@ -338,8 +338,8 @@ func ExampleNewRetryTransport() {
 	// attempts: 3
 }
 
-// Bounding each attempt leaves time to retry a server that accepts a request
-// and never answers.
+// An endpoint that is slow to answer needs a longer attempt timeout as well as
+// a longer client timeout, which has to hold every attempt.
 func ExampleWithAttemptTimeout() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, "ok")
@@ -349,7 +349,8 @@ func ExampleWithAttemptTimeout() {
 
 	run := func(ctx context.Context) error {
 		client, err := httpx.NewStandard(
-			httpx.WithRetry(httpx.WithAttemptTimeout(9 * time.Second)),
+			httpx.WithTimeout(90*time.Second),
+			httpx.WithRetry(httpx.WithAttemptTimeout(25*time.Second)),
 		)
 		if err != nil {
 			return err
@@ -362,7 +363,7 @@ func ExampleWithAttemptTimeout() {
 		}
 		resp, err := client.Do(req)
 		if errors.Is(err, httpx.ErrAttemptTimeout) {
-			fmt.Println("three attempts went unanswered for 9s each")
+			fmt.Println("three attempts went unanswered for 25s each")
 		}
 		if err != nil {
 			return err

@@ -513,18 +513,18 @@ func TestAttemptTimeoutOnTheLastAttempt(t *testing.T) {
 	})
 }
 
-// NewStandard's client timeout is as long as its transport's response header
-// timeout, so its three attempts cover a stalled server only with an attempt
-// timeout that leaves room for them.
-func TestStandardCoversAStalledServerWithAnAttemptTimeout(t *testing.T) {
+// NewStandard's attempt timeout fits its three attempts and their backoff in its
+// client timeout, so that it retries a server that never answers. Without it the
+// first attempt lasts until the client gives up.
+func TestStandardRetriesAStalledServer(t *testing.T) {
 	tests := []struct {
 		name     string
 		opts     []Option
 		attempts int64
 		timedOut bool // the last attempt timed out, not the client
 	}{
-		{"defaults", nil, 1, false},
-		{"9s attempts", []Option{WithRetry(WithAttemptTimeout(9 * time.Second))}, 3, true},
+		{"defaults", nil, 3, true},
+		{"no attempt timeout", []Option{WithRetry(WithAttemptTimeout(0))}, 1, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -538,6 +538,61 @@ func TestStandardCoversAStalledServerWithAnAttemptTimeout(t *testing.T) {
 				if err == nil || timedOut != tt.timedOut || n != tt.attempts {
 					t.Errorf("err = %v after %d attempts, want ErrAttemptTimeout %v after %d", err, n, tt.timedOut, tt.attempts)
 				}
+			})
+		})
+	}
+}
+
+// NewStandard's attempt timeout also ends a request that is only slow, to upload
+// as well as to answer, and a longer client timeout does not lengthen it.
+func TestStandardBoundsSlowRequests(t *testing.T) {
+	const slow = 20 * time.Second
+	longer := WithTimeout(90 * time.Second)
+	tests := []struct {
+		name     string
+		upload   time.Duration // before the server reads the body
+		answer   time.Duration // after it has
+		opts     []Option
+		timedOut bool
+	}{
+		{"slow answer", 0, slow, nil, true},
+		{"slow upload", slow, 0, nil, true},
+		{"slow answer, longer client timeout", 0, slow, []Option{longer}, true},
+		{"slow answer, both longer", 0, slow, []Option{longer, WithRetry(WithAttemptTimeout(25 * time.Second))}, false},
+		{"slow upload, both longer", slow, 0, []Option{longer, WithRetry(WithAttemptTimeout(25 * time.Second))}, false},
+		{"slow answer, no attempt timeout", 0, slow, []Option{WithRetry(WithAttemptTimeout(0))}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				handler := func(_ http.ResponseWriter, r *http.Request) {
+					time.Sleep(tt.upload)
+					_, _ = io.Copy(io.Discard, r.Body)
+					time.Sleep(tt.answer)
+				}
+				c := must(NewStandard(append([]Option{WithBaseTransport(pipeServer(t, handler))}, tt.opts...)...))
+				defer c.CloseIdleConnections()
+				// More than the connection buffers, so that sending it takes
+				// until the server reads it.
+				body := strings.NewReader(strings.Repeat("x", 1<<20))
+				req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, exampleURL, body)
+				start := time.Now()
+				resp, err := c.Do(req)
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				elapsed := time.Since(start)
+				want := slow
+				if tt.timedOut {
+					want = 9 * time.Second
+				}
+				timedOut := errors.Is(err, ErrAttemptTimeout)
+				if timedOut != tt.timedOut || (err != nil) != tt.timedOut || elapsed != want {
+					t.Errorf("err = %v after %v, want ErrAttemptTimeout %v after %v", err, elapsed, tt.timedOut, want)
+				}
+				// Outlast the handler the client gave up on: the bubble's clock
+				// stops when this returns.
+				time.Sleep(slow)
 			})
 		})
 	}
