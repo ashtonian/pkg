@@ -169,6 +169,7 @@ jobs:
             .doccheck.json
             config/examples/cookbook/**
             httpx/examples/gin/**
+            httpx/examples/tracing/**
             httpx/internal/bench/**
           go-owners: |
             {

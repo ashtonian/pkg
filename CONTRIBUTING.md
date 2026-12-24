@@ -15,7 +15,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
 | `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks below. `RELEASE_CHECKS='httpx-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
-| `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, Gin integration and benchmark smoke tests |
+| `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, the Gin and tracing examples' tests and benchmark smoke tests |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
 | `make release-config-check` | The release-please configuration against what a release needs of it: the tags, any linked group, every version a release moves, and one release PR for all of it ([Release configuration](MAINTAINING.md#release-configuration)) |
 | `make release-tools` | Fetches the release tools, go-ci-actions at the commit `release-please.yml` pins, into `RELEASE_TOOLS`; the release targets run it |
@@ -23,7 +23,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, staged on `release-merge/<number>`, where `ci.yml` runs on it, and once that run passes pushed to main; each push atomic under a lease on each branch ([Merging a release](MAINTAINING.md#merging-a-release)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's tests that run against servers: the database recipes on SQLite and PostgreSQL, the Vault recipe on Vault, the AWS recipe on moto (`make cookbook-services-up` starts them; see the [cookbook's README](config/examples/cookbook/README.md#build-and-test)) |
-| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook and the Gin example) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the standard library of the Go that runs it (the nightly job sets up the latest stable release), not on one in a package the code never reaches. The nightly workflow runs it |
+| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each example kept out of it (the cookbook and httpx's Gin and tracing examples) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the standard library of the Go that runs it (the nightly job sets up the latest stable release), not on one in a package the code never reaches. The nightly workflow runs it |
 | `make ci` | `lint`, `lint-cookbook`, `test`, `release-check`, `cookbook-check`, `release-config-check`, `docs-check` and `vulncheck`: everything above except `fix`, `cookbook-integration`, `release-tools`, `release-pr-check` and `release-merge` |
 
 | Make variable | Default | Description |
@@ -44,7 +44,7 @@ the GitHub CLI signed in (`gh auth login`) or a `GITHUB_TOKEN`.
 Most tests carry a build tag: those of the httpx family and of process, state and onepassword
 need `-tags=unit` or `-tags=integration`, so a plain `go test ./...` runs none of them; use the
 make targets. Examples (`example_test.go`, `example_*_test.go`) carry no tag, so they run in
-every lane and pkg.go.dev shows them. The Gin example, httpx's comparison benchmarks and the config cookbook
+every lane and pkg.go.dev shows them. httpx's Gin and tracing examples, its comparison benchmarks and the config cookbook
 are development modules outside the workspace; their own checks test them against candidate
 releases without local replacements.
 

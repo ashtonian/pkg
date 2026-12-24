@@ -73,7 +73,7 @@ while IFS=$'\t' read -r module version source; do
   )
 done < "$tmp/modules.tsv"
 
-for example in examples/gin internal/bench; do
+for example in examples/gin examples/tracing internal/bench; do
   name=${example//\//-}
   tags=integration
   if [[ $example == examples/gin ]]; then

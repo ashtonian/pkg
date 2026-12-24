@@ -184,6 +184,34 @@ measurement. `CountingHook.Errors` counts Go errors, so HTTP failure status
 counts need explicit classification. Keep labels bounded; avoid raw URLs,
 credential values, user IDs and arbitrary origin names.
 
+## Tracing
+
+httpx starts no spans. Put OpenTelemetry's HTTP instrumentation,
+`otelhttp.NewTransport`, under every layer: wrap the base transport with it
+and hand the result to `WithTransport`.
+
+- **One client span per attempt.** The HTTP semantic conventions ask for a
+  client span for each attempt to send a request, and none around them. At
+  the base, a retry and a hedge are spans of their own, and each carries its
+  own trace context to the origin.
+- **No span for a request that is not sent.** A cache hit, an open circuit, a
+  refused rate limit and a spent retry budget all answer above the base.
+- **The resend count.** The conventions put `http.request.resend_count` on a
+  resend, and the instrumentation cannot tell one from a first send.
+  `ResendCount(ctx)` can: it returns 0 for the first send of a request and
+  the next number for each retry and each hedge, in one sequence when a
+  request passes both layers. A transport under the instrumentation copies it
+  to the span.
+
+Around the client instead, the instrumentation makes one span for the whole
+call: the attempts are invisible and every attempt carries the same trace
+context. The conventions keep that for a client that cannot see its attempts.
+
+The [tracing example](../examples/tracing/README.md) holds that wiring, its
+configuration and security notes, and a test that reads the spans and the
+`traceparent` each attempt carried. The transport handed to `WithTransport`
+is the caller's to close.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -197,7 +225,7 @@ credential values, user IDs and arbitrary origin names.
 | A failed request was not retried with attempts left | `OnRetryBudgetExhausted`, or `CountingHook.RetryBudgetExhausted`: the origin's [retry budget](resilience.md#retry-budgets) is spent. If the origin is failing, that is the budget working. If it is healthy and the client sends little, raise `minPerSecond` |
 | Unexpected cached value | Effective authority, all identity dimensions, `Vary`, freshness and `Cache-Status` |
 | `ErrResponseTooLarge` | Decoded response size; use a deliberate larger bound or stream it |
-| `ErrNoCodec` | Response content type, which may be missing or malformed, and installed optional codec |
+| `ErrNoCodec` | Response content type, which may be missing or malformed, and the codecs the call passes with `WithResponseCodecs`: without it, JSON and XML |
 | Shutdown waits | Open bodies and cache background refreshes; cancel work and close the cache, or the builder's `Lifecycle`, before idle connections |
 
 See [errors](reference.md#errors), [auth options](reference.md#auth), and

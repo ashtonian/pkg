@@ -34,7 +34,9 @@ examples in its `example_test.go`, and `make docs-check` holds its README's
 Go blocks to the same excerpt rule. Those examples may use only
 the httpx API in the version the module's `go.mod` requires, since the
 release check builds them against it. See [Gin](../examples/gin/README.md)
-for the complete server/client demonstration and its integration tests.
+for the complete server/client demonstration and its integration tests, and
+[tracing](../examples/tracing/README.md) for OpenTelemetry under an httpx
+client.
 
 Release archives and the release process are maintainer work; see
 [maintaining](../../MAINTAINING.md#module-archives).
@@ -73,6 +75,7 @@ not an application throughput guarantee.
 | `retry.go` | `RetryTransport`: safe-replay gate, backoff, `Retry-After` |
 | `hedging.go` | `HedgingTransport`, `AdaptiveHedgingTransport` |
 | `budget.go` | `RetryBudget`: the per-origin window that caps retries and hedges |
+| `resend.go` | `ResendCount`: the number each retry and hedge of a request carries |
 | `limiter.go` | `LimiterTransport` |
 | `ratelimit.go` | `RateLimitTransport` |
 | `token.go` | `TokenSource`, `RefreshingTokenSource`, shared refresh and shutdown |

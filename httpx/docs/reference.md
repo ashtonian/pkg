@@ -362,6 +362,7 @@ that is separate from retrying the current call.
 - `DecodeProblem(resp, opts...) (*Problem, error)` — bounded problem-details decoding with raw extensions; `(*Problem).Extension(name, v) error` — typed extension access
 - `DrainAndClose(ctx, body, maxDrainBytes) CleanupResult` — bounded remaining-body cleanup and separate drain/close observations
 - `WithReplaySafe(ctx) context.Context` — declares the requests made with the context safe for `RetryTransport` to replay whatever their method (see [retry](#retry))
+- `ResendCount(ctx) int` — which resend of its request a context belongs to: 0 for the first send, then the next number for each retry and hedge. For a transport below those layers; see [tracing](security-observability.md#tracing)
 - `ParseOrigin(url) (Origin, error)`, `OriginOf(*url.URL) Origin`
 - `TransportStack(client) []http.RoundTripper` — the layers, outer to inner
 - `NewBufferPool(size) (*BufferPool, error)` — a buffer pool for `WithCompressionPool`

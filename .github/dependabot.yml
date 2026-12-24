@@ -15,6 +15,7 @@ updates:
       - /httpx/codec/proto
       - /httpx/compress/brotli
       - /httpx/examples/gin
+      - /httpx/examples/tracing
       - /httpx/internal/bench
       - /httpx/oauth2
       - /onepassword

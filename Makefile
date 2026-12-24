@@ -34,9 +34,9 @@ ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellch
 # job sets up the latest stable release, the one a build of these modules gets,
 # so a standard-library advisory clears once its fix is released.
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
-# The programs kept out of the workspace, each with a dependency graph of its
-# own: the examples a consumer copies.
-VULNCHECK_PROGRAMS := $(COOKBOOK) httpx/examples/gin
+# The examples kept out of the workspace, each with a dependency graph of its
+# own: what a consumer copies.
+VULNCHECK_PROGRAMS := $(COOKBOOK) httpx/examples/gin httpx/examples/tracing
 # The repository tools, released from github.com/ashtonian/ci and pinned here
 # as module@version. docs-check runs doccheck; the release scripts archive
 # with modarchive, which make exports to them.
@@ -185,7 +185,7 @@ kongprovider-release-check:
 gowalker-release-check:
 	bash tools/check-gowalker-release.sh
 
-## httpx-release-check: module ZIPs in fresh consumers, plus Gin and benchmarks
+## httpx-release-check: module ZIPs in fresh consumers, plus the examples and benchmarks
 ## This also works before the HTTPx modules' first public tags exist.
 httpx-release-check:
 	bash tools/check-httpx-release.sh
@@ -248,7 +248,7 @@ cookbook-services-down:
 	docker rm -f $(COOKBOOK_PG_NAME) $(COOKBOOK_VAULT_NAME) $(COOKBOOK_AWS_NAME)
 
 ## vulncheck: govulncheck over every published module, in the workspace, and over each
-## program kept out of it on its own go.mod, against the vulnerability database as it
+## example kept out of it on its own go.mod, against the vulnerability database as it
 ## stands: it fails on a vulnerability the code calls, not on one in a package it never
 ## reaches. The nightly workflow runs it whether main moved or not.
 # govulncheck loads a workspace only from inside one of its modules, so it runs
