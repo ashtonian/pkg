@@ -106,7 +106,7 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 		return data, nil
 	}
 	load := func(yamlText string) error {
-		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(yamlText), yamlParser{}), WithDecodeHook(quoting), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(yamlText), YAMLParser()), WithDecodeHook(quoting), WithSkipValidation())
 		return err
 	}
 	err := load("byname:\n  a.b:\n    port: abc\n")
@@ -167,7 +167,7 @@ func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 		Block nestedDecode `config:"block"`
 	}
 	_, err := Load[cfg](t.Context(),
-		WithBaseProvider(configtest.RawBytes("block:\n  rows:\n    - token: "+configtest.LeakedSecret+"\n"), yamlParser{}), WithSkipValidation())
+		WithBaseProvider(configtest.RawBytes("block:\n  rows:\n    - token: "+configtest.LeakedSecret+"\n"), YAMLParser()), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
 	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	assert.Contains(t, err.Error(), "'block'")
@@ -217,7 +217,7 @@ func TestLoad_DecodeErrorWithholdsSelfDecodingStructs(t *testing.T) {
 		type cfg struct {
 			Block remainDecode `config:"block"`
 		}
-		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("block:\n  token: "+configtest.LeakedSecret+"\n"), yamlParser{}), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("block:\n  token: "+configtest.LeakedSecret+"\n"), YAMLParser()), WithSkipValidation())
 		require.ErrorIs(t, err, ErrValidation)
 		assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 		assert.Contains(t, err.Error(), "may hold a sensitive value")

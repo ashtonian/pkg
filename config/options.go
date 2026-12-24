@@ -238,7 +238,8 @@ func withFiles(paths []string, required bool) Option {
 // suffix without its leading dot gets one. A nil p removes suffix's parser,
 // leaving its files to a shorter suffix.
 //
-// The JSON parser reads one object. Integers decode as integers, a key set
+// [YAMLParser] is the built-in YAML parser, for another suffix. The JSON parser
+// reads one object. Integers decode as integers, a key set
 // twice in one object fails the load, and a parse error names its line. The
 // YAML parser reads one document and refuses a file holding more, and a key
 // with nothing after it sets nothing, where a written null clears. The error
@@ -329,7 +330,8 @@ func WithDefaults(defaults map[string]any) Option {
 // above the defaults and below the config files — the place for a remote
 // store (Consul, etcd, S3) that local files and the environment refine. parser is nil for a provider that
 // returns a map (Read), or the parser for one that returns bytes
-// (ReadBytes): a file, an HTTP body. Base providers load in the order added.
+// (ReadBytes): a file, an HTTP body. [YAMLParser] is the one for YAML. Base
+// providers load in the order added.
 //
 // A provider that implements [ContextProvider] is read with the load's
 // context. A provider whose read fails or panics fails the load with

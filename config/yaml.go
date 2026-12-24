@@ -14,16 +14,36 @@ import (
 )
 
 // yamlParser parses YAML config files: one mapping, or an empty document,
-// which sets nothing. A key with nothing after it sets nothing either. A key is
-// the text the file writes, and an integer is a schema.WrittenInteger, so that
-// the types reading them, a map's key type or a field's, decide what they are.
+// which sets nothing. A key with nothing after it sets nothing either.
 type yamlParser struct{}
+
+// YAMLParser returns the parser that reads .yaml files, for YAML that comes
+// from elsewhere: a provider that returns bytes, or files of another suffix
+// (see [WithFileParser]). Given to an option it reads an integer by its field's
+// type, so mode: 644 is mode 0644 for an fs.FileMode, which no parser that
+// returns only YAML's numbers can do. Its own Unmarshal, called directly or by
+// a parser that wraps it, returns those numbers.
+func YAMLParser() Parser {
+	return yamlParser{}
+}
 
 // errManyDocuments is a YAML file with more than one document. Its text
 // quotes nothing of the file, so a ParseError shows it.
 var errManyDocuments = errors.New("it holds more than one YAML document, and a config file is one")
 
-func (yamlParser) Unmarshal(b []byte) (map[string]any, error) {
+func (p yamlParser) Unmarshal(b []byte) (map[string]any, error) {
+	written, err := p.unmarshalWritten(b)
+	if err != nil {
+		return nil, err
+	}
+	tree, _ := schema.YAMLNumbers(written).(map[string]any)
+	return tree, nil
+}
+
+// unmarshalWritten is Unmarshal for a load. A key is the text the file writes,
+// and an integer is a schema.WrittenInteger, so that the types reading them, a
+// map's key type or a field's, decide what they are.
+func (yamlParser) unmarshalWritten(b []byte) (map[string]any, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	var doc yaml.Node
 	err := dec.Decode(&doc)

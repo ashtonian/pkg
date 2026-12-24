@@ -229,7 +229,7 @@ Load options (`Option`):
 | `WithVariableFilter(fn)` | none | Claim otherwise unmatched names when fn returns true; last call wins, nil clears. |
 | `WithVariablesOf[T](prefixes...)` | none | Claim every name a load of `T` under `prefixes` reads: another service's variables in a shared environment. Repeated calls accumulate; a `T` a load would refuse fails the load with `ErrSchema`. |
 | `WithDefaults(map)` | none | Defaults by dotted path, above the code defaults (`SetDefaults`) and tags; repeated calls merge. |
-| `WithBaseProvider(p, parser, opts...)` | none | A provider below the files. |
+| `WithBaseProvider(p, parser, opts...)` | none | A provider below the files. `parser` is nil for one that returns keys; `YAMLParser()` reads one that returns YAML as a `.yaml` file is read. |
 | `WithOverrideProvider(p, parser, opts...)` | none | A provider above the environment. |
 | `WithBaseEntries(read, opts...)`, `WithOverrideEntries(read, opts...)` | none | Stored entries keyed in the key grammar, read with the load's context on every load, among the base or override providers in the order added. An entry whose key does not parse or holds `[*]` cannot be set, and is never an unknown key ([stored entries](sources.md#stored-entries)). |
 | `WithDecodeHook(h)` | none | A mapstructure decode hook, run before the built-in ones. |

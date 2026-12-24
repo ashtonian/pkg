@@ -66,7 +66,7 @@ func TestLoad_SourcePrecedence(t *testing.T) {
 	configtest.WriteFile(t, file, "c: file\nd: file\ne: file\n")
 	got, err := Load[layered](t.Context(),
 		WithDefaults(map[string]any{"a": "defaults", "b": "defaults", "c": "defaults", "d": "defaults", "e": "defaults"}),
-		WithBaseProvider(configtest.RawBytes("b: base\nc: base\nd: base\ne: base\n"), yamlParser{}),
+		WithBaseProvider(configtest.RawBytes("b: base\nc: base\nd: base\ne: base\n"), YAMLParser()),
 		WithFile(file),
 		WithEnvPrefix("LAYER"),
 		WithEnviron(func() []string {
@@ -332,7 +332,7 @@ func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 	strict := func(t *testing.T, source string, opts ...Option) (*cfg, error) {
 		t.Helper()
 		strict, err := Load[cfg](t.Context(), append([]Option{
-			WithBaseProvider(configtest.RawBytes(source), yamlParser{}), WithSkipValidation(),
+			WithBaseProvider(configtest.RawBytes(source), YAMLParser()), WithSkipValidation(),
 		}, opts...)...)
 		return strict, err
 	}
@@ -373,11 +373,11 @@ func TestLoad_KeySpellingFollowsTheField(t *testing.T) {
 	type cfg struct {
 		Port int `config:"port" default:"8080"`
 	}
-	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("Port: 9000\n"), yamlParser{}))
+	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("Port: 9000\n"), YAMLParser()))
 	require.NoError(t, err)
 	assert.Equal(t, 9000, got.Port, "a higher source wins over the default whatever its letter case")
 
-	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("port: 1\nPort: 2\n"), yamlParser{}))
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("port: 1\nPort: 2\n"), YAMLParser()))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `port (as "Port" and "port")`)
 }
@@ -404,14 +404,14 @@ func TestLoad_ParseErrorQuotesNothing(t *testing.T) {
 	assert.Positive(t, pe.Line, "the line the parser named")
 	assert.Contains(t, err.Error(), fmt.Sprintf("at line %d", pe.Line))
 
-	_, err = Load[cfg](t.Context(), WithOverrideProvider(configtest.RawBytes("token: !!int "+configtest.LeakedSecret+"\n"), yamlParser{}))
+	_, err = Load[cfg](t.Context(), WithOverrideProvider(configtest.RawBytes("token: !!int "+configtest.LeakedSecret+"\n"), YAMLParser()))
 	require.ErrorIs(t, err, ErrSource)
 	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, "override provider 0", pe.Source)
 
 	// A value that reads like a location is not taken for one.
-	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("token: !!int line 8421\n"), yamlParser{}))
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("token: !!int line 8421\n"), YAMLParser()))
 	require.ErrorAs(t, err, &pe)
 	assert.Zero(t, pe.Line)
 	assert.NotContains(t, err.Error(), "8421")
@@ -433,7 +433,7 @@ func TestLoad_ElementDefaults(t *testing.T) {
 		Optional map[string]*limits `config:"optional"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(configtest.RawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off: null\n"), yamlParser{}),
+		WithBaseProvider(configtest.RawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off: null\n"), YAMLParser()),
 		WithEnvPrefix("APP"),
 		WithEnviron(func() []string {
 			values := []string{"APP_FEATURES_DEVICES_NAME=d"}
