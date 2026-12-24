@@ -139,9 +139,22 @@ type tagNaming struct {
 	json bool
 }
 
+// presetName is the option that sets n, for the text of an error.
+func (n *tagNaming) presetName() string {
+	if n.json {
+		return "WithJSONFields"
+	}
+	return "WithTaggedFields"
+}
+
 // errJSONConvention refuses a TagOption that would change a convention
 // WithJSONFields fixes.
 var errJSONConvention = errors.New("WithJSONFields already names untagged fields, promotes embedded structs and reads \"-,\" as encoding/json does")
+
+var (
+	errNilUntaggedName = errors.New("UntaggedName: the function is nil")
+	errNilValidName    = errors.New("ValidName: the function is nil")
+)
 
 // TagOption adjusts the naming convention of [WithTaggedFields] or [WithJSONFields].
 type TagOption func(*tagNaming) error
@@ -157,7 +170,7 @@ func UntaggedName(name func(goName string) string) TagOption {
 			return errJSONConvention
 		}
 		if name == nil {
-			return ErrSchema
+			return errNilUntaggedName
 		}
 		n.untagged = name
 		return nil
@@ -217,7 +230,7 @@ func KeepHidden() TagOption {
 func ValidName(valid func(name string) error) TagOption {
 	validName := func(n *tagNaming) error {
 		if valid == nil {
-			return ErrSchema
+			return errNilValidName
 		}
 		n.valid = valid
 		return nil
@@ -324,16 +337,19 @@ func taggedFields(naming tagNaming, options []TagOption) Option {
 
 func configureTags(naming tagNaming, options []TagOption) (*tagNaming, error) {
 	if naming.key == "" {
-		return nil, ErrSchema
+		err := fmt.Errorf("%s: the tag key is empty", naming.presetName())
+		return nil, err
 	}
 	for _, c := range naming.key {
 		if c <= ' ' || c == ':' || c == '"' || c == 0x7f {
-			return nil, ErrSchema
+			err := fmt.Errorf("%s: the tag key %q holds a space, control character, colon or quote", naming.presetName(), naming.key)
+			return nil, err
 		}
 	}
 	for _, option := range options {
 		if option == nil {
-			return nil, ErrSchema
+			err := fmt.Errorf("%s: a nil TagOption", naming.presetName())
+			return nil, err
 		}
 		err := option(&naming)
 		if err != nil {

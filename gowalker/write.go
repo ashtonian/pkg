@@ -91,9 +91,9 @@ func (a *Accessor) SetValue(root, input reflect.Value, options ...WriteOption) e
 		err = failure("set", ErrAccess, slot.value.Type(), a.path, len(a.steps)-1, nil)
 		return err
 	}
-	prepared, err := assignment(input, slot.value.Type(), settings.checked)
-	if err != nil {
-		err = failure("set", err, slot.value.Type(), a.path, len(a.steps)-1, nil)
+	prepared, kind, cause := assignment(input, slot.value.Type(), settings.checked)
+	if kind != nil {
+		err = failure("set", kind, slot.value.Type(), a.path, len(a.steps)-1, cause)
 		return err
 	}
 	slot.put(prepared)

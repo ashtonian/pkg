@@ -35,10 +35,11 @@ var (
 )
 
 // Error describes a failed operation. Its text names the operation, the Go type
-// involved and the cause, such as a resolver's error or a [NameConflict]. It
-// never includes path steps, values or struct tags, because map keys, values
-// and tag values such as defaults can be caller data or secrets; Path and Step
-// carry the location for caller-controlled display, and Type the full type.
+// involved and the cause: a resolver's error, a [NameConflict], the option New
+// refused and why, or the type of the input Set refused. It never includes path
+// steps, values or struct tags, because map keys, values and tag values such as
+// defaults can be caller data or secrets; Path and Step carry the location for
+// caller-controlled display, and Type the full type.
 // Step is the zero-based path step that failed, or -1 for a root/schema error.
 // TypeRoute identifies a schema location for type walks, without inventing a
 // live map key or collection index.

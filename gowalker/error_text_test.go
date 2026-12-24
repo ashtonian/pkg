@@ -152,6 +152,101 @@ func TestErrorTextOmitsTagsOfAnUnnamedRoot(t *testing.T) {
 	}
 }
 
+// New names the option it refuses, once, and the rule the option enforces.
+func TestNewNamesTheInvalidOption(t *testing.T) {
+	limits := func(change func(*gowalker.Limits)) gowalker.Option {
+		l := gowalker.DefaultLimits()
+		change(&l)
+		option := gowalker.WithLimits(l)
+		return option
+	}
+	tests := []struct {
+		name   string
+		option gowalker.Option
+		want   string
+	}{
+		{"nil option", nil, "a nil Option"},
+		{"nil resolver", gowalker.WithFieldResolver(nil), "WithFieldResolver: the resolver is nil"},
+		{"nil classifier", gowalker.WithAtomicType(nil), "WithAtomicType: the function is nil"},
+		{"no interfaces", gowalker.WithAtomicImplementers(), "WithAtomicImplementers: no interface types given"},
+		{"nil interface type", gowalker.WithAtomicImplementers(nil), "WithAtomicImplementers: <nil> is not an interface type"},
+		{"not an interface", gowalker.WithAtomicImplementers(reflect.TypeFor[error](), secretType), "WithAtomicImplementers: struct { Password string } is not an interface type"},
+		{"negative capacity", gowalker.WithCacheCapacity(-1), "WithCacheCapacity: the capacity is -1; it must be at least 0"},
+		{"no types", limits(func(l *gowalker.Limits) { l.MaxTypes = 0 }), "WithLimits: MaxTypes is 0; every limit must be at least 1"},
+		{"no fields", limits(func(l *gowalker.Limits) { l.MaxFields = -2 }), "WithLimits: MaxFields is -2; every limit must be at least 1"},
+		{"no depth", limits(func(l *gowalker.Limits) { l.MaxDepth = 0 }), "WithLimits: MaxDepth is 0; every limit must be at least 1"},
+		{"no path steps", limits(func(l *gowalker.Limits) { l.MaxPathSteps = 0 }), "WithLimits: MaxPathSteps is 0; every limit must be at least 1"},
+		{"nil untagged name", gowalker.WithTaggedFields("db", gowalker.UntaggedName(nil)), "UntaggedName: the function is nil"},
+		{"nil valid name", gowalker.WithJSONFields("json", gowalker.ValidName(nil)), "ValidName: the function is nil"},
+		{"nil tag option", gowalker.WithTaggedFields("db", nil), "WithTaggedFields: a nil TagOption"},
+		{"nil JSON tag option", gowalker.WithJSONFields("json", nil), "WithJSONFields: a nil TagOption"},
+		{"empty tag key", gowalker.WithTaggedFields(""), "WithTaggedFields: the tag key is empty"},
+		{"empty JSON tag key", gowalker.WithJSONFields(""), "WithJSONFields: the tag key is empty"},
+		{"invalid tag key", gowalker.WithTaggedFields("db:"), `WithTaggedFields: the tag key "db:" holds a space, control character, colon or quote`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The first invalid option is the one reported.
+			_, err := gowalker.New(tt.option, gowalker.WithCacheCapacity(-9))
+			if !errors.Is(err, gowalker.ErrSchema) {
+				t.Fatalf("got %v, want ErrSchema", err)
+			}
+			want := "gowalker: new: invalid schema: " + tt.want
+			text := err.Error()
+			if text != want {
+				t.Errorf("text %q, want %q", text, want)
+			}
+		})
+	}
+}
+
+// Set names the type it refuses, and WithCheckedNumbers when that would accept
+// the value, and never the value.
+func TestSetNamesTheRefusedType(t *testing.T) {
+	type row struct {
+		I8  int8
+		U8  uint8
+		Int int
+		Ptr *int
+	}
+	checked := []gowalker.WriteOption{gowalker.WithCheckedNumbers()}
+	tests := []struct {
+		name    string
+		field   string
+		input   any
+		options []gowalker.WriteOption
+		is      error
+		want    string
+	}{
+		{"a number checked conversion accepts", "I8", 5, nil, gowalker.ErrType, "int8: incompatible type: the input is int; WithCheckedNumbers allows exact numeric conversion"},
+		{"a number checked conversion refuses", "I8", 300, nil, gowalker.ErrType, "int8: incompatible type: the input is int"},
+		{"text", "Int", secretMarker, nil, gowalker.ErrType, "int: incompatible type: the input is string"},
+		{"an unnamed struct with a tag", "Int", reflect.Zero(secretType).Interface(), nil, gowalker.ErrType, "int: incompatible type: the input is struct { Password string }"},
+		{"an untyped nil", "Ptr", nil, nil, gowalker.ErrType, "*int: incompatible type: the input is an untyped nil"},
+		{"a fraction, checked", "Int", 1.5, checked, gowalker.ErrConversion, "int: lossy or unsupported conversion: the input is float64"},
+		{"an overflow, checked", "U8", 300, checked, gowalker.ErrConversion, "uint8: lossy or unsupported conversion: the input is int"},
+		{"text, checked", "Int", secretMarker, checked, gowalker.ErrConversion, "int: lossy or unsupported conversion: the input is string"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var r row
+			err := gowalker.Set(&r, tt.field, tt.input, tt.options...)
+			if !errors.Is(err, tt.is) {
+				t.Fatalf("got %v, want %v", err, tt.is)
+			}
+			want := "gowalker: set " + tt.want
+			text := err.Error()
+			if text != want {
+				t.Errorf("text %q, want %q", text, want)
+			}
+			var zero row
+			if r != zero {
+				t.Errorf("the refused write left %+v", r)
+			}
+		})
+	}
+}
+
 // TypeText prints a type as reflect does, less its struct tags.
 func TestTypeText(t *testing.T) {
 	tests := []struct {
