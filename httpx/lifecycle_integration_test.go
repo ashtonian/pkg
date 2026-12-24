@@ -75,17 +75,9 @@ func TestLifecycleClosesOnlyOwnedBaseConnections(t *testing.T) {
 			client, err := NewClient(WithLifecycle(l))
 			return client, err
 		}, 2},
-		{"Chain base", func(l *Lifecycle) (*http.Client, error) {
-			clientWithLifecycle, err := NewChain(WithCompressionT()).ClientWithLifecycle(l, nil, 0)
-			return clientWithLifecycle, err
-		}, 2},
 		{"WithTransport base", func(l *Lifecycle) (*http.Client, error) {
 			client, err := NewClient(WithTransport(supplied), WithLifecycle(l))
 			return client, err
-		}, 1},
-		{"Chain supplied base", func(l *Lifecycle) (*http.Client, error) {
-			clientWithLifecycle, err := NewChain(WithCompressionT()).ClientWithLifecycle(l, supplied, 0)
-			return clientWithLifecycle, err
 		}, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

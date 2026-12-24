@@ -41,10 +41,15 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"time"
 
 	"github.com/ashtonian/pkg/httpx"
 )
+
+// page is the part of the reply the program prints. httpbin answers with
+// the URL it was asked for.
+type page struct {
+	URL string `json:"url"`
+}
 
 func main() {
 	err := run(context.Background(), os.Getenv("API_URL"), os.Stdout)
@@ -58,45 +63,24 @@ func run(ctx context.Context, endpoint string, out io.Writer) (err error) {
 	if endpoint == "" {
 		endpoint = "https://httpbin.org/etag/httpx-demo"
 	}
-	// Layers are listed from innermost to outermost; a nil base builds
-	// NewBaseTransport's defaults.
-	transport, err := httpx.NewChain(
-		httpx.WithCompressionT(),
-		httpx.WithRetryT(httpx.WithMaxAttempts(3),
-			httpx.WithBackoff(100*time.Millisecond, time.Second, 2)),
-	).Build(nil)
+	// Compression, safe retries and timeouts, plus an opt-in cache whose
+	// background work the Lifecycle stops.
+	var background httpx.Lifecycle
+	defer func() { err = errors.Join(err, background.Close()) }()
+	client, err := httpx.NewStandard(httpx.WithCache(nil), httpx.WithLifecycle(&background))
 	if err != nil {
 		return err
 	}
-	cache, err := httpx.NewCacheTransport(transport, nil) // Bounded private cache.
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
-	defer client.CloseIdleConnections()
-	defer func() { err = errors.Join(err, cache.Close()) }()
 
 	for range 2 { // The server's cache headers decide: fresh hit or revalidation.
-		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return err
-		}
+		var got page
 		var resp *http.Response
-		resp, err = client.Do(req)
+		// A status outside 2xx is an error; the body is decoded and closed.
+		got, resp, err = httpx.Get[page](ctx, client, endpoint)
 		if err != nil {
 			return err
 		}
-		body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
-		err = errors.Join(readErr, resp.Body.Close())
-		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("HTTP %d", resp.StatusCode)
-			return err
-		}
-		_, err = fmt.Fprintf(out, "HTTP %d; %s\n%s\n", resp.StatusCode, resp.Header.Get("Cache-Status"), body)
+		_, err = fmt.Fprintf(out, "HTTP %d; %s\n%s\n", resp.StatusCode, resp.Header.Get("Cache-Status"), got.URL)
 		if err != nil {
 			return err
 		}
@@ -106,10 +90,11 @@ func run(ctx context.Context, endpoint string, out io.Writer) (err error) {
 ```
 
 Run `go run ./examples/quickstart` from this module. It fetches httpbin's ETag
-endpoint twice; set `API_URL` to use another complete URL. Cache headers decide
-whether the second GET is a fresh hit, a conditional revalidation or a new
-fetch. The [integration tests](examples/quickstart/main_integration_test.go)
-exercise retries, gzip, ETags and 304 reuse against a local HTTP server.
+endpoint twice; set `API_URL` to use another complete URL that answers with a
+JSON object. Cache headers decide whether the second GET is a fresh hit, a
+conditional revalidation or a new fetch. The
+[integration tests](examples/quickstart/main_integration_test.go) exercise
+retries, gzip, ETags and 304 reuse against a local HTTP server.
 
 ## Features
 
@@ -167,27 +152,31 @@ default.
 
 ### Order layers yourself
 
-A `Chain` lists layers innermost first and `Build` wraps a base transport.
-Here the cache wraps the chain, so a cache hit skips retry and compression.
-`DefaultChain`, `ResilientChain` and `APIClientChain` are
-[ready-made chains](docs/reference.md#preset-chains).
+Each constructor wraps the transport before it, so nesting them gives any
+order. Here the cache is outermost, so a cache hit skips retry and
+compression. `NewClient` with `WithTransport` puts the stack on a client with
+a timeout and the [QUERY redirect check](docs/requests.md#query-redirects).
 
 ```go
-transport, err := httpx.NewChain(
-	httpx.WithCompressionT(),
-	httpx.WithRetryT(httpx.WithMaxAttempts(3)),
-).Build(http.DefaultTransport)
+compressed, err := httpx.NewCompressionTransport(http.DefaultTransport)
 if err != nil {
 	return err
 }
-cache, err := httpx.NewCacheTransport(transport, nil)
+retrying, err := httpx.NewRetryTransport(compressed, httpx.WithMaxAttempts(3))
 if err != nil {
 	return err
 }
-client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
-// Defers run in reverse: the cache closes before the idle connections.
-defer client.CloseIdleConnections()
+cache, err := httpx.NewCacheTransport(retrying, nil)
+if err != nil {
+	return err
+}
+// The cache is this code's to close: a Lifecycle owns only what
+// NewClient builds.
 defer func() { err = errors.Join(err, cache.Close()) }()
+client, err := httpx.NewClient(
+	httpx.WithTransport(cache),
+	httpx.WithTimeout(10*time.Second),
+)
 ```
 
 ### Retry safely

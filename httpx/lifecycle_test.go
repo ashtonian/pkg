@@ -49,21 +49,6 @@ var lifecycleBuilders = []struct {
 		}
 		return c.Transport, nil
 	}},
-	{"Chain.BuildWithLifecycle", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
-		newChain, err := NewChain(WithRetryT(), WithCacheT(nil)).BuildWithLifecycle(l, base)
-		return newChain, err
-	}},
-	{"Chain.ClientWithLifecycle", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
-		c, err := NewChain(WithCacheT(nil)).ClientWithLifecycle(l, base, 0)
-		if err != nil {
-			return nil, err
-		}
-		return c.Transport, nil
-	}},
-	{"ResilientChain", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
-		resilientChain, err := ResilientChain().BuildWithLifecycle(l, base)
-		return resilientChain, err
-	}},
 }
 
 // Closing idle connections leaves a builder's cache refreshing; closing its
@@ -114,7 +99,8 @@ func TestLifecycleConcurrentClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var finished atomic.Int32
 		var life Lifecycle
-		rt := must(NewChain(WithCacheT(nil)).BuildWithLifecycle(&life, refreshOrigin(&finished)))
+		client := must(NewClient(WithTransport(refreshOrigin(&finished)), WithCache(nil), WithLifecycle(&life)))
+		rt := client.Transport
 		get(t, rt, itemsURL)
 		get(t, rt, itemsURL)
 		synctest.Wait()
@@ -144,58 +130,39 @@ func TestLifecycleConcurrentClose(t *testing.T) {
 // A Lifecycle with no background work closes promptly, and never closes a
 // caller-supplied base's connections; CloseIdleConnections still reaches it.
 func TestLifecycleLeavesSuppliedBase(t *testing.T) {
-	for _, withCache := range []bool{false, true} {
-		for _, b := range []struct {
-			name  string
-			build func(*Lifecycle, http.RoundTripper) (http.RoundTripper, error)
-		}{
-			{"NewClient", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
-				opts := []Option{WithTransport(base), WithLifecycle(l)}
-				if withCache {
-					opts = append(opts, WithCache(nil))
-				}
-				c, err := NewClient(opts...)
-				if err != nil {
-					return nil, err
-				}
-				return c.Transport, nil
-			}},
-			{"Chain", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
-				chain := NewChain(WithCompressionT())
-				if withCache {
-					chain = chain.Append(WithCacheT(nil))
-				}
-				roundTripper, err := chain.BuildWithLifecycle(l, base)
-				return roundTripper, err
-			}},
-		} {
-			name := b.name
-			if withCache {
-				name += "/cache"
+	for _, tt := range []struct {
+		name      string
+		withCache bool
+	}{
+		{"no cache", false},
+		{"cache", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := &idleCounter{RoundTripper: &origin{respond: func(int, *http.Request) *http.Response {
+				respond := reply(200, "ok", "Cache-Control", "max-age=60")
+				return respond
+			}}}
+			var life Lifecycle
+			opts := []Option{WithTransport(base), WithLifecycle(&life)}
+			if tt.withCache {
+				opts = append(opts, WithCache(nil))
 			}
-			t.Run(name, func(t *testing.T) {
-				base := &idleCounter{RoundTripper: &origin{respond: func(int, *http.Request) *http.Response {
-					respond := reply(200, "ok", "Cache-Control", "max-age=60")
-					return respond
-				}}}
-				var life Lifecycle
-				rt := must(b.build(&life, base))
-				get(t, rt, itemsURL)
-				err := life.Close()
-				if err != nil {
-					t.Fatal(err)
-				}
-				closes := base.closes.Load()
-				if closes != 0 {
-					t.Fatal("Close closed the idle connections of a supplied base")
-				}
-				(&http.Client{Transport: rt}).CloseIdleConnections()
-				closes = base.closes.Load()
-				if closes != 1 {
-					t.Fatalf("CloseIdleConnections reached the base %d times, want 1", base.closes.Load())
-				}
-			})
-		}
+			client := must(NewClient(opts...))
+			get(t, client.Transport, itemsURL)
+			err := life.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			closes := base.closes.Load()
+			if closes != 0 {
+				t.Fatal("Close closed the idle connections of a supplied base")
+			}
+			client.CloseIdleConnections()
+			closes = base.closes.Load()
+			if closes != 1 {
+				t.Fatalf("CloseIdleConnections reached the base %d times, want 1", closes)
+			}
+		})
 	}
 }
 
@@ -234,39 +201,15 @@ func TestLifecycleLeavesBorrowedResources(t *testing.T) {
 		}
 	})
 
-	t.Run("caller cache in a custom layer", func(t *testing.T) {
-		shared := must(NewCacheTransport(ok, nil))
-		defer shared.Close()
-		var own *CacheTransport
+	t.Run("another client's cache as the base", func(t *testing.T) {
+		earlier := must(NewClient(WithTransport(ok), WithCache(nil)))
+		beneath := earlier.Transport.(*CacheTransport)
+		defer func() { must(0, beneath.Close()) }()
 		var life Lifecycle
-		must(NewChain(
-			func(http.RoundTripper) (http.RoundTripper, error) { return shared, nil },
-			func(rt http.RoundTripper) (http.RoundTripper, error) {
-				c, err := NewCacheTransport(rt, nil)
-				own = c
-				return c, err
-			},
-		).BuildWithLifecycle(&life, ok))
-		defer own.Close()
+		must(NewClient(WithTransport(beneath), WithCache(nil), WithLifecycle(&life)))
 		must(0, life.Close())
-		if !open(shared) || !open(own) {
-			t.Errorf("closed caches a custom layer supplied: shared open=%v, constructed open=%v", open(shared), open(own))
-		}
-	})
-
-	t.Run("cache of an earlier build as base", func(t *testing.T) {
-		earlier := must(NewChain(WithCacheT(nil)).Build(ok)).(*CacheTransport)
-		defer earlier.Close()
-		detached := must(WithCacheT(nil)(ok)).(*CacheTransport) // a layer function called outside any build
-		defer detached.Close()
-		for _, base := range []*CacheTransport{earlier, detached} {
-			var life Lifecycle
-			passThrough := func(rt http.RoundTripper) (http.RoundTripper, error) { return rt, nil }
-			must(NewChain(passThrough, WithCacheT(nil)).BuildWithLifecycle(&life, base))
-			must(0, life.Close())
-			if !open(base) {
-				t.Error("closed a cache it was given as the base")
-			}
+		if !open(beneath) {
+			t.Error("closed a cache it was given as the base")
 		}
 	})
 
@@ -312,10 +255,6 @@ func TestLifecycleRefusesBuilds(t *testing.T) {
 		{"NewClient nil", func() error { _, err := NewClient(WithLifecycle(nil)); return err }},
 		{"NewClient closed", func() error { _, err := NewClient(WithCache(nil), WithLifecycle(&closed)); return err }},
 		{"NewStandard closed", func() error { _, err := NewStandard(WithLifecycle(&closed)); return err }},
-		{"BuildWithLifecycle nil", func() error { _, err := NewChain().BuildWithLifecycle(nil, ok); return err }},
-		{"BuildWithLifecycle closed", func() error { _, err := NewChain(WithCacheT(nil)).BuildWithLifecycle(&closed, ok); return err }},
-		{"ClientWithLifecycle nil", func() error { _, err := NewChain().ClientWithLifecycle(nil, ok, 0); return err }},
-		{"ClientWithLifecycle closed", func() error { _, err := NewChain().ClientWithLifecycle(&closed, ok, 0); return err }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.build()
@@ -328,23 +267,23 @@ func TestLifecycleRefusesBuilds(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		life  *Lifecycle
-		after TransportFunc
+		later []Option
 	}{
 		{"closed lifecycle", &closed, nil},
-		{"invalid later layer", new(Lifecycle), WithRetryT(WithMaxAttempts(0))},
+		// The auth layer is built after the cache.
+		{"invalid later layer", new(Lifecycle), []Option{WithAuth("not a url", NewBearerTokenProvider("token"))}},
 	} {
 		t.Run("failed build closes its cache/"+tt.name, func(t *testing.T) {
 			var built *CacheTransport
-			chain := NewChain(WithCacheT(nil), func(rt http.RoundTripper) (http.RoundTripper, error) {
-				built = rt.(*CacheTransport)
-				return rt, nil
-			})
-			if tt.after != nil {
-				chain = chain.Append(tt.after)
-			}
-			_, err := chain.BuildWithLifecycle(tt.life, ok)
+			capture := func(c *CacheTransport) { built = c }
+			opts := []Option{WithTransport(ok), WithCache(nil, capture), WithLifecycle(tt.life)}
+			opts = append(opts, tt.later...)
+			_, err := NewClient(opts...)
 			if err == nil {
 				t.Fatal("build succeeded")
+			}
+			if built == nil {
+				t.Fatal("the build failed before it constructed its cache")
 			}
 			err = built.closeCtx.Err()
 			if err == nil {

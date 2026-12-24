@@ -6,7 +6,7 @@
 
 Go's transport negotiates and decodes gzip when a request names no
 `Accept-Encoding`, and so does httpx's base transport: a client from
-`NewClient` or `Chain.Client` without the compression layer gets gzip as a
+`NewClient` without the compression layer gets gzip as a
 plain `http.Client` does. Use `CompressionTransport` when you want an
 explicit, composable policy: gzip and deflate support, optional Brotli,
 configurable accepted encodings, or a custom compressor. Your requests and
@@ -35,8 +35,7 @@ own implementation of an encoding, which is used whether they come before or
 after `WithEncodings`; for one encoding the last of them wins. Every listed
 encoding needs that implementation or a registered compressor. Encoding names
 compare case-insensitively, in these options and in the compressor registry.
-`NewChain` uses the same options through
-`WithCompressionT`; the client builders use `WithCompression`.
+The client builders take the same options through `WithCompression`.
 
 The layer supplies `Accept-Encoding` when it is absent and decodes supported
 response `Content-Encoding` values. An explicit request header is preserved.

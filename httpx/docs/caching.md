@@ -106,12 +106,13 @@ nothing else. The key hashes the values of:
 
 Name with `WithCacheIdentityHeaders` every other header that identifies the
 caller: a tenant or policy header, one set by a `FuncAuthProvider` or your own
-`AuthProvider`, and in a chain you compose yourself an API key header without a
-credential word in its name.
+`AuthProvider`, and, when you stack the constructors yourself, an API key header
+without a credential word in its name.
 
 A caller the request does not name needs a separate store: a client
-certificate, or an identity hidden inside a custom transport. Custom chains must
-put auth outside cache so credentials exist when the cache key is computed.
+certificate, or an identity hidden inside a custom transport. When you stack the
+constructors yourself, put auth outside the cache, so that the credentials exist
+when the cache key is computed.
 
 A change in one of those values creates a distinct partition, so a rotated
 bearer token or session cookie starts a cold one; entries under the old value
@@ -276,9 +277,9 @@ leaves the stale entry in place, a 304 updates it, and any other response
 replaces it, or removes it when that response cannot be stored (a 401, for
 instance). Closing idle connections does not stop
 them. `CacheTransport.Close()` cancels them and waits; the direct constructor
-returns that handle. A cache that `WithCache` or a `WithCacheT` layer
-constructs belongs to the build: give the builder a `Lifecycle` and close it
-at shutdown, once the client's callers have stopped:
+returns that handle. A cache that `WithCache` constructs belongs to the
+build: give the builder a `Lifecycle` and close it at shutdown, once the
+client's callers have stopped:
 
 ```go
 var background httpx.Lifecycle
@@ -292,13 +293,11 @@ if err != nil {
 defer func() { err = errors.Join(err, background.Close()) }()
 ```
 
-For a chain, including `ResilientChain` and `APIClientChain`, use
-`Chain.BuildWithLifecycle(&background, base)` or
-`Chain.ClientWithLifecycle(&background, base, timeout)`. `Close` cancels each
-owned cache's refreshes and waits for them, then closes the idle connections
-of a base transport the builder constructed. It never closes a store, a base
-passed to `WithTransport` or `Build`, or a cache the caller constructed, even
-when `Unwrap` reaches it. See [builders and lifecycle](composition.md#optional-builders-and-lifecycle).
+`Close` cancels the owned cache's refreshes and waits for them, then closes
+the idle connections of a base transport the builder constructed. It never
+closes a store, a base passed to `WithTransport`, or a cache the caller
+constructed with `NewCacheTransport`, even when `Unwrap` reaches it; that
+cache is the caller's to close. See [builders and lifecycle](composition.md#optional-builders-and-lifecycle).
 
 A custom `CacheStore` implements one context-aware, error-bearing contract:
 

@@ -27,7 +27,7 @@ type AuthBinding struct {
 // only to requests for that binding's origin. At least one binding is
 // required; origins must be distinct.
 func NewAuthTransport(base http.RoundTripper, bindings ...AuthBinding) (*AuthTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("auth: base transport is nil")
 		return nil, err
 	}

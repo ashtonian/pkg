@@ -135,8 +135,12 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			return roundTripper, asRoundTripperErr
 		}},
 		{"cache", cfg.useCache, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			layerCache, newLayerCacheErr := newLayerCache(rt, cfg.cacheStore, cacheOpts...)
-			return layerCache, newLayerCacheErr
+			cacheTransport, cacheErr := NewCacheTransport(rt, cfg.cacheStore, cacheOpts...)
+			if cacheErr != nil {
+				return nil, cacheErr
+			}
+			owner.cache = cacheTransport
+			return cacheTransport, nil
 		}},
 		{"token auth", len(cfg.tokenBindings) > 0, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(NewTokenTransport(rt, cfg.tokenBindings...))
@@ -164,7 +168,6 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			err = fmt.Errorf("httpx: %s: %w", l.name, err)
 			return nil, err
 		}
-		owner.adopt(next, transport)
 		transport = next
 	}
 	finishErr := owner.finish(cfg.lifecycle)
@@ -196,7 +199,7 @@ func (cfg *clientConfig) baseTransport() (http.RoundTripper, error) {
 			err := invalidConfig("WithEgressPolicy cannot be combined with WithTransport; construct the guarded base explicitly")
 			return nil, err
 		}
-		if cfg.transport == nil {
+		if isNil(cfg.transport) {
 			err := invalidConfig("WithTransport requires a non-nil transport")
 			return nil, err
 		}

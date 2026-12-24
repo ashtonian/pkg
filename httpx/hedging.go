@@ -28,7 +28,7 @@ type HedgingOption func(*HedgingTransport)
 // delay is the time to wait before sending a hedge request.
 // By default, up to 2 concurrent requests are allowed.
 func NewHedgingTransport(base http.RoundTripper, delay time.Duration, opts ...HedgingOption) (*HedgingTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("hedging: base transport is nil")
 		return nil, err
 	}

@@ -100,7 +100,7 @@ type CompressionOption func(*CompressionTransport)
 //
 //	import _ "github.com/ashtonian/pkg/httpx/compress/brotli"
 func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) (*CompressionTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("compression: base transport is nil")
 		return nil, err
 	}

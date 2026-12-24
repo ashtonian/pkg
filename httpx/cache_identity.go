@@ -42,7 +42,7 @@ func (t *CacheTransport) detectedCredentials(h http.Header) []string {
 		if slices.Contains(t.identityHeaders, name) {
 			continue
 		}
-		if isCredentialHeader(name) {
+		if t.credentialHeaders.isCredentialHeader(name) {
 			names = append(names, name)
 		}
 	}
@@ -55,12 +55,14 @@ func (t *CacheTransport) detectedCredentials(h http.Header) []string {
 // headers and the detected ones name.
 func (t *CacheTransport) partitionKey(req *http.Request, detected []string) string {
 	var id strings.Builder
-	for _, name := range slices.Concat(t.identityHeaders, detected) {
-		for _, value := range headerValuesFold(req.Header, name) {
-			id.WriteString(name)
-			id.WriteByte(':')
-			id.WriteString(value)
-			id.WriteByte('\n')
+	for _, names := range [...][]string{t.identityHeaders, detected} {
+		for _, name := range names {
+			for _, value := range headerValuesFold(req.Header, name) {
+				id.WriteString(name)
+				id.WriteByte(':')
+				id.WriteString(value)
+				id.WriteByte('\n')
+			}
 		}
 	}
 	target := *req.URL

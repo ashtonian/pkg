@@ -18,8 +18,11 @@ import (
 
 const fetchTime = 150 * time.Millisecond
 
+// responder answers an origin's n-th request.
+type responder func(n int, r *http.Request) *http.Response
+
 // slowly makes respond take fetchTime, or until the request's context ends.
-func slowly(respond func(n int, r *http.Request) *http.Response) *origin {
+func slowly(respond responder) *origin {
 	o := &origin{respond: func(n int, r *http.Request) *http.Response {
 		select {
 		case <-time.After(fetchTime):
@@ -31,7 +34,7 @@ func slowly(respond func(n int, r *http.Request) *http.Response) *origin {
 	return o
 }
 
-func cacheable(body string) func(int, *http.Request) *http.Response {
+func cacheable(body string) responder {
 	respond := func(int, *http.Request) *http.Response {
 		response := reply(http.StatusOK, body, "Cache-Control", "max-age=60")
 		return response
@@ -224,15 +227,15 @@ func TestCacheWaiterCancelsAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := slowly(cacheable("b"))
 		ct := newCache(t, o)
-		short, cancel := context.WithTimeout(t.Context(), fetchTime/3)
-		defer cancel()
 
 		results := together(3, func(i int) outcome {
-			ctx := t.Context()
-			if i == 1 {
-				ctx = short
+			if i != 1 {
+				got := call(t.Context(), ct)
+				return got
 			}
-			got := call(ctx, ct)
+			short, cancel := context.WithTimeout(t.Context(), fetchTime/3)
+			defer cancel()
+			got := call(short, ct)
 			return got
 		})
 
@@ -268,7 +271,8 @@ func TestCacheSurvivesItsLeader(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := slowly(func(_ int, r *http.Request) *http.Response {
-					if r.Header.Get("X-Panic") != "" {
+					panics := r.Header.Get("X-Panic")
+					if panics != "" {
 						panic("transport bug")
 					}
 					response := reply(http.StatusOK, "b", "Cache-Control", "max-age=60")
@@ -530,7 +534,8 @@ func TestCacheCoalescesQueriesByBody(t *testing.T) {
 			req.Header.Set("Content-Type", ContentTypeJSON)
 			resp, err := ct.RoundTrip(req)
 			if err != nil {
-				return outcome{err: err}
+				failed := outcome{err: err}
+				return failed
 			}
 			_ = resp.Body.Close()
 			got := outcome{status: resp.Header.Get("Cache-Status")}
@@ -614,9 +619,11 @@ func TestStandardClientFallsBackToStaleAfterWaiting(t *testing.T) {
 		defer func() { _ = lifecycle.Close() }()
 		client := must(NewStandard(WithTransport(base), WithLifecycle(lifecycle), WithCache(nil, WithStaleIfError(time.Hour))))
 		get := func(int) outcome {
-			resp, err := client.Get(itemsURL)
+			req := must(http.NewRequestWithContext(t.Context(), http.MethodGet, itemsURL, nil))
+			resp, err := client.Do(req)
 			if err != nil {
-				return outcome{err: err}
+				failed := outcome{err: err}
+				return failed
 			}
 			body, err := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
