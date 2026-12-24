@@ -307,8 +307,9 @@ fresh, revalidates it with ETag or Last-Modified, and marks its responses with
 a `Cache-Status` header. Keys include the effective URL, every request header
 that holds a credential by its name, such as `Authorization`, `Cookie` and
 `X-Api-Key`, and the headers named by `WithCacheIdentityHeaders`. A
-`Set-Cookie` reaches only the caller whose request went to the origin. A nil
-store uses a bounded `MemoryCache`, and `Close` stops background revalidation.
+`Set-Cookie` reaches only the caller whose request went to the origin.
+Concurrent requests for one key share one origin request. A nil store uses a
+bounded `MemoryCache`, and `Close` stops background revalidation.
 
 ```go
 cache, err := httpx.NewCacheTransport(http.DefaultTransport, nil)
