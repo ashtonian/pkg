@@ -16,6 +16,7 @@ type HedgingTransport struct {
 	delay   time.Duration
 	max     int
 	hedgeIf func(*http.Request) bool
+	hook    MetricsHook
 }
 
 // HedgingOption configures a HedgingTransport.
@@ -54,6 +55,7 @@ func NewHedgingTransport(base http.RoundTripper, delay time.Duration, opts ...He
 	if err != nil {
 		return nil, err
 	}
+	t.hook = metricsHookOrNoop(t.hook)
 
 	return t, nil
 }
@@ -83,6 +85,15 @@ func WithMaxHedgedRequests(n int) HedgingOption {
 func WithHedgeIf(fn func(*http.Request) bool) HedgingOption {
 	hedgingOption := func(t *HedgingTransport) {
 		t.hedgeIf = fn
+	}
+	return hedgingOption
+}
+
+// WithHedgingHook sets the metrics hook that receives OnHedge and
+// OnHedgeWon.
+func WithHedgingHook(hook MetricsHook) HedgingOption {
+	hedgingOption := func(t *HedgingTransport) {
+		t.hook = hook
 	}
 	return hedgingOption
 }
@@ -163,6 +174,9 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 			pending--
 			if r.err == nil {
 				abandon(r.attempt, pending)
+				if r.attempt > 0 {
+					t.hook.OnHedgeWon(req, r.attempt+1)
+				}
 				release := func() { cancels[r.attempt](nil) }
 				hedge := releaseWhenBodyDone(r.resp, release)
 				return hedge, nil
@@ -183,6 +197,7 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 			}
 			launch(next)
 			pending++
+			t.hook.OnHedge(req, len(cancels))
 			if len(cancels) < t.max {
 				timer.Reset(delay)
 			}

@@ -89,28 +89,32 @@ func TestHedgingLaunchesAfterItsDelay(t *testing.T) {
 		launches []time.Duration
 		winner   string
 		took     time.Duration
+		hedges   int64
+		wins     int64
 	}{
 		{"a fast attempt is not hedged", time.Hour, nil, http.MethodGet,
-			func(int) time.Duration { return 10 * time.Millisecond }, []time.Duration{0}, "0", 10 * time.Millisecond},
+			func(int) time.Duration { return 10 * time.Millisecond }, []time.Duration{0}, "0", 10 * time.Millisecond, 0, 0},
 		{"a slow attempt is hedged and the hedge wins", 50 * time.Millisecond, nil, http.MethodGet,
-			slowFirst, []time.Duration{0, 50 * time.Millisecond}, "1", 50 * time.Millisecond},
+			slowFirst, []time.Duration{0, 50 * time.Millisecond}, "1", 50 * time.Millisecond, 1, 1},
 		{"two attempts by default", 10 * time.Millisecond, nil, http.MethodGet,
-			allSlow, []time.Duration{0, 10 * time.Millisecond}, "0", 500 * time.Millisecond},
+			allSlow, []time.Duration{0, 10 * time.Millisecond}, "0", 500 * time.Millisecond, 1, 0},
 		{"WithMaxHedgedRequests raises the cap", 10 * time.Millisecond, []HedgingOption{WithMaxHedgedRequests(3)}, http.MethodGet,
-			allSlow, []time.Duration{0, 10 * time.Millisecond, 20 * time.Millisecond}, "0", 500 * time.Millisecond},
+			allSlow, []time.Duration{0, 10 * time.Millisecond, 20 * time.Millisecond}, "0", 500 * time.Millisecond, 2, 0},
 		{"POST is not hedged by default", 10 * time.Millisecond, nil, http.MethodPost,
-			slowFirst, []time.Duration{0}, "0", time.Second},
+			slowFirst, []time.Duration{0}, "0", time.Second, 0, 0},
 		{"WithHedgeIf hedges POST", 10 * time.Millisecond, []HedgingOption{WithHedgeIf(func(r *http.Request) bool {
 			matched := r.Method == http.MethodPost
 			return matched
 		})}, http.MethodPost,
-			slowFirst, []time.Duration{0, 10 * time.Millisecond}, "1", 10 * time.Millisecond},
+			slowFirst, []time.Duration{0, 10 * time.Millisecond}, "1", 10 * time.Millisecond, 1, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				up := newHedgedUpstream(tt.latency)
-				winner, took := hedgedGet(t, must(NewHedgingTransport(up, tt.delay, tt.opts...)), tt.method)
+				hook := &CountingHook{}
+				opts := append([]HedgingOption{WithHedgingHook(hook)}, tt.opts...)
+				winner, took := hedgedGet(t, must(NewHedgingTransport(up, tt.delay, opts...)), tt.method)
 				synctest.Wait()
 				if winner != tt.winner || took != tt.took {
 					t.Errorf("attempt %s won after %v, want attempt %s after %v", winner, took, tt.winner, tt.took)
@@ -118,6 +122,10 @@ func TestHedgingLaunchesAfterItsDelay(t *testing.T) {
 				got := up.launches()
 				if !slices.Equal(got, tt.launches) {
 					t.Errorf("attempts launched at %v, want %v", got, tt.launches)
+				}
+				hedges, wins := hook.Hedges.Load(), hook.HedgeWins.Load()
+				if hedges != tt.hedges || wins != tt.wins {
+					t.Errorf("hook saw %d hedges and %d hedge wins, want %d and %d", hedges, wins, tt.hedges, tt.wins)
 				}
 			})
 		})

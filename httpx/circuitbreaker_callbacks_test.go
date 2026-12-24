@@ -6,16 +6,17 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// A retired breaker's last callback must arrive before any transitions from
-// the replacement. Otherwise a synchronous metrics hook can report closed
-// while the current breaker is open.
-func TestCircuitEvictionCallbacksPrecedeReplacement(t *testing.T) {
+// A retired breaker's last change must be reported before any from its
+// replacement. Otherwise a hook that keeps a gauge reports closed while the
+// current breaker is open.
+func TestCircuitReportsEvictionBeforeReplacement(t *testing.T) {
 	var gauge atomic.Int32
 	ct := callbackCircuit(t, func(_ Origin, _, to State) { gauge.Store(int32(to)) })
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, originA, nil)
@@ -28,7 +29,8 @@ func TestCircuitEvictionCallbacksPrecedeReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pause eviction after the registry removes A, before its callback.
+	// Pause eviction after the registry removes A, before its change is
+	// recorded.
 	evicting, release := make(chan struct{}), make(chan struct{})
 	original := ct.breakers.onEvict
 	ct.breakers.onEvict = func(origin Origin, b *breaker) {
@@ -48,40 +50,101 @@ func TestCircuitEvictionCallbacksPrecedeReplacement(t *testing.T) {
 	}
 	got, want := State(gauge.Load()), ct.State(o)
 	if got != want || want != StateOpen {
-		t.Fatalf("last callback = %s, retained breaker = %s; want open", got, want)
+		t.Fatalf("last change reported = %s, retained breaker = %s; want open", got, want)
 	}
 }
 
-func TestCircuitResetCallbacksPrecedeReplacement(t *testing.T) {
-	var gauge atomic.Int32
+// A hook that is still handling one change holds back neither the breaker
+// nor the request that causes the next change, and still receives the
+// changes in the order they happened.
+func TestCircuitHookDoesNotHoldBackStateChanges(t *testing.T) {
+	var rec transitions
 	resetting, release := make(chan struct{}), make(chan struct{})
-	ct := callbackCircuit(t, func(_ Origin, _, to State) {
+	ct := callbackCircuit(t, func(o Origin, from, to State) {
 		if to == StateClosed {
 			close(resetting)
 			<-release
 		}
-		gauge.Store(int32(to))
+		rec.record(o, from, to)
 	})
 	err := send(t, ct, originA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := ParseOrigin(originA)
-	if err != nil {
-		t.Fatal(err)
-	}
+	o := mustOrigin(originA)
 	reset := make(chan struct{})
 	go func() {
 		ct.Reset(o)
 		close(reset)
 	}()
 	<-resetting
-	replaced := circuitAttempt(t.Context(), ct, originA)
-	releaseCircuitTransition(t, release, replaced)
+
+	// The hook is paused on the reset. A request that trips the fresh
+	// breaker completes all the same.
+	select {
+	case err = <-circuitAttempt(t.Context(), ct, originA):
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a paused hook held back another request")
+	}
+	state := ct.State(o)
+	if state != StateOpen {
+		t.Fatalf("state while the hook is paused = %s, want open", state)
+	}
+	close(release)
 	<-reset
-	got, want := State(gauge.Load()), ct.State(o)
-	if got != want || want != StateOpen {
-		t.Fatalf("last callback = %s, retained breaker = %s; want open", got, want)
+
+	want := []transition{{o, StateClosed, StateOpen}, {o, StateOpen, StateClosed}, {o, StateClosed, StateOpen}}
+	got := rec.list()
+	if !slices.Equal(got, want) {
+		t.Fatalf("changes reported = %v, want %v", got, want)
+	}
+}
+
+// The hook runs outside the breaker's lock, so it may read the state it was
+// told about.
+func TestCircuitHookMayCallBackIntoTheTransport(t *testing.T) {
+	var ct *CircuitTransport
+	var seen []State
+	ct = callbackCircuit(t, func(o Origin, _, _ State) { seen = append(seen, ct.State(o)) })
+	err := send(t, ct, originA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(seen, []State{StateOpen}) {
+		t.Fatalf("states read inside the hook = %v, want [open]", seen)
+	}
+}
+
+// A hook that panics takes its request down, and the changes after it are
+// still reported.
+func TestCircuitReportsAfterAHookPanic(t *testing.T) {
+	var rec transitions
+	panicked := false
+	ct := callbackCircuit(t, func(o Origin, from, to State) {
+		if !panicked {
+			panicked = true
+			panic("hook failed")
+		}
+		rec.record(o, from, to)
+	})
+	func() {
+		defer func() {
+			p := recover()
+			if p == nil {
+				t.Error("the hook's panic did not reach the request")
+			}
+		}()
+		_ = send(t, ct, originA)
+	}()
+	o := mustOrigin(originA)
+	ct.Reset(o)
+	want := []transition{{o, StateOpen, StateClosed}}
+	got := rec.list()
+	if !slices.Equal(got, want) {
+		t.Fatalf("changes reported after the panic = %v, want %v", got, want)
 	}
 }
 
@@ -94,7 +157,7 @@ func callbackCircuit(t *testing.T, hook func(Origin, State, State)) *CircuitTran
 		}
 		response := &http.Response{StatusCode: status, Body: http.NoBody, Request: r}
 		return response, nil
-	}), WithFailureThreshold(1), WithMaxBreakers(1), WithOnStateChange(hook)))
+	}), WithFailureThreshold(1), WithMaxBreakers(1), WithCircuitHook(stateHook{fn: hook})))
 	return circuit
 }
 
@@ -117,9 +180,9 @@ func circuitAttempt(ctx context.Context, ct *CircuitTransport, target string) <-
 
 func releaseCircuitTransition(t *testing.T, release chan<- struct{}, attempt <-chan error) {
 	t.Helper()
-	// The correct implementation blocks replacement while the old state
-	// notification is paused. Give an unsynchronized replacement a chance
-	// to complete before releasing it, reproducing the obsolete callback.
+	// The breaker's lock holds the replacement back while the eviction is
+	// paused. Give an unsynchronized replacement a chance to complete before
+	// releasing it, reproducing the change reported out of order.
 	timer := time.NewTimer(20 * time.Millisecond)
 	defer timer.Stop()
 	select {
@@ -137,17 +200,17 @@ func releaseCircuitTransition(t *testing.T, release chan<- struct{}, attempt <-c
 	}
 }
 
-func TestCircuitCallbacksMatchStateAfterConcurrentChurn(t *testing.T) {
+func TestCircuitReportsMatchStateAfterConcurrentChurn(t *testing.T) {
 	var mu sync.Mutex
 	states := make(map[Origin]State)
 	ct := must(NewCircuitTransport(stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 		response := &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}
 		return response, nil
-	}), WithMaxBreakers(2), WithFailureThreshold(1), WithOnStateChange(func(o Origin, _, to State) {
+	}), WithMaxBreakers(2), WithFailureThreshold(1), WithCircuitHook(stateHook{fn: func(o Origin, _, to State) {
 		mu.Lock()
 		states[o] = to
 		mu.Unlock()
-	})))
+	}})))
 	origins := []string{originA, originB, originC}
 	var wg sync.WaitGroup
 	for _, target := range origins {
@@ -177,7 +240,7 @@ func TestCircuitCallbacksMatchStateAfterConcurrentChurn(t *testing.T) {
 		o := must(ParseOrigin(target))
 		got, want := states[o], ct.State(o)
 		if got != want {
-			t.Errorf("%s: last callback = %s, retained breaker = %s", o, got, want)
+			t.Errorf("%s: last change reported = %s, retained breaker = %s", o, got, want)
 		}
 	}
 }

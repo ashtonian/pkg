@@ -169,9 +169,12 @@ or a strict admission budget under adversarial origin churn. A single
 client calling one unstable origin will not open another origin's circuit.
 
 Use `TransportStack` to locate `*CircuitTransport` for `State(origin)` or
-`Reset(origin)`. `WithOnStateChange` runs synchronously: keep it short and do
-not call back into the transport from it. Thresholds must fit an unsigned
-32-bit counter, from 1 through `math.MaxUint32`.
+`Reset(origin)`. A metrics hook receives each state change through
+`OnCircuitStateChange`, in the order the changes happened. It runs on the
+request that caused the change, after the change and outside the breaker's
+lock: it may call `State` and `Reset`, and a slow hook holds that one request
+and no other. Thresholds must fit an unsigned 32-bit counter, from 1 through
+`math.MaxUint32`.
 
 ## Rate versus concurrency
 

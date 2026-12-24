@@ -77,13 +77,20 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	// while its refreshes take the protected path below it. Auth is outside
 	// the cache so the cache partitions by the credential the request
 	// actually carries.
-	// A client-level metrics hook also receives the retry and cache layers'
-	// events; a WithRetryHook or WithCacheHook passed to that layer is applied
-	// after it and takes precedence.
+	// A client-level metrics hook also receives every layer's own events. A
+	// hook passed to one layer (WithRetryHook, WithCacheHook, WithCircuitHook,
+	// WithLimiterHook, WithRateLimitHook, WithHedgingHook) is applied after
+	// it and takes precedence there.
 	retryOpts, cacheOpts := cfg.retryOpts, cfg.cacheOpts
+	circuitOpts, limiterOpts := cfg.circuitOpts, cfg.limiterOpts
+	rateLimitOpts, hedgingOpts := cfg.rateLimitOpts, cfg.hedgingOpts
 	if cfg.useMetrics && cfg.metricsHook != nil {
 		retryOpts = append([]RetryOption{WithRetryHook(cfg.metricsHook)}, retryOpts...)
 		cacheOpts = append([]CacheOption{WithCacheHook(cfg.metricsHook)}, cacheOpts...)
+		circuitOpts = append([]CircuitOption{WithCircuitHook(cfg.metricsHook)}, circuitOpts...)
+		limiterOpts = append([]LimiterOption{WithLimiterHook(cfg.metricsHook)}, limiterOpts...)
+		rateLimitOpts = append([]RateLimitOption{WithRateLimitHook(cfg.metricsHook)}, rateLimitOpts...)
+		hedgingOpts = append([]HedgingOption{WithHedgingHook(cfg.metricsHook)}, hedgingOpts...)
 	}
 	layers := []clientLayer{
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {
@@ -91,15 +98,15 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			return roundTripper, asRoundTripperErr
 		}},
 		{"circuit breaker", cfg.useCircuitBreaker, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewCircuitTransport(rt, cfg.circuitOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewCircuitTransport(rt, circuitOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"limiter", cfg.useLimiter, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewLimiterTransport(rt, cfg.limiterMax, cfg.limiterOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewLimiterTransport(rt, cfg.limiterMax, limiterOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"rate limit", cfg.useRateLimit, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewRateLimitTransport(rt, cfg.rateLimitRPS, cfg.rateLimitBurst, cfg.rateLimitOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewRateLimitTransport(rt, cfg.rateLimitRPS, cfg.rateLimitBurst, rateLimitOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"retry", cfg.useRetry, func(rt http.RoundTripper) (http.RoundTripper, error) {
@@ -107,7 +114,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			return roundTripper, asRoundTripperErr
 		}},
 		{"hedging", cfg.useHedging, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewHedgingTransport(rt, cfg.hedgingDelay, cfg.hedgingOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewHedgingTransport(rt, cfg.hedgingDelay, hedgingOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"cache", cfg.useCache, func(rt http.RoundTripper) (http.RoundTripper, error) {
@@ -243,7 +250,9 @@ func WithRetry(opts ...RetryOption) Option {
 	return option
 }
 
-// WithMetrics enables metrics collection.
+// WithMetrics adds a MetricsTransport that reports each request to hook, and
+// hands hook to every other layer the client builds, so it receives their
+// events too.
 func WithMetrics(hook MetricsHook) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useMetrics = true

@@ -110,6 +110,14 @@ func mustOrigin(s string) Origin {
 	return o
 }
 
+// stateHook is a MetricsHook that hands breaker state changes to fn.
+type stateHook struct {
+	BaseMetricsHook
+	fn func(Origin, State, State)
+}
+
+func (h stateHook) OnCircuitStateChange(o Origin, from, to State) { h.fn(o, from, to) }
+
 func TestCircuitIsPerOrigin(t *testing.T) {
 	p := newPathOrigin()
 	p.respond("/fail", http.StatusInternalServerError)
@@ -295,7 +303,7 @@ func TestCircuitReportsTransitions(t *testing.T) {
 		p.respond("/fail", http.StatusInternalServerError)
 		var rec transitions
 		ct := must(NewCircuitTransport(p, WithFailureThreshold(1), WithSuccessThreshold(1),
-			WithOpenTimeout(10*time.Second), WithOnStateChange(rec.record)))
+			WithOpenTimeout(10*time.Second), WithCircuitHook(stateHook{fn: rec.record})))
 		a := mustOrigin(originA)
 
 		send(t, ct, originA+"/fail")
@@ -319,7 +327,7 @@ func TestCircuitResetClearsFailures(t *testing.T) {
 	p := newPathOrigin()
 	p.respond("/fail", http.StatusInternalServerError)
 	var rec transitions
-	ct := must(NewCircuitTransport(p, WithFailureThreshold(2), WithOnStateChange(rec.record)))
+	ct := must(NewCircuitTransport(p, WithFailureThreshold(2), WithCircuitHook(stateHook{fn: rec.record})))
 	a := mustOrigin(originA)
 
 	send(t, ct, originA+"/fail")
@@ -354,7 +362,7 @@ func TestCircuitBoundsBreakers(t *testing.T) {
 	p := newPathOrigin()
 	p.respond("/fail", http.StatusInternalServerError)
 	var rec transitions
-	ct := must(NewCircuitTransport(p, WithFailureThreshold(1), WithMaxBreakers(2), WithOnStateChange(rec.record)))
+	ct := must(NewCircuitTransport(p, WithFailureThreshold(1), WithMaxBreakers(2), WithCircuitHook(stateHook{fn: rec.record})))
 	a := mustOrigin(originA)
 
 	send(t, ct, originA+"/fail")
@@ -430,11 +438,11 @@ func TestCircuitEvictedBreakerReportsNothing(t *testing.T) {
 		}}
 		r, _ := http.NewRequest(http.MethodGet, itemsURL, nil)
 		a := OriginOf(r.URL)
-		ct := must(NewCircuitTransport(o, WithMaxBreakers(1), WithFailureThreshold(1), WithOnStateChange(func(origin Origin, _, to State) {
+		ct := must(NewCircuitTransport(o, WithMaxBreakers(1), WithFailureThreshold(1), WithCircuitHook(stateHook{fn: func(origin Origin, _, to State) {
 			if origin == a && to == StateOpen {
 				opens.Add(1)
 			}
-		})))
+		}})))
 		go func() {
 			resp, _ := ct.RoundTrip(r)
 			if resp != nil {

@@ -62,7 +62,7 @@ not an application throughput guarantee.
 | `lifecycle.go` | `Lifecycle`, `WithLifecycle`, `Chain.BuildWithLifecycle` / `ClientWithLifecycle`: what a build owns and how it is released |
 | `egress.go` | `EgressPolicy`, `WithEgressPolicy`, resolved-address enforcement |
 | `base.go` | `NewBaseTransport` and `BaseOption`s (timeout matrix, pooling) |
-| `transport.go` | Shared interfaces (`CacheStore`, `CachedResponse`, `MetricsHook`, `LoggingHook`, `AuthProvider`), content types, `RetryCause` |
+| `transport.go` | Shared interfaces (`CacheStore`, `CachedResponse`, `MetricsHook`, `LoggingHook`, `AuthProvider`), `BaseMetricsHook`, content types, `RetryCause` |
 | `origin.go` | `Origin`, `ParseOrigin`, `OriginOf` |
 | `originstate.go` | Bounded per-origin LRU registry behind the breaker and rate limiter |
 | `compression.go` | `CompressionTransport`, lazy decoding, gzip and zlib-deflate compressors |

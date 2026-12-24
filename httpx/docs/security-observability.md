@@ -117,19 +117,40 @@ remain visible. Arbitrary header values, context values and non-URL error
 text still need application-specific handling; URL redaction cannot infer
 which of that text is private.
 
-Metrics, retry and cache hooks receive live requests. Use them to count
+A metrics hook receives live requests, from every layer. Use it to count
 bounded categories; do not dump their headers, URLs or errors to logs. Use
 the dedicated logging hook for redacted request/response records.
 
 ## Metrics
 
-`NewMetricsTransport` reports round-trip events. In an explicit chain, pass
-the hook to `WithRetryHook` and `WithCacheHook` to receive those layers'
-events too. The client builder's `WithMetrics` wires all three automatically.
-`CountingHook` tracks counts atomically; `LatencyHook` keeps
-running aggregates and a bounded recent-sample window; `MultiHook` fans out.
-Implement `RetryCauseHook` for `status`, `network`, `timeout` and `unknown`
-retry categories. Export these to your preferred metrics system.
+`NewMetricsTransport` reports round-trip events, and one `MetricsHook`
+receives every other layer's events as well:
+
+- **`OnRetry`**: a retry and its cause, one of `status`, `network`, `timeout`
+  and `unknown`.
+- **`OnCacheHit`, `OnCacheMiss`**: what the cache answered.
+- **`OnCircuitStateChange`**: an origin's breaker opening, probing or
+  closing.
+- **`OnLimiterBlocked`**: a request that waits for a concurrency slot.
+- **`OnRateLimited`**: a request refused with `ErrRateLimited`.
+- **`OnHedge`, `OnHedgeWon`**: a hedge sent, and a hedge whose response was
+  the one returned.
+
+The client builder's `WithMetrics` hands the hook to every layer. In an
+explicit chain, pass it to each layer's own option: `WithRetryHook`,
+`WithCacheHook`, `WithCircuitHook`, `WithLimiterHook`, `WithRateLimitHook`
+and `WithHedgingHook`.
+
+Methods may be added to `MetricsHook` when a layer gains an event. Embed
+`BaseMetricsHook`, whose methods do nothing, and define the ones to count,
+so the implementation still compiles when that happens. `CountingHook`
+tracks counts atomically; `LatencyHook` keeps running aggregates and a
+bounded recent-sample window; `MultiHook` fans out. Export these to your
+preferred metrics system.
+
+Every hook method is a plain call on the request that caused the event. A
+hook that blocks holds that request, and one that panics takes it down;
+nothing recovers it.
 
 Latency measures the wrapped `RoundTrip` call. With the builder's outer
 metrics layer, it includes retry/admission waits and any body buffering by
@@ -143,7 +164,7 @@ credential values, user IDs and arbitrary origin names.
 
 | Symptom | Check |
 |---|---|
-| `ErrCircuitOpen` | Origin state, recent failure classifications and transition callbacks |
+| `ErrCircuitOpen` | Origin state, recent failure classifications and the `OnCircuitStateChange` events |
 | `ErrRateLimited` | Attempt rate including retries/hedges, burst and `WithWait` |
 | `ErrLimiterTimeout` | Whether callers close response bodies; slot acquisition deadline |
 | `ErrAttemptTimeout` | Origin latency and upload time against `WithAttemptTimeout`, which `NewStandard` sets to 9 s and a longer `WithTimeout` does not raise; time spent waiting for a limiter slot or rate token counts too |

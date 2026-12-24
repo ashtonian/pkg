@@ -302,11 +302,8 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, err
 		}
 
-		t.hook.OnRetry(req, attempt, err)
-		causeHook, ok := t.hook.(RetryCauseHook)
-		if ok {
-			causeHook.OnRetryCause(req, attempt, classifyRetryCause(resp, err), err)
-		}
+		cause := classifyRetryCause(resp, err)
+		t.hook.OnRetry(req, attempt, cause, err)
 		if resp != nil {
 			drainAndClose(resp)
 		}

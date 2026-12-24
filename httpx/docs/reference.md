@@ -52,7 +52,7 @@ Constructors validate durations, counts, levels, thresholds and required provide
 | `WithRateLimit(rps, burst, opts...)` | `float64`, `int`, `...RateLimitOption` | off | Adds `RateLimitTransport`; `rps > 0`, `burst >= 1` per origin |
 | `WithAuth(originURL, provider)` | `string`, `AuthProvider` | none | Binds credentials to one origin; repeat for more origins |
 | `WithTokenAuth(originURL, source)` | `string`, `TokenSource` | none | Binds automatic bearer authentication before cache; repeat for distinct origins |
-| `WithMetrics(hook)` | `MetricsHook` | off | Adds `MetricsTransport` and feeds the retry and cache layers |
+| `WithMetrics(hook)` | `MetricsHook` | off | Adds `MetricsTransport` and hands the hook to every other layer the client builds |
 | `WithLogging(hook, opts...)` | `LoggingHook`, `...LoggingOption` | off | Adds `LoggingTransport` |
 
 Repeated layer options in `NewClient` and `NewStandard` apply their nested
@@ -173,7 +173,7 @@ the affected coordination stripe. See [storage failures](caching.md#storage-fail
 | `WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and timeouts (dial, TLS handshake, response header, attempt) | Full retry predicate. An alternative to `WithRetryOn`: the last of the two applies |
 | `WithRetryNonIdempotent()` | — | off | Also replay POST / PATCH without `Idempotency-Key` |
 | `WithMaxReplayBytes(n)` | `int64` | `DefaultMaxReplayBytes` (1 MiB) | Most of a body without `GetBody` recorded, as the first attempt sends it, for replay; a larger body is sent once |
-| `WithRetryHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRetry` (and `OnRetryCause`) |
+| `WithRetryHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRetry`, with the retry's cause |
 
 [Replay](resilience.md#retries) requires a replayable body and an idempotent method
 (GET, HEAD, OPTIONS, TRACE, QUERY, PUT, DELETE), `Idempotency-Key`,
@@ -193,7 +193,7 @@ even when a custom predicate requests replay.
 | `WithOpenTimeout(d)` | `time.Duration` | `DefaultOpenTimeout` (30 s) | Time open before admitting probes |
 | `WithIsFailure(fn)` | `func(*http.Response, error) bool` | any inner Go error, nil response or 5xx | Classifies an outcome; caller cancellation and egress refusal are excluded first; deadline errors count |
 | `WithMaxBreakers(n)` | `int` | `DefaultMaxOrigins` (1024) | Origins that keep a breaker; the least recently used is dropped and restarts closed. A request the dropped breaker admitted still completes but reports no transitions, so the cap bounds origins retained, not requests in flight |
-| `WithOnStateChange(fn)` | `func(Origin, from, to State)` | nil | Synchronous transition callback, also for `Reset` and dropping a non-closed breaker; must be quick and must not call back into the transport |
+| `WithCircuitHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnCircuitStateChange` for each transition, also for `Reset` and dropping a non-closed breaker. Changes arrive in order, after the change and outside the breaker's lock, so the hook may call `State` and `Reset` |
 
 One `gobreaker` two-step breaker per origin (scheme, host, port): an outcome admitted under an earlier state is ignored, a caller deadline expiring counts as a failure, and `State(origin)` / `Reset(origin)` inspect and clear it.
 
@@ -204,6 +204,7 @@ One `gobreaker` two-step breaker per origin (scheme, host, port): an outcome adm
 | `delay` (argument) | `time.Duration` | — (required, > 0) | Wait before each further attempt |
 | `WithMaxHedgedRequests(n)` | `int` | 2 | Total attempts this hedge call may launch, including the first, >= 2 |
 | `WithHedgeIf(fn)` | `func(*http.Request) bool` | GET only | Which requests are hedged; a custom predicate owns replay safety |
+| `WithHedgingHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnHedge` for each hedge sent and `OnHedgeWon` when a hedge's response is the one returned |
 | `percentile` (adaptive argument) | `float64` | — (required, in (0, 1]) | Percentile of the latencies of the last 1000 hedged requests that got a response: the sample at 0-based index ⌊percentile·n⌋ of the n sorted, the largest at 1. Starts at 100 ms, adapts after 10 samples, then is recomputed every 64 |
 
 The first response wins and keeps its context until its body is done; the other attempts are cancelled and their bodies drained and closed. A hedge runs beside the first attempt, so it needs its own copy of the body: a request body without `GetBody` is sent once, unhedged.
@@ -214,7 +215,7 @@ The first response wins and keeps its context until its body is done; the other 
 |--------|------|---------|-------------|
 | `maxConcurrent` (argument) | `int` | — (required, >= 1) | In-flight requests through this transport instance; clients sharing it share its slots |
 | `WithAcquireTimeout(d)` | `time.Duration` | 0 (wait for the request context) | Fail with `ErrLimiterTimeout` after `d` without a slot |
-| `WithOnBlocked(fn)` | `func()` | nil | Called when a request has to wait |
+| `WithLimiterHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnLimiterBlocked` when a request has to wait for a slot |
 
 A slot is held until the response body reaches EOF, returns a read error or is closed. The cap applies to this transport instance; close bodies to free slots.
 
@@ -225,6 +226,7 @@ A slot is held until the response body reaches EOF, returns a read error or is c
 | `rps`, `burst` (arguments) | `float64`, `int` | — (required, `rps > 0`, `burst >= 1`) | Token bucket per origin |
 | `WithWait()` | — | off (fail with `ErrRateLimited`) | Wait for a token under the request context; a wait past the deadline fails at once |
 | `WithMaxBuckets(n)` | `int` | `DefaultMaxOrigins` (1024) | Origins that keep a bucket; the least recently used is dropped and restarts full |
+| `WithRateLimitHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRateLimited` for each request refused with `ErrRateLimited` |
 
 ### Auth
 
@@ -269,9 +271,9 @@ waiter leaves. See [authentication](authentication.md) for replay and ownership.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `WithMetrics(hook)` | `MetricsHook` | off | Request and response events; also the retry and cache events unless `WithRetryHook` / `WithCacheHook` set theirs |
+| `WithMetrics(hook)` | `MetricsHook` | off | Request and response events, and every other layer's events unless that layer's own hook option (`WithRetryHook`, `WithCacheHook`, `WithCircuitHook`, `WithLimiterHook`, `WithRateLimitHook`, `WithHedgingHook`) sets another |
 | `NewLatencyHook(window)` | `int` | a zero `LatencyHook` keeps `DefaultLatencyWindow` (1024) | Running count / sum / avg / min / max plus the last `window` samples (`Recent()`) |
-| `NewMultiHook(hooks...)` | `...MetricsHook` | — | Fans every event out, including `OnRetryCause`; nil hooks are skipped |
+| `NewMultiHook(hooks...)` | `...MetricsHook` | — | Fans every event out, in the order given; nil hooks are skipped |
 | `WithLogging(hook, opts...)` | `LoggingHook` | off | Detached, allowlisted request / response snapshots — no body, redirect response or TLS state — with headers and query parameters [named like a credential](security-observability.md#credential-names), URL userinfo and fragments redacted, in the request URL and in `Referer` / `Location` / `Content-Location`; `LogResponse` receives detached error text with request URLs, `url.Error` URLs and HTTP(S) URLs redacted (the caller receives the original, [query string included](security-observability.md#logging-and-redaction)). Other layers' hooks (`MetricsHook`, `RetryHook`, the cache hook) get the live request: do not log from them |
 | `WithSensitiveHeaders(names...)` | `...string` | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Refresh-Token`, `X-Csrf-Token`, `X-Amz-Security-Token` | Headers always redacted to `Redacted`, whatever `WithLoggedHeaders` names, in addition to those named like a credential |
 | `WithLoggedHeaders(names...)` | `...string` | `Idempotency-Key`, `Access-Control-Allow-Credentials` | Headers shown although their name has a credential word; one that is always redacted stays so |
@@ -279,7 +281,7 @@ waiter leaves. See [authentication](authentication.md) for replay and ownership.
 | `WithLoggedQueryParams(names...)` | `...string` | none | Query parameters shown although their name has a credential word; one that is always redacted stays so |
 | `WithURLRedactor(fn)` | `func(url.URL) (url.URL, error)` | none (paths visible) | Detached URL policy for request/header/error URLs; edit `Path`, with `RawPath` discarded and credential redaction enforced before/after. Error, panic, opaque input or invalid output redacts the whole URL; explicit nil is invalid |
 
-With the `Chain` API, pass `WithRetryHook` / `WithCacheHook` explicitly: only `NewClient` threads the client hook into the layers.
+With the `Chain` API, pass each layer its own hook option: only `NewClient` hands the client hook to the layers.
 
 ### Decoding helpers
 
@@ -391,7 +393,7 @@ that is separate from retrying the current call.
 - Media types: `ContentTypeJSON`, `ContentTypeXML`, `ContentTypeMsgpack`, `ContentTypeProtobuf`, `ContentTypeFormURL`, `ContentTypeOctetStream`, `ContentTypeProblemJSON`
 - `IdempotencyKeyHeader` — the header that makes a POST or PATCH replayable
 - `CacheRead`, `CacheWrite`, `CacheDelete` — the `CacheOperation` a `CacheError` reports
-- `RetryCauseStatus`, `RetryCauseNetwork`, `RetryCauseTimeout`, `RetryCauseUnknown` — the causes a `RetryCauseHook` receives
+- `RetryCauseStatus`, `RetryCauseNetwork`, `RetryCauseTimeout`, `RetryCauseUnknown` — the causes `OnRetry` receives
 - Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `DefaultMaxReplayBytes`, `DefaultFailureThreshold`, `DefaultSuccessThreshold`, `DefaultOpenTimeout`, `DefaultMaxOrigins`, `DefaultMaxCacheBodyBytes`, `DefaultMaxRetention`, `DefaultRevalidateTimeout`, `DefaultMaxConcurrentRevalidates`, `DefaultMemoryCacheMaxEntries`, `DefaultMemoryCacheMaxBytes`, `DefaultLatencyWindow`, `DefaultRefreshMargin`, `DefaultRefreshTimeout`
 
 ### Interfaces
@@ -404,6 +406,5 @@ that is separate from retrying the current call.
 | `Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |
 | `AuthProvider` | `AddAuth(*http.Request) error` | Add a credential scheme |
-| `MetricsHook` | `OnRequest`, `OnResponse`, `OnRetry`, `OnCacheHit`, `OnCacheMiss` | Export metrics |
-| `RetryCauseHook` | `OnRetryCause(req, attempt, cause, err)` | Receive retry causes |
+| `MetricsHook` | `OnRequest`, `OnResponse`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)` | Export metrics. Methods may be added: embed `BaseMetricsHook`, whose methods do nothing, and define the events wanted |
 | `LoggingHook` | `LogRequest(req)`, `LogResponse(req, resp, duration, err)` | Log redacted snapshots; `StructuredLoggingHook` adapts to a `func(LogEntry)` |

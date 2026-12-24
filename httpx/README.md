@@ -469,8 +469,9 @@ See [bounded response cleanup](docs/requests.md#bounded-response-cleanup).
 
 ### Observe and redact
 
-`WithMetrics` feeds one `MetricsHook` from the metrics, retry and cache
-layers; `CountingHook`, `LatencyHook` and `MultiHook` are ready to use.
+`WithMetrics` feeds one `MetricsHook` from every layer the client builds;
+`CountingHook`, `LatencyHook` and `MultiHook` are ready to use. For your own,
+embed `BaseMetricsHook` and define the events to count.
 
 ```go
 hook := &httpx.LatencyHook{}
@@ -561,9 +562,10 @@ defaults are:
 - **Runtime state.** `CircuitTransport.State(origin)` reports an origin's
   breaker; `LimiterTransport.InFlight` and `Capacity` and `MemoryCache.Len`
   and `Bytes` suit gauges.
-- **Metrics.** A `MetricsHook` receives requests, responses, retries and cache
-  hits and misses; a `RetryCauseHook` also gets each retry's cause. Keep labels
-  bounded: no raw URLs, credentials or user IDs.
+- **Metrics.** One `MetricsHook` receives requests, responses, retries with
+  their cause, cache hits and misses, breaker state changes, waits for a
+  concurrency slot, rate-limit refusals and hedges. Keep labels bounded: no
+  raw URLs, credentials or user IDs.
 - **Cache storage failures.** `WithOnCacheError` receives each `CacheError`.
   A store failure on a write or an invalidation disables that key's
   coordination stripe, though a write refused with `ErrCacheCapacity` does

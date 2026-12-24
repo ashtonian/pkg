@@ -82,14 +82,26 @@ type CircuitTransport struct {
 	openTimeout      time.Duration
 	maxBreakers      int
 	isFailure        func(*http.Response, error) bool
-	onStateChange    func(origin Origin, from, to State)
+	hook             MetricsHook
 
-	// Serialize state operations and their synchronous callbacks. The
+	// Serialize state operations and the recording of their changes. The
 	// registry and individual breakers also lock internally, but alone
-	// cannot keep an eviction/reset notification ahead of a replacement
-	// breaker's transitions. Network requests never hold this lock.
+	// cannot keep an eviction/reset change ahead of a replacement breaker's
+	// transitions. Network requests and the hook never run under this lock.
 	stateMu  sync.Mutex
 	breakers *originStates[*breaker]
+	// changes are state changes recorded and not yet reported; reporting is
+	// set while a goroutine reports them. One reports at a time, so the hook
+	// sees them in the order they were recorded.
+	changes   []stateChange
+	reporting bool
+}
+
+// stateChange is one breaker transition, as OnCircuitStateChange receives
+// it.
+type stateChange struct {
+	origin   Origin
+	from, to State
 }
 
 // CircuitOption configures a CircuitTransport.
@@ -122,6 +134,7 @@ func NewCircuitTransport(base http.RoundTripper, opts ...CircuitOption) (*Circui
 	if err != nil {
 		return nil, err
 	}
+	t.hook = metricsHookOrNoop(t.hook)
 	t.breakers = newOriginStates(t.maxBreakers, t.newBreaker, t.evicted)
 	return t, nil
 }
@@ -188,13 +201,11 @@ func WithIsFailure(fn func(*http.Response, error) bool) CircuitOption {
 	return circuitOption
 }
 
-// WithOnStateChange sets a callback for an origin's state transitions,
-// including Reset and eviction of a breaker that was not closed (both
-// report a transition to closed). It runs synchronously, serialized with
-// breaker state changes, so it must be quick and must not call back into the
-// transport.
-func WithOnStateChange(fn func(origin Origin, from, to State)) CircuitOption {
-	circuitOption := func(t *CircuitTransport) { t.onStateChange = fn }
+// WithCircuitHook sets the metrics hook that receives
+// OnCircuitStateChange. The hook runs after the change, outside the
+// breaker's lock, so it may call State and Reset.
+func WithCircuitHook(hook MetricsHook) CircuitOption {
+	circuitOption := func(t *CircuitTransport) { t.hook = hook }
 	return circuitOption
 }
 
@@ -217,30 +228,71 @@ func (t *CircuitTransport) newBreaker(o Origin) *breaker {
 			return isExcluded
 		},
 	}
-	fn := t.onStateChange
-	if fn != nil {
-		st.OnStateChange = func(_ string, from, to gobreaker.State) {
-			// A request admitted before its breaker was evicted or Reset
-			// completes against the old breaker; its transitions describe
-			// a state the origin no longer has, so they are not reported.
-			current, ok := t.breakers.peek(o)
-			if ok && current == self {
-				fn(o, stateOf(from), stateOf(to))
-			}
+	st.OnStateChange = func(_ string, from, to gobreaker.State) {
+		// A request admitted before its breaker was evicted or Reset
+		// completes against the old breaker; its transitions describe
+		// a state the origin no longer has, so they are not reported.
+		current, ok := t.breakers.peek(o)
+		if ok && current == self {
+			t.record(o, stateOf(from), stateOf(to))
 		}
 	}
 	self = gobreaker.NewTwoStepCircuitBreaker[struct{}](st)
 	return self
 }
 
-// evicted reports a dropped breaker's implicit return to closed.
+// evicted records a dropped breaker's implicit return to closed.
 func (t *CircuitTransport) evicted(o Origin, b *breaker) {
-	if t.onStateChange == nil {
-		return
-	}
 	s := stateOf(b.State())
 	if s != StateClosed {
-		t.onStateChange(o, s, StateClosed)
+		t.record(o, s, StateClosed)
+	}
+}
+
+// record queues a state change for the hook. The caller holds stateMu, as
+// every breaker operation does.
+func (t *CircuitTransport) record(o Origin, from, to State) {
+	t.changes = append(t.changes, stateChange{origin: o, from: from, to: to})
+}
+
+// report hands the recorded changes to the hook, outside stateMu, so a slow
+// hook holds only the request that reports. A caller that finds another
+// goroutine reporting leaves its changes to it: that goroutine takes them
+// on its next pass, and the order they were recorded in is kept.
+func (t *CircuitTransport) report() {
+	for {
+		changes := t.takeChanges()
+		if len(changes) == 0 {
+			return
+		}
+		t.deliver(changes)
+	}
+}
+
+// takeChanges claims the recorded changes for the caller to deliver, or
+// returns none while another goroutine is delivering.
+func (t *CircuitTransport) takeChanges() []stateChange {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	if t.reporting || len(t.changes) == 0 {
+		return nil
+	}
+	t.reporting = true
+	changes := t.changes
+	t.changes = nil
+	return changes
+}
+
+func (t *CircuitTransport) deliver(changes []stateChange) {
+	// Deferred, so a hook that panics does not leave every later change
+	// unreported.
+	defer func() {
+		t.stateMu.Lock()
+		t.reporting = false
+		t.stateMu.Unlock()
+	}()
+	for _, c := range changes {
+		t.hook.OnCircuitStateChange(c.origin, c.from, c.to)
 	}
 }
 
@@ -253,6 +305,9 @@ func (t *CircuitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		err = fmt.Errorf("%w: %s", ErrCircuitOpen, origin)
 		return nil, err
 	}
+	// Deferred first, so it runs last and past the recovery below: a hook
+	// that panics must not be counted as the origin failing.
+	defer t.report()
 	defer func() {
 		// A panicking base must still release a half-open probe slot.
 		p := recover()
@@ -266,7 +321,12 @@ func (t *CircuitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return resp, err
 }
 
+// admit, State and Reset report the changes they recorded once they have
+// released stateMu: the deferred report runs after the deferred unlock.
+// RoundTrip reports for complete.
+
 func (t *CircuitTransport) admit(origin Origin) (func(error), error) {
+	defer t.report()
 	t.stateMu.Lock()
 	defer t.stateMu.Unlock()
 	admit, err := t.breakers.get(origin).Allow()
@@ -299,6 +359,8 @@ func (t *CircuitTransport) outcome(req *http.Request, resp *http.Response, err e
 // State returns origin's circuit state; an origin with no breaker is
 // closed.
 func (t *CircuitTransport) State(origin Origin) State {
+	// Reading an open breaker past its timeout moves it to half-open.
+	defer t.report()
 	t.stateMu.Lock()
 	defer t.stateMu.Unlock()
 	b, ok := t.breakers.peek(origin)
@@ -311,6 +373,7 @@ func (t *CircuitTransport) State(origin Origin) State {
 
 // Reset gives origin a fresh, closed breaker.
 func (t *CircuitTransport) Reset(origin Origin) {
+	defer t.report()
 	t.stateMu.Lock()
 	defer t.stateMu.Unlock()
 	old, ok := t.breakers.replace(origin)
