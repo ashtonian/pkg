@@ -220,7 +220,7 @@ Load options (`Option`):
 |---|---|---|
 | `WithFile(path)`, `WithFiles(paths...)` | none | Optional config files, merged in order. |
 | `WithRequiredFile(path)`, `WithRequiredFiles(paths...)` | none | Required config files. |
-| `WithFileParser(suffix, p)` | `.yaml`, `.yml`: YAML; `.json`: JSON; others: YAML | The koanf parser for files whose names end in `suffix`; the longest matching suffix wins, `""` matches every file, and a nil parser removes one. YAML is one document per file. |
+| `WithFileParser(suffix, p)` | `.yaml`, `.yml`: YAML; `.json`: JSON; others: YAML | The koanf parser for files whose names end in `suffix`; the longest matching suffix wins, `""` matches every file, and a nil parser removes one. YAML is one document per file, and [a key with nothing after it](sources.md#empty-yaml-values) is not set. |
 | `WithEnvPrefix(prefix)` | environment not read | Read `PREFIX_*` variables, an empty one as not set; `WithEnvPrefixes(prefix)`. |
 | `WithEnvPrefixes(prefixes...)` | environment not read | Read each prefix's variables as one layer, most specific first; for each key the first prefix that sets it wins, then its `env` tag. Empty and repeated prefixes are left out; last call wins. |
 | `WithEnviron(fn)` | `os.Environ` | Where variables come from. |

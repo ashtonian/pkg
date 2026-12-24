@@ -240,7 +240,8 @@ func withFiles(paths []string, required bool) Option {
 //
 // The JSON parser reads one object. Integers decode as integers, a key set
 // twice in one object fails the load, and a parse error names its line. The
-// YAML parser reads one document and refuses a file holding more. The error
+// YAML parser reads one document and refuses a file holding more, and a key
+// with nothing after it sets nothing, where a written null clears. The error
 // for a file read as YAML only because its suffix has no parser says so.
 func WithFileParser(suffix string, p Parser) Option {
 	suffix = strings.ToLower(suffix)

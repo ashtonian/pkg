@@ -432,7 +432,7 @@ func TestLoad_ElementDefaults(t *testing.T) {
 		Optional map[string]*limits `koanf:"optional"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(configtest.RawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off:\n"), yamlParser{}),
+		WithBaseProvider(configtest.RawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off: null\n"), yamlParser{}),
 		WithEnvPrefix("APP"),
 		WithEnviron(func() []string {
 			values := []string{"APP_FEATURES_DEVICES_NAME=d"}
