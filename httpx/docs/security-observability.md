@@ -12,11 +12,11 @@ origin or from HTTPS to HTTP do not receive that provider's credentials.
 An overridden HTTP `Host` must also match the binding; a gateway socket URL
 does not authorize credentials for every virtual host it can route to.
 
-Providers support bearer tokens, refreshable bearer tokens, basic auth,
-API-key headers and your own `AuthProvider`. The refreshable provider exposes
-`Refresh()` and `SetToken()`. `Refresh()` calls the supplied callback; the
-application decides when to invoke it. For automatic expiry and 401 refresh,
-use `NewTokenSource` with `NewTokenTransport` or `WithTokenAuth`. The
+Providers support bearer tokens, basic auth, API-key headers and your own
+`AuthProvider`. The built-in providers send the credential they were built
+with and never refresh it. For a bearer token that expires, use `NewTokenSource` with
+`NewTokenTransport` or `WithTokenAuth`: it refreshes before expiry and after
+a 401. The
 [authentication guide](authentication.md) covers cancellation, replay and
 source ownership.
 Prefer these providers for credentials instead of a custom decorator that

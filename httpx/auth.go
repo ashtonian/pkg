@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
-	"sync"
 )
 
 // AuthTransport adds credentials to requests whose origin has a bound
@@ -94,64 +93,23 @@ func requestAuthorityOrigin(req *http.Request) Origin {
 	return authorityOrigin
 }
 
-// BearerTokenProvider adds a Bearer token to requests. SetToken and Refresh
-// may run beside requests; RefreshFunc is read without synchronization, so
-// set it before the provider is in use.
+// BearerTokenProvider adds a fixed Bearer token to requests. A token that
+// expires belongs in [NewTokenSource] with [WithTokenAuth], which refreshes
+// it before expiry and after a 401.
 type BearerTokenProvider struct {
-	mu    sync.RWMutex
 	token string
-	// RefreshFunc is the callback Refresh calls for a new token; nil makes
-	// Refresh do nothing.
-	RefreshFunc func() (string, error)
 }
 
-// NewBearerTokenProvider creates a new bearer token provider.
+// NewBearerTokenProvider creates a bearer token provider for a token that
+// does not change.
 func NewBearerTokenProvider(token string) *BearerTokenProvider {
 	bearerTokenProvider := &BearerTokenProvider{token: token}
 	return bearerTokenProvider
 }
 
-// NewRefreshableBearerTokenProvider creates a bearer token provider with a
-// refresh callback. The application must call Refresh to invoke it, or
-// SetToken to replace the token directly. Requests and HTTP 401 responses
-// do not trigger either operation automatically.
-func NewRefreshableBearerTokenProvider(token string, refresh func() (string, error)) *BearerTokenProvider {
-	refreshableBearerTokenProvider := &BearerTokenProvider{
-		token:       token,
-		RefreshFunc: refresh,
-	}
-	return refreshableBearerTokenProvider
-}
-
 // AddAuth implements AuthProvider.
 func (p *BearerTokenProvider) AddAuth(req *http.Request) error {
-	p.mu.RLock()
-	token := p.token
-	p.mu.RUnlock()
-
-	req.Header.Set("Authorization", "Bearer "+token)
-	return nil
-}
-
-// SetToken updates the token.
-func (p *BearerTokenProvider) SetToken(token string) {
-	p.mu.Lock()
-	p.token = token
-	p.mu.Unlock()
-}
-
-// Refresh calls the refresh function and updates the token.
-func (p *BearerTokenProvider) Refresh() error {
-	if p.RefreshFunc == nil {
-		return nil
-	}
-
-	token, err := p.RefreshFunc()
-	if err != nil {
-		return err
-	}
-
-	p.SetToken(token)
+	req.Header.Set("Authorization", "Bearer "+p.token)
 	return nil
 }
 

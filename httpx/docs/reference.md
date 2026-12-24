@@ -230,8 +230,7 @@ A slot is held until the response body reaches EOF, returns a read error or is c
 
 | Provider | Sends |
 |----------|-------|
-| `NewBearerTokenProvider(token)` | `Authorization: Bearer <token>` |
-| `NewRefreshableBearerTokenProvider(token, refresh)` | Bearer token; the application invokes `Refresh()` or `SetToken()` to rotate it |
+| `NewBearerTokenProvider(token)` | `Authorization: Bearer <token>`, a fixed token; one that expires goes in a [token source](#automatic-bearer-refresh) |
 | `NewBasicAuthProvider(user, password)` | `Authorization: Basic …` |
 | `NewAPIKeyProvider(key)` / `NewAPIKeyProviderWithHeader(key, header)` | `X-API-Key: <key>` or a custom header |
 | `NewQueryParamAuthProvider(name, value)` | A query parameter |

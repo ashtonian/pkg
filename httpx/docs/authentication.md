@@ -5,8 +5,11 @@
 `NewTokenSource` supplies a bearer token and serializes refresh callbacks.
 `NewTokenTransport` binds sources to origins and replays an explicitly rejected
 request once. `WithTokenAuth` and `WithTokenAuthT` add the same transport through
-the client and chain builders. Static/basic/API-key providers and the manually
-invoked `BearerTokenProvider.Refresh` remain independent APIs.
+the client and chain builders.
+
+Use a token source for a token that expires. `NewBearerTokenProvider` with
+`WithAuth` sends one fixed token and never refreshes it; it and the basic and
+API-key providers are for credentials that do not change while the client lives.
 
 ## Construct and own a source
 
