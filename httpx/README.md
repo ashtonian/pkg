@@ -444,9 +444,10 @@ hook := &httpx.LatencyHook{}
 client, err := httpx.NewClient(httpx.WithMetrics(hook), httpx.WithTimeout(5*time.Second))
 ```
 
-A `LoggingHook` receives detached snapshots with credentials, cookies and
-credential query parameters redacted; `WithURLRedactor` also rewrites what
-the logged URL shows.
+A `LoggingHook` receives detached snapshots. A header or query parameter with a
+credential word in its name, such as `X-Vault-Token` or `?jwt=`, is redacted;
+`WithSensitiveHeaders` hides more and `WithLoggedHeaders` shows an ordinary name
+the rule catches. `WithURLRedactor` also rewrites what the logged URL shows.
 
 ```go
 transport, err := httpx.NewLoggingTransport(base, hook,
@@ -457,7 +458,9 @@ transport, err := httpx.NewLoggingTransport(base, hook,
 )
 ```
 
-See [security and observability](docs/security-observability.md).
+The error your code gets back is net/http's and prints the URL with its query
+string: log the hook's record, not that error. See
+[security and observability](docs/security-observability.md#logging-and-redaction).
 
 ## Failure handling and failover
 

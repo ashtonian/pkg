@@ -80,6 +80,7 @@ not an application throughput guarantee.
 | `auth.go` | `AuthTransport`, `AuthBinding` and the providers |
 | `metrics.go` | `MetricsTransport`, `CountingHook`, `LatencyHook`, `MultiHook` |
 | `logging.go` | `LoggingTransport`, redaction, `StructuredLoggingHook`, `LogEntry` |
+| `credential_names.go` | Which header and query parameter names are a credential's: the word rule and the exact lists |
 | `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |
 | `query_cache.go` | `WithQueryCache`, `QueryCacheStore`, bounded request snapshots and query keys |
 | `accept_query.go` | `ParseAcceptQuery` and the Structured Field grammar for `QueryMediaRange` |

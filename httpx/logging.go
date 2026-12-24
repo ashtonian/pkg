@@ -15,45 +15,6 @@ import (
 // in the snapshots a LoggingTransport hands to its hook.
 const Redacted = "[REDACTED]"
 
-// defaultSensitiveHeaders are always redacted. Names are canonical MIME
-// header keys.
-var defaultSensitiveHeaders = []string{
-	"Authorization",
-	"Proxy-Authorization",
-	"Cookie",
-	"Set-Cookie",
-	"X-Api-Key",
-	"X-Auth-Token",
-	"X-Access-Token",
-	"X-Refresh-Token",
-	"X-Csrf-Token",
-	"X-Amz-Security-Token",
-}
-
-// defaultSensitiveQueryParams are always redacted; matching is
-// case-insensitive. They cover OAuth tokens and codes, API keys and
-// presigned-URL signatures.
-var defaultSensitiveQueryParams = []string{
-	"access_token",
-	"id_token",
-	"refresh_token",
-	"token",
-	"code",
-	"client_secret",
-	"api_key",
-	"apikey",
-	"key",
-	"password",
-	"secret",
-	"sig",
-	"signature",
-	"x-amz-signature",
-	"x-amz-credential",
-	"x-amz-security-token",
-	"x-goog-signature",
-	"x-goog-credential",
-}
-
 // LoggingTransport reports each request and response to a LoggingHook.
 //
 // The hook never sees the live request or response: it receives detached
@@ -64,9 +25,20 @@ var defaultSensitiveQueryParams = []string{
 // fragments are removed, from the request URL and from URL-valued headers
 // (Referer, Location, Content-Location) alike; and an error is reported with
 // every such URL in its text redacted. The hook's error is detached from the
-// original cause, which only the caller receives. Redaction is always on;
-// WithSensitiveHeaders and WithSensitiveQueryParams extend the defaults;
+// original cause, which only the caller receives.
+//
+// A header or query parameter is a credential's when one of the words of its
+// name is: X-Vault-Token by token, clientSecret by secret. Whole words count,
+// so monkey is no key. The rule leans towards redacting, since a value wrongly
+// hidden costs a debugging session and one wrongly shown costs a credential;
+// docs/security-observability.md lists the words. Redaction is always on.
+// WithSensitiveHeaders and WithSensitiveQueryParams add names the rule misses;
+// WithLoggedHeaders and WithLoggedQueryParams show ordinary names it hides;
 // WithURLRedactor supplies an application policy for private URL paths.
+//
+// The error the caller receives is net/http's, and an http.Client's *url.Error
+// prints the request URL with its query string: log the hook's record of the
+// failure rather than that error.
 //
 // The guarantee covers what this transport hands its LoggingHook. Hooks of
 // other transports — MetricsHook, RetryHook, the cache's hook — receive the
@@ -75,8 +47,10 @@ var defaultSensitiveQueryParams = []string{
 type LoggingTransport struct {
 	base           http.RoundTripper
 	hook           LoggingHook
-	headers        map[string]struct{} // canonical header keys
-	params         map[string]struct{} // lower-case query parameter names
+	headers        map[string]struct{} // canonical keys always redacted
+	loggedHeaders  map[string]struct{} // canonical keys the word rule leaves alone
+	params         map[string]struct{} // lower-case names always redacted
+	loggedParams   map[string]struct{} // lower-case names the word rule leaves alone
 	urlRedactor    func(url.URL) (url.URL, error)
 	urlRedactorSet bool
 }
@@ -92,13 +66,16 @@ func NewLoggingTransport(base http.RoundTripper, hook LoggingHook, opts ...Loggi
 		return nil, err
 	}
 	t := &LoggingTransport{
-		base:    base,
-		hook:    loggingHookOrNoop(hook),
-		headers: make(map[string]struct{}, len(defaultSensitiveHeaders)),
-		params:  make(map[string]struct{}, len(defaultSensitiveQueryParams)),
+		base:          base,
+		hook:          loggingHookOrNoop(hook),
+		headers:       make(map[string]struct{}, len(credentialHeaders)),
+		loggedHeaders: make(map[string]struct{}, len(nonCredentialHeaders)),
+		params:        make(map[string]struct{}, len(credentialQueryParams)),
+		loggedParams:  make(map[string]struct{}),
 	}
-	WithSensitiveHeaders(defaultSensitiveHeaders...)(t)
-	WithSensitiveQueryParams(defaultSensitiveQueryParams...)(t)
+	WithSensitiveHeaders(credentialHeaders[:]...)(t)
+	WithLoggedHeaders(nonCredentialHeaders[:]...)(t)
+	WithSensitiveQueryParams(credentialQueryParams[:]...)(t)
 	for _, opt := range opts {
 		opt(t)
 	}
@@ -127,8 +104,10 @@ func WithURLRedactor(redact func(url.URL) (url.URL, error)) LoggingOption {
 	return loggingOption
 }
 
-// WithSensitiveHeaders redacts the named headers in addition to the
-// defaults. Names are matched case-insensitively.
+// WithSensitiveHeaders redacts the named headers in addition to those whose
+// name has a credential word (see LoggingTransport). Use it for a header whose
+// name does not give it away, or whose words run together (X-AuthKey). Names
+// are matched case-insensitively, and win over WithLoggedHeaders.
 func WithSensitiveHeaders(names ...string) LoggingOption {
 	loggingOption := func(t *LoggingTransport) {
 		for _, n := range names {
@@ -138,12 +117,42 @@ func WithSensitiveHeaders(names ...string) LoggingOption {
 	return loggingOption
 }
 
-// WithSensitiveQueryParams redacts the named query parameters in addition
-// to the defaults. Names are matched case-insensitively.
+// WithLoggedHeaders shows the named headers although their name has a
+// credential word: X-Cache-Key, say. Idempotency-Key and
+// Access-Control-Allow-Credentials are shown by default. Names are matched
+// case-insensitively. A header named by WithSensitiveHeaders stays redacted, as
+// do Authorization, Cookie and the others that options cannot show, listed in
+// docs/reference.md.
+func WithLoggedHeaders(names ...string) LoggingOption {
+	loggingOption := func(t *LoggingTransport) {
+		for _, n := range names {
+			t.loggedHeaders[http.CanonicalHeaderKey(n)] = struct{}{}
+		}
+	}
+	return loggingOption
+}
+
+// WithSensitiveQueryParams redacts the named query parameters in addition to
+// those whose name has a credential word (see LoggingTransport). Names are
+// matched case-insensitively, and win over WithLoggedQueryParams.
 func WithSensitiveQueryParams(names ...string) LoggingOption {
 	loggingOption := func(t *LoggingTransport) {
 		for _, n := range names {
 			t.params[strings.ToLower(n)] = struct{}{}
+		}
+	}
+	return loggingOption
+}
+
+// WithLoggedQueryParams shows the named query parameters although their name
+// has a credential word: a pagination cursor named pageToken, say. Names are
+// matched case-insensitively. A parameter named by WithSensitiveQueryParams
+// stays redacted, as do access_token, code and the others that options cannot
+// show, listed in docs/reference.md.
+func WithLoggedQueryParams(names ...string) LoggingOption {
+	loggingOption := func(t *LoggingTransport) {
+		for _, n := range names {
+			t.loggedParams[strings.ToLower(n)] = struct{}{}
 		}
 	}
 	return loggingOption
@@ -210,8 +219,7 @@ func (t *LoggingTransport) redactHeader(h http.Header) http.Header {
 	out := make(http.Header, len(h))
 	for k, v := range h {
 		ck := http.CanonicalHeaderKey(k)
-		_, sensitive := t.headers[ck]
-		if sensitive {
+		if t.redactsHeader(ck) {
 			out[ck] = []string{Redacted}
 			continue
 		}
@@ -225,6 +233,27 @@ func (t *LoggingTransport) redactHeader(h http.Header) http.Header {
 		out[ck] = append([]string(nil), v...)
 	}
 	return out
+}
+
+func (t *LoggingTransport) redactsHeader(canonicalName string) bool {
+	_, sensitive := t.headers[canonicalName]
+	if sensitive {
+		return true
+	}
+	_, logged := t.loggedHeaders[canonicalName]
+	redacts := !logged && isCredentialName(canonicalName)
+	return redacts
+}
+
+func (t *LoggingTransport) redactsQueryParam(name string) bool {
+	lower := strings.ToLower(name)
+	_, sensitive := t.params[lower]
+	if sensitive {
+		return true
+	}
+	_, logged := t.loggedParams[lower]
+	redacts := !logged && isCredentialName(name) // the name's case tells its words apart
+	return redacts
 }
 
 // urlValuedHeaders hold a URL whose query and userinfo carry credentials
@@ -380,8 +409,7 @@ func (t *LoggingTransport) redactURLCredentials(c url.URL) url.URL {
 	}
 	changed := false
 	for k := range q {
-		_, sensitive := t.params[strings.ToLower(k)]
-		if sensitive {
+		if t.redactsQueryParam(k) {
 			q[k] = []string{Redacted}
 			changed = true
 		}

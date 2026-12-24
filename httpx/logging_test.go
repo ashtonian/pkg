@@ -43,12 +43,13 @@ func TestLoggingRedactsHookSnapshots(t *testing.T) {
 		return response, nil
 	})
 	hook := &recordingLogHook{}
-	lt := must(NewLoggingTransport(base, hook, WithSensitiveHeaders("x-tenant-secret"), WithSensitiveQueryParams("Session")))
+	lt := must(NewLoggingTransport(base, hook, WithSensitiveHeaders("x-tenant"), WithSensitiveQueryParams("Account")))
 
-	req, _ := http.NewRequest(http.MethodPost, "https://user:pass@api.example.com/v1?access_token=t0k&session=s1&page=2", strings.NewReader("body"))
+	target := "https://user:pass@api.example.com/v1?access_token=t0k&account=a1&page=2"
+	req := must(http.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader("body")))
 	req.Header.Set("Authorization", "Bearer secret")
 	req.Header["x-api-key"] = []string{"k"} // non-canonical write
-	req.Header.Set("X-Tenant-Secret", "ts")
+	req.Header.Set("X-Tenant", "t1")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := lt.RoundTrip(req)
@@ -67,10 +68,10 @@ func TestLoggingRedactsHookSnapshots(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{
-		"Authorization":   Redacted,
-		"X-Api-Key":       Redacted,
-		"X-Tenant-Secret": Redacted,
-		"Accept":          "application/json",
+		"Authorization": Redacted,
+		"X-Api-Key":     Redacted,
+		"X-Tenant":      Redacted,
+		"Accept":        "application/json",
 	} {
 		got := hook.req.Header.Get(name)
 		if got != want {
@@ -81,7 +82,7 @@ func TestLoggingRedactsHookSnapshots(t *testing.T) {
 		t.Error("URL userinfo reached the hook")
 	}
 	q := hook.req.URL.Query()
-	unexpected := q.Get("access_token") != Redacted || q.Get("session") != Redacted || q.Get("page") != "2"
+	unexpected := q.Get("access_token") != Redacted || q.Get("account") != Redacted || q.Get("page") != "2"
 	if unexpected {
 		t.Errorf("query redaction wrong: %v", q)
 	}
