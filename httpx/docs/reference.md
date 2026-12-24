@@ -144,6 +144,7 @@ The options compose in any order. A transport's own implementation (`WithCompres
 | `WithMaxCacheBodyBytes(n)` | `int64` | `DefaultMaxCacheBodyBytes` (1 MiB) | Largest stored body; larger responses stream through unstored |
 | `WithMaxRetention(d)` | `time.Duration` | `DefaultMaxRetention` (24 h) | Longest an entry is kept, including entries kept only to revalidate |
 | `WithRevalidation(timeout, n)` | `time.Duration`, `int` | `DefaultRevalidateTimeout` (30 s), `DefaultMaxConcurrentRevalidates` (8) | Timeout and concurrency of background revalidations; `CacheTransport.Close`, or the builder's `Lifecycle.Close`, stops them |
+| `WithMaxVaryVariants(n)` | `int` | `DefaultMaxVaryVariants` (8) | Most [`Vary` variants](caching.md#supported-http-policy) kept per key; the least recently stored makes room |
 | `WithCoalesceTimeout(d)` | `time.Duration` | `DefaultCoalesceTimeout` (2 s) | Longest a request waits for [another's fetch of the same key](caching.md#concurrent-requests) before it sends its own; 0 turns waiting off |
 | `WithCacheHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnCacheHit` / `OnCacheMiss` |
 | `WithOnCacheError(fn)` | `func(context.Context, *CacheError)` | nil | Synchronous bounded storage-failure event; must be quick, concurrent-safe and non-reentrant |
@@ -156,7 +157,7 @@ and configured identity headers. Invalidation applies within the
 [caller's partitions](caching.md#invalidation); coalescing and invalidation coordination are local to one
 `CacheTransport` instance.
 
-The cache retains one `Vary` variant per key for GET and opt-in QUERY.
+The cache keeps `Vary` variants side by side for GET and opt-in QUERY.
 `only-if-cached` returns a usable entry or 504 without contacting the origin.
 See [HTTP policy](caching.md#supported-http-policy) for eligibility, freshness
 and invalidation.

@@ -54,10 +54,11 @@ var storableStatuses = map[int]bool{
 // wait for its response to be stored, at most [WithCoalesceTimeout], and send
 // their own when it can't answer them.
 //
-// The cache honors Vary, freshness and validators. HEAD, ranges, caller conditions
+// The cache honors freshness, validators and Vary, and keeps up to
+// [WithMaxVaryVariants] variants of a key. HEAD, ranges, caller conditions
 // and GETs with bodies bypass storage. Only-if-cached misses return 504.
 // Unsafe requests returning status < 400 invalidate GET and QUERY for the
-// target in the caller's partition, including pending reads, and in the
+// target in the caller's partition, with every variant and pending read, and in the
 // partitions of the same request without one, or any, of the credential
 // headers no option names: a CSRF token that only writes carry, for instance.
 type CacheTransport struct {
@@ -76,6 +77,7 @@ type CacheTransport struct {
 	revalidateTimeout    time.Duration
 	maxRevalidations     int
 	coalesceTimeout      time.Duration
+	maxVariants          int
 
 	// Background revalidation: one per key, at most maxRevalidations at a
 	// time, all stopped by Close.
@@ -101,8 +103,15 @@ type cacheStripe struct {
 
 	// Keep release independent of blocking store I/O.
 	mu     sync.Mutex
-	active map[string]map[string]*cacheVersion
+	active map[string]map[versionKey]*cacheVersion // by target
 	solo   soloKeys
+}
+
+// versionKey names what a cacheVersion fences: a Vary variant, or the whole
+// entry while the request's variant isn't known.
+type versionKey struct {
+	entry    string
+	selector string
 }
 
 // The stripe gate protects generation. The index mutex protects the rest.
@@ -116,7 +125,11 @@ type cacheVersion struct {
 type cacheRead struct {
 	target, entry string
 	stripe        *cacheStripe
-	version       *cacheVersion
+	whole         *cacheVersion // the entry's
+	version       *cacheVersion // the variant's, or whole
+	selector      string        // the variant's; empty with whole
+	index         *variantIndex // at the last lookup; nil without variants
+	stored        string        // the key the last lookup found the response under
 	generation    uint64
 	landings      uint64       // the version's at the last lookup
 	flight        *cacheFlight // the one this read leads
@@ -125,41 +138,78 @@ type cacheRead struct {
 func (s *cacheStripe) beginRead(target, entry string) cacheRead {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.active == nil {
-		s.active = make(map[string]map[string]*cacheVersion)
-	}
-	group := s.active[target]
-	if group == nil {
-		group = make(map[string]*cacheVersion)
-		s.active[target] = group
-	}
-	version := group[entry]
-	if version == nil {
-		version = &cacheVersion{}
-		group[entry] = version
-	}
-	version.readers++
-	read := cacheRead{target: target, entry: entry, stripe: s, version: version}
+	version := s.acquire(target, versionKey{entry: entry})
+	read := cacheRead{target: target, entry: entry, stripe: s, whole: version, version: version, stored: entry}
 	return read
 }
 
+// acquire requires the index mutex, as drop does.
+func (s *cacheStripe) acquire(target string, key versionKey) *cacheVersion {
+	if s.active == nil {
+		s.active = make(map[string]map[versionKey]*cacheVersion)
+	}
+	group := s.active[target]
+	if group == nil {
+		group = make(map[versionKey]*cacheVersion)
+		s.active[target] = group
+	}
+	version := group[key]
+	if version == nil {
+		version = &cacheVersion{}
+		group[key] = version
+	}
+	version.readers++
+	return version
+}
+
+func (s *cacheStripe) drop(target string, key versionKey) {
+	group := s.active[target]
+	version := group[key]
+	version.readers--
+	if version.readers > 0 {
+		return
+	}
+	delete(group, key)
+	if len(group) == 0 {
+		delete(s.active, target)
+	}
+}
+
+// follow moves r to the version of selector's variant; "" is the whole entry.
+func (r *cacheRead) follow(selector string) {
+	if selector == r.selector {
+		return
+	}
+	s := r.stripe
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := r.whole
+	if selector != "" {
+		next = s.acquire(r.target, versionKey{r.entry, selector})
+	}
+	if r.selector != "" {
+		s.drop(r.target, versionKey{r.entry, r.selector})
+	}
+	r.selector, r.version = selector, next
+}
+
 func (r cacheRead) retain() {
-	r.stripe.mu.Lock()
-	r.version.readers++
-	r.stripe.mu.Unlock()
+	s := r.stripe
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.acquire(r.target, versionKey{entry: r.entry})
+	if r.selector != "" {
+		s.acquire(r.target, versionKey{r.entry, r.selector})
+	}
 }
 
 func (r cacheRead) release() {
 	s := r.stripe
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r.version.readers--
-	if r.version.readers == 0 {
-		group := s.active[r.target]
-		delete(group, r.entry)
-		if len(group) == 0 {
-			delete(s.active, r.target)
-		}
+	s.drop(r.target, versionKey{entry: r.entry})
+	if r.selector != "" {
+		s.drop(r.target, versionKey{r.entry, r.selector})
 	}
 }
 
@@ -198,6 +248,7 @@ func NewCacheTransport(base http.RoundTripper, store CacheStore, opts ...CacheOp
 		revalidateTimeout: DefaultRevalidateTimeout,
 		maxRevalidations:  DefaultMaxConcurrentRevalidates,
 		coalesceTimeout:   DefaultCoalesceTimeout,
+		maxVariants:       DefaultMaxVaryVariants,
 	}
 	for _, opt := range opts {
 		opt(t)
@@ -246,6 +297,9 @@ func (t *CacheTransport) validate() error {
 	}
 	if t.coalesceTimeout < 0 {
 		errs = append(errs, invalidConfig("cache: WithCoalesceTimeout must be >= 0, got %s", t.coalesceTimeout))
+	}
+	if t.maxVariants < 1 {
+		errs = append(errs, invalidConfig("cache: WithMaxVaryVariants must be >= 1, got %d", t.maxVariants))
 	}
 	for _, h := range t.identityHeaders {
 		if h == "" {
@@ -342,6 +396,14 @@ func WithCoalesceTimeout(d time.Duration) CacheOption {
 	return cacheOption
 }
 
+// WithMaxVaryVariants caps how many variants of one key the cache keeps when
+// responses vary by request headers (Vary). The least recently stored makes
+// room for a new one. Default DefaultMaxVaryVariants.
+func WithMaxVaryVariants(n int) CacheOption {
+	cacheOption := func(t *CacheTransport) { t.maxVariants = n }
+	return cacheOption
+}
+
 // Close stops background revalidations and waits for them to finish.
 func (t *CacheTransport) Close() error {
 	t.mu.Lock()
@@ -394,19 +456,19 @@ func (t *CacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	stripe := &t.stripes[stripeOf(target)]
 	read := stripe.beginRead(target, entryKey)
-	defer read.release()
+	defer func() { read.release() }()
 	wait := t.flightWaitFor(reqCC, entryKey, stripe)
-	resp, err := t.answer(req, read, reqCC, wait)
+	resp, err := t.answer(req, &read, reqCC, wait)
 	return resp, err
 }
 
 // answer serves req from the store or from the origin. When another request is
 // already fetching the same key, it waits for that one's response to reach the
 // store and looks there again.
-func (t *CacheTransport) answer(req *http.Request, read cacheRead, reqCC cacheDirectives, wait flightWait) (*http.Response, error) {
+func (t *CacheTransport) answer(req *http.Request, read *cacheRead, reqCC cacheDirectives, wait flightWait) (*http.Response, error) {
 	ctx := req.Context()
 	for {
-		entry, ok, storeErr := t.lookup(ctx, &read)
+		entry, ok, storeErr := t.lookup(req, read)
 		if storeErr != nil {
 			t.observeError(ctx, CacheRead, storeErr)
 			wait.limit = 0 // nothing a flight stores can be read
@@ -419,7 +481,7 @@ func (t *CacheTransport) answer(req *http.Request, read cacheRead, reqCC cacheDi
 		policy, fwd := reusePolicy{}, "fwd=miss"
 		if ok && varyMatches(entry, req) {
 			policy, fwd = t.reusePolicy(entry, reqCC), "fwd=stale"
-			resp := t.serveStored(req, read, policy, wait)
+			resp := t.serveStored(req, *read, policy, wait)
 			if resp != nil {
 				closeRequestBody(req)
 				return resp, nil
@@ -435,17 +497,17 @@ func (t *CacheTransport) answer(req *http.Request, read cacheRead, reqCC cacheDi
 		}
 		flight, leads := read.join()
 		if leads {
-			resp, leadErr := t.lead(req, read, policy)
+			resp, leadErr := t.lead(req, *read, policy)
 			return resp, leadErr
 		}
 		if flight == nil {
 			continue
 		}
-		if wait.limit <= 0 {
-			resp, forwardErr := t.forward(req, read, policy)
+		if !wait.allows(read.selector) {
+			resp, forwardErr := t.forward(req, *read, policy)
 			return resp, forwardErr
 		}
-		err = wait.until(ctx, flight, fwd)
+		err = wait.until(ctx, flight, read.selector, fwd)
 		if err != nil {
 			closeRequestBody(req)
 			return nil, err
@@ -688,8 +750,10 @@ func (t *CacheTransport) storeResponse(req *http.Request, read cacheRead, resp *
 	}
 }
 
-func (t *CacheTransport) lookup(ctx context.Context, read *cacheRead) (*CachedResponse, bool, error) {
-	read.observeLandings()
+// lookup returns the response stored for req, which may still need validating,
+// and leaves read at the version of the variant req selects.
+func (t *CacheTransport) lookup(req *http.Request, read *cacheRead) (*CachedResponse, bool, error) {
+	ctx := req.Context()
 	s := read.stripe
 	if s.disabled.Load() {
 		return nil, false, ErrCacheDisabled
@@ -702,10 +766,32 @@ func (t *CacheTransport) lookup(ctx context.Context, read *cacheRead) (*CachedRe
 	if s.disabled.Load() {
 		return nil, false, ErrCacheDisabled
 	}
-	read.generation = read.version.generation
 	entry, ok, err := t.store.Get(ctx, read.entry)
 	if err != nil {
 		return nil, false, err
+	}
+	read.index, read.stored = decodeIndex(entry), read.entry
+	selector := ""
+	if read.index != nil {
+		selector = variantSelector(read.index.Fields, func(name string) []string {
+			values := requestValues(req, name)
+			return values
+		})
+	}
+	// Nothing is stored while this read holds the gate, so what it finds is no
+	// older than the landings and the generation it notes.
+	read.follow(selector)
+	read.observeLandings()
+	read.generation = read.version.generation
+	if read.index != nil {
+		read.stored = read.index.key(selector)
+		if read.stored == "" {
+			return nil, false, nil
+		}
+		entry, ok, err = t.store.Get(ctx, read.stored)
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	if s.disabled.Load() {
 		return nil, false, nil
@@ -727,12 +813,11 @@ func (t *CacheTransport) retire(ctx context.Context, read *cacheRead) {
 		return
 	}
 	read.version.generation++
-	read.generation = read.version.generation
-	if t.queryStore != nil {
-		err = t.queryStore.DeleteEntry(ctx, read.entry)
-	} else {
-		err = t.store.Delete(ctx, read.entry)
+	if read.version != read.whole {
+		read.whole.generation++ // reads that don't know their variant yet
 	}
+	read.generation = read.version.generation
+	err = t.deleteEntry(ctx, read.stored)
 	if err != nil {
 		s.disabled.Store(true)
 		t.observeError(ctx, CacheDelete, err)
@@ -776,11 +861,11 @@ func (t *CacheTransport) put(ctx context.Context, read cacheRead, entry *CachedR
 	if matched {
 		return false, nil
 	}
-	if read.entry == read.target {
-		err = t.store.Set(ctx, read.entry, entry, ttl)
-	} else {
-		err = t.queryStore.SetQuery(ctx, read.target, read.entry, entry, ttl)
+	plan, err := t.planStore(ctx, read, entry, ttl)
+	if err != nil {
+		return false, err
 	}
+	err = t.carryOut(ctx, plan, read, entry, ttl)
 	if err != nil {
 		if storedNothing(err) {
 			s.markSolo(read.entry, true)
@@ -829,7 +914,8 @@ func (t *CacheTransport) serve(req *http.Request, entry *CachedResponse, f fresh
 func (t *CacheTransport) beginRevalidation(read *cacheRead) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closeCtx.Err() != nil {
+	closed := t.closeCtx.Err() != nil
+	if closed {
 		return false
 	}
 	select {
@@ -930,11 +1016,19 @@ func (t *CacheTransport) invalidate(req *http.Request, resp *http.Response) {
 			continue
 		}
 		s.invalidateTarget(target)
+		// Without the index no variant can be served, so listing them only
+		// frees their space.
+		current, _, getErr := t.store.Get(req.Context(), target)
 		err = t.store.Delete(req.Context(), target)
 		if err != nil {
 			s.disabled.Store(true)
+		} else {
+			t.discard(req.Context(), decodeIndex(current).keys())
 		}
 		s.unlock()
+		if getErr != nil {
+			t.observeError(req.Context(), CacheRead, getErr)
+		}
 		if err != nil {
 			t.observeError(req.Context(), CacheDelete, err)
 			resp.Header.Set("Cache-Status", cacheStatusName+"; fwd=bypass; detail=invalidation-error")
@@ -1083,6 +1177,9 @@ func requestValues(req *http.Request, name string) []string {
 	return values
 }
 
+// optionalWhitespace is RFC 9110's OWS: only SP and HTAB.
+const optionalWhitespace = " \t"
+
 // varyMatches reports whether req selects entry under its stored Vary.
 func varyMatches(entry *CachedResponse, req *http.Request) bool {
 	for name, stored := range entry.VaryHeaders {
@@ -1091,9 +1188,8 @@ func varyMatches(entry *CachedResponse, req *http.Request) bool {
 			return false
 		}
 		for i := range got {
-			// Only SP and HTAB are optional whitespace in a field value.
-			trimmed := strings.Trim(got[i], " \t")
-			s := strings.Trim(stored[i], " \t")
+			trimmed := strings.Trim(got[i], optionalWhitespace)
+			s := strings.Trim(stored[i], optionalWhitespace)
 			if trimmed != s {
 				return false
 			}

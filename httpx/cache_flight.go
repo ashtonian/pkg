@@ -114,10 +114,22 @@ func hashKey(key string) uint64 {
 
 // flightWait is one request's patience with other requests' flights.
 type flightWait struct {
-	limit   time.Duration // zero: don't wait
-	expires time.Time     // set by the first wait
-	flight  *cacheFlight  // the last flight waited for, nil before the first
-	reason  string        // the Cache-Status fwd parameter at the first wait
+	limit    time.Duration // zero: don't wait
+	expires  time.Time     // set by the first wait
+	flight   *cacheFlight  // the last flight waited for, nil before the first
+	selector string        // the variant flight was for
+	settled  bool          // flight ended with an answer or without one, but wasn't abandoned
+	reason   string        // the Cache-Status fwd parameter at the first wait
+}
+
+// allows reports whether the request may wait for a fetch of selector's
+// variant. It waits for a second flight only when the first was abandoned, or
+// was for another variant or for one not known yet. After any other it has to
+// ask the origin itself, beside the others that waited.
+func (w *flightWait) allows(selector string) bool {
+	answered := w.settled && w.selector == selector
+	ok := w.limit > 0 && !answered
+	return ok
 }
 
 // flightWaitFor decides whether a request may wait: not when it asks for an
@@ -131,16 +143,14 @@ func (t *CacheTransport) flightWaitFor(reqCC cacheDirectives, key string, stripe
 }
 
 // until blocks until flight ends, the request's patience does, or ctx does,
-// whose error it returns. The request waits again only for a flight whose
-// predecessor was abandoned: after any other end it has its answer in the
-// store or has to ask the origin itself, beside the others that waited.
-func (w *flightWait) until(ctx context.Context, flight *cacheFlight, reason string) error {
+// whose error it returns.
+func (w *flightWait) until(ctx context.Context, flight *cacheFlight, selector, reason string) error {
 	now := time.Now()
 	if w.flight == nil {
 		w.expires = now.Add(w.limit)
 		w.reason = reason
 	}
-	w.flight = flight
+	w.flight, w.selector, w.settled = flight, selector, false
 	timer := time.NewTimer(w.expires.Sub(now))
 	defer timer.Stop()
 	select {
@@ -150,9 +160,7 @@ func (w *flightWait) until(ctx context.Context, flight *cacheFlight, reason stri
 	case <-timer.C:
 		w.limit = 0
 	case <-flight.done:
-		if !flight.abandoned {
-			w.limit = 0
-		}
+		w.settled = !flight.abandoned
 	}
 	return nil
 }
