@@ -224,8 +224,19 @@ client, err := httpx.NewStandard(
 )
 ```
 
-See [retries](docs/resilience.md#retries) for the replay and body rules and
-[attempt timeouts](docs/resilience.md#attempt-timeouts) for what the bound covers.
+The attempt limit bounds one request. A `RetryBudget` bounds the client: it
+caps retries, and hedges, at a share of the requests sent to each origin, so
+one that starts failing is not sent three times its load. It is off by
+default.
+
+```go
+budget, err := httpx.NewRetryBudget(0.2, 10) // one retry per five requests, and ten a second
+client, err := httpx.NewClient(httpx.WithRetry(), httpx.WithBudget(budget))
+```
+
+See [retries](docs/resilience.md#retries) for the replay and body rules,
+[attempt timeouts](docs/resilience.md#attempt-timeouts) for what the bound covers
+and [retry budgets](docs/resilience.md#retry-budgets) for what a budget counts.
 
 ### Fail fast and hedge
 
@@ -551,13 +562,14 @@ defaults are:
 | Breaker stays open | 30 s |
 | Breaker closes after | 2 successful probes |
 | Hedged attempts | 2 per call |
+| Retry budget | off; counts over 10 s (`DefaultBudgetWindow`) |
 | Cached body | 1 MiB (`DefaultMaxCacheBodyBytes`) |
 | Cache retention | 24 h |
 | Background revalidation | 8 at once, 30 s each |
 | `MemoryCache` | 1024 entries, 64 MiB |
 | Typed decode | 10 MiB (`DefaultMaxResponseBytes`) |
 | Token refresh | 30 s before expiry, 30 s timeout |
-| Origins with a breaker or rate budget | 1024 (`DefaultMaxOrigins`) |
+| Origins with a breaker, a rate budget or a retry budget | 1024 (`DefaultMaxOrigins`) |
 
 ## Operations
 
@@ -566,8 +578,9 @@ defaults are:
   and `Bytes` suit gauges.
 - **Metrics.** One `MetricsHook` receives requests, responses, retries with
   their cause, cache hits and misses, breaker state changes, waits for a
-  concurrency slot, rate-limit refusals and hedges. Keep labels bounded: no
-  raw URLs, credentials or user IDs.
+  concurrency slot, rate-limit refusals, hedges, and the retries and hedges
+  a retry budget did not allow. Keep labels bounded: no raw URLs, credentials
+  or user IDs.
 - **Cache storage failures.** `WithOnCacheError` receives each `CacheError`.
   A store failure on a write or an invalidation disables that key's
   coordination stripe, though a write refused with `ErrCacheCapacity` does

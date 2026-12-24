@@ -56,6 +56,10 @@ type CountingHook struct {
 	RateLimited         atomic.Int64
 	Hedges              atomic.Int64
 	HedgeWins           atomic.Int64
+	// RetryBudgetExhausted and HedgeBudgetExhausted count the retries and
+	// the hedges a RetryBudget did not allow.
+	RetryBudgetExhausted atomic.Int64
+	HedgeBudgetExhausted atomic.Int64
 }
 
 // OnRequest counts a request entering the round trip.
@@ -109,6 +113,16 @@ func (h *CountingHook) OnHedge(_ *http.Request, _ int) {
 // OnHedgeWon counts a call a hedge answered before the first attempt.
 func (h *CountingHook) OnHedgeWon(_ *http.Request, _ int) {
 	h.HedgeWins.Add(1)
+}
+
+// OnRetryBudgetExhausted counts a retry the budget did not allow.
+func (h *CountingHook) OnRetryBudgetExhausted(*http.Request) {
+	h.RetryBudgetExhausted.Add(1)
+}
+
+// OnHedgeBudgetExhausted counts a hedge the budget did not allow.
+func (h *CountingHook) OnHedgeBudgetExhausted(*http.Request) {
+	h.HedgeBudgetExhausted.Add(1)
 }
 
 // DefaultLatencyWindow is how many recent latencies a LatencyHook keeps.
@@ -307,6 +321,20 @@ func (h *MultiHook) OnHedge(req *http.Request, attempt int) {
 func (h *MultiHook) OnHedgeWon(req *http.Request, attempt int) {
 	for _, hook := range h.hooks {
 		hook.OnHedgeWon(req, attempt)
+	}
+}
+
+// OnRetryBudgetExhausted forwards to every hook, in order.
+func (h *MultiHook) OnRetryBudgetExhausted(req *http.Request) {
+	for _, hook := range h.hooks {
+		hook.OnRetryBudgetExhausted(req)
+	}
+}
+
+// OnHedgeBudgetExhausted forwards to every hook, in order.
+func (h *MultiHook) OnHedgeBudgetExhausted(req *http.Request) {
+	for _, hook := range h.hooks {
+		hook.OnHedgeBudgetExhausted(req)
 	}
 }
 

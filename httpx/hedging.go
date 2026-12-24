@@ -17,6 +17,7 @@ type HedgingTransport struct {
 	max     int
 	hedgeIf func(*http.Request) bool
 	hook    MetricsHook
+	budget  *RetryBudget
 }
 
 // HedgingOption configures a HedgingTransport.
@@ -98,6 +99,27 @@ func WithHedgingHook(hook MetricsHook) HedgingOption {
 	return hedgingOption
 }
 
+// WithHedgingBudget makes every hedge spend from budget, and sends none for
+// a request when its origin's budget has none left: the call goes on with
+// the attempts already sent, and the hook receives OnHedgeBudgetExhausted.
+// Every request this transport sends counts towards the budget, hedged or
+// not. A nil budget is none.
+func WithHedgingBudget(budget *RetryBudget) HedgingOption {
+	hedgingOption := func(t *HedgingTransport) {
+		t.budget = budget
+	}
+	return hedgingOption
+}
+
+// counted is req counted as a request by the budget, when there is one.
+func (t *HedgingTransport) counted(req *http.Request) *http.Request {
+	if t.budget == nil {
+		return req
+	}
+	counted := t.budget.count(req)
+	return counted
+}
+
 // RoundTrip implements http.RoundTripper.
 //
 // Each attempt runs under its own cancellable context. The first attempt to
@@ -106,11 +128,12 @@ func WithHedgingHook(hook MetricsHook) HedgingOption {
 // alive until the caller finishes with its body, so a delayed or streaming
 // body stays readable.
 func (t *HedgingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !t.eligible(req) {
-		roundTrip, err := t.base.RoundTrip(req)
+	counted := t.counted(req)
+	if !t.eligible(counted) {
+		roundTrip, err := t.base.RoundTrip(counted)
 		return roundTrip, err
 	}
-	roundTrip, err := t.hedge(req, t.delay)
+	roundTrip, err := t.hedge(counted, t.delay)
 	return roundTrip, err
 }
 
@@ -136,6 +159,11 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 		ctx, cancel := context.WithCancelCause(req.Context())
 		attempt := len(cancels)
 		cancels = append(cancels, cancel)
+		if attempt > 0 {
+			// A hedge repeats a request, so a budget below must not count
+			// it as one.
+			ctx = asResend(ctx)
+		}
 		go func() {
 			resp, err := t.base.RoundTrip(attemptReq.WithContext(ctx))
 			results <- result{attempt: attempt, resp: resp, err: err}
@@ -189,6 +217,15 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 		case <-timer.C:
 			if len(cancels) >= t.max {
 				continue
+			}
+			if t.budget != nil {
+				allowed := t.budget.allow(req)
+				if !allowed {
+					// The timer is not set again: this call gets no further
+					// hedge.
+					t.hook.OnHedgeBudgetExhausted(req)
+					continue
+				}
 			}
 			next, err := body.next(req)
 			if err != nil {
@@ -252,13 +289,14 @@ func NewAdaptiveHedgingTransport(base http.RoundTripper, percentile float64, opt
 
 // RoundTrip implements http.RoundTripper with adaptive delay.
 func (t *AdaptiveHedgingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	counted := t.counted(req)
 	// The delay controls only eligible requests, so only they train it.
-	if !t.eligible(req) {
-		roundTrip, err := t.base.RoundTrip(req)
+	if !t.eligible(counted) {
+		roundTrip, err := t.base.RoundTrip(counted)
 		return roundTrip, err
 	}
 	start := time.Now()
-	resp, err := t.hedge(req, t.window.delay())
+	resp, err := t.hedge(counted, t.window.delay())
 	if err == nil {
 		t.window.record(time.Since(start))
 	}

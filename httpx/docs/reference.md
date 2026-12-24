@@ -48,6 +48,7 @@ Constructors validate durations, counts, levels, thresholds and required provide
 | `WithCircuitBreaker(opts...)` | `...CircuitOption` | off | Adds `CircuitTransport` |
 | `WithRetry(opts...)` | `...RetryOption` | off (`NewStandard`: 3 attempts, 9 s each) | Adds `RetryTransport` |
 | `WithHedging(delay, opts...)` | `time.Duration`, `...HedgingOption` | off | Adds `HedgingTransport`; `delay > 0` |
+| `WithBudget(budget)` | `*RetryBudget` | none | Makes retries and hedges spend from one [retry budget](#retry-budget); needs `WithRetry` or `WithHedging` |
 | `WithLimiter(n, opts...)` | `int`, `...LimiterOption` | off | Adds `LimiterTransport`; `n >= 1` in-flight requests |
 | `WithRateLimit(rps, burst, opts...)` | `float64`, `int`, `...RateLimitOption` | off | Adds `RateLimitTransport`; `rps > 0`, `burst >= 1` per origin |
 | `WithAuth(originURL, provider)` | `string`, `AuthProvider` | none | Binds credentials to one origin; repeat for more origins |
@@ -173,7 +174,8 @@ the affected coordination stripe. See [storage failures](caching.md#storage-fail
 | `WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and timeouts (dial, TLS handshake, response header, attempt) | Full retry predicate. An alternative to `WithRetryOn`: the last of the two applies |
 | `WithRetryNonIdempotent()` | — | off | Also replay POST / PATCH without `Idempotency-Key` |
 | `WithMaxReplayBytes(n)` | `int64` | `DefaultMaxReplayBytes` (1 MiB) | Most of a body without `GetBody` recorded, as the first attempt sends it, for replay; a larger body is sent once |
-| `WithRetryHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRetry`, with the retry's cause |
+| `WithRetryHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRetry`, with the retry's cause, and `OnRetryBudgetExhausted` |
+| `WithRetryBudget(budget)` | `*RetryBudget` | the `WithBudget` budget, else none | Every retry spends from the [retry budget](#retry-budget); one it does not allow is not sent |
 
 [Replay](resilience.md#retries) requires a replayable body and an idempotent method
 (GET, HEAD, OPTIONS, TRACE, QUERY, PUT, DELETE), `Idempotency-Key`,
@@ -197,6 +199,20 @@ even when a custom predicate requests replay.
 
 One `gobreaker` two-step breaker per origin (scheme, host, port): an outcome admitted under an earlier state is ignored, a caller deadline expiring counts as a failure, and `State(origin)` / `Reset(origin)` inspect and clear it.
 
+### Retry budget
+
+`NewRetryBudget(ratio, minPerSecond, opts...)` allows each origin, over the
+window, `retries + hedges <= ratio × requests + minPerSecond × window`. See
+[retry budgets](resilience.md#retry-budgets).
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `ratio` (argument) | `float64` | — (required) | Retries and hedges allowed per request: 0, or within [0.001, 1000] |
+| `minPerSecond` (argument) | `float64` | — (required) | Retries and hedges allowed whatever the traffic: 0, or enough for one per window. Not 0 together with `ratio` |
+| `WithBudgetWindow(d)` | `time.Duration` | `DefaultBudgetWindow` (10 s) | Window the budget counts over, >= 1 s |
+| `WithBudgetMaxOrigins(n)` | `int` | `DefaultMaxOrigins` (1024) | Origins that keep a count; the least recently used is dropped and restarts with its minimum |
+| `WithBudgetClock(now)` | `func() time.Time` | `time.Now` | Clock the window is measured with |
+
 ### Hedging
 
 | Option | Type | Default | Description |
@@ -204,7 +220,8 @@ One `gobreaker` two-step breaker per origin (scheme, host, port): an outcome adm
 | `delay` (argument) | `time.Duration` | — (required, > 0) | Wait before each further attempt |
 | `WithMaxHedgedRequests(n)` | `int` | 2 | Total attempts this hedge call may launch, including the first, >= 2 |
 | `WithHedgeIf(fn)` | `func(*http.Request) bool` | GET only | Which requests are hedged; a custom predicate owns replay safety |
-| `WithHedgingHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnHedge` for each hedge sent and `OnHedgeWon` when a hedge's response is the one returned |
+| `WithHedgingHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnHedge` for each hedge sent, `OnHedgeWon` when a hedge's response is the one returned, and `OnHedgeBudgetExhausted` |
+| `WithHedgingBudget(budget)` | `*RetryBudget` | the `WithBudget` budget, else none | Every hedge spends from the [retry budget](#retry-budget); one it does not allow is not sent |
 | `percentile` (adaptive argument) | `float64` | — (required, in (0, 1]) | Percentile of the latencies of the last 1000 hedged requests that got a response: the sample at 0-based index ⌊percentile·n⌋ of the n sorted, the largest at 1. Starts at 100 ms, adapts after 10 samples, then is recomputed every 64 |
 
 The first response wins and keeps its context until its body is done; the other attempts are cancelled and their bodies drained and closed. A hedge runs beside the first attempt, so it needs its own copy of the body: a request body without `GetBody` is sent once, unhedged.
@@ -356,6 +373,7 @@ that is separate from retrying the current call.
 - `NewEgressPolicy(allow ...netip.Prefix) *EgressPolicy` — immutable address policy; `Permits` and `CheckURL` inspect inputs
 - `NewMemoryCache(opts...) (*MemoryCache, error)` — bounded `CacheStore`
 - `NewLatencyHook(window) (*LatencyHook, error)`, `NewMultiHook(hooks...)`
+- `NewRetryBudget(ratio, minPerSecond, opts...) (*RetryBudget, error)` — per-origin cap on retries and hedges
 - `NewSlogLoggingHook(logger) LoggingHook` — redacted snapshots as `log/slog` entries
 
 ### Helpers
@@ -396,7 +414,7 @@ that is separate from retrying the current call.
 - `IdempotencyKeyHeader` — the header that makes a POST or PATCH replayable
 - `CacheRead`, `CacheWrite`, `CacheDelete` — the `CacheOperation` a `CacheError` reports
 - `RetryCauseStatus`, `RetryCauseNetwork`, `RetryCauseTimeout`, `RetryCauseUnknown` — the causes `OnRetry` receives
-- Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `DefaultMaxReplayBytes`, `DefaultFailureThreshold`, `DefaultSuccessThreshold`, `DefaultOpenTimeout`, `DefaultMaxOrigins`, `DefaultMaxCacheBodyBytes`, `DefaultMaxRetention`, `DefaultRevalidateTimeout`, `DefaultMaxConcurrentRevalidates`, `DefaultMemoryCacheMaxEntries`, `DefaultMemoryCacheMaxBytes`, `DefaultLatencyWindow`, `DefaultRefreshMargin`, `DefaultRefreshTimeout`
+- Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `DefaultMaxReplayBytes`, `DefaultFailureThreshold`, `DefaultSuccessThreshold`, `DefaultOpenTimeout`, `DefaultMaxOrigins`, `DefaultBudgetWindow`, `DefaultMaxCacheBodyBytes`, `DefaultMaxRetention`, `DefaultRevalidateTimeout`, `DefaultMaxConcurrentRevalidates`, `DefaultMemoryCacheMaxEntries`, `DefaultMemoryCacheMaxBytes`, `DefaultLatencyWindow`, `DefaultRefreshMargin`, `DefaultRefreshTimeout`
 
 ### Interfaces
 
@@ -408,5 +426,5 @@ that is separate from retrying the current call.
 | `Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |
 | `AuthProvider` | `AddAuth(*http.Request) error` | Add a credential scheme |
-| `MetricsHook` | `OnRequest`, `OnResponse`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)` | Export metrics. Methods may be added: embed `BaseMetricsHook`, whose methods do nothing, and define the events wanted |
+| `MetricsHook` | `OnRequest`, `OnResponse`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)`, `OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted` | Export metrics. Methods may be added: embed `BaseMetricsHook`, whose methods do nothing, and define the events wanted |
 | `LoggingHook` | `LogRequest(req)`, `LogResponse(req, resp, duration, err)` | Log redacted snapshots; `NewSlogLoggingHook(logger)` writes them to a `*slog.Logger`, and `StructuredLoggingHook` adapts to a `func(LogEntry)` |

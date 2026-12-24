@@ -73,6 +73,7 @@ not an application throughput guarantee.
 | `circuitbreaker.go` | `CircuitTransport`, `State`, per-origin gobreaker breakers |
 | `retry.go` | `RetryTransport`: safe-replay gate, backoff, `Retry-After` |
 | `hedging.go` | `HedgingTransport`, `AdaptiveHedgingTransport` |
+| `budget.go` | `RetryBudget`: the per-origin window that caps retries and hedges |
 | `limiter.go` | `LimiterTransport` |
 | `ratelimit.go` | `RateLimitTransport` |
 | `token.go` | `TokenSource`, `RefreshingTokenSource`, shared refresh and shutdown |

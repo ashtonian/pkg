@@ -156,6 +156,9 @@ receives every other layer's events as well:
 - **`OnRateLimited`**: a request refused with `ErrRateLimited`.
 - **`OnHedge`, `OnHedgeWon`**: a hedge sent, and a hedge whose response was
   the one returned.
+- **`OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted`**: a retry or a hedge
+  that the origin's [retry budget](resilience.md#retry-budgets) did not
+  allow, so it was not sent.
 
 The client builder's `WithMetrics` hands the hook to every layer. In an
 explicit chain, pass it to each layer's own option: `WithRetryHook`,
@@ -191,6 +194,7 @@ credential values, user IDs and arbitrary origin names.
 | `ErrAttemptTimeout` | Origin latency and upload time against `WithAttemptTimeout`, which `NewStandard` sets to 9 s and a longer `WithTimeout` does not raise; time spent waiting for a limiter slot or rate token counts too |
 | A stalled origin is never retried | Whether `WithAttemptTimeout` is set and leaves room for every attempt within the client timeout |
 | POST/PATCH did not retry | Server-supported idempotency key, safe replay policy and body availability |
+| A failed request was not retried with attempts left | `OnRetryBudgetExhausted`, or `CountingHook.RetryBudgetExhausted`: the origin's [retry budget](resilience.md#retry-budgets) is spent. If the origin is failing, that is the budget working. If it is healthy and the client sends little, raise `minPerSecond` |
 | Unexpected cached value | Effective authority, all identity dimensions, `Vary`, freshness and `Cache-Status` |
 | `ErrResponseTooLarge` | Decoded response size; use a deliberate larger bound or stream it |
 | `ErrNoCodec` | Response content type, which may be missing or malformed, and installed optional codec |

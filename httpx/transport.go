@@ -53,6 +53,7 @@ type clientConfig struct {
 	circuitOpts     []CircuitOption
 	hedgingDelay    time.Duration
 	hedgingOpts     []HedgingOption
+	budget          *RetryBudget
 	authBindings    []AuthBinding
 	tokenBindings   []TokenBinding
 	lifecycle       *Lifecycle
@@ -123,6 +124,12 @@ type MetricsHook interface {
 	// OnHedgeWon reports that the response returned for req came from a
 	// hedge, the attempt-th attempt, and not from the first.
 	OnHedgeWon(req *http.Request, attempt int)
+	// OnRetryBudgetExhausted reports a retry of req that its RetryBudget
+	// did not allow: the caller gets the failed attempt's response or error.
+	OnRetryBudgetExhausted(req *http.Request)
+	// OnHedgeBudgetExhausted reports a hedge of req that its RetryBudget
+	// did not allow: the call goes on with the attempts already sent.
+	OnHedgeBudgetExhausted(req *http.Request)
 }
 
 // BaseMetricsHook implements MetricsHook with methods that do nothing. Embed
@@ -158,6 +165,12 @@ func (BaseMetricsHook) OnHedge(*http.Request, int) {}
 
 // OnHedgeWon does nothing.
 func (BaseMetricsHook) OnHedgeWon(*http.Request, int) {}
+
+// OnRetryBudgetExhausted does nothing.
+func (BaseMetricsHook) OnRetryBudgetExhausted(*http.Request) {}
+
+// OnHedgeBudgetExhausted does nothing.
+func (BaseMetricsHook) OnHedgeBudgetExhausted(*http.Request) {}
 
 // RetryCause groups retries into status, network, timeout or unknown causes.
 // The status category combines HTTP 429, 502, 503 and 504; it does not

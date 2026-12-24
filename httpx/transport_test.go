@@ -22,6 +22,8 @@ func TestMetricsHookOrNoop(t *testing.T) {
 	hook.OnRateLimited(nil)
 	hook.OnHedge(nil, 2)
 	hook.OnHedgeWon(nil, 2)
+	hook.OnRetryBudgetExhausted(nil)
+	hook.OnHedgeBudgetExhausted(nil)
 }
 
 func TestLoggingHookOrNoop(t *testing.T) {

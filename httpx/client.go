@@ -50,6 +50,10 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		err = invalidConfig("WithLifecycle requires a non-nil lifecycle")
 		return nil, err
 	}
+	if cfg.budget != nil && !cfg.useRetry && !cfg.useHedging {
+		err = invalidConfig("WithBudget bounds retries and hedges: it needs WithRetry or WithHedging")
+		return nil, err
+	}
 
 	owner := &buildOwner{}
 	defer owner.stopOnError(&err)
@@ -91,6 +95,13 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		limiterOpts = append([]LimiterOption{WithLimiterHook(cfg.metricsHook)}, limiterOpts...)
 		rateLimitOpts = append([]RateLimitOption{WithRateLimitHook(cfg.metricsHook)}, rateLimitOpts...)
 		hedgingOpts = append([]HedgingOption{WithHedgingHook(cfg.metricsHook)}, hedgingOpts...)
+	}
+	// A client-level budget is shared by retries and hedges; a budget passed
+	// to one layer (WithRetryBudget, WithHedgingBudget) takes precedence
+	// there.
+	if cfg.budget != nil {
+		retryOpts = append([]RetryOption{WithRetryBudget(cfg.budget)}, retryOpts...)
+		hedgingOpts = append([]HedgingOption{WithHedgingBudget(cfg.budget)}, hedgingOpts...)
 	}
 	layers := []clientLayer{
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {
@@ -246,6 +257,16 @@ func WithRetry(opts ...RetryOption) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useRetry = true
 		cfg.retryOpts = append(cfg.retryOpts, opts...)
+	}
+	return option
+}
+
+// WithBudget makes the client's retries and hedges spend from one budget,
+// so together they add at most the budget's ratio to what the caller sends
+// each origin. It needs WithRetry or WithHedging. A nil budget is none.
+func WithBudget(budget *RetryBudget) Option {
+	option := func(cfg *clientConfig) {
+		cfg.budget = budget
 	}
 	return option
 }

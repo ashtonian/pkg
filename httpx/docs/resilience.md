@@ -113,6 +113,61 @@ for instance.
   matches `ErrAttemptTimeout`, names the attempt, and is a `net.Error` whose
   `Timeout()` is true.
 
+## Retry budgets
+
+The attempt limit bounds one request. It does not bound a client: when an
+origin starts failing, every request retries, and at three attempts the origin
+is sent up to three times its normal load when it can least take it. A
+`RetryBudget` caps what retries and hedges add, as a share of the requests
+the caller makes.
+
+```go
+budget, err := httpx.NewRetryBudget(0.2, 10)
+if err != nil {
+	return err
+}
+client, err := httpx.NewClient(
+	httpx.WithRetry(),
+	httpx.WithHedging(200*time.Millisecond),
+	httpx.WithBudget(budget),
+)
+```
+
+- **What it allows.** For each origin, over a window of ten seconds
+  (`WithBudgetWindow`): `retries + hedges <= ratio × requests + minPerSecond ×
+  window`. At `0.2, 10` that is one retry for every five requests, and a
+  hundred more per window so a client that sends little can still retry.
+- **What counts.** A request counts once, when the outermost layer holding
+  the budget sees it, whether it is retried or not. A retry or a hedge is
+  never counted as a request, in the layer that sends it or any beneath.
+- **When it runs out.** The retry is not sent and the caller gets the failed
+  attempt's response or error, as when the attempts run out. A hedge is not
+  sent and the call goes on with the attempts already out. There is no new
+  error. The metrics hook receives `OnRetryBudgetExhausted` or
+  `OnHedgeBudgetExhausted`, which `CountingHook` counts.
+- **What is checked first.** The attempt limit, the replay rules,
+  `Retry-After` and the deadline. A retry they stop spends nothing.
+- **Scope.** Each origin has its own count, so one that fails cannot spend
+  what requests to the others allow. Counts are kept for 1024 origins
+  (`WithBudgetMaxOrigins`); beyond that the least recently used is dropped and
+  starts again with its minimum. Each count is ten integers.
+- **Sharing.** `WithBudget` hands one budget to the client's retry and hedging
+  layers. `WithRetryBudget` and `WithHedgingBudget` set it per layer, for
+  separate budgets or a transport built by hand. Several clients may share
+  one budget; then they share each origin's count.
+- **Default.** Off, in `NewClient` and `NewStandard`.
+
+Turn it on for a client whose traffic to an origin is large enough for its
+retries to matter to that origin: a service calling another service. Leave it
+off for a tool that makes a handful of requests.
+
+A budget and a [circuit breaker](#circuit-breakers) protect differently. The
+breaker opens after consecutive failures and then stops every request to the
+origin. A budget never stops a request; it caps the extra ones. An origin
+that fails one request in three never fails five in a row, so the breaker
+stays closed while every third request is retried twice. The budget is what
+bounds that.
+
 ## Failure handling and failover
 
 The layers preserve `net/http`'s separation between an HTTP response and a
@@ -209,7 +264,9 @@ The first response wins, including an HTTP error status. The other attempts
 are cancelled and their responses closed. The winner remains readable until
 its body is finished. With retry enabled inside hedging, each hedge runs its
 own retry sequence; capacity may be consumed faster than a logical-call
-count suggests.
+count suggests. A hedge is extra load of the same kind as a retry, and an
+origin that slows down is hedged the most: give the hedging layer a
+[retry budget](#retry-budgets) to cap it.
 
 Changing `WithHedgeIf` makes the application responsible for replay safety.
 Hedging does not apply retry's idempotent-method/idempotency-key gate to a

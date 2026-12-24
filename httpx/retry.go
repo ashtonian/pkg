@@ -72,6 +72,7 @@ type RetryTransport struct {
 	attemptTimeout time.Duration
 	retryIf        func(*http.Response, error) bool
 	hook           MetricsHook
+	budget         *RetryBudget
 	nonIdempotent  bool
 	maxReplayBytes int64
 	configErrs     []error
@@ -250,8 +251,30 @@ func WithRetryHook(hook MetricsHook) RetryOption {
 	return retryOption
 }
 
+// WithRetryBudget makes every retry spend from budget, and stops retrying a
+// request when its origin's budget has none left: the caller gets the
+// response or error of the attempt that failed, and the hook receives
+// OnRetryBudgetExhausted. Every request this transport sends counts towards
+// the budget. The attempt limit, the replay rules, Retry-After and the
+// deadline are checked first, so a retry that would not be sent spends
+// nothing. A nil budget is none.
+func WithRetryBudget(budget *RetryBudget) RetryOption {
+	retryOption := func(t *RetryTransport) { t.budget = budget }
+	return retryOption
+}
+
 // RoundTrip implements http.RoundTripper.
 func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	counted := req
+	if t.budget != nil {
+		counted = t.budget.count(req)
+	}
+	resp, err := t.retry(counted)
+	return resp, err
+}
+
+// retry sends req, and again while its failures can and may be retried.
+func (t *RetryTransport) retry(req *http.Request) (*http.Response, error) {
 	if t.maxAttempts == 1 || len(req.Trailer) != 0 || !t.replaySafe(req) {
 		resp, err := t.sendAttempt(req, 1)
 		return resp, err
@@ -264,7 +287,11 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	for attempt := 1; ; attempt++ {
 		if attempt > 1 {
 			var err error
-			attemptReq, err = body.next(req)
+			// A retry repeats a request, so a budget below must not count
+			// it as one.
+			resendCtx := asResend(req.Context())
+			resend := req.WithContext(resendCtx)
+			attemptReq, err = body.next(resend)
 			if err != nil {
 				err = fmt.Errorf("httpx: retry: %w", err)
 				return nil, err
@@ -300,6 +327,13 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			// The server asked for a longer pause than this transport or the
 			// request deadline allows; hand the response back unretried.
 			return resp, err
+		}
+		if t.budget != nil {
+			allowed := t.budget.allow(req)
+			if !allowed {
+				t.hook.OnRetryBudgetExhausted(req)
+				return resp, err
+			}
 		}
 
 		cause := classifyRetryCause(resp, err)

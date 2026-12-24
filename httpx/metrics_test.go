@@ -116,6 +116,12 @@ func TestCountingHook(t *testing.T) {
 	if unexpected {
 		t.Errorf("hedges=%d hedge wins=%d, want 1 each", hook.Hedges.Load(), hook.HedgeWins.Load())
 	}
+	hook.OnRetryBudgetExhausted(req)
+	hook.OnHedgeBudgetExhausted(req)
+	unexpected = hook.RetryBudgetExhausted.Load() != 1 || hook.HedgeBudgetExhausted.Load() != 1
+	if unexpected {
+		t.Errorf("retries refused=%d hedges refused=%d, want 1 each", hook.RetryBudgetExhausted.Load(), hook.HedgeBudgetExhausted.Load())
+	}
 
 	hook.OnCacheHit(req, true)
 	cacheHits := hook.CacheHits.Load()
@@ -200,6 +206,8 @@ func TestMultiHook(t *testing.T) {
 	multi.OnRateLimited(req)
 	multi.OnHedge(req, 2)
 	multi.OnHedgeWon(req, 2)
+	multi.OnRetryBudgetExhausted(req)
+	multi.OnHedgeBudgetExhausted(req)
 	for i, hook := range []*CountingHook{hook1, hook2} {
 		unexpected = hook.CircuitStateChanges.Load() != 1 || hook.LimiterBlocked.Load() != 1 || hook.RateLimited.Load() != 1
 		if unexpected {
@@ -209,6 +217,11 @@ func TestMultiHook(t *testing.T) {
 		unexpected = hook.Hedges.Load() != 1 || hook.HedgeWins.Load() != 1
 		if unexpected {
 			t.Errorf("hook %d: hedges=%d hedge wins=%d, want 1 each", i, hook.Hedges.Load(), hook.HedgeWins.Load())
+		}
+		unexpected = hook.RetryBudgetExhausted.Load() != 1 || hook.HedgeBudgetExhausted.Load() != 1
+		if unexpected {
+			t.Errorf("hook %d: retries refused=%d hedges refused=%d, want 1 each",
+				i, hook.RetryBudgetExhausted.Load(), hook.HedgeBudgetExhausted.Load())
 		}
 	}
 }
