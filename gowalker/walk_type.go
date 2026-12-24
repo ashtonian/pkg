@@ -84,17 +84,17 @@ func WalkType[T any](fn TypeVisitor, options ...WalkOption) error {
 // with [WithDeclaredView] each struct's declared view. An interface or atomic
 // type is a leaf. Callback errors are wrapped with Unwrap.
 func (s *Schema) WalkType(fn TypeVisitor, options ...WalkOption) error {
-	settings, err := walkOptions(options)
-	if err != nil {
-		err = failure("walktype", err, s.Type(), emptyPath, -1, nil)
+	settings, kind, cause := walkOptions(options)
+	if kind != nil {
+		err := failure("walktype", kind, s.Type(), emptyPath, -1, cause)
 		return err
 	}
 	if fn == nil {
-		err = failure("walktype", ErrType, s.Type(), emptyPath, -1, nil)
+		err := failure("walktype", ErrType, s.Type(), emptyPath, -1, errNilVisitor)
 		return err
 	}
 	w := typeWalk{settings: settings, fn: fn, active: make(map[reflect.Type]bool)}
-	err = w.visit(s.root, nil, false)
+	err := w.visit(s.root, nil, false)
 	if err == errWalkStopped {
 		return nil
 	}
@@ -119,7 +119,7 @@ func (w *typeWalk) emit(shape *Shape, route []TypeEdge, kind VisitKind) (Control
 		if err == errWalkStopped {
 			return control, err
 		}
-		err = typeWalkError(err, shape, route, nil)
+		err = typeWalkError(ErrType, shape, route, err)
 		return control, err
 	}
 	return control, nil

@@ -1,6 +1,7 @@
 package gowalker
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 
@@ -48,7 +49,7 @@ func Set(root any, text string, input any, options ...WriteOption) error {
 	v := reflect.ValueOf(root)
 	matched := !v.IsValid() || v.Kind() != reflect.Pointer || v.IsNil()
 	if matched {
-		err := failure("set", ErrType, nil, emptyPath, -1, nil)
+		err := failure("set", ErrType, nil, emptyPath, -1, refusedRoot(v, "an untyped nil", "a non-nil pointer"))
 		return err
 	}
 	schema, err := CompileType(v.Type().Elem())
@@ -70,7 +71,8 @@ func (a *Accessor) Set(root any, input any, options ...WriteOption) error {
 	v := reflect.ValueOf(root)
 	matched := !v.IsValid() || v.Type() != reflect.PointerTo(a.schema.Type()) || v.IsNil()
 	if matched {
-		err := failure("set", ErrType, a.schema.Type(), a.path, -1, nil)
+		want := "a non-nil *" + TypeText(a.schema.Type())
+		err := failure("set", ErrType, a.schema.Type(), a.path, -1, refusedRoot(v, "an untyped nil", want))
 		return err
 	}
 	err := a.SetValue(v.Elem(), reflect.ValueOf(input), options...)
@@ -134,7 +136,7 @@ func (a *Accessor) Locate(root reflect.Value, options ...WriteOption) (reflect.V
 func (a *Accessor) target(op string, root reflect.Value, options []WriteOption) (writeSlot, writeSettings, error) {
 	matched := !root.IsValid() || root.Type() != a.schema.Type()
 	if matched {
-		err := failure(op, ErrType, a.schema.Type(), a.path, -1, nil)
+		err := failure(op, ErrType, a.schema.Type(), a.path, -1, refusedValueRoot(root, a.schema.Type()))
 		return writeSlot{}, writeSettings{}, err
 	}
 	if !root.CanSet() {
@@ -143,7 +145,7 @@ func (a *Accessor) target(op string, root reflect.Value, options []WriteOption) 
 	}
 	settings, err := writeOptions(options)
 	if err != nil {
-		err = failure(op, err, root.Type(), a.path, -1, nil)
+		err = failure(op, ErrType, root.Type(), a.path, -1, err)
 		return writeSlot{}, writeSettings{}, err
 	}
 	if a.route != nil {
@@ -228,6 +230,8 @@ func (a *Accessor) target(op string, root reflect.Value, options []WriteOption) 
 	return slot, settings, nil
 }
 
+var errNilWriteOption = errors.New("a nil WriteOption")
+
 func writeOptions(options []WriteOption) (writeSettings, error) {
 	if len(options) == 0 {
 		return writeSettings{}, nil
@@ -235,7 +239,7 @@ func writeOptions(options []WriteOption) (writeSettings, error) {
 	s := writeSettings{}
 	for _, option := range options {
 		if option == nil {
-			return s, ErrType
+			return s, errNilWriteOption
 		}
 		s = option(s)
 	}

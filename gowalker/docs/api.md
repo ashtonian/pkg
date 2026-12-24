@@ -515,7 +515,7 @@ Errors support `errors.Is` with `ErrSchema`, `ErrPath`, `ErrType`, `ErrMissing`,
 |---|---|
 | `ErrSchema` | Conflicting names, a malformed or repeated struct tag (`*TagError`), invalid inline rules or engine settings |
 | `ErrPath` | Unknown field, malformed text path or descent into a leaf |
-| `ErrType` | Wrong root type, incompatible assignment or requested result type |
+| `ErrType` | Wrong root type, incompatible assignment or requested result type; a nil option or visitor |
 | `ErrMissing` | A typed read needs an absent value; a write needs a missing map intermediate |
 | `ErrNil` | A write encounters a nil pointer/map/interface it cannot allocate |
 | `ErrIndex` / `ErrKey` | Out-of-bounds index or incompatible/unsupported map key |
@@ -528,7 +528,9 @@ Type-walk failures also carry `TypeRoute`, a detached schema route.
 
 Error text names the operation, the Go type and the cause, such as `gowalker:
 compile app.Row: invalid schema: fields ID and Owner of app.Row both use the
-name "id"`. Schema errors come from declarations, so they name fields, tag
+name "id"`. A refused root, input or interface is named by its type and a refused
+option by its name: `gowalker: set app.Row: incompatible type: the root is app.Row;
+it must be a non-nil *app.Row`. Schema errors come from declarations, so they name fields, tag
 keys, the names tags give fields and resolver messages. Text never includes
 path steps, map keys or values, which can be caller data, nor any other tag
 value, which can hold a secret such as a default password: a `*TagError` names

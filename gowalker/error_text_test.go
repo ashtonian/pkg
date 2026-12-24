@@ -2,6 +2,7 @@ package gowalker_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -242,6 +243,93 @@ func TestSetNamesTheRefusedType(t *testing.T) {
 			var zero row
 			if r != zero {
 				t.Errorf("the refused write left %+v", r)
+			}
+		})
+	}
+}
+
+// A call that refuses its root, an option or a callback says which and why, by
+// type and never by value.
+func TestCallsNameWhatTheyRefuse(t *testing.T) {
+	type row struct{ N int }
+	type other struct{ Password string }
+	schema, err := gowalker.Compile[row]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	number, err := gowalker.Compile[int]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stringer, err := gowalker.Compile[fmt.Stringer]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := accessor(t, schema, "N")
+	secret := other{Password: secretMarker}
+	settable := reflect.New(reflect.TypeFor[row]()).Elem()
+	var nilRow *row
+	var nilOption gowalker.WriteOption
+	visitValue := func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Continue, nil }
+	walkValue := func(root any, options ...gowalker.WalkOption) error {
+		walkErr := schema.WalkValue(root, visitValue, options...)
+		return walkErr
+	}
+	limits := func(depth, nodes int) gowalker.WalkOption {
+		option := gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: depth, MaxNodes: nodes})
+		return option
+	}
+	const typ = "gowalker_test.row: incompatible type: "
+	tests := []struct {
+		name string
+		call func() error
+		is   error
+		want string
+	}{
+		{"Get another type", func() error { _, e := n.Get(secret); return e }, gowalker.ErrType, "get " + typ + "the root is gowalker_test.other; it must be gowalker_test.row or a non-nil *gowalker_test.row"},
+		{"Get a nil pointer", func() error { _, e := n.Get(nilRow); return e }, gowalker.ErrType, "get " + typ + "the root is a nil *gowalker_test.row; it must be gowalker_test.row or a non-nil *gowalker_test.row"},
+		{"Get an untyped nil", func() error { _, e := n.Get(nil); return e }, gowalker.ErrType, "get " + typ + "the root is an untyped nil; it must be gowalker_test.row or a non-nil *gowalker_test.row"},
+		{"Get for an interface schema", func() error { _, e := accessor(t, stringer, "").Get(5); return e }, gowalker.ErrType, "get fmt.Stringer: incompatible type: the root is int; it must be assignable to fmt.Stringer or a non-nil *fmt.Stringer"},
+		{"GetValue a pointer", func() error { _, e := n.GetValue(reflect.ValueOf(&row{})); return e }, gowalker.ErrType, "get " + typ + "the root is *gowalker_test.row; it must be gowalker_test.row"},
+		{"GetValue an invalid value", func() error { _, e := n.GetValue(reflect.Value{}); return e }, gowalker.ErrType, "get " + typ + "the root is an invalid reflect.Value; it must be gowalker_test.row"},
+		{"package Get an untyped nil", func() error { _, e := gowalker.Get(nil, "N"); return e }, gowalker.ErrType, "compile: incompatible type: the type is nil; an untyped nil root has none"},
+		{"Set through a struct", func() error { return n.Set(row{}, 1) }, gowalker.ErrType, "set " + typ + "the root is gowalker_test.row; it must be a non-nil *gowalker_test.row"},
+		{"Set through a nil pointer", func() error { return n.Set(nilRow, 1) }, gowalker.ErrType, "set " + typ + "the root is a nil *gowalker_test.row; it must be a non-nil *gowalker_test.row"},
+		{"package Set through a struct", func() error { return gowalker.Set(secret, "Password", "") }, gowalker.ErrType, "set: incompatible type: the root is gowalker_test.other; it must be a non-nil pointer"},
+		{"package Set through nil", func() error { return gowalker.Set(nil, "N", 1) }, gowalker.ErrType, "set: incompatible type: the root is an untyped nil; it must be a non-nil pointer"},
+		{"Set a nil option", func() error { return n.Set(&row{}, 1, nilOption) }, gowalker.ErrType, "set " + typ + "a nil WriteOption"},
+		{"SetValue another type", func() error { return n.SetValue(reflect.ValueOf(secret), reflect.ValueOf(1)) }, gowalker.ErrType, "set " + typ + "the root is gowalker_test.other; it must be gowalker_test.row"},
+		{"Locate a nil option", func() error { _, e := n.Locate(settable, nilOption); return e }, gowalker.ErrType, "locate " + typ + "a nil WriteOption"},
+		{"WalkValue another type", func() error { return walkValue(secret) }, gowalker.ErrType, "walkvalue " + typ + "the root is gowalker_test.other; it must be gowalker_test.row or a non-nil *gowalker_test.row"},
+		{"WalkValueReflect a pointer", func() error { return schema.WalkValueReflect(reflect.ValueOf(&row{}), visitValue) }, gowalker.ErrType, "walkvalue " + typ + "the root is *gowalker_test.row; it must be gowalker_test.row"},
+		{"WalkValue a nil visitor", func() error { return schema.WalkValue(row{}, nil) }, gowalker.ErrType, "walkvalue " + typ + "the visitor is nil"},
+		{"WalkType a nil visitor", func() error { return schema.WalkType(nil) }, gowalker.ErrType, "walktype " + typ + "the visitor is nil"},
+		{"WalkValue an unknown control", func() error {
+			return schema.WalkValue(row{}, func(gowalker.ValueVisit) (gowalker.Control, error) { return 9, nil })
+		}, gowalker.ErrType, "walkvalue " + typ + "the visitor returned a Control other than Continue, SkipChildren and Stop"},
+		{"WalkType an unknown control", func() error {
+			return schema.WalkType(func(gowalker.TypeVisit) (gowalker.Control, error) { return 9, nil })
+		}, gowalker.ErrType, "walktype " + typ + "the visitor returned a Control other than Continue, SkipChildren and Stop"},
+		{"a nil walk option", func() error { return walkValue(row{}, nil) }, gowalker.ErrType, "walkvalue " + typ + "a nil WalkOption"},
+		{"a negative depth", func() error { return walkValue(row{}, limits(-1, 1)) }, gowalker.ErrLimit, "walkvalue gowalker_test.row: limit exceeded: WithWalkLimits: MaxDepth is -1; it must be at least 0"},
+		{"no nodes, then a valid limit", func() error { return walkValue(row{}, limits(1, 0), limits(1, 1)) }, gowalker.ErrLimit, "walkvalue gowalker_test.row: limit exceeded: WithWalkLimits: MaxNodes is 0; it must be at least 1"},
+		{"a nil comparator", func() error { return walkValue(row{}, gowalker.WithMapKeyOrder(nil)) }, gowalker.ErrKey, "walkvalue gowalker_test.row: unsupported map key: WithMapKeyOrder: the comparator is nil"},
+		{"both map orders", func() error {
+			return walkValue(row{}, gowalker.WithUnorderedMaps(), gowalker.WithMapKeyOrder(func(a, b reflect.Value) bool { return a.Int() < b.Int() }))
+		}, gowalker.ErrKey, "walkvalue gowalker_test.row: unsupported map key: WithUnorderedMaps and WithMapKeyOrder exclude each other"},
+		{"AccessName without fields", func() error { _, e := number.AccessName("N"); return e }, gowalker.ErrType, "resolve int: incompatible type: the root is not a struct, so it has no fields to name"},
+		{"a zero Engine", func() error { _, e := new(gowalker.Engine).CompileType(reflect.TypeFor[row]()); return e }, gowalker.ErrType, "compile " + typ + "the Engine is nil or was not made by New"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.call()
+			if !errors.Is(got, tt.is) {
+				t.Fatalf("got %v, want %v", got, tt.is)
+			}
+			want := "gowalker: " + tt.want
+			text := got.Error()
+			if text != want {
+				t.Errorf("text %q, want %q", text, want)
 			}
 		})
 	}

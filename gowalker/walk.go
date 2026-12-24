@@ -2,6 +2,7 @@ package gowalker
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 )
 
@@ -54,6 +55,7 @@ type walkSettings struct {
 	limits    WalkLimits
 	leave     bool
 	unordered bool
+	ordered   bool // WithMapKeyOrder was given, its comparator in less
 	less      func(reflect.Value, reflect.Value) bool
 	declared  bool
 }
@@ -68,13 +70,7 @@ type WalkOption func(*walkSettings) error
 // WithWalkLimits replaces the complete depth/node budget for one traversal.
 // A negative MaxDepth or a MaxNodes below one fails the walk with ErrLimit.
 func WithWalkLimits(limits WalkLimits) WalkOption {
-	walkOption := func(s *walkSettings) error {
-		if limits.MaxDepth < 0 || limits.MaxNodes < 1 {
-			return ErrLimit
-		}
-		s.limits = limits
-		return nil
-	}
+	walkOption := func(s *walkSettings) error { s.limits = limits; return nil }
 	return walkOption
 }
 
@@ -113,38 +109,56 @@ func WithUnorderedMaps() WalkOption {
 // map keys use lexical order regardless of this option. The comparator must not
 // mutate traversed values. Panics/side effects in callbacks are caller behavior.
 func WithMapKeyOrder(less func(reflect.Value, reflect.Value) bool) WalkOption {
-	walkOption := func(s *walkSettings) error {
-		if less == nil {
-			return ErrKey
-		}
-		s.less = less
-		return nil
-	}
+	walkOption := func(s *walkSettings) error { s.ordered, s.less = true, less; return nil }
 	return walkOption
 }
 
-func walkOptions(options []WalkOption) (walkSettings, error) {
-	if len(options) == 0 {
-		w := walkSettings{limits: DefaultWalkLimits()}
-		return w, nil
-	}
-	s := walkSettings{limits: DefaultWalkLimits()}
+var (
+	errNilWalkOption = errors.New("a nil WalkOption")
+	errNilComparator = errors.New("WithMapKeyOrder: the comparator is nil")
+	errTwoMapOrders  = errors.New("WithUnorderedMaps and WithMapKeyOrder exclude each other")
+	errNilVisitor    = errors.New("the visitor is nil")
+	errControl       = errors.New("the visitor returned a Control other than Continue, SkipChildren and Stop")
+	errWalkStopped   = errors.New("walk stopped")
+)
+
+// walkOptions applies options in order. For the first it refuses, kind is the
+// sentinel that classifies the failure and cause names the option.
+func walkOptions(options []WalkOption) (s walkSettings, kind, cause error) {
+	s = walkSettings{limits: DefaultWalkLimits()}
 	for _, option := range options {
 		if option == nil {
-			return s, ErrType
+			return s, ErrType, errNilWalkOption
 		}
 		err := option(&s)
 		if err != nil {
-			return s, err
+			return s, ErrType, err
+		}
+		kind, cause = s.check()
+		if kind != nil {
+			return s, kind, cause
 		}
 	}
-	if s.unordered && s.less != nil {
-		return s, ErrKey
+	if s.unordered && s.ordered {
+		return s, ErrKey, errTwoMapOrders
 	}
-	return s, nil
+	return s, nil, nil
 }
 
-var errWalkStopped = errors.New("walk stopped")
+// check refuses the settings an option made invalid.
+func (s walkSettings) check() (kind, cause error) {
+	switch {
+	case s.limits.MaxDepth < 0:
+		cause = fmt.Errorf("WithWalkLimits: MaxDepth is %d; it must be at least 0", s.limits.MaxDepth)
+		return ErrLimit, cause
+	case s.limits.MaxNodes < 1:
+		cause = fmt.Errorf("WithWalkLimits: MaxNodes is %d; it must be at least 1", s.limits.MaxNodes)
+		return ErrLimit, cause
+	case s.ordered && s.less == nil:
+		return ErrKey, errNilComparator
+	}
+	return nil, nil
+}
 
 func controlError(control Control) error {
 	switch control {
@@ -153,6 +167,6 @@ func controlError(control Control) error {
 	case Stop:
 		return errWalkStopped
 	default:
-		return ErrType
+		return errControl
 	}
 }

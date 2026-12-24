@@ -180,14 +180,14 @@ func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, erro
 	case !v.IsValid():
 		kind := t.Kind()
 		if kind != reflect.Interface {
-			err := failure(op, ErrType, t, p, -1, nil)
+			err := failure(op, ErrType, t, p, -1, refusedReadRoot(v, t))
 			return reflect.Value{}, err
 		}
 		v = reflect.Zero(t)
 	case v.Type() == t:
 	case v.Type() == reflect.PointerTo(t):
 		if v.IsNil() {
-			err := failure(op, ErrType, t, p, -1, nil)
+			err := failure(op, ErrType, t, p, -1, refusedReadRoot(v, t))
 			return reflect.Value{}, err
 		}
 		v = v.Elem()
@@ -196,10 +196,45 @@ func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, erro
 		boxed.Set(v)
 		v = boxed
 	default:
-		err := failure(op, ErrType, t, p, -1, nil)
+		err := failure(op, ErrType, t, p, -1, refusedReadRoot(v, t))
 		return reflect.Value{}, err
 	}
 	return v, nil
+}
+
+// refusedReadRoot is the cause for a root readRoot can't bind to type t.
+func refusedReadRoot(root reflect.Value, t reflect.Type) error {
+	declared := TypeText(t)
+	want := declared
+	kind := t.Kind()
+	if kind == reflect.Interface {
+		want = "assignable to " + declared
+	}
+	want += " or a non-nil *" + declared
+	err := refusedRoot(root, "an untyped nil", want)
+	return err
+}
+
+// refusedValueRoot is the cause for a reflect.Value that is not exactly of type
+// t, as the calls taking one need.
+func refusedValueRoot(root reflect.Value, t reflect.Type) error {
+	err := refusedRoot(root, "an invalid reflect.Value", TypeText(t))
+	return err
+}
+
+// refusedRoot says what a refused root is, by type and never by value, and what
+// it must be. An invalid root is none.
+func refusedRoot(root reflect.Value, none, want string) error {
+	given := none
+	if root.IsValid() {
+		given = TypeText(root.Type())
+		kind := root.Kind()
+		if kind == reflect.Pointer && root.IsNil() {
+			given = "a nil " + given
+		}
+	}
+	err := errors.New("the root is " + given + "; it must be " + want)
+	return err
 }
 
 // GetValue accepts the exact declared root value directly, without interpreting
@@ -207,7 +242,7 @@ func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, erro
 func (a *Accessor) GetValue(root reflect.Value) (Value, error) {
 	matched := !root.IsValid() || root.Type() != a.schema.Type()
 	if matched {
-		err := failure("get", ErrType, a.schema.Type(), a.path, -1, nil)
+		err := failure("get", ErrType, a.schema.Type(), a.path, -1, refusedValueRoot(root, a.schema.Type()))
 		return Value{}, err
 	}
 	if a.route != nil {
