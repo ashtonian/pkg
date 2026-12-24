@@ -38,7 +38,7 @@ func TestArm_UnwatchableDirectoryFails(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) }) // runs before TempDir's removal
 
 	loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithFileWatch(0), WithSignal(syscall.SIGWINCH))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(0), WithSignal(syscall.SIGWINCH))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestArm_SignalAndPollTriggersArmWithoutAFileWatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			onReload, reloads := reloadEvents[configtest.ListenConfig]()
 			loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
-			r, err := New(t.Context(), loader, append(tc.opts, onReload)...)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger(), append(tc.opts, onReload)...)
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}

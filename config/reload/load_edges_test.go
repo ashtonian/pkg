@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // WithDefaults copies the map, nested values included, when it is called, so
@@ -17,7 +18,7 @@ func TestWithDefaults_SnapshotsTheCallersMap(t *testing.T) {
 	tags := []any{"a"}
 	defaults := map[string]any{"port": 1, "tags": tags}
 	loader := config.NewLoader[cfg](config.WithDefaults(defaults), config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

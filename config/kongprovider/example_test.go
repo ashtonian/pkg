@@ -3,6 +3,7 @@ package kongprovider_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -320,15 +321,17 @@ type GreeterCmd struct {
 // ConfigBinding declares a config that reloads: polled every minute once
 // Run runs the reloader.
 func (c *GreeterCmd) ConfigBinding() kongprovider.Binding {
-	environ := func(*kong.Context) ([]config.Option, error) {
-		opts := []config.Option{config.WithEnviron(func() []string {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)) // the reload events' logger
+	sources := func(*kong.Context) ([]config.Option, error) {
+		environ := func() []string {
 			environ := []string{"APP_GREETING=hello from the environment"}
 			return environ
-		})}
+		}
+		opts := []config.Option{config.WithEnviron(environ), config.WithLogger(logger)}
 		return opts, nil
 	}
 	reloadOpts := []reload.Option{reload.WithPollInterval(time.Minute)}
-	binding := kongprovider.BindReloader(&c.Config, []string{"APP"}, reloadOpts, kongprovider.WithConfigOptions(environ))
+	binding := kongprovider.BindReloader(&c.Config, []string{"APP"}, reloadOpts, kongprovider.WithConfigOptions(sources))
 	return binding
 }
 

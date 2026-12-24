@@ -11,6 +11,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -29,7 +30,7 @@ func TestTags_ReloadDiffAndApplier(t *testing.T) {
 		values := []string{"HOSTS=" + value}
 		return values
 	}), config.WithProvenance())
-	r, err := New(t.Context(), loader, WithApplier(Applier[cfg]{Name: "hosts", Prefixes: []string{"hosts"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithApplier(Applier[cfg]{Name: "hosts", Prefixes: []string{"hosts"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
 		if fail {
 			fail = false
 			err := errors.New("retry")

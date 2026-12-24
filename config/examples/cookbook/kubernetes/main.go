@@ -71,7 +71,7 @@ func newReloader(ctx context.Context, boot *BootConfig, logger *slog.Logger) (*r
 		config.WithOverrideProvider(secretVolume(boot.SecretDir), nil),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader,
+	reloader, err := reload.New(ctx, loader, logger,
 		reload.WithFileWatch(0),
 		reload.WithWatchedFiles(boot.SecretDir),
 	)

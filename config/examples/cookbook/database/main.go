@@ -88,7 +88,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog
 		config.WithOverrideProvider(table, nil),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.PollInterval))
+	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(boot.PollInterval))
 	return reloader, err
 }
 

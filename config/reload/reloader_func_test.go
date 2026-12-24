@@ -33,9 +33,8 @@ func TestNewReloaderFunc_SwapsOnlyOnSuccess(t *testing.T) {
 			}
 			cfg := &configtest.PortConfig{Port: int(next.Add(1))}
 			return cfg, nil
-		},
+		}, configtest.DiscardLogger(),
 		WithOnSuccess(func(context.Context, Event[configtest.PortConfig]) { swaps.Add(1) }),
-		WithLogger(configtest.DiscardLogger()),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 2, r.Config().Port)
@@ -61,9 +60,9 @@ func TestNewReloaderFunc_SwapsOnlyOnSuccess(t *testing.T) {
 }
 
 func TestNewReloaderFunc_InitialFailure(t *testing.T) {
-	_, err := NewFunc(t.Context(), func(context.Context) (*configtest.PortConfig, error) { return nil, os.ErrNotExist })
+	_, err := NewFunc(t.Context(), func(context.Context) (*configtest.PortConfig, error) { return nil, os.ErrNotExist }, configtest.DiscardLogger())
 	require.ErrorIs(t, err, os.ErrNotExist)
-	_, err = NewFunc(t.Context(), func(context.Context) (*configtest.PortConfig, error) { return nil, nil })
+	_, err = NewFunc(t.Context(), func(context.Context) (*configtest.PortConfig, error) { return nil, nil }, configtest.DiscardLogger())
 	require.Error(t, err)
 }
 
@@ -82,8 +81,8 @@ func TestNewReloaderFunc_WatchesNamedFiles(t *testing.T) {
 	}
 	clk := clocktest.New()
 	onReload, reloads := reloadEvents[configtest.PortConfig]()
-	r, err := NewFunc(t.Context(), readPort,
-		WithWatchedFiles(file), WithFileWatch(10*time.Millisecond), WithLogger(configtest.DiscardLogger()), withClock(clk), onReload)
+	r, err := NewFunc(t.Context(), readPort, configtest.DiscardLogger(),
+		WithWatchedFiles(file), WithFileWatch(10*time.Millisecond), withClock(clk), onReload)
 	require.NoError(t, err)
 
 	configtest.WriteFile(t, file, "22") // before the watch exists
@@ -114,14 +113,13 @@ func TestNewReloader_WatchedFilesBeyondConfigFiles(t *testing.T) {
 	loader := config.NewLoader[cfg](
 		config.WithFile(file),
 		config.WithSkipValidation(),
-		config.WithLogger(configtest.DiscardLogger()),
 		config.WithSecretPopulator(func(_ context.Context, target any) error {
 			b, err := os.ReadFile(secret)
 			target.(*cfg).Secret = string(b)
 			return err
 		}),
 	)
-	r, err := New(t.Context(), loader, WithWatchedFiles(secret), WithFileWatch(10*time.Millisecond), withClock(clk), onReload)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithWatchedFiles(secret), WithFileWatch(10*time.Millisecond), withClock(clk), onReload)
 	require.NoError(t, err)
 	armReloader(t, r)
 	runReloader(t, r)
@@ -134,15 +132,15 @@ func TestNewReloader_WatchedFilesBeyondConfigFiles(t *testing.T) {
 func TestNewReloader_RefusesMisconfiguration(t *testing.T) {
 	type other struct{}
 	loader := config.NewLoader[configtest.PortConfig](config.WithSkipValidation())
-	_, err := New(t.Context(), loader, WithOnSuccess(func(context.Context, Event[other]) {}))
+	_, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnSuccess(func(context.Context, Event[other]) {}))
 	require.ErrorIs(t, err, config.ErrOption)
 	assert.Contains(t, err.Error(), "WithOnSuccess")
 
-	_, err = New(t.Context(), loader, WithFileWatch(0))
+	_, err = New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(0))
 	require.ErrorIs(t, err, config.ErrOption)
 	assert.Contains(t, err.Error(), "no files to watch")
 
-	_, err = NewFunc(t.Context(), func(context.Context) (*configtest.PortConfig, error) { return nil, nil })
+	_, err = NewFunc(t.Context(), func(context.Context) (*configtest.PortConfig, error) { return nil, nil }, configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrSource)
 	assert.Equal(t, config.KindSource, config.Diagnose(err).Kind)
 }

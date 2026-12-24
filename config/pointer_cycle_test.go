@@ -10,6 +10,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/reload"
 )
 
@@ -53,7 +54,7 @@ func TestPointerCycle_WalksEnd(t *testing.T) {
 		}},
 		{"reload.New", func(ctx context.Context) error {
 			loader := config.NewLoader[selfPointerCfg]()
-			r, err := reload.New(ctx, loader)
+			r, err := reload.New(ctx, loader, configtest.DiscardLogger())
 			if r != nil {
 				require.NoError(t, r.Stop(ctx))
 			}

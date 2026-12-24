@@ -27,7 +27,7 @@ func TestFileWatch_DebounceCoalescesABurst(t *testing.T) {
 	file := filepath.Join(root, "config.yaml")
 	configtest.WriteFile(t, file, "value: first\n")
 	clk := clocktest.New()
-	w, err := New([]string{file}, debounce, clk, configtest.DiscardLogger)
+	w, err := New([]string{file}, debounce, clk, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, w.Close()) })
 	sibling := fsnotify.Event{Name: filepath.Join(root, "sibling"), Op: fsnotify.Write}
@@ -90,7 +90,7 @@ func TestFileWatch_DirectoryComponentSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(link, "config.yaml")
-	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestFileWatch_DirectoryMovedAwayIsAChange(t *testing.T) {
 	file := filepath.Join(dir, "config.yaml")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	configtest.WriteFile(t, file, "value: first\n")
-	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger())
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, w.Close()) }()
 
@@ -165,7 +165,7 @@ func TestFileWatch_DotDotAfterSymlink(t *testing.T) {
 	}
 	file := filepath.Join(root, "declared", "jump") + "/../config.yaml"
 	configtest.WriteFile(t, file, "value: first\n")
-	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger())
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, w.Close()) }()
 
@@ -196,7 +196,7 @@ func TestFileWatch_EventsOnTargetsAndRemovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := New([]string{link, plain}, time.Millisecond, clocktest.New(), configtest.DiscardLogger)
+	w, err := New([]string{link, plain}, time.Millisecond, clocktest.New(), configtest.DiscardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestFileWatch_RecreatedDirectoryIsWatchedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	configtest.WriteFile(t, file, "port: 9000\n")
-	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestFileWatch_RelinkInsideALinkTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger)
+	w, err := New([]string{file}, time.Hour, clocktest.New(), configtest.DiscardLogger())
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, w.Close()) }()
 	require.Contains(t, w.Watcher.WatchList(), filepath.Join(root, "branch"))
@@ -433,7 +433,7 @@ func TestFileWatch_RelinksDropRetiredDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := New([]string{link}, time.Millisecond, clocktest.New(), configtest.DiscardLogger)
+	w, err := New([]string{link}, time.Millisecond, clocktest.New(), configtest.DiscardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +591,7 @@ func TestResolvePath_RootLevelLinkDoesNotWatchRoot(t *testing.T) {
 // testWatch watches paths with a millisecond debounce, closed at cleanup.
 func testWatch(t *testing.T, paths ...string) *Watch {
 	t.Helper()
-	w, err := New(paths, time.Millisecond, clocktest.New(), configtest.DiscardLogger)
+	w, err := New(paths, time.Millisecond, clocktest.New(), configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, w.Close()) })
 	return w

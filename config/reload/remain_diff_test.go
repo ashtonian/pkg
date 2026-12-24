@@ -68,7 +68,7 @@ func (r *remainRecorder) applier(name string, prefixes ...string) Option {
 
 func newRemainReloader(t *testing.T, src *remainSource, opts ...Option) *Reloader[configtest.RemainConfig] {
 	t.Helper()
-	r, err := NewFunc(t.Context(), src.load, append(opts, WithLogger(configtest.DiscardLogger()))...)
+	r, err := NewFunc(t.Context(), src.load, configtest.DiscardLogger(), opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	return r
@@ -99,14 +99,14 @@ func TestApplier_RoutesTheKeysARemainFieldCollects(t *testing.T) {
 // an applier that owns them owns live keys.
 func TestApplier_ReloadTagChecksSeeARemainField(t *testing.T) {
 	load := (&remainSource{}).load
-	_, err := NewFunc(t.Context(), load, WithTagChecks(), WithLogger(configtest.DiscardLogger()))
+	_, err := NewFunc(t.Context(), load, configtest.DiscardLogger(), WithTagChecks())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "live key plugins[*] has no applier")
 
 	apply := func(context.Context, ApplyEvent[configtest.RemainConfig]) (ApplyResult, error) {
 		return ApplyResult{}, nil
 	}
-	r, err := NewFunc(t.Context(), load, WithTagChecks(), WithLogger(configtest.DiscardLogger()),
+	r, err := NewFunc(t.Context(), load, configtest.DiscardLogger(), WithTagChecks(),
 		WithApplier(Applier[configtest.RemainConfig]{Name: "one", Prefixes: []string{"plugins.foo"}, Apply: apply}),
 		WithApplier(Applier[configtest.RemainConfig]{Name: "rest", Prefixes: []string{"plugins"}, Apply: apply}))
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestApplier_PrefixesAndTheKeysARemainFieldCollects(t *testing.T) {
 		return ApplyResult{}, nil
 	}
 	build := func(prefixes ...string) error {
-		r, err := NewFunc(t.Context(), load, WithLogger(configtest.DiscardLogger()), WithApplier(Applier[configtest.RemainConfig]{Name: "a", Prefixes: prefixes, Apply: apply}))
+		r, err := NewFunc(t.Context(), load, configtest.DiscardLogger(), WithApplier(Applier[configtest.RemainConfig]{Name: "a", Prefixes: prefixes, Apply: apply}))
 		if err == nil {
 			require.NoError(t, r.Stop(t.Context()))
 		}

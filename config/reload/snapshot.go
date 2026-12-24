@@ -42,6 +42,10 @@ type Snapshot[T any] struct {
 	// reloader built by [New] records it; one built by [NewFunc] has no view
 	// of its loader's sources and records nothing.
 	Shadowed []config.Shadow `json:"shadowed,omitempty"`
+	// FormerKeys lists the keys the published load's sources set under a
+	// former name, for a field with an alias tag. A reloader built by
+	// [NewFunc] records nothing.
+	FormerKeys []config.FormerKey `json:"former_keys,omitempty"`
 	// PendingRestart lists, in walk order, what the published config
 	// changes that the running process has not taken and will not before a
 	// restart: a key no applier owns that differs from the first load, a
@@ -112,6 +116,7 @@ func (s Snapshot[T]) clone() Snapshot[T] {
 	}
 	s.PendingRestart = cloneChanges(s.PendingRestart)
 	s.Shadowed = slices.Clone(s.Shadowed)
+	s.FormerKeys = slices.Clone(s.FormerKeys)
 	if s.Appliers != nil {
 		appliers := make([]ApplierStatus, len(s.Appliers))
 		for i, a := range s.Appliers {

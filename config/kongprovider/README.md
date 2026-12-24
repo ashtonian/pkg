@@ -646,7 +646,7 @@ The module reads no environment variables or files of its own; the config packag
 Loading during Parse:
 
 - `Load(ctx, cfg *T, envPrefixes, opts) kong.Option` — help for `cfg`'s flags; when the selected command path holds one, loads `T` during Parse, before Kong validates, writes it into `*cfg` and binds `cfg` for `Run`.
-- `LoadReloader(ctx, cfg *T, envPrefixes, opts, reloadOpts...) kong.Option` — the same with a `reload.Reloader[T]`: `*cfg` gets a copy of its first snapshot, and the reloader is bound for `Run`. It never arms, runs or stops the reloader.
+- `LoadReloader(ctx, cfg *T, envPrefixes, opts, reloadOpts...) kong.Option` — the same with a `reload.Reloader[T]`: `*cfg` gets a copy of its first snapshot, and the reloader is bound for `Run`. `opts` must include `config.WithLogger`. It never arms, runs or stops the reloader.
 
 Commands:
 
@@ -683,10 +683,10 @@ A `Run` method or `kctx.Call` function takes the bound value as a parameter: `Ru
 | `no flag of command … writes a field of the config its ConfigBinding binds` | The command's `ConfigBinding` receiver, and what it binds. | Declare it on a pointer receiver and bind a field of that receiver: `Bind(&c.Config, …)`. |
 | `no type of the CLI … implements Configured` | `Commands` was passed, but no command declares `ConfigBinding`. | Add the method to each command that loads a config, or drop `Commands`. |
 | `instance "…" is not declared; the instances are …` | The instance the command line names, and the list `WithInstance`'s `instances` returns. | Correct the name, or add the instance to the declared list. |
-| Building this module fails with `undefined: config.ReloadOption`, or another `config` name | The versions of `config` and `config/kongprovider` in your `go.mod`. | `config` v0.18.0 and later need `config/kongprovider` v0.9.0 or later. Upgrade both together. |
+| Building this module fails with `undefined: config.ReloadOption` or another `config` name, or with `not enough arguments in call to reload.New` or another mismatch there | The versions of `config` and `config/kongprovider` in your `go.mod`. | `config` v0.18.0 needs `config/kongprovider` v0.9.0 or later, and `config` v0.19.0 needs v0.10.0 or later. Upgrade both together. |
 | A sibling's variable is reported as unknown | Is the sibling wired by `Commands`, and do its prefixes match what the deployment sets? | A config wired by `Load` instead is not claimed; move it to `Commands`, or claim it with `config.WithVariablesOf` in the options. |
 
-The module logs nothing and exports no metrics; the config package's logger (`config.WithLogger` among `opts`) records loads and reloads. Pass the program's own logger there, or reload failures go to `slog.Default()`.
+The module logs nothing and exports no metrics. Pass the program's own logger as `config.WithLogger` among `opts`: loads log to it, and a reloading command's reload events do too. `Load` works without one; `LoadReloader` and `BindReloader` require it, and Parse fails with `config.ErrOption` when it is missing, since a reload that fails in the background has nowhere else to say so. For silence, pass `slog.New(slog.DiscardHandler)`.
 
 ## Security
 

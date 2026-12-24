@@ -3,7 +3,6 @@ package config
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -35,16 +34,16 @@ type edit struct {
 	// a remain field collects, the node of the field's element type.
 	parent  *schema.Node
 	value   any
-	safe    string       // path as diagnostics may show it
-	aliased []string     // each field the key names by a former name, as a load reports it
-	unknown []UnknownKey // keys inside value that no field reads, found as it is rewritten
+	safe    string             // path as diagnostics may show it
+	aliased []input.AliasedKey // each field the key names by a former name, as a load reports it
+	unknown []UnknownKey       // keys inside value that no field reads, found as it is rewritten
 	// unkeyed is the koanf:"-" fields of the typed sections value sets,
 	// found as it is rewritten (see input.UnkeyedSections).
 	unkeyed []input.UnkeyedFields
 }
 
 // resolveKey parses key and spells it canonically (see resolveSchemaPath).
-func resolveKey(root *schema.Node, key string) (keypath.Path, *schema.Node, []string, *KeyError) {
+func resolveKey(root *schema.Node, key string) (keypath.Path, *schema.Node, []input.AliasedKey, *KeyError) {
 	p, err := keypath.Parse(key)
 	if err != nil {
 		keyError := unparsedKeyError(key, err)
@@ -62,7 +61,7 @@ func resolveKey(root *schema.Node, key string) (keypath.Path, *schema.Node, []st
 // key that is empty, is not concrete or names nothing config reads is an
 // Unknown *KeyError; one a section's remain field collects resolves as
 // WalkTo resolves it (see schema.Node.Collects).
-func resolveSchemaPath(root *schema.Node, p keypath.Path) (parent *schema.Node, aliased []string, ke *KeyError) {
+func resolveSchemaPath(root *schema.Node, p keypath.Path) (parent *schema.Node, aliased []input.AliasedKey, ke *KeyError) {
 	parent, aliased, ke = resolveKeyPath(root, p, false)
 	return parent, aliased, ke
 }
@@ -75,7 +74,7 @@ func resolveWrittenPath(root *schema.Node, p keypath.Path) *KeyError {
 	return ke
 }
 
-func resolveKeyPath(root *schema.Node, p keypath.Path, asWritten bool) (parent *schema.Node, aliased []string, ke *KeyError) {
+func resolveKeyPath(root *schema.Node, p keypath.Path, asWritten bool) (parent *schema.Node, aliased []input.AliasedKey, ke *KeyError) {
 	if len(p) == 0 {
 		ke = newKeyError(root, p, true, schema.NotRead(p, "a key names one value, not the whole config"))
 		return nil, nil, ke
@@ -127,13 +126,13 @@ func resolveKeyPath(root *schema.Node, p keypath.Path, asWritten bool) (parent *
 
 // aliasNote is how a load reports a key written under a former field name:
 // the key as written and as it is now, or only the part diagnostics may show.
-func aliasNote(root *schema.Node, written, now keypath.Path) string {
+func aliasNote(root *schema.Node, written, now keypath.Path) input.AliasedKey {
 	safe := schema.DiagnosticPath(root, now)
 	if len(safe) < len(now) {
-		note := safe.String() + " (sensitive contents)"
+		note := input.AliasedKey{Key: safe.String()}
 		return note
 	}
-	note := fmt.Sprintf("%s (now %s)", written, now)
+	note := input.AliasedKey{Key: now.String(), Former: written.String()}
 	return note
 }
 

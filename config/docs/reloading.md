@@ -16,7 +16,7 @@ loader := config.NewLoader[AppConfig](
 	config.WithEnvPrefix("APP"),
 	config.WithLogger(logger),
 )
-reloader, err := reload.New(ctx, loader,
+reloader, err := reload.New(ctx, loader, logger,
 	reload.WithFileWatch(0), // 0: the default 500ms debounce
 	reload.WithSignal(syscall.SIGHUP),
 	reload.WithOnError(func(trigger string, _ error) {
@@ -50,7 +50,7 @@ cfg := reloader.Config() // one atomic load; call it on every use
 
 | Call | Does |
 |---|---|
-| `reload.New`, `reload.NewFunc` | Runs the first load and returns the reloader, or fails construction and publishes nothing, as listed below. |
+| `reload.New`, `reload.NewFunc` | Takes the loader or load function, and the logger its events go to; runs the first load and returns the reloader, or fails construction and publishes nothing, as listed below. |
 | `Arm(ctx)` | Sets up the file watch and signals and returns their error, so a service can refuse to report ready. Optional: `Run` arms itself. |
 | `Run(ctx)` | Serves every trigger until `Stop` (returns nil) or `ctx` ends. One `Run` at a time: a call while another runs returns `reload.ErrRunning` and arms nothing. |
 | `Reload(ctx)` | A manual reload, returning what it published, the keys that changed and the edits a higher-precedence source kept from taking effect; `reload.ErrInProgress` if one is running. |
@@ -80,7 +80,7 @@ What a reloader guarantees:
 
 ```go
 logLevel := new(slog.LevelVar)
-reloader, err := reload.New(ctx, loader,
+reloader, err := reload.New(ctx, loader, logger,
 	reload.WithFileWatch(0),
 	reload.WithApplier(reload.Applier[AppConfig]{
 		Name:     "logging",

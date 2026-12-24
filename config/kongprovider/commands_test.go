@@ -109,7 +109,7 @@ func parseCommands(t *testing.T, environ []string, args ...string) (*commandsRun
 			}
 			return nil
 		})
-		out := []config.Option{config.WithEnviron(func() []string { return environ }), report}
+		out := []config.Option{config.WithEnviron(func() []string { return environ }), report, discardLogs()}
 		return out, nil
 	}
 	parser, err := kong.New(&run.cli, Commands(t.Context(), opts), kong.Exit(func(int) { t.Fatal("kong exited") }))
@@ -224,7 +224,7 @@ func TestCommands_UnknownVariables(t *testing.T) {
 func TestCommands_SiblingVariablesLoadWithoutAHandler(t *testing.T) {
 	environ := []string{"APP_WORKER_DB_HOST=db", "APP_WORKER_GREEN_DB_HOST=green", "APP_PUBLISHER_QUEUE_URL=nats://pub:4222", "APP_QUEUE_URL=nats://queue:4222"}
 	opts := func(*kong.Context) ([]config.Option, error) {
-		out := []config.Option{config.WithEnviron(func() []string { return environ })}
+		out := []config.Option{config.WithEnviron(func() []string { return environ }), discardLogs()}
 		return out, nil
 	}
 	for _, args := range [][]string{{"worker"}, {"worker", "--instance", "blue"}, {"publisher"}} {

@@ -3,7 +3,6 @@ package reload
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"reflect"
 	"slices"
@@ -30,8 +29,6 @@ type options struct {
 	watched         []string
 	pollInterval    time.Duration
 	signals         []os.Signal
-	logger          *slog.Logger
-	loggerSet       bool // WithLogger was given, nil included
 	clock           clock.Clock
 }
 
@@ -196,19 +193,6 @@ func WithSignal(signals ...os.Signal) Option {
 	owned := slices.Clone(signals)
 	option := func(o *options) {
 		o.signals = append(o.signals, owned...)
-	}
-	return option
-}
-
-// WithLogger sets the logger for reload events. Without it, a reloader logs
-// through its loader's, the one [config.WithLogger] gave. A nil logger here,
-// or no logger anywhere, means slog.Default() as it is when each line is
-// written, so a reloader built before the process logger is configured logs
-// through the configured one.
-func WithLogger(logger *slog.Logger) Option {
-	option := func(o *options) {
-		o.logger = logger
-		o.loggerSet = true
 	}
 	return option
 }

@@ -80,7 +80,7 @@ func newReloader(ctx context.Context, sm secretValues, boot *BootConfig, logger 
 		config.WithSecretPopulator(config.SecretsFrom(fetchSecret(sm, boot.SecretPrefix))),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.RotationCheck))
+	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(boot.RotationCheck))
 	return reloader, err
 }
 

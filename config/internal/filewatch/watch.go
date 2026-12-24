@@ -53,7 +53,7 @@ import (
 type Watch struct {
 	Watcher *fsnotify.Watcher
 	clock   clock.Clock
-	log     func() *slog.Logger
+	logger  *slog.Logger
 
 	// declared is every path the operator declared, absolute but not
 	// lexically cleaned: cleaning "link/../x" before resolving link would
@@ -96,7 +96,7 @@ const (
 // New subscribes to every directory paths need. A subscription that
 // cannot be made fails construction: a watch that silently covers less than
 // it was asked to would never report the changes it misses.
-func New(paths []string, debounce time.Duration, clk clock.Clock, log func() *slog.Logger) (*Watch, error) {
+func New(paths []string, debounce time.Duration, clk clock.Clock, logger *slog.Logger) (*Watch, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		err = fmt.Errorf("creating fsnotify watcher: %w", err)
@@ -108,7 +108,7 @@ func New(paths []string, debounce time.Duration, clk clock.Clock, log func() *sl
 	w := &Watch{
 		Watcher:      watcher,
 		clock:        clk,
-		log:          log,
+		logger:       logger,
 		watching:     make(map[string]os.FileInfo),
 		Timer:        debounceTimer,
 		debounce:     debounce,
@@ -456,8 +456,8 @@ func (w *Watch) Settle() (path string, changed bool, err error) {
 	shifted, err := w.reconcile()
 
 	if moved {
-		w.log().Debug("config file symlink target changed",
-			"old_target", movedFrom, "new_target", movedTo)
+		w.logger.Debug("config file symlink target changed",
+			slog.String("old_target", movedFrom), slog.String("new_target", movedTo))
 	}
 	switch {
 	case path != "":

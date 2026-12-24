@@ -31,7 +31,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `reload.ErrInProgress` | A manual reload found another running. Not a failure. |
 | `reload.ErrStopped` | A reload was requested after `Stop`. |
 | `reload.ErrRunning` | `Run` was called while another `Run` of the same reloader runs. |
-| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; `reload.New` without a `Loader`. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned. |
+| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; `reload.New` without a `Loader`; `reload.New` or `reload.NewFunc` with a nil logger. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned. |
 | `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. `*main.AppConfig is a pointer; use the struct type main.AppConfig`: pass the struct as the type parameter. `field port of main.AppConfig is tagged koanf, but decoding cannot set an unexported field; export it or drop the tag`: a config tag there would be ignored ([struct tags](schema.md)). A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
 
 `Diagnose(err)` turns an error into a `Problem{Kind, Message}`, a bounded category for a metric label or a status endpoint. `Kind` is one of these:
@@ -81,14 +81,14 @@ for examples and tag-validation boundaries.
 
 ## Observability
 
-The package logs through `WithLogger` (`slog.Default()` otherwise) and imports no metrics library. Messages are fixed strings; what varies is in attributes. Reload events come only from `Run`: a manual `Reload` returns its outcome and logs neither its result nor its error.
+A load logs through `WithLogger`, and nothing without it: its error and `Snapshot` carry what a program acts on. A reloader logs its events through the logger `reload.New` and `reload.NewFunc` take, which they require, since a reload that fails in the background is reported nowhere else but `reload.WithOnError` and `Stats()`. The loads it runs log to the loader's own logger. For silence, pass `slog.New(slog.DiscardHandler)`. The package never uses `slog.Default()` and imports no metrics library. Messages are fixed strings; what varies is in attributes. Reload events come only from `Run`: a manual `Reload` returns its outcome and logs neither its result nor its error.
 
 Loading, at every load and reload:
 
 | Level | Message | Meaning and action |
 |---|---|---|
 | Debug | `config sources loaded` | `sources`: every source the load read, in rank order. |
-| Warn | `config keys set under a former name; rename them` | A source used a field alias. `keys` names each former key, its current key and the source; rename them there. |
+| Warn | `config keys set under a former name; rename them` | A source used a field alias. `keys` names each former key, its current key and the source; rename them there. `Snapshot.FormerKeys` lists the same. |
 | Debug | `environment variables are empty and set nothing` | `names`. An empty variable is not set, so each named key keeps its default or a lower source's value. Give the variable a value, or unset it. |
 | Debug | `environment variables under the prefix name no config key` | `names`. A `WithUnknownKeys` or `WithAllowUnknownKeys` handler accepted them; without one they fail the load. Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
 | Error | `config source panicked` | Code that reads a source panicked: `source`, `stack`. The load it was in failed with the source's error, which carries the panic's value unless a parser raised it; a reloader keeps its config. The stack's first frames beneath the panic name the client to fix or replace. |
@@ -165,13 +165,14 @@ Values the package hands back that a caller switches on, logs or exports:
 | `reload.TriggerManual`, `reload.TriggerFileChange`, `reload.TriggerPoll`, `reload.TriggerSignal`, `reload.TriggerSourceChanged` | `manual`, `file_change`, `poll`, `signal`, `source_changed`: a closed set, safe as a metric label | `reload.WithOnError`'s `trigger`, `reload.ApplyEvent.Trigger`, `Stats().LastTrigger`, the `trigger` log attribute |
 | `reload.TriggerInitial` | `initial` | `reload.ApplyEvent.Trigger` of an `ApplyInitial` applier's first call; never a reload |
 | `Problem`, `Kind*` | `Kind`: `apply`, `validation`, `file_read`, `file_parse`, `source`, `secret_provider`, `post_load`, `schema`, `key`, `option` or `unknown`; `Message`: the error's text | `Diagnose(err)`, `Stats().LastError`, `reload.ApplierStatus.LastError`, `reload.ApplyOutcome.Error` |
-| `Snapshot` | `Config`, `UnknownKeys`, `Provenance`, `Shadowed` | `LoadSnapshot`, `Loaded.Snapshot`: what one load read |
-| `reload.Snapshot` | The same four, with `Generation`, `Stats`, `Applying`, `Appliers` and `PendingRestart` | A reloader's `Snapshot()` and `reload.Result.Snapshot`: its state at one moment |
+| `Snapshot` | `Config`, `UnknownKeys`, `Provenance`, `Shadowed`, `FormerKeys` | `LoadSnapshot`, `Loaded.Snapshot`: what one load read |
+| `reload.Snapshot` | The same five, with `Generation`, `Stats`, `Applying`, `Appliers` and `PendingRestart` | A reloader's `Snapshot()` and `reload.Result.Snapshot`: its state at one moment |
 | `reload.ApplierStatus` | `Name`, `Invocations`, `Failures`, `LastApplied`, `LastFailure`, `LastError`, `Uncertain`, `Pending` | `Snapshot().Appliers`: each applier's account |
 | `reload.ApplyOutcome` | `Applier`, the `Applied` and `Deferred` keys, `Error` | `reload.Result.Applied`: what each applier did for one published config |
 | `reload.ApplierFailure` | `Applier`, `Err` | `reload.ApplyError.Failures` |
 | `reload.AbandonedApplyError` | `Applied`: the appliers that applied generation 1, in order; `Err`: why `ctx` ended | `reload.New`, `reload.NewFunc` when `ctx` ends after an `ApplyInitial` applier ran: roll those back |
 | `Loaded` | `Snapshot`: what `LoadSnapshot` returns, its provenance only with `WithProvenance`; `ShadowedChanges`: the inputs a reload found changed to no effect; `FileDigest(path)`: the SHA-256 of the file as the load read it | `Loader.Load` and `Loaded.Reload` |
+| `FormerKey` | `Key`, the field's key now; `Former`, the key as the source wrote it; `Source`. A key inside a sensitive value has `Key` name the enclosing field and `Former` empty | `Snapshot.FormerKeys`: the keys sources set under an [`alias`](schema.md#renaming-a-key) |
 | `ShadowedInputsError` | `Inputs`, each a `Shadow`: `Key`, the outranked `Source`, and `By`, the source kept | A `WithShadowedInputs` handler's argument, and the load's error when the handler returns it |
 | `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a `Loader` with `WithProvenance`; `inspect.PrintExplain` |
 | `Change`, `Value` | A change's `Key`, `Structural`, `Field`, and `Old` and `New`, each a `Value`: `Present`, `Nil`, `Type`, `Text` and `Redacted` | `Diff`, `RestartChanges`, `reload.Result.Changes`, `reload.ApplyEvent.Changes`, `reload.Snapshot.PendingRestart` |
@@ -240,7 +241,7 @@ Load options (`Option`):
 | `WithPostLoad(fn)` | none | Normalize after secrets, before validation. |
 | `WithValidator(v)` | go-playground, keys as field names | Replace the tag validator with a `Validator`: any type with `Struct(v any) error`, called through `StructCtx(ctx, v)` when it has that too. |
 | `WithSkipValidation()` | validation on | Skip tag validation and `Validate`. |
-| `WithLogger(l)` | `slog.Default()` | Load diagnostics and reload events. |
+| `WithLogger(l)` | none; a load logs nothing | Load diagnostics. |
 | `WithProvenance()` | off | Record each value's origin on every load of a `Loader`, a reloader's included. `LoadSnapshot` records without it; `Load` and `Decode` ignore it. |
 
 Provider source options (`SourceOption`):
@@ -268,7 +269,6 @@ Reload options (`reload.Option`):
 | `reload.WithTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
 | `reload.WithOnSuccess(fn)` | none | Called with a `reload.Event` after each successful reload: the trigger, the config replaced, the one published and the result. |
 | `reload.WithOnError(fn)` | none | Called after each failed reload. |
-| `reload.WithLogger(l)` | the load's logger | Logger for reload events. |
 
 Print options (`inspect.PrintOption`):
 

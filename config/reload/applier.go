@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
@@ -1143,7 +1144,7 @@ func (r *Reloader[T]) applyAll(ctx context.Context, trigger string, gen uint64, 
 			out.Error = &config.Problem{Kind: config.KindApply, Message: err.Error()}
 			st.status.LastError = out.Error
 			failures = append(failures, ApplierFailure{Applier: st.hook.name, Err: err})
-			r.log().ErrorContext(ctx, "config applier failed", "applier", st.hook.name, "trigger", trigger, "generation", gen, "error", err)
+			r.logger.ErrorContext(ctx, "config applier failed", slog.String("applier", st.hook.name), slog.String("trigger", trigger), slog.Uint64("generation", gen), slog.Any("error", err))
 		}
 		err := ctx.Err()
 		if err != nil {

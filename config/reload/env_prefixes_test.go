@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type layeredCfg struct {
@@ -28,7 +29,7 @@ func TestEnvPrefixes_Reload(t *testing.T) {
 			return vars
 		}),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	assert.Equal(t, "shared", r.Config().DB.Host)
 

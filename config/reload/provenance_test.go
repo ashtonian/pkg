@@ -46,7 +46,7 @@ func TestProvenance_Reloader(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "region: eu\n")
 	loader := config.NewLoader[configtest.ProvenanceConfig](config.WithFile(file), config.WithSkipValidation(), config.WithProvenance())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(t.Context()) })
 	assert.Equal(t, origin(config.SourceFile, file), r.Snapshot().Provenance["region"])
@@ -63,7 +63,7 @@ func TestProvenance_Reloader(t *testing.T) {
 	assert.Equal(t, origin(config.SourceFile, file), r.Snapshot().Provenance["replicas"])
 
 	loader = config.NewLoader[configtest.ProvenanceConfig](config.WithFile(file+".absent"), config.WithSkipValidation())
-	plain, err := New(t.Context(), loader)
+	plain, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	assert.Nil(t, plain.Snapshot().Provenance, "recorded only on request")
 }

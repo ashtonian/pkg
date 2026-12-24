@@ -135,7 +135,7 @@ func keysOf(changes []config.Change) []string {
 
 func newAppReloader(t *testing.T, src *appSource, opts ...Option) *Reloader[appCfg] {
 	t.Helper()
-	r, err := NewFunc(t.Context(), src.load, append(opts, WithLogger(configtest.DiscardLogger()))...)
+	r, err := NewFunc(t.Context(), src.load, configtest.DiscardLogger(), opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	return r
@@ -210,7 +210,7 @@ func TestApplier_RefusesMisdeclaredAppliers(t *testing.T) {
 		}})}, "WithApplier \"a\" is for"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewFunc(t.Context(), newAppSource().load, tt.opts...)
+			_, err := NewFunc(t.Context(), newAppSource().load, configtest.DiscardLogger(), tt.opts...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 			// A prefix naming no key is ErrKey; every other refusal is the option's.
@@ -254,7 +254,7 @@ func TestApplier_InitialFailureFailsConstruction(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{result: answer}
-			_, err := NewFunc(t.Context(), newAppSource().load,
+			_, err := NewFunc(t.Context(), newAppSource().load, configtest.DiscardLogger(),
 				WithApplier(Applier[appCfg]{Name: "log", Prefixes: []string{"log"}, ApplyInitial: true, Apply: rec.apply}))
 			require.ErrorIs(t, err, ErrApply)
 			assert.Contains(t, err.Error(), "log:")
@@ -283,7 +283,7 @@ func TestApplier_ApplyErrorNamesTheAppliersThatApplied(t *testing.T) {
 		initial := WithApplier(Applier[appCfg]{Name: name, Prefixes: []string{prefix}, ApplyInitial: true, Apply: rec.apply})
 		return initial
 	}
-	_, err := NewFunc(t.Context(), newAppSource().load,
+	_, err := NewFunc(t.Context(), newAppSource().load, configtest.DiscardLogger(),
 		initial("log", "log", ok), initial("db", "db", fails), initial("features", "features", ok))
 	require.ErrorIs(t, err, ErrApply)
 	var failed *ApplyError
@@ -656,12 +656,12 @@ func TestApplier_IncomparableConfigIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Equal(t, uint64(1), r.Snapshot().Generation)
 
-	_, err = NewFunc(t.Context(), src.load)
+	_, err = NewFunc(t.Context(), src.load, configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrSchema)
 
 	// Inside a value compared whole, here a credential-named entry, too.
 	src.edit(func(c *appCfg) { c.Extra = map[string]any{"password": map[string]any{"rotate": func() {}}} })
-	_, err = NewFunc(t.Context(), src.load)
+	_, err = NewFunc(t.Context(), src.load, configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrSchema)
 }
 
@@ -742,7 +742,7 @@ func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 		deferAll := ApplyResult{RestartKeys: keysOf(ev.Changes)}
 		return deferAll, nil
 	}
-	r, err := NewFunc(t.Context(), load, WithLogger(configtest.DiscardLogger()),
+	r, err := NewFunc(t.Context(), load, configtest.DiscardLogger(),
 		WithApplier(Applier[keyed]{Name: "values", Prefixes: []string{"values"}, Apply: deferAll}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
@@ -809,8 +809,7 @@ func TestApplier_CancellationBeforePublication(t *testing.T) {
 	cancelOnTextHook = cancel
 	t.Cleanup(func() { cancelOnTextHook = nil })
 	next := &cfg{Value: cancelOnText{N: 1}}
-	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) { return next, nil },
-		WithLogger(configtest.DiscardLogger()))
+	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) { return next, nil }, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 func TestSnapshot_UnknownInputFollowsPublication(t *testing.T) {
@@ -36,7 +37,7 @@ func TestSnapshot_UnknownInputFollowsPublication(t *testing.T) {
 		return nil
 	})}
 	loader := config.NewLoader[cfg](opts...)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -93,7 +94,7 @@ func TestSnapshot_UnknownInputCopiesAndApplyFailure(t *testing.T) {
 	}, "")
 	require.NoError(t, err)
 	loader := config.NewLoader[cfg](config.WithBaseProvider(p, nil), config.WithUnknownKeys(func(_ context.Context, u *config.UnknownKeysError) error { handled = u; return nil }))
-	r, err := New(t.Context(), loader, WithApplier(Applier[cfg]{Name: "port", Prefixes: []string{"port"}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) {
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithApplier(Applier[cfg]{Name: "port", Prefixes: []string{"port"}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) {
 		applyErr := errors.New("apply failed")
 		return ApplyResult{}, applyErr
 	}}), WithOnSuccess(func(_ context.Context, ev Event[cfg]) { ev.Result.Snapshot.UnknownKeys.Keys[0].Key = "callback" }))

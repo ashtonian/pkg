@@ -112,7 +112,7 @@ func TestDeclarationPolicy_GeneratorsAgreeWithLoad(t *testing.T) {
 		},
 		"reload.New": func() error {
 			loader := config.NewLoader[misspeltDefault](config.WithSkipValidation())
-			_, err := reload.New(t.Context(), loader)
+			_, err := reload.New(t.Context(), loader, configtest.DiscardLogger())
 			return err
 		},
 	} {

@@ -39,7 +39,7 @@ func TestReload_CancelledContextPublishesNothing(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) { callbacks++ }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) { callbacks++ }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 		cfg := &cancelCfg{Port: 1}
 		return cfg, nil
 	}
-	r, err := NewFunc(ended, load, applier)
+	r, err := NewFunc(ended, load, configtest.DiscardLogger(), applier)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, err, errShutdown)
 	assert.Nil(t, r)
@@ -145,7 +145,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 
 	var n stageCounts
 	loader := config.NewLoader[cancelCfg](stagedOptions[cancelCfg](t, &n, nil)...)
-	built, err := New(ended, loader, applier)
+	built, err := New(ended, loader, configtest.DiscardLogger(), applier)
 	require.ErrorIs(t, err, errShutdown)
 	assert.Nil(t, built)
 	assert.Equal(t, stageCounts{}, n)
@@ -155,7 +155,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 		cancel(errShutdown)
 		cfg := &cancelCfg{Port: 1}
 		return cfg, nil
-	}, applier)
+	}, configtest.DiscardLogger(), applier)
 	require.ErrorIs(t, err, errShutdown)
 	require.NotErrorIs(t, err, ErrFailed)
 	assert.Nil(t, r)
@@ -167,7 +167,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 			cancel(errShutdown)
 			return ApplyResult{}, nil
 		}})
-	r, err = NewFunc(midway, load, stopping)
+	r, err = NewFunc(midway, load, configtest.DiscardLogger(), stopping)
 	require.ErrorIs(t, err, errShutdown)
 	assert.Nil(t, r, "applied as the context ended, still not published")
 	var abandoned *AbandonedApplyError
@@ -184,7 +184,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 	r2, err := NewFunc(midway, func(context.Context) (*twoKeys, error) {
 		cfg := &twoKeys{Port: 1, Host: "h"}
 		return cfg, nil
-	},
+	}, configtest.DiscardLogger(),
 		WithApplier(Applier[twoKeys]{Name: "ports", Prefixes: []string{"port"}, ApplyInitial: true,
 			Apply: func(context.Context, ApplyEvent[twoKeys]) (ApplyResult, error) {
 				cancel(errShutdown)
@@ -201,7 +201,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 	require.ErrorAs(t, err, &abandoned)
 	assert.Equal(t, []string{"ports"}, abandoned.Applied)
 
-	r, err = NewFunc(t.Context(), load, applier)
+	r, err = NewFunc(t.Context(), load, configtest.DiscardLogger(), applier)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	assert.Equal(t, uint64(1), r.Snapshot().Generation)
@@ -262,7 +262,7 @@ func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
-			r, err := NewFunc(ctx, loader, tc.build(cancel)...)
+			r, err := NewFunc(ctx, loader, configtest.DiscardLogger(), tc.build(cancel)...)
 			assert.Nil(t, r)
 			require.ErrorIs(t, err, context.Canceled)
 			require.ErrorIs(t, err, errShutdown)

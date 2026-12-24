@@ -21,7 +21,7 @@ func TestEntries_ReloadSeesTheListBeneath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			opts := append([]config.Option{config.WithFile(file), config.WithOverrideEntries(configtest.ReadEntries(map[string]any{"pool[1].port": 9}))}, tt.opts...)
 			loader := config.NewLoader[configtest.EditConfig](opts...)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger())
 			require.NoError(t, err)
 			configtest.WriteFile(t, file, "pool: [{host: a, port: 5}, {host: b, port: 2}]\n")
 			res, err := r.Reload(t.Context())

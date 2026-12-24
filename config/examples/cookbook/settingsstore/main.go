@@ -1246,7 +1246,7 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 		TableLimits{Rows: boot.MaxRows, Bytes: boot.MaxTableBytes},
 		WriteLimits{Keys: boot.MaxWriteKeys, KeyBytes: boot.MaxKeyBytes}, logger)
 	loader := config.NewLoader[AppConfig](settings.Options()...)
-	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.PollInterval))
+	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(boot.PollInterval))
 	if err != nil {
 		return err
 	}

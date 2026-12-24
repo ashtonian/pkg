@@ -113,7 +113,7 @@ type merger struct {
 	root       reflect.Type
 	schema     *schema.Node
 	sources    []string
-	aliased    []string    // keys sources set under an alias tag's name, by source
+	aliased    []FormerKey // keys sources set under an alias tag's name, by source
 	origins    *originNode // nil unless the load attributes values or finds shadowed inputs
 	provenance bool        // origins holds all provenance reads, not only what shadow detection does
 	inputs     *inputs     // nil unless the load finds shadowed inputs
@@ -151,9 +151,9 @@ func (l *merger) walk(w *input.KeyWalk, name string, data map[string]any) (map[s
 
 // noteAliased records the keys the source called name set under an alias
 // tag's name.
-func (l *merger) noteAliased(name string, keys []string) {
-	for _, key := range keys {
-		l.aliased = append(l.aliased, key+" in "+name)
+func (l *merger) noteAliased(name string, keys []input.AliasedKey) {
+	for _, k := range keys {
+		l.aliased = append(l.aliased, FormerKey{Key: k.Key, Former: k.Former, Source: name})
 	}
 }
 
@@ -295,6 +295,7 @@ type loadResult[T any] struct {
 	origins  map[string]Origin
 	unknown  *UnknownKeysError
 	shadowed []Shadow
+	former   []FormerKey
 	inputs   *inputs
 }
 
@@ -408,7 +409,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	}
 	o.log().DebugContext(ctx, "config sources loaded", "sources", l.sources)
 	if len(l.aliased) > 0 {
-		o.log().WarnContext(ctx, "config keys set under a former name; rename them", "keys", l.aliased)
+		o.log().WarnContext(ctx, "config keys set under a former name; rename them", slog.Any("keys", formerKeyTexts(l.aliased)))
 	}
 	var shadowed []Shadow
 	if l.inputs != nil {
@@ -548,7 +549,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, validateConfigErr
 	}
 
-	out := loadResult[T]{cfg: cfg, files: files, unknown: unknown, shadowed: shadowed, inputs: l.inputs}
+	out := loadResult[T]{cfg: cfg, files: files, unknown: unknown, shadowed: shadowed, former: sortedFormerKeys(l.aliased), inputs: l.inputs}
 	if rec != nil {
 		out.origins, err = rec.origins(cv)
 		if err != nil {

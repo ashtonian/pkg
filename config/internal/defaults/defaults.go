@@ -34,7 +34,7 @@ type TypeDefaults struct {
 	Code map[string]any // what its Defaulters change over them
 	// Aliased is the keys a default tag's JSON sets under an alias tag's
 	// name.
-	Aliased []string
+	Aliased []input.AliasedKey
 }
 
 // Of is what t, whose schema is root, declares as its defaults. Its

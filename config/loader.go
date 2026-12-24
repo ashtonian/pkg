@@ -68,7 +68,7 @@ func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T]) (*Loaded[T], erro
 		return nil, err
 	}
 	loaded := &Loaded[T]{
-		Snapshot: Snapshot[T]{Config: result.cfg, Provenance: result.origins, UnknownKeys: result.unknown, Shadowed: result.shadowed},
+		Snapshot: Snapshot[T]{Config: result.cfg, Provenance: result.origins, UnknownKeys: result.unknown, Shadowed: result.shadowed, FormerKeys: result.former},
 		loader:   l,
 		files:    result.files,
 	}

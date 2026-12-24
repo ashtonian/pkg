@@ -44,9 +44,10 @@ func ExampleNew() {
 	file, cleanup := tempFile("config.yaml", "rate: 10\n")
 	defer cleanup()
 	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler) // a service passes its own
 
 	loader := config.NewLoader[AppConfig](config.WithFile(file))
-	reloader, err := reload.New(ctx, loader,
+	reloader, err := reload.New(ctx, loader, logger,
 		reload.WithOnSuccess(func(_ context.Context, ev reload.Event[AppConfig]) {
 			old, new := ev.Old, ev.New
 			fmt.Printf("rate %d -> %d\n", old.Rate, new.Rate)
@@ -85,7 +86,8 @@ func ExampleNewFunc() {
 		return appConfig, nil
 	}
 	ctx := context.Background()
-	reloader, err := reload.NewFunc(ctx, load)
+	logger := slog.New(slog.DiscardHandler) // a service passes its own
+	reloader, err := reload.NewFunc(ctx, load, logger)
 	if err != nil {
 		fmt.Println("load:", err)
 		return
@@ -137,7 +139,7 @@ func ExampleReloader_Run() {
 			config.WithEnvPrefix("APP"),
 			config.WithLogger(logger),
 		)
-		reloader, err := reload.New(ctx, loader,
+		reloader, err := reload.New(ctx, loader, logger,
 			reload.WithFileWatch(0), // 0: the default 500ms debounce
 			reload.WithSignal(syscall.SIGHUP),
 			reload.WithOnError(func(trigger string, _ error) {
@@ -209,9 +211,10 @@ func ExampleWithApplier() {
 	pool := &connPool{}
 	loader := config.NewLoader[AppConfig](config.WithFile(path))
 	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler) // a service passes its own
 
 	logLevel := new(slog.LevelVar)
-	reloader, err := reload.New(ctx, loader,
+	reloader, err := reload.New(ctx, loader, logger,
 		reload.WithFileWatch(0),
 		reload.WithApplier(reload.Applier[AppConfig]{
 			Name:     "logging",
@@ -282,10 +285,11 @@ func ExampleWithTags() {
 	path, cleanup := tempFile("config.yaml", "db:\n  host: db1.internal\n  max_conns: 10\n")
 	defer cleanup()
 	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler) // a service passes its own
 
 	var applied []string
 	loader := config.NewLoader[AppConfig](config.WithFile(path))
-	reloader, err := reload.New(ctx, loader,
+	reloader, err := reload.New(ctx, loader, logger,
 		reload.WithTags(),
 		reload.WithApplier(reload.Applier[AppConfig]{
 			Name:     "database",
@@ -339,6 +343,7 @@ func Example_reloadEndpoint() {
 		APIKey string `koanf:"api_key"`
 	}
 	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)      // a service passes its own
 	settings := map[string]any{"api_key": "k-1"} // stands in for a settings table
 	source, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
 		return settings, nil
@@ -348,7 +353,7 @@ func Example_reloadEndpoint() {
 		return
 	}
 	loader := config.NewLoader[AppConfig](config.WithBaseProvider(source, nil))
-	reloader, err := reload.New(ctx, loader)
+	reloader, err := reload.New(ctx, loader, logger)
 	if err != nil {
 		fmt.Println("load:", err)
 		return

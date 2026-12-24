@@ -157,7 +157,6 @@ func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
 	loader := config.NewLoader[configtest.PortConfig](
 		config.WithFile(path),
 		config.WithSkipValidation(),
-		config.WithLogger(slog.New(logs)),
 		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if holdNext.CompareAndSwap(true, false) {
 				close(entered)
@@ -166,7 +165,7 @@ func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
+	r, err := New(t.Context(), loader, slog.New(logs), WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -207,7 +206,7 @@ func TestReloader_StopDuringDebounceDoesNotReload(t *testing.T) {
 	var changes atomic.Int32
 	clk := clocktest.New()
 	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithFileWatch(300*time.Millisecond), withClock(clk), WithOnSuccess(func(_ context.Context, ev Event[configtest.PortConfig]) { changes.Add(1) }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(300*time.Millisecond), withClock(clk), WithOnSuccess(func(_ context.Context, ev Event[configtest.PortConfig]) { changes.Add(1) }))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -270,7 +269,7 @@ func testStopWaitsForManualReload(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[configtest.PortConfig]) { changes.Add(1) }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnSuccess(func(_ context.Context, ev Event[configtest.PortConfig]) { changes.Add(1) }))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -344,7 +343,7 @@ func testStopCancelsAutomaticReload(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, WithPollInterval(20*time.Millisecond), WithOnError(func(string, error) { failures.Add(1) }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithPollInterval(20*time.Millisecond), WithOnError(func(string, error) { failures.Add(1) }))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -392,7 +391,7 @@ func testAbandonedByContextIsNotAFailure(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, WithOnError(func(string, error) { failures.Add(1) }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(string, error) { failures.Add(1) }))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -423,7 +422,7 @@ func TestReloader_StartAfterStopReturnsImmediately(t *testing.T) {
 
 func testRunAfterStopReturnsImmediately(t *testing.T) {
 	loader := config.NewLoader[configtest.PortConfig](config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithPollInterval(time.Millisecond))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithPollInterval(time.Millisecond))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -469,7 +468,7 @@ func testSourceChangedWithoutWatchers(t *testing.T) {
 	src := &portProvider{}
 	src.port.Store(9000)
 	loader := config.NewLoader[configtest.PortConfig](config.WithOverrideProvider(src, nil), config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -525,7 +524,7 @@ func testSourceChangedDuringReloadIsApplied(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -577,7 +576,7 @@ func testSourceChangedCoalesces(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -610,7 +609,7 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	clk := clocktest.New()
 	onReload, reloads := reloadEvents[configtest.PortConfig]()
 	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithFileWatch(debounce), withClock(clk), onReload)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(debounce), withClock(clk), onReload)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
