@@ -3,7 +3,7 @@ module github.com/ashtonian/pkg/httpx/metrics/prometheus
 go 1.26.0
 
 require (
-	github.com/ashtonian/pkg/httpx v0.9.0
+	github.com/ashtonian/pkg/httpx v0.10.0
 	github.com/prometheus/client_golang v1.25.0
 )
 
