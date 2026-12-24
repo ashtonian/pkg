@@ -16,7 +16,7 @@ type MetricsTransport struct {
 
 // NewMetricsTransport creates a new metrics transport.
 func NewMetricsTransport(base http.RoundTripper, hook MetricsHook) (*MetricsTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("metrics: base transport is nil")
 		return nil, err
 	}

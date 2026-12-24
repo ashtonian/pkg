@@ -30,7 +30,7 @@ type RateLimitOption func(*RateLimitTransport)
 
 // NewRateLimitTransport creates a per-origin rate limiting transport.
 func NewRateLimitTransport(base http.RoundTripper, rps float64, burst int, opts ...RateLimitOption) (*RateLimitTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("rate limit: base transport is nil")
 		return nil, err
 	}

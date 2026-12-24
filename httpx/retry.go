@@ -97,7 +97,7 @@ type RetryOption func(*RetryTransport)
 // attempt. Where they are as long as the overall timeout, as [NewClient]'s are
 // by default, a server that never answers uses it all on the first attempt.
 func NewRetryTransport(base http.RoundTripper, opts ...RetryOption) (*RetryTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("retry: base transport is nil")
 		return nil, err
 	}

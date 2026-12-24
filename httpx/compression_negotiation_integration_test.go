@@ -47,10 +47,6 @@ func TestTransparentGzipWithoutCompressionLayer(t *testing.T) {
 			client, err := NewClient(WithRetry())
 			return client, err
 		}},
-		{"Chain.Client(nil)", func() (*http.Client, error) {
-			client, err := NewChain(WithRetryT()).Client(nil, 5*time.Second)
-			return client, err
-		}},
 		{"NewBaseTransport", func() (*http.Client, error) {
 			base, err := NewBaseTransport()
 			if err != nil {

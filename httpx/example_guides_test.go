@@ -492,32 +492,40 @@ func ExampleNewRetryTransport_existingClient() {
 	// attempts: 2
 }
 
-// A chain builds the inner layers, and the cache wraps the chain so that a
-// cache hit skips them.
-func ExampleChain_Build() {
+// Each constructor wraps the transport before it, so the order is the
+// caller's: the cache is outermost here, and a hit skips retry and
+// compression. NewClient puts the stack on a client.
+func ExampleNewClient_customOrder() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "max-age=60")
-		_, _ = fmt.Fprint(w, "through the chain")
+		_, _ = fmt.Fprint(w, "through the layers")
 	}))
 	defer server.Close()
 	endpoint := server.URL
 
 	run := func(ctx context.Context) (err error) {
-		transport, err := httpx.NewChain(
-			httpx.WithCompressionT(),
-			httpx.WithRetryT(httpx.WithMaxAttempts(3)),
-		).Build(http.DefaultTransport)
+		compressed, err := httpx.NewCompressionTransport(http.DefaultTransport)
 		if err != nil {
 			return err
 		}
-		cache, err := httpx.NewCacheTransport(transport, nil)
+		retrying, err := httpx.NewRetryTransport(compressed, httpx.WithMaxAttempts(3))
 		if err != nil {
 			return err
 		}
-		client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
-		// Defers run in reverse: the cache closes before the idle connections.
-		defer client.CloseIdleConnections()
+		cache, err := httpx.NewCacheTransport(retrying, nil)
+		if err != nil {
+			return err
+		}
+		// The cache is this code's to close: a Lifecycle owns only what
+		// NewClient builds.
 		defer func() { err = errors.Join(err, cache.Close()) }()
+		client, err := httpx.NewClient(
+			httpx.WithTransport(cache),
+			httpx.WithTimeout(10*time.Second),
+		)
+		if err != nil {
+			return err
+		}
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
@@ -539,7 +547,7 @@ func ExampleChain_Build() {
 	if err != nil {
 		fmt.Println(err)
 	}
-	// Output: through the chain: httpx; fwd=miss; stored
+	// Output: through the layers: httpx; fwd=miss; stored
 }
 
 // The policy checks the resolved address at dial time and refuses a

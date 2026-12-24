@@ -236,7 +236,7 @@ func BenchmarkCircuitBreaker(b *testing.B) {
 }
 
 // ----------------------------------------------------------------------------
-// Full Client: httpx (NewClient + Chain) vs resty
+// Full Client: httpx (NewClient) vs resty
 //
 // Each library configured with retry + timeout. httpx also enables
 // compression, codecs, circuit breaker, and metrics — demonstrating that
@@ -257,28 +257,6 @@ func BenchmarkFullClient(b *testing.B) {
 			httpx.WithMetrics(nil),
 			httpx.WithTimeout(30*time.Second),
 		))
-		b.ReportAllocs()
-		b.ResetTimer()
-		for range b.N {
-			resp, err := client.Get(server.URL)
-			if err != nil {
-				b.Fatal(err)
-			}
-			drain(b, resp)
-		}
-	})
-
-	b.Run("httpx_Chain", func(b *testing.B) {
-		chain := httpx.NewChain(
-			httpx.WithCompressionT(),
-			httpx.WithCircuitBreakerT(httpx.WithFailureThreshold(5)),
-			httpx.WithRetryT(
-				httpx.WithMaxAttempts(3),
-				httpx.WithBackoff(100*time.Millisecond, time.Second, 2.0),
-			),
-			httpx.WithMetricsT(nil),
-		)
-		client := must(chain.Client(nil, 30*time.Second))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -389,16 +367,16 @@ func BenchmarkAllocation(b *testing.B) {
 		}
 	})
 
-	b.Run("ChainBuild", func(b *testing.B) {
+	b.Run("ClientBuild", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			chain := httpx.NewChain(
-				httpx.WithCompressionT(),
-				httpx.WithCircuitBreakerT(),
-				httpx.WithRetryT(httpx.WithMaxAttempts(3)),
-			)
-			_ = must(chain.Build(nil))
+			client := must(httpx.NewClient(
+				httpx.WithCompression(),
+				httpx.WithCircuitBreaker(),
+				httpx.WithRetry(httpx.WithMaxAttempts(3)),
+			))
+			client.CloseIdleConnections()
 		}
 	})
 }

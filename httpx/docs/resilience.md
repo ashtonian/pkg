@@ -215,7 +215,7 @@ close it. Go errors returned by the wrapped transport and 5xx responses are
 failures by default. Caller cancellation and `ErrDestinationRefused` are
 excluded before any custom classifier; deadline expiration
 counts as a failure. Rate/concurrency rejection is kept outside the breaker
-by the recommended layer order; an explicit chain in a different order can
+by the recommended layer order; a stack built in a different order can
 count local refusals as failures.
 
 The bounded origin registry defaults to 1024 entries. Eviction restarts a

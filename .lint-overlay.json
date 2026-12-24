@@ -38,7 +38,7 @@
             "source": "^\\s*unconvertible, ok := cause\\.\\(\\*mapstructure\\.UnconvertibleTypeError\\)$"
           },
           {
-            "path": "^httpx/.*_test\\.go$",
+            "path": "^httpx/(.*_test\\.go|examples/.*\\.go)$",
             "linters": [
               "bodyclose"
             ],

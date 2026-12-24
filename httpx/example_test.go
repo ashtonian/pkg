@@ -70,73 +70,6 @@ func ExampleNewClient_full() {
 	// Output: full client created, timeout 30s
 }
 
-func ExampleNewChain() {
-	chain := httpx.NewChain(
-		httpx.WithCompressionT(),
-		httpx.WithCircuitBreakerT(), // Counts each network attempt.
-		httpx.WithRetryT(httpx.WithMaxAttempts(3)),
-	)
-	client, err := chain.Client(nil, 30*time.Second)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	defer client.CloseIdleConnections()
-	fmt.Println("chain client created")
-	// Output: chain client created
-}
-
-func ExampleDefaultChain() {
-	client, err := httpx.DefaultChain().Client(nil, 30*time.Second)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	defer client.CloseIdleConnections()
-	fmt.Println("default chain client created")
-	// Output: default chain client created
-}
-
-func ExampleResilientChain() {
-	var background httpx.Lifecycle
-	defer func() {
-		// Stops the cache and closes the base's idle connections.
-		closeErr := background.Close()
-		if closeErr != nil {
-			fmt.Println(closeErr)
-		}
-	}()
-	client, err := httpx.ResilientChain().ClientWithLifecycle(&background, nil, 30*time.Second)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	fmt.Println("resilient chain client created, timeout", client.Timeout)
-	// Output: resilient chain client created, timeout 30s
-}
-
-func ExampleAPIClientChain() {
-	var background httpx.Lifecycle
-	defer func() {
-		// Stops the cache and closes the base's idle connections.
-		closeErr := background.Close()
-		if closeErr != nil {
-			fmt.Println(closeErr)
-		}
-	}()
-	client, err := httpx.APIClientChain().ClientWithLifecycle(&background, nil, 30*time.Second)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	fmt.Println("API client chain created, timeout", client.Timeout)
-	// Output: API client chain created, timeout 30s
-}
-
 func ExampleGet() {
 	type User struct {
 		Name string `json:"name"`
@@ -364,22 +297,6 @@ func ExampleEncodeRequest() {
 	fmt.Println(req.Header.Get("Content-Type"))
 
 	// Output: application/json
-}
-
-func ExampleChain_Append() {
-	base := httpx.DefaultChain()
-	withAuth := base.Append(
-		httpx.WithAuthT("https://api.example.com", httpx.NewBearerTokenProvider("token")),
-	)
-
-	client, err := withAuth.Client(nil, 30*time.Second)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	defer client.CloseIdleConnections()
-	fmt.Println("appended auth to default chain")
-	// Output: appended auth to default chain
 }
 
 // NewStandard returns a client for ordinary API calls: compression, retries
