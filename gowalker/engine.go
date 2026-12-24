@@ -2,11 +2,20 @@ package gowalker
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 )
 
-var errDropTiesAlone = errors.New("DropTies settles ties left by ResolveByDepth or WithJSONFields; give one of them")
+// The causes New gives for an option it refuses. Each names the option, since
+// the error it is wrapped in cannot.
+var (
+	errNilOption          = errors.New("a nil Option")
+	errNilResolver        = errors.New("WithFieldResolver: the resolver is nil")
+	errNilClassifier      = errors.New("WithAtomicType: the function is nil")
+	errNoAtomicInterfaces = errors.New("WithAtomicImplementers: no interface types given")
+	errDropTiesAlone      = errors.New("DropTies settles ties left by ResolveByDepth or WithJSONFields; give one of them")
+)
 
 // Limits bound one compilation or resolution. All fields must be positive.
 // MaxTypes counts unique declared types. MaxFields counts declared fields plus
@@ -25,6 +34,26 @@ type Limits struct {
 func DefaultLimits() Limits {
 	defaultLimits := Limits{MaxTypes: 4096, MaxFields: 65536, MaxDepth: 128, MaxPathSteps: 256}
 	return defaultLimits
+}
+
+// check returns an error naming the first limit below one.
+func (l Limits) check() error {
+	limits := []struct {
+		name  string
+		value int
+	}{
+		{"MaxTypes", l.MaxTypes},
+		{"MaxFields", l.MaxFields},
+		{"MaxDepth", l.MaxDepth},
+		{"MaxPathSteps", l.MaxPathSteps},
+	}
+	for _, limit := range limits {
+		if limit.value < 1 {
+			err := fmt.Errorf("%s is %d; every limit must be at least 1", limit.name, limit.value)
+			return err
+		}
+	}
+	return nil
 }
 
 type settings struct {
@@ -108,7 +137,7 @@ type Option func(*settings) error
 func WithFieldResolver(resolver FieldResolver) Option {
 	option := func(s *settings) error {
 		if resolver == nil {
-			return ErrSchema
+			return errNilResolver
 		}
 		s.resolver, s.tagged = resolver, nil
 		return nil
@@ -123,7 +152,7 @@ func WithFieldResolver(resolver FieldResolver) Option {
 func WithAtomicType(classify func(reflect.Type) bool) Option {
 	option := func(s *settings) error {
 		if classify == nil {
-			return ErrSchema
+			return errNilClassifier
 		}
 		s.atomic = append(s.atomic, classify)
 		return nil
@@ -150,12 +179,13 @@ func WithAtomicImplementers(ifaces ...reflect.Type) Option {
 	}
 	option := func(s *settings) error {
 		if len(ifaces) == 0 {
-			return ErrSchema
+			return errNoAtomicInterfaces
 		}
 		for _, iface := range ifaces {
 			matched := iface == nil || iface.Kind() != reflect.Interface
 			if matched {
-				return ErrSchema
+				err := fmt.Errorf("WithAtomicImplementers: %s is not an interface type", TypeText(iface))
+				return err
 			}
 		}
 		s.atomic = append(s.atomic, implements)
@@ -206,7 +236,8 @@ func WithCaseFoldNames() Option {
 func WithCacheCapacity(capacity int) Option {
 	option := func(s *settings) error {
 		if capacity < 0 {
-			return ErrSchema
+			err := fmt.Errorf("WithCacheCapacity: the capacity is %d; it must be at least 0", capacity)
+			return err
 		}
 		s.capacity, s.unbounded = capacity, false
 		return nil
@@ -228,8 +259,10 @@ func WithUnboundedCache() Option {
 // adjust individual budgets. Zero and negative values are rejected.
 func WithLimits(limits Limits) Option {
 	option := func(s *settings) error {
-		if limits.MaxTypes < 1 || limits.MaxFields < 1 || limits.MaxDepth < 1 || limits.MaxPathSteps < 1 {
-			return ErrSchema
+		err := limits.check()
+		if err != nil {
+			err = fmt.Errorf("WithLimits: %w", err)
+			return err
 		}
 		s.limits = limits
 		return nil
@@ -261,7 +294,7 @@ func New(options ...Option) (*Engine, error) {
 	s := settings{capacity: 256, limits: DefaultLimits()}
 	for _, option := range options {
 		if option == nil {
-			err := failure("new", ErrSchema, nil, emptyPath, -1, errors.New("a nil Option"))
+			err := failure("new", ErrSchema, nil, emptyPath, -1, errNilOption)
 			return nil, err
 		}
 		err := option(&s)

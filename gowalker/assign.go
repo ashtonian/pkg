@@ -1,32 +1,54 @@
 package gowalker
 
 import (
+	"errors"
 	"math"
 	"math/big"
 	"reflect"
 )
 
-func assignment(input reflect.Value, target reflect.Type, checked bool) (reflect.Value, error) {
+var errUntypedNil = errors.New("the input is an untyped nil")
+
+// assignment prepares input for a location of type target. When it refuses,
+// kind is the sentinel that classifies the failure and cause names the input's
+// type, never its value, which can be a secret.
+func assignment(input reflect.Value, target reflect.Type, checked bool) (prepared reflect.Value, kind, cause error) {
 	if !input.IsValid() {
-		return reflect.Value{}, ErrType
+		return reflect.Value{}, ErrType, errUntypedNil
 	}
 	if !input.CanInterface() {
-		return reflect.Value{}, ErrAccess
+		return reflect.Value{}, ErrAccess, nil
 	}
 	inputType := input.Type()
 	if inputType.AssignableTo(target) {
-		return input, nil
+		return input, nil, nil
 	}
-	if !checked {
-		return reflect.Value{}, ErrType
+	converted, exact := convertNumber(input, target)
+	if checked && exact {
+		return converted, nil, nil
 	}
+	refused := "the input is " + TypeText(inputType)
+	if checked {
+		cause = errors.New(refused)
+		return reflect.Value{}, ErrConversion, cause
+	}
+	if exact {
+		refused += "; WithCheckedNumbers allows exact numeric conversion"
+	}
+	cause = errors.New(refused)
+	return reflect.Value{}, ErrType, cause
+}
+
+// convertNumber converts a number to target, and reports whether target is
+// numeric and holds exactly the same value.
+func convertNumber(input reflect.Value, target reflect.Type) (reflect.Value, bool) {
 	matched := !numeric(input.Kind()) || !numeric(target.Kind()) || !input.Type().ConvertibleTo(target)
 	if matched {
-		return reflect.Value{}, ErrConversion
+		return reflect.Value{}, false
 	}
 	before, ok := exactNumber(input)
 	if !ok {
-		return reflect.Value{}, ErrConversion
+		return reflect.Value{}, false
 	}
 	// Numeric conversions are defined even when they overflow or round. Compare
 	// exact values before accepting the prepared result; round trips through a
@@ -35,9 +57,9 @@ func assignment(input reflect.Value, target reflect.Type, checked bool) (reflect
 	after, ok := exactNumber(converted)
 	matched = !ok || before.real.Cmp(after.real) != 0 || before.imag.Cmp(after.imag) != 0 || before.realNegativeZero != after.realNegativeZero || before.imagNegativeZero != after.imagNegativeZero
 	if matched {
-		return reflect.Value{}, ErrConversion
+		return reflect.Value{}, false
 	}
-	return converted, nil
+	return converted, true
 }
 
 func numeric(kind reflect.Kind) bool {

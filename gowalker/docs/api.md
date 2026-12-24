@@ -532,8 +532,16 @@ value, which can hold a secret such as a default password: a `*TagError` names
 the repeated key or the byte where reading stopped (`struct tag repeats the key
 "default" at byte 24`), and an unnamed struct type, alone or in a generic
 type's arguments, prints without its tags (`struct { Password string }`).
-`TypeText(t)` prints a type that way for a library's own error text. Read
-`Error.Path` and `Error.Step` to show a location, and `Error.Type` or
+`TypeText(t)` prints a type that way for a library's own error text.
+
+An error from `New` names the option it refuses and the rule: `gowalker: new:
+invalid schema: WithCacheCapacity: the capacity is -1; it must be at least 0`.
+One from a write names the type it was given beside the location's, and the
+option that would accept the value when there is one: `gowalker: set int8:
+incompatible type: the input is int; WithCheckedNumbers allows exact numeric
+conversion`.
+
+Read `Error.Path` and `Error.Step` to show a location, and `Error.Type` or
 `TagError.Tag` to show the full type or tag, under your own policy. A
 resolver's error is its own text, so a resolver names the field it refuses; a
 `ValidName` error follows the Go field's name: `field ID: ` and its own text. A
