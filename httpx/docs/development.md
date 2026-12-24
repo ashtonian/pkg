@@ -72,8 +72,9 @@ not an application throughput guarantee.
   every `NewClient` option and build each layer through its exported
   constructor. A helper that two layers need goes in a shared file. A rule
   that one layer owns and another follows stays with its owner: a token
-  refresh clears the retry layer's replay-safe declaration, and the cache
-  reads the QUERY helpers' media type and content header names.
+  refresh clears the retry layer's replay-safe declaration, and the cache's
+  QUERY support reads the typed helpers' media type key and content header
+  names.
 - **What gets a module.** An implementation that brings a dependency: the
   MessagePack and Protobuf codecs, the Brotli compressor and the OAuth2 token
   source. The circuit breaker and the rate limiter stay in this module.
