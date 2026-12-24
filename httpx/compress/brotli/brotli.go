@@ -1,12 +1,11 @@
 // Package brotli provides brotli compression support for httpx.
 //
-// Import this package to enable brotli compression:
+// Importing the package changes no transport. Give a compression transport
+// the compressor, and it advertises "br" in Accept-Encoding ahead of gzip
+// and deflate and decompresses brotli-encoded responses:
 //
-//	import _ "github.com/ashtonian/pkg/httpx/compress/brotli"
-//
-// This will automatically register brotli as a compression option with httpx.
-// Once imported, the CompressionTransport will include "br" in Accept-Encoding
-// headers and can decompress brotli-encoded responses.
+//	httpx.NewClient(httpx.WithCompression(
+//		httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())))
 package brotli
 
 import (
@@ -17,13 +16,6 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/ashtonian/pkg/httpx"
 )
-
-func init() {
-	httpx.RegisterCompressor(httpx.EncodingBrotli, func() httpx.Compressor {
-		factory := New()
-		return factory
-	})
-}
 
 // DefaultLevel is the default brotli compression level (0-11).
 // Level 4 provides a good balance between speed and compression ratio.
@@ -45,13 +37,6 @@ func New() *Compressor {
 // Higher levels provide better compression but are slower.
 func NewWithLevel(level int) *Compressor {
 	compressor := &Compressor{level: level}
-	return compressor
-}
-
-// WithLevel returns a new compressor with the specified compression level.
-// This implements the interface expected by httpx.WithBrotliLevel.
-func (c *Compressor) WithLevel(level int) httpx.Compressor {
-	compressor := NewWithLevel(level)
 	return compressor
 }
 

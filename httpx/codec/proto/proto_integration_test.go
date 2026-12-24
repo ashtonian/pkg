@@ -65,7 +65,7 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, resp, err := httpx.Do[*wrapperspb.StringValue](srv.Client(), req)
+	got, resp, err := httpx.Do[*wrapperspb.StringValue](srv.Client(), req, httpx.WithResponseCodecs(proto.Codec))
 	if resp != nil {
 		defer resp.Body.Close()
 	}
@@ -78,10 +78,9 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 	}
 }
 
-// An origin that serves protobuf whenever a request accepts it. Importing
-// this module advertises protobuf on every typed request; a consumer of
-// plain DTOs selects JSON for its endpoint while another decodes messages,
-// concurrently and through the same process registry.
+// An origin that serves protobuf whenever a request accepts it. A request
+// accepts protobuf only when its call selects the codec, so a consumer of
+// plain DTOs and one of messages share a client, concurrently.
 func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		accept := r.Header.Get("Accept")
@@ -105,16 +104,17 @@ func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 		Name string `json:"name"`
 	}
 
-	_, resp, err := httpx.Get[item](ctx, srv.Client(), srv.URL)
+	plain, resp, err := httpx.Get[item](ctx, srv.Client(), srv.URL)
 	closeErr := closeBody(resp)
 	if closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	if err == nil {
-		t.Fatal("a plain DTO decoded the protobuf the registry advertised")
+	if err != nil || plain.Name != "item" {
+		t.Fatalf("a call that selects no codec was sent protobuf: %+v, %v", plain, err)
 	}
 
 	jsonOnly := httpx.WithResponseCodecs(httpx.JSON)
+	protobufOnly := httpx.WithResponseCodecs(proto.Codec)
 	var wg sync.WaitGroup
 	errs := make(chan error, 40)
 	for range 20 {
@@ -126,7 +126,7 @@ func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 			errs <- errors.Join(err, closeBody(resp))
 		})
 		wg.Go(func() {
-			msg, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL)
+			msg, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL, protobufOnly)
 			matched := err == nil && msg.GetValue() != "item"
 			if matched {
 				err = fmt.Errorf("message %v", msg)
@@ -155,7 +155,7 @@ func closeBody(resp *http.Response) error {
 
 // A protobuf endpoint that selects proto.Codec refuses an answer in another
 // media type, which it would otherwise decode as JSON without an error; a
-// plain Go type that receives protobuf gets the codec's not-a-message error.
+// plain Go type decoded with proto.Codec gets the codec's not-a-message error.
 func TestProtobufEndpointsSelectTheCodec(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/protobuf" {
@@ -198,7 +198,7 @@ func TestProtobufEndpointsSelectTheCodec(t *testing.T) {
 	type item struct {
 		Name string `json:"name"`
 	}
-	_, resp, err = httpx.Get[item](ctx, srv.Client(), srv.URL+"/protobuf")
+	_, resp, err = httpx.Get[item](ctx, srv.Client(), srv.URL+"/protobuf", protobufOnly)
 	closeErr = closeBody(resp)
 	if closeErr != nil {
 		t.Fatal(closeErr)

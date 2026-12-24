@@ -14,7 +14,7 @@ its own dependencies, version, changelog and releases.
 | [Kong provider](config/kongprovider/README.md) | `github.com/ashtonian/pkg/config/kongprovider` | CLI flags as config overrides, with help derived from the config struct. |
 | [httpx OAuth2](httpx/oauth2/README.md) | `github.com/ashtonian/pkg/httpx/oauth2` | `golang.org/x/oauth2` grants as httpx bearer authentication, refreshing after a 401 and keeping rotated credentials. |
 | [httpx MessagePack](httpx/codec/msgpack/README.md) | `github.com/ashtonian/pkg/httpx/codec/msgpack` | MessagePack codecs for httpx: the API's JSON data model, or native MessagePack. Its `native` package decodes untrusted native MessagePack without httpx. |
-| [httpx Protocol Buffers](httpx/codec/proto/README.md) | `github.com/ashtonian/pkg/httpx/codec/proto` | A Protocol Buffers codec for httpx, registered for `application/protobuf`. |
+| [httpx Protocol Buffers](httpx/codec/proto/README.md) | `github.com/ashtonian/pkg/httpx/codec/proto` | A Protocol Buffers codec for httpx, for `application/protobuf`. |
 | [httpx brotli](httpx/compress/brotli/README.md) | `github.com/ashtonian/pkg/httpx/compress/brotli` | Brotli for httpx's compression layer. |
 
 Quarry, the struct-tag filter and SQL compiler, and its clients are at

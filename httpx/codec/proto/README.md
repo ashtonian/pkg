@@ -9,9 +9,10 @@ Use it to call APIs that send and answer `application/protobuf`.
 - **Encode request bodies.** `httpx.EncodeRequest(req, proto.Codec, msg)`
   marshals a generated message and sets the body, its length and
   `Content-Type`.
-- **Decode responses.** Importing the package registers the codec, so
-  `httpx.Do`, `Get`, `Post` and `DecodeResponse` decode a protobuf response
-  into a message pointer.
+- **Decode responses.** `httpx.Do`, `Get` and `Post` given
+  `httpx.WithResponseCodecs(proto.Codec)`, and `DecodeResponse` given the
+  codec, decode a protobuf response into a message pointer. Importing the
+  package changes no request.
 - **Refuse other media types.** `httpx.WithResponseCodecs(proto.Codec)` makes
   a JSON or XML answer fail with `httpx.ErrNoCodec` instead of decoding into
   the message.
@@ -58,10 +59,11 @@ if resp.StatusCode != http.StatusOK {
 
 ### Refuse answers that are not protobuf
 
-The typed helpers pick a decoder by the response's media type, and JSON and
-XML are always registered. Without a selection, a 200 `application/json`
-answer, such as a JSON error page, decodes into the generated struct through
-`encoding/json` without an error. Select `proto.Codec` on protobuf endpoints:
+The typed helpers pick a decoder by the response's media type, and without a
+selection they decode JSON and XML. A 200 `application/json` answer, such as
+a JSON error page, then decodes into the generated struct through
+`encoding/json` without an error, and a protobuf answer is `httpx.ErrNoCodec`.
+Select `proto.Codec` on protobuf endpoints:
 
 ```go
 reply, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, client, endpoint,
@@ -75,10 +77,10 @@ if errors.Is(err, httpx.ErrNoCodec) {
 }
 ```
 
-Importing the package also advertises `application/protobuf` on every typed
-request in the process. Give endpoints that decode plain Go types their own
-selection, `httpx.WithResponseCodecs(httpx.JSON)`, so an origin that prefers
-protobuf does not answer them in it.
+Only a call that selects the codec lists `application/protobuf` in `Accept`,
+so an origin that prefers protobuf answers the program's other calls in JSON.
+The option is a value: build it once where the client is built and pass it to
+each call that decodes messages.
 
 ### Decode a response from client.Do
 
@@ -114,8 +116,8 @@ The codec has no settings of its own. These choose where and how it is used:
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `Codec` | `httpx.Codec` | registered on import for `application/protobuf` | `proto.Marshal` and `proto.Unmarshal` with their defaults |
-| `httpx.WithResponseCodecs(codecs...)` | decode option | every registered codec | One call's `Accept` and response decoders |
+| `Codec` | `httpx.Codec` | not selected | `application/protobuf`, through `proto.Marshal` and `proto.Unmarshal` with their defaults |
+| `httpx.WithResponseCodecs(codecs...)` | decode option | JSON and XML | One call's `Accept` and response decoders |
 | `httpx.WithMaxResponseBytes(n)` | `int64` | 10 MiB | A typed helper's or `DecodeResponse`'s read bound; a direct `Codec.Decode` gets the caller's bytes |
 
 `Codec.Encode` takes a `proto.Message`. `Codec.Decode` takes a
@@ -159,7 +161,7 @@ on them. Typed helpers stop reading at 10 MiB by default; a direct
 
 ## Dependencies
 
-- `github.com/ashtonian/pkg/httpx`: the codec interface, registry and typed
+- `github.com/ashtonian/pkg/httpx`: the codec interface and the typed
   helpers, at the version `go.mod` requires.
 - `google.golang.org/protobuf` v1.36.12: the wire encoding.
 
@@ -180,7 +182,7 @@ test lanes.
 
 | File | Responsibility |
 |---|---|
-| `proto.go` | `Codec`, decoding through message pointers, registration on import |
+| `proto.go` | `Codec` and decoding through message pointers |
 | `example_test.go` | The examples the README quotes |
 | `proto_test.go`, `proto_integration_test.go` | Unit tests, and loopback servers through the typed helpers |
 

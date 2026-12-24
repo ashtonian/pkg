@@ -3,10 +3,9 @@
 // [github.com/vmihailenco/msgpack/v5] reads and writes them. [Unmarshal] bounds
 // what it decodes, so the data can come from an untrusted sender.
 //
-// The package imports nothing from httpx and registers no codec. Importing its
-// parent, whose NativeCodec wraps it, adds MessagePack to the Accept header of
-// httpx's typed requests; importing this package changes no request, so it
-// suits a program that only decodes messages off a message bus.
+// The package imports nothing from httpx, which its parent's NativeCodec
+// wraps it for, so it suits a program that only decodes messages off a
+// message bus.
 package native
 
 import (

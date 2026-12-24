@@ -151,7 +151,7 @@ back to the format it is written in: a `+json` type
 ([RFC 6838 §4.2.8](https://www.rfc-editor.org/rfc/rfc6838.html#section-4.2.8)),
 such as `application/vnd.api+json`, and `text/json` decode with the
 `application/json` codec, and a `+xml` type and `text/xml` with the
-`application/xml` one. A codec registered or selected for the exact type
+`application/xml` one. A codec selected for the exact type
 always wins. Any other type, a `Content-Type` that `mime.ParseMediaType`
 rejects (malformed or conflicting parameters included), or a body without a
 `Content-Type` returns `ErrNoCodec`. HEAD, 204 and 205 return zero `T` without
@@ -292,30 +292,30 @@ that lists the media types it can decode; the request you passed is never
 modified, so reusing it with other options negotiates afresh. An explicit
 `Accept` is sent unchanged.
 
-By default the helpers can decode every registered codec, and importing an
-optional codec module advertises its media type on every typed request in
-the process. An origin that prefers that format then answers in it, even to
-an endpoint whose destination type cannot decode it: a plain Go DTO cannot
-decode protobuf. Select the codecs one call or endpoint uses instead:
+By default the helpers accept and decode JSON and XML. Any other codec, one
+from an optional module included, takes part only in the calls that select
+it, so an origin that prefers protobuf never answers in it to an endpoint
+whose destination type is a plain Go DTO. Select the codecs a call uses:
 
 ```go
 jsonOnly := httpx.WithResponseCodecs(httpx.JSON)
 item, _, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
 ```
 
-The selection replaces the registry for that call: `Accept` lists its media
+The selection replaces JSON and XML for that call: `Accept` lists its media
 types in the order given, and a successful response decodes by the same rule,
 so `WithResponseCodecs(httpx.JSON)` decodes `application/vnd.api+json` too. A
-response the selection does not match returns `ErrNoCodec`, even when a codec
-is registered for its media type. `Accept` never lists the types the fallback
+response the selection does not match returns `ErrNoCodec`, XML included
+unless the selection names it. `Accept` never lists the types the fallback
 covers; an API that insists on `application/vnd.api+json` in `Accept` needs it
 set on the request passed to `Do[T]`. An explicit `Accept` header is still
 sent unchanged, and the selection still decides what decodes. Repeated
 `WithResponseCodecs` options add to the selection; an empty selection, a nil
 codec or one media type named twice (in any spelling) is `ErrInvalidConfig`,
 returned before anything is sent. An option value holds no per-call state, so
-keep one per endpoint and share it across goroutines. The global registry is
-unchanged, so other endpoints keep import-based discovery.
+keep one per endpoint, or one beside a client for all its calls, and share it
+across goroutines. Nothing is process-wide: two clients in one program accept
+what their own calls select.
 
 ## Error inspection
 

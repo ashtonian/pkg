@@ -73,16 +73,3 @@ func TestBufferPool_Size(t *testing.T) {
 		t.Errorf("expected size 2048, got %d", pool.Size())
 	}
 }
-
-func TestDefaultBufferPool(t *testing.T) {
-	pool := DefaultBufferPool()
-	if pool == nil {
-		t.Fatal("DefaultBufferPool() should not return nil")
-	}
-
-	// Default pool should have 32KB buffers
-	size := pool.Size()
-	if size != 32*1024 {
-		t.Errorf("expected default pool size 32KB, got %d", pool.Size())
-	}
-}

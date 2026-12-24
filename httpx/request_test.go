@@ -171,7 +171,7 @@ func TestGet_DecodesByMediaType(t *testing.T) {
 		name        string
 		contentType string
 		body        string
-		codecs      []httpx.Codec // nil: every registered codec
+		codecs      []httpx.Codec // nil: the built-in JSON and XML
 		wantName    string        // empty: ErrNoCodec
 	}{
 		{name: "JSON", contentType: "application/json", body: jsonUser, wantName: "Alice"},

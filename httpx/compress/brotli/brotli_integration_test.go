@@ -46,12 +46,14 @@ func TestBrotliHTTPInteroperability(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	client, err := httpx.NewClient(httpx.WithCompression(), httpx.WithTimeout(5*time.Second))
+	compressor := brotli.New()
+	client, err := httpx.NewClient(
+		httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, compressor)),
+		httpx.WithTimeout(5*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
-	compressor := brotli.New()
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
@@ -101,7 +103,9 @@ func TestBrotliDecodedBodyLimit(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	client, err := httpx.NewClient(httpx.WithCompression(), httpx.WithTimeout(5*time.Second))
+	client, err := httpx.NewClient(
+		httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())),
+		httpx.WithTimeout(5*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}

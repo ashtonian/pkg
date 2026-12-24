@@ -16,7 +16,7 @@ import (
 //   - Base transport with HTTP/2 + tuned pool defaults
 //     (MaxIdleConns 100 / MaxIdleConnsPerHost 10 / IdleConnTimeout 90s
 //     / TLSHandshakeTimeout 10s / ResponseHeaderTimeout 30s)
-//   - Compression (gzip and zlib deflate; optional registered encodings)
+//   - Compression (gzip and zlib deflate)
 //   - Retry with exponential backoff (3 attempts; transient failures) for
 //     idempotent requests, requests carrying Idempotency-Key and requests
 //     whose context comes from WithReplaySafe; any other POST or PATCH is
@@ -41,9 +41,9 @@ import (
 // Callers that need cancellation pass a [context.Context] with a
 // deadline; the 30s ceiling is the upper bound, not the floor.
 //
-// Codec note: httpx ships JSON + XML codecs natively. MsgPack is opt-in
-// via the separate codec/msgpack module; protobuf uses codec/proto.
-// Import only the formats your application needs.
+// The typed helpers decode JSON and XML. A call decodes MessagePack or
+// protobuf when it passes the codec of the separate codec/msgpack or
+// codec/proto module with [WithResponseCodecs].
 //
 // NewStandard returns an error wrapping [ErrInvalidConfig] when an override
 // is invalid; the defaults alone always validate.

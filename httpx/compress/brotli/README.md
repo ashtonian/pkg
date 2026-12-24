@@ -7,11 +7,11 @@ Brotli for the [httpx](../../README.md) compression layer, over
 Use it when the APIs you call answer in `br`, or when you send large
 compressible request bodies.
 
-- **Import to enable.** Importing the package registers `br`: every
-  `CompressionTransport` in the program then offers it in `Accept-Encoding`,
-  first, and decodes brotli responses.
+- **One transport at a time.** A `CompressionTransport` given the compressor
+  offers `br` in `Accept-Encoding`, first, and decodes brotli responses.
+  Importing the package changes no transport.
 - **Request bodies.** `CompressionTransport.Compress` encodes a body at the
-  level `httpx.WithBrotliLevel` sets for that transport.
+  level of the compressor that transport was given.
 - **Standalone use.** A `Compressor` compresses and decompresses outside any
   transport.
 
@@ -26,12 +26,13 @@ go get github.com/ashtonian/pkg/httpx/compress/brotli
 
 ## Quick start
 
-Import the package for its side effect and add the compression layer. This
-is [`Example`](example_test.go) without its local server.
+Give the compression layer the compressor. This is
+[`Example`](example_test.go) without its local server.
 
 ```go
-// import _ "github.com/ashtonian/pkg/httpx/compress/brotli"
-client, err := httpx.NewClient(httpx.WithCompression(), httpx.WithTimeout(10*time.Second))
+client, err := httpx.NewClient(
+	httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())),
+	httpx.WithTimeout(10*time.Second))
 if err != nil {
 	return err
 }
@@ -46,13 +47,14 @@ the first body read.
 
 ### Compress a request body
 
-`WithBrotliLevel` gives one transport its own brotli level, from 0 (fastest)
-to 11 (smallest); `Compress` uses it. Set `Content-Encoding` yourself, and
-send compressed bodies only to servers that accept them.
+`NewWithLevel` makes a compressor at a level from 0 (fastest) to 11
+(smallest); the transport's `Compress` uses the one it was given. Set
+`Content-Encoding` yourself, and send compressed bodies only to servers that
+accept them.
 
 ```go
 transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-	httpx.WithBrotliLevel(11),
+	httpx.WithCompressor(httpx.EncodingBrotli, brotli.NewWithLevel(11)),
 )
 if err != nil {
 	return err
@@ -71,9 +73,6 @@ if err != nil {
 req.Header.Set("Content-Type", "application/json")
 req.Header.Set("Content-Encoding", httpx.EncodingBrotli)
 ```
-
-`httpx.WithCompressor(httpx.EncodingBrotli, brotli.NewWithLevel(level))` does
-the same; the last of the two options applies.
 
 ### Use a compressor directly
 
@@ -95,7 +94,7 @@ restored, err := httpx.ReadAtMost(reader, 1<<20)
 ## Documentation
 
 - [Compression and codecs](../../docs/codecs-compression.md): negotiation,
-  range requests and the compressor registry.
+  range requests and a transport's own compressors.
 - [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/compress/brotli#pkg-examples):
   the examples with their servers.
 
@@ -103,8 +102,7 @@ restored, err := httpx.ReadAtMost(reader, 1<<20)
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| Import | — | registers `br` | `httpx.RegisterCompressor(httpx.EncodingBrotli, …)` with a level-4 compressor |
-| `httpx.WithBrotliLevel(level)` | `int` | `DefaultLevel` (4) | One transport's level, 0 to 11; out of range, or the package not imported, is `httpx.ErrInvalidConfig` |
+| `httpx.WithCompressor(httpx.EncodingBrotli, c)` | `httpx.Compressor` | not set | Gives one transport `br`, advertised ahead of gzip and deflate; without it the transport neither offers nor decodes brotli |
 | `New()` | — | `DefaultLevel` (4) | A compressor at the default level |
 | `NewWithLevel(level)` | `int` | — | A compressor at `level`; the upstream encoder clamps a level outside 0 to 11 |
 
@@ -116,17 +114,18 @@ The package holds no connections, goroutines or metrics. Each `Compressor`
 pools its encoders, so repeated `Compress` calls reuse encoder state; the pool
 empties under garbage collection.
 
-- **`br` missing from `Accept-Encoding`.** Check that the binary imports this
-  package and that the transport's `WithEncodings` list includes `br`. The
-  layer adds no `Accept-Encoding` when the request already sets one, or to a
-  HEAD or Range request.
+- **`br` missing from `Accept-Encoding`.** Check that the transport was built
+  with `httpx.WithCompressor(httpx.EncodingBrotli, …)` and that its
+  `WithEncodings` list, if it has one, includes `br`. The layer adds no
+  `Accept-Encoding` when the request already sets one, or to a HEAD or Range
+  request.
 - **A read error starting `brotli:`.** The body is not a valid brotli stream.
   Decoding is lazy, so this surfaces on the first body read, not from
   `client.Do`. To capture the encoded bytes, repeat the request through a
   transport without the compression layer.
 - **`httpx.ErrInvalidConfig`** from `NewCompressionTransport`, or from
-  `httpx.NewClient` through `WithCompression`. `WithBrotliLevel` got a level
-  outside 0 to 11, or the package is not imported.
+  `httpx.NewClient` through `WithCompression`. `WithEncodings` lists `br` and
+  no `WithCompressor` supplies it.
 
 ## Security
 
@@ -139,7 +138,7 @@ that use the large-window extension (RFC 9841).
 
 ## Dependencies
 
-- `github.com/ashtonian/pkg/httpx`: the compressor interface, registry and
+- `github.com/ashtonian/pkg/httpx`: the compressor interface and the
   compression transport, at the version `go.mod` requires.
 - `github.com/andybalholm/brotli` v1.3.0: the pure-Go encoder and decoder.
 
@@ -160,7 +159,7 @@ test lanes.
 
 | File | Responsibility |
 |---|---|
-| `brotli.go` | `Compressor`, its encoder pool, and registration on import |
+| `brotli.go` | `Compressor` and its encoder pool |
 | `example_test.go` | The examples the README quotes |
 | `brotli_test.go`, `brotli_integration_test.go` | Unit tests, and loopback servers through the compression transport |
 

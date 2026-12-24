@@ -88,8 +88,7 @@ func Example() {
 	// Output: Ada (saved)
 }
 
-// Selecting NativeCodec for one call decodes native MessagePack there,
-// without registering it for the whole program.
+// Selecting NativeCodec for one call decodes native MessagePack there.
 func Example_nativeCodec() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		out, err := msgpack.NativeCodec.Encode(Attachment{Name: "a.bin", Data: []byte{1, 2, 3}, Secret: "s3"})
