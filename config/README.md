@@ -159,7 +159,7 @@ ctx := context.Background()
 cfg, err := config.Load[AppConfig](ctx, config.WithSecretPopulator(config.SecretsFrom(fetch)))
 ```
 
-Diagnostic output withholds secret fields. See [secrets](docs/secrets.md).
+A load with a `secret` tag and no populator fails, naming the key, unless the tag is `,optional`. Diagnostic output withholds secret fields. See [secrets](docs/secrets.md).
 
 ### Reload safely, and push changes live
 

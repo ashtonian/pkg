@@ -54,7 +54,8 @@
 //   - desc:"..." — the description every output shows
 //   - sensitive:"true" — redacted in diagnostics; "false" exempts a field its
 //     name would redact
-//   - secret:"<ref>" — resolved by [SecretsFrom], and redacted
+//   - secret:"<ref>" — resolved by [SecretsFrom], and redacted; a load with
+//     no [WithSecretPopulator] fails, unless the tag is ,optional
 //
 // Invalid sensitive, alias, env, envref, reload, sep, format and example tags, a default on
 // a section, malformed defaults, and validate tags the default validator

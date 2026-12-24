@@ -37,18 +37,19 @@ func TestUnexportedSquash_IsPromoted(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "name: x\nport: 1\n")
 	fetch := func(context.Context, string) (string, error) { return `{"password":"s3cret"}`, nil }
+	populator := config.WithSecretPopulator(config.SecretsFrom(fetch))
 	opts := []config.Option{config.WithFile(file), config.WithEnvPrefix("APP"), config.WithSkipValidation(),
 		config.WithEnviron(func() []string {
 			values := []string{"APP_ORDER=7"}
 			return values
 		}),
-		config.WithSecretPopulator(config.SecretsFrom(fetch))}
+		populator}
 
 	got, err := config.Load[withShared](t.Context(), opts...)
 	require.NoError(t, err)
 	assert.Equal(t, withShared{shared: shared{Order: 7, Name: "x", Password: "s3cret"}, Port: 1}, *got)
 
-	got, err = config.Load[withShared](t.Context(), config.WithFile(file), config.WithSkipValidation())
+	got, err = config.Load[withShared](t.Context(), config.WithFile(file), config.WithSkipValidation(), populator)
 	require.NoError(t, err)
 	assert.Equal(t, 5, got.Order, "the embedded struct's default tag applies")
 

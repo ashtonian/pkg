@@ -37,5 +37,33 @@ A fetch reports a secret the store does not hold by wrapping `ErrSecretNotFound`
 - `,optional` keeps what the sources set when the fetch reports `ErrSecretNotFound` — a development file can supply what production keeps in the store.
 - A failure fails the load with `ErrSecretProvider`, naming the key and the ref. A value that does not decode is reported by type, never quoted.
 - Under a reloader the fetch runs on every reload, so a poll picks up rotations; a store outage fails that reload and keeps the previous config live.
+- A tag inside a map, a list or a `,remain` field fails the load too: one ref cannot name every entry.
 
 `WithSecretPopulator` takes any `func(context.Context, any) error` when `SecretsFrom` does not fit.
+
+## Without a populator
+
+A load that has a `secret` tag and no `WithSecretPopulator` fails with `ErrSecretProvider`, naming every such key and never a value, so a binary that forgot the option does not start on an empty password:
+
+```txt
+populating secrets: secret provider error: db.password: secret "prod/db#password", db.user: secret "prod/db#username" have no populator; add WithSecretPopulator, or mark the tags ,optional to take the values from the sources
+```
+
+- **Every load.** `Load`, `LoadSnapshot`, a `Loader` and `Decode` check it, and a reloader is not built when its first load fails. The check reads the config type, so a tag in a section nothing configured counts.
+- **`,optional`** takes the value the sources set.
+- **Not checked** by `CheckKey`, `DecodeKey` and `DecodeEdits`, which fill no secrets, or by the `inspect` generators.
+
+A test gives the load a populator backed by a map, through the same tags production uses:
+
+```go
+secrets := map[string]string{"prod/db": `{"username":"app","password":"test"}`}
+populator := config.SecretsFrom(func(_ context.Context, ref string) (string, error) {
+	value, ok := secrets[ref]
+	if !ok {
+		err := fmt.Errorf("%w: %s", config.ErrSecretNotFound, ref)
+		return "", err
+	}
+	return value, nil
+})
+cfg, err := config.Decode[AppConfig](t.Context(), map[string]any{"db": map[string]any{"host": "db.test"}}, config.WithSecretPopulator(populator))
+```

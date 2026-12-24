@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
@@ -264,4 +266,16 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			check(t, err, tt.category, tt.causes, tt.as)
 		})
 	}
+}
+
+// The first load refuses a secret tag with no populator, so the reloader is
+// never built on an empty credential.
+func TestNew_SecretTagWithoutPopulator(t *testing.T) {
+	type cfg struct {
+		Password string `koanf:"password" secret:"prod/db#password"`
+	}
+	r, err := New(t.Context(), config.NewLoader[cfg]())
+	require.ErrorIs(t, err, config.ErrSecretProvider)
+	require.ErrorContains(t, err, `password: secret "prod/db#password" has no populator`)
+	assert.Nil(t, r)
 }
