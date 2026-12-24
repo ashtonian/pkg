@@ -78,21 +78,6 @@ func (t *AuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return roundTrip, err
 }
 
-// requestAuthorityOrigin accounts for virtual-host routing: URL.Host is the
-// connection destination, while Request.Host is the authority sent to it.
-// Both must match the binding before a provider's credentials are applied.
-func requestAuthorityOrigin(req *http.Request) Origin {
-	if req.URL == nil {
-		return Origin{}
-	}
-	u := *req.URL
-	if req.Host != "" {
-		u.Host = req.Host
-	}
-	authorityOrigin := OriginOf(&u)
-	return authorityOrigin
-}
-
 // BearerTokenProvider adds a fixed Bearer token to requests. A token that
 // expires belongs in [NewTokenSource] with [WithTokenAuth], which refreshes
 // it before expiry and after a 401.

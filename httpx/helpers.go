@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -159,4 +161,54 @@ func drainAndClose(resp *http.Response) {
 		// This discarded response cannot replace the retry/cache/hedge decision.
 		DrainAndClose(ctx, resp.Body, maxDiscardBytes)
 	}
+}
+
+// isSafeMethod reports whether method only reads (RFC 9110 section 9.2.1),
+// QUERY included.
+func isSafeMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, MethodQuery:
+		return true
+	}
+	return false
+}
+
+// readUpTo reads r to its end when that is at most limit bytes. Otherwise
+// complete is false and buf holds what was read — up to limit+1 bytes — for
+// the caller to put back in front of the rest. No arithmetic on limit can
+// overflow, whatever its value.
+func readUpTo(r io.Reader, limit int64) (buf []byte, complete bool, err error) {
+	buf, err = io.ReadAll(io.LimitReader(r, limit))
+	if err != nil || int64(len(buf)) < limit {
+		complete = err == nil
+		return buf, complete, err
+	}
+	// ReadFull would discard an error returned with the extra byte.
+	extra, err := io.ReadAll(io.LimitReader(r, 1))
+	buf = append(buf, extra...)
+	complete = len(extra) == 0 && err == nil
+	return buf, complete, err
+}
+
+// errReader returns err after the buffered prefix of a failed body.
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+// headerValuesFold includes non-canonical keys written directly into a
+// Header map. They reach the wire too, so identity and cache restrictions
+// must not silently omit them. Sorting makes duplicate spellings stable.
+func headerValuesFold(h http.Header, name string) []string {
+	var keys []string
+	for key := range h {
+		if strings.EqualFold(key, name) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	var values []string
+	for _, key := range keys {
+		values = append(values, h[key]...)
+	}
+	return values
 }

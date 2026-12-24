@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,24 +55,6 @@ func parseCacheControl(h http.Header) cacheDirectives {
 		}
 	}
 	return d
-}
-
-// headerValuesFold includes non-canonical keys written directly into a
-// Header map. They reach the wire too, so identity and cache restrictions
-// must not silently omit them. Sorting makes duplicate spellings stable.
-func headerValuesFold(h http.Header, name string) []string {
-	var keys []string
-	for key := range h {
-		if strings.EqualFold(key, name) {
-			keys = append(keys, key)
-		}
-	}
-	slices.Sort(keys)
-	var values []string
-	for _, key := range keys {
-		values = append(values, h[key]...)
-	}
-	return values
 }
 
 // deltaSeconds parses a delta-seconds value (RFC 9111 §1.2.2): a

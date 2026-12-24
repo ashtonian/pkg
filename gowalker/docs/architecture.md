@@ -246,4 +246,14 @@ value. Callers synchronize shared values; the engine does not lock or copy them.
 The [README's code map](../README.md#code-map) lists each file and what it
 holds.
 
+The root is one package because it is one engine: a compiled description of a
+type, and the code that reads it. `shape.go`, `schema.go`, `engine.go`,
+`access.go`, `write.go`, `route.go`, `tags.go`, `json_key.go` and
+`json_methods.go` each use another's unexported names, and the walks, the type
+cache and the tag spelling check read the unexported fields of `Engine`,
+`Schema`, `Shape` and `Field` directly. A package line between any of them
+would turn those reads into exported fields or accessor calls on the paths the
+[benchmarks](performance.md) measure. [`path`](api.md#paths) is the one part
+that uses nothing of the engine, and it is a package of its own.
+
 [API contracts](api.md) · [Scope](scope.md) · [Performance](performance.md)
