@@ -113,8 +113,9 @@ if err != nil {
 }
 ```
 
-A nil body returns `ErrInvalidConfig`. Readers must supply encoded JSON.
-For other formats use `MethodQuery`, `EncodeRequest` and `Do[T]`.
+A nil body returns `ErrInvalidConfig`. A reader must hold encoded JSON. For
+another format pass a [`NewBody` or a form](#request-bodies), or use
+`MethodQuery`, `EncodeRequest` and `Do[T]`.
 [Retries](resilience.md#retries) require replayable content.
 Hedging defaults to GET. [QUERY caching](caching.md#query-responses) is opt-in.
 
@@ -228,16 +229,44 @@ leave a body over the limit open and readable from its start.
 
 ### Request bodies
 
-`Post`, `Put` and `Patch` encode ordinary values as JSON. For any other
-representation, pass `NewBody(contentType, reader)`: the helper sends the
-reader's bytes as is with that `Content-Type`, and a `*bytes.Reader`,
-`*bytes.Buffer` or `*strings.Reader` replays on a retry or redirect. A bare
-`io.Reader` is also sent as is, but without a `Content-Type`, which many APIs
-answer with 415.
+The type of the value you pass to `Post`, `Put` or `Patch` decides what is
+sent:
+
+| Body | `Content-Type` | Bytes sent |
+|---|---|---|
+| nil, or a nil pointer | none | No body |
+| Struct, map, slice, number, `string`, `json.RawMessage` | `application/json` | The JSON encoding; a `string` is a quoted JSON string |
+| `url.Values`, `NewFormBody(values)` | `application/x-www-form-urlencoded` | The encoded form, keys sorted |
+| `NewBody(contentType, reader)` | `contentType` | The reader's bytes |
+| Any other `io.Reader` | none, which many APIs answer with 415 | The reader's bytes |
+| `[]byte` | | Nothing: `ErrInvalidConfig` |
+
+A `[]byte` is refused because nothing says what it holds. Send it with
+`NewBody(contentType, bytes.NewReader(b))`, or pass JSON you have already encoded
+as a `json.RawMessage`, which goes out as `application/json`. `Query` follows the
+same table, but refuses a missing body and sends a bare reader as
+`application/json`.
+
+Every row but the readers replays on a retry or a 307/308 redirect. A
+`*bytes.Reader`, `*bytes.Buffer` or `*strings.Reader` does too, bare or in a
+`NewBody`; a retry replays any other reader only up to `WithMaxReplayBytes`. A
+reader is spent once sent, while a `NewFormBody` can be sent again.
 
 ```go
 upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
 result, _, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
+```
+
+```go
+form := httpx.NewFormBody(url.Values{
+	"grant_type": {"client_credentials"},
+	"scope":      {"orders:read"},
+})
+token, _, err := httpx.Post[Token](ctx, client, tokenURL, form)
+if err != nil {
+	err = fmt.Errorf("requesting a token: %w", err)
+	return err
+}
 ```
 
 `EncodeRequest(req, codec, value)` replaces and closes the old request body,

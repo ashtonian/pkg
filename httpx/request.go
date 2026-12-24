@@ -1,10 +1,8 @@
 package httpx
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 )
 
@@ -31,9 +29,19 @@ func Get[T any](ctx context.Context, client *http.Client, url string, opts ...De
 
 // Post sends a POST request with an encoded body and decodes the response into T.
 //
-// The body is encoded using the JSON codec by default. Pass nil for no body.
-// A [Body] from [NewBody] is sent as is, with its media type. Any other
-// [io.Reader] is sent as is without a Content-Type.
+// What body is decides what is sent, and with which Content-Type:
+//
+//   - nil, or a nil pointer: no body.
+//   - A [Body] from [NewBody] or [NewFormBody]: its bytes, with its media type.
+//   - [url.Values]: a form, as NewFormBody sends it.
+//   - []byte: refused with ErrInvalidConfig before anything is sent, since
+//     nothing names its media type. Use NewBody, or [json.RawMessage] for JSON
+//     that is already encoded.
+//   - Any other [io.Reader]: its bytes, without a Content-Type.
+//   - Anything else, a string included: its JSON encoding, as application/json.
+//
+// Every one but a reader net/http cannot rewind replays on a retry or a
+// 307/308 redirect.
 //
 //	created, resp, err := httpx.Post[User](ctx, client, url, CreateUserReq{Name: "Alice"})
 func Post[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
@@ -179,69 +187,20 @@ func (c *decodeConfig) exchange(client *http.Client, req *http.Request) (*http.R
 	return resp, body, nil
 }
 
-// Body is a request body that [Post], [Put] and [Patch] send unencoded, with
-// its media type as Content-Type. Make one with [NewBody].
-type Body struct {
-	reader      io.Reader
-	contentType string
-}
-
-// NewBody returns a body that [Post], [Put] and [Patch] send as reader's
-// bytes, with Content-Type set to contentType; an empty contentType sends
-// none. A nil *Body sends no body. As with [http.NewRequest], a
-// *bytes.Buffer, *bytes.Reader or *strings.Reader replays on a retry or a
-// 307/308 redirect; a retry replays any other reader only up to the retry
-// layer's [WithMaxReplayBytes].
-//
-//	result, resp, err := httpx.Post[Import](ctx, client, url, httpx.NewBody("text/csv", file))
-func NewBody(contentType string, reader io.Reader) Body {
-	body := Body{reader: reader, contentType: contentType}
-	return body
-}
-
 // doWithBody creates a request with an encoded body and calls Do[T].
 func doWithBody[T any](ctx context.Context, client *http.Client, method, url string, body any, opts []DecodeOption) (T, *http.Response, error) {
 	var zero T
-
-	var reqBody io.Reader
-	var contentType string
-
-	switch v := body.(type) {
-	case nil:
-		// No body.
-	case Body:
-		reqBody = v.reader
-		contentType = v.contentType
-	case *Body:
-		if v == nil {
-			break // As a nil body.
-		}
-		reqBody = v.reader
-		contentType = v.contentType
-	case io.Reader:
-		reqBody = v
-		if method == MethodQuery {
-			contentType = ContentTypeJSON
-		}
-	default:
-		// Encode with JSON codec.
-		data, err := JSON.Encode(body)
-		if err != nil {
-			return zero, nil, err
-		}
-		reqBody = bytes.NewReader(data)
-		contentType = JSON.ContentType()
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
+	encoded, err := encodeBody(method, body)
 	if err != nil {
 		return zero, nil, err
 	}
-
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
+	req, err := http.NewRequestWithContext(ctx, method, url, encoded.content())
+	if err != nil {
+		return zero, nil, err
 	}
-
+	if encoded.contentType != "" {
+		req.Header.Set("Content-Type", encoded.contentType)
+	}
 	v, response, err := Do[T](client, req, opts...)
 	return v, response, err
 }

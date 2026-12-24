@@ -3,6 +3,7 @@
 package httpx_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -389,6 +393,147 @@ func TestPost_ReaderBody(t *testing.T) {
 	resp.Body.Close()
 	if user.Name != "raw-data" {
 		t.Errorf("expected raw-data, got %s", user.Name)
+	}
+}
+
+// received is one request as an origin saw it.
+type received struct {
+	method, contentType, body string
+}
+
+// recordRequests answers the first failures requests with a 503 and the rest
+// with a 204. The function it returns lists what it received.
+func recordRequests(t *testing.T, failures int) (*httptest.Server, func() []received) {
+	t.Helper()
+	var mu sync.Mutex
+	var requests []received
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading the request body: %v", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, received{method: r.Method, contentType: r.Header.Get("Content-Type"), body: string(body)})
+		if len(requests) <= failures {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	all := func() []received {
+		mu.Lock()
+		defer mu.Unlock()
+		seen := slices.Clone(requests)
+		return seen
+	}
+	return srv, all
+}
+
+func TestRequestBodiesByType(t *testing.T) {
+	const (
+		jsonType = "application/json"
+		formType = "application/x-www-form-urlencoded"
+		refused  = "refused" // ErrInvalidConfig, before a request is sent
+	)
+	form := url.Values{"scope": {"read", "write"}, "client": {"a b"}}
+	type send func(context.Context, *http.Client, string, any, ...httpx.DecodeOption) (struct{}, *http.Response, error)
+	for method, call := range map[string]send{
+		http.MethodPost:   httpx.Post[struct{}],
+		http.MethodPut:    httpx.Put[struct{}],
+		http.MethodPatch:  httpx.Patch[struct{}],
+		httpx.MethodQuery: httpx.Query[struct{}],
+	} {
+		// Built for each method: sending a reader spends it.
+		tests := []struct {
+			name      string
+			body      any
+			wantType  string
+			wantBody  string
+			queryType string // the Content-Type Query sends, where it differs
+		}{
+			{name: "struct", body: reqTestUser{ID: 1, Name: "Bob"}, wantType: jsonType, wantBody: `{"id":1,"name":"Bob"}`},
+			{name: "pointer to a struct", body: &reqTestUser{ID: 1, Name: "Bob"}, wantType: jsonType, wantBody: `{"id":1,"name":"Bob"}`},
+			{name: "map", body: map[string]int{"n": 1}, wantType: jsonType, wantBody: `{"n":1}`},
+			{name: "string", body: "str", wantType: jsonType, wantBody: `"str"`},
+			{name: "json.RawMessage", body: json.RawMessage(`{"raw":true}`), wantType: jsonType, wantBody: `{"raw":true}`},
+			{name: "url.Values", body: form, wantType: formType, wantBody: "client=a+b&scope=read&scope=write"},
+			{name: "NewFormBody", body: httpx.NewFormBody(form), wantType: formType, wantBody: "client=a+b&scope=read&scope=write"},
+			{name: "an empty form", body: httpx.NewFormBody(nil), wantType: formType},
+			{name: "[]byte", body: []byte(`{"n":1}`), wantType: refused},
+			{name: "a nil []byte", body: []byte(nil), wantType: refused},
+			{name: "io.Reader", body: strings.NewReader(`{"n":1}`), wantBody: `{"n":1}`, queryType: jsonType},
+			{name: "NewBody", body: httpx.NewBody("text/csv", strings.NewReader("a,b")), wantType: "text/csv", wantBody: "a,b"},
+			{name: "nil", queryType: refused},
+			{name: "a nil pointer", body: (*reqTestUser)(nil), queryType: refused},
+			{name: "a nil *Body", body: (*httpx.Body)(nil), queryType: refused},
+			{name: "a nil pointer that is a reader", body: (*bytes.Buffer)(nil), queryType: refused},
+		}
+		for _, tt := range tests {
+			t.Run(method+" "+tt.name, func(t *testing.T) {
+				srv, requests := recordRequests(t, 0)
+				want := received{method: method, contentType: tt.wantType, body: tt.wantBody}
+				if method == httpx.MethodQuery && tt.queryType != "" {
+					want.contentType = tt.queryType
+				}
+
+				_, resp, err := call(ctx, srv.Client(), srv.URL, tt.body)
+				if resp != nil {
+					closeErr := resp.Body.Close()
+					if closeErr != nil {
+						t.Fatal(closeErr)
+					}
+				}
+				got := requests()
+				if want.contentType == refused {
+					if !errors.Is(err, httpx.ErrInvalidConfig) || len(got) != 0 {
+						t.Fatalf("err = %v after %d requests, want ErrInvalidConfig before any", err, len(got))
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != 1 || got[0] != want {
+					t.Fatalf("sent %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// The bodies the helpers encode replay on a retry, and a form can be sent
+// again in a later request.
+func TestEncodedBodiesReplay(t *testing.T) {
+	client := must(httpx.NewClient(httpx.WithRetry(
+		httpx.WithMaxAttempts(2),
+		httpx.WithBackoff(time.Millisecond, time.Millisecond, 1.0),
+	)))
+	defer client.CloseIdleConnections()
+	for _, tt := range []struct {
+		name string
+		body any
+		want received
+	}{
+		{"form", httpx.NewFormBody(url.Values{"k": {"v"}}), received{http.MethodPut, "application/x-www-form-urlencoded", "k=v"}},
+		{"url.Values", url.Values{"k": {"v"}}, received{http.MethodPut, "application/x-www-form-urlencoded", "k=v"}},
+		{"encoded JSON", json.RawMessage(`{"n":1}`), received{http.MethodPut, "application/json", `{"n":1}`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, requests := recordRequests(t, 1)
+			for range 2 {
+				_, _, err := httpx.Put[struct{}](ctx, client, srv.URL, tt.body)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := requests()
+			want := []received{tt.want, tt.want, tt.want} // The 503, its retry and the second call.
+			if !slices.Equal(got, want) {
+				t.Fatalf("sent %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

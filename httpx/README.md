@@ -379,13 +379,29 @@ its media type names, within `DefaultMaxResponseBytes` (10 MiB) unless
 `WithMaxResponseBytes` sets another bound. Any other status is a
 `*StatusError`, unless `WithAcceptedStatus` names it. The helper has read and
 closed the body when it returns, and `resp.Body` replays it, so there is
-nothing to close. `NewBody` sends a body as it is, with its media type.
+nothing to close. `Post`, `Put` and `Patch` send a struct, map or string as
+JSON and `url.Values` as a form. `NewBody` sends a reader's bytes with the
+media type you name; a bare `[]byte` is refused, since nothing names its type.
 
 ```go
 upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
 result, _, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
 if err != nil {
 	err = fmt.Errorf("importing rows: %w", err)
+	return err
+}
+```
+
+`NewFormBody` spells out a form, which can be sent more than once.
+
+```go
+form := httpx.NewFormBody(url.Values{
+	"grant_type": {"client_credentials"},
+	"scope":      {"orders:read"},
+})
+token, _, err := httpx.Post[Token](ctx, client, tokenURL, form)
+if err != nil {
+	err = fmt.Errorf("requesting a token: %w", err)
 	return err
 }
 ```

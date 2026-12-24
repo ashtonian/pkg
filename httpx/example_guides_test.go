@@ -633,6 +633,44 @@ func ExampleNewBody() {
 	// Output: 1 row imported
 }
 
+// NewFormBody sends URL-encoded form values, and a retry replays them.
+func ExampleNewFormBody() {
+	type Token struct {
+		AccessToken string `json:"access_token"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		grant := r.PostFormValue("grant_type")
+		if grant != "client_credentials" {
+			http.Error(w, "unsupported grant", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"for %s"}`, r.PostFormValue("scope"))
+	}))
+	defer server.Close()
+	client := server.Client()
+	tokenURL := server.URL
+
+	run := func(ctx context.Context) error {
+		form := httpx.NewFormBody(url.Values{
+			"grant_type": {"client_credentials"},
+			"scope":      {"orders:read"},
+		})
+		token, _, err := httpx.Post[Token](ctx, client, tokenURL, form)
+		if err != nil {
+			err = fmt.Errorf("requesting a token: %w", err)
+			return err
+		}
+		fmt.Println(token.AccessToken)
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: for orders:read
+}
+
 // A response in a media type outside the selection fails with ErrNoCodec.
 func ExampleWithResponseCodecs() {
 	type Item struct {
