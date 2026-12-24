@@ -274,6 +274,7 @@ waiter leaves. See [authentication](authentication.md) for replay and ownership.
 | `WithMetrics(hook)` | `MetricsHook` | off | Request and response events, and every other layer's events unless that layer's own hook option (`WithRetryHook`, `WithCacheHook`, `WithCircuitHook`, `WithLimiterHook`, `WithRateLimitHook`, `WithHedgingHook`) sets another |
 | `NewLatencyHook(window)` | `int` | a zero `LatencyHook` keeps `DefaultLatencyWindow` (1024) | Running count / sum / avg / min / max plus the last `window` samples (`Recent()`) |
 | `NewMultiHook(hooks...)` | `...MetricsHook` | — | Fans every event out, in the order given; nil hooks are skipped |
+| `NewSlogLoggingHook(logger)` | `*slog.Logger` | a nil logger logs nothing | A `LoggingHook` that writes the snapshots as [`log/slog` entries](security-observability.md#logging-and-redaction): one per response at `Info`, `Warn` for an error or a 5xx status, and the request and both sets of headers at `Debug` |
 | `WithLogging(hook, opts...)` | `LoggingHook` | off | Detached, allowlisted request / response snapshots — no body, redirect response or TLS state — with headers and query parameters [named like a credential](security-observability.md#credential-names), URL userinfo and fragments redacted, in the request URL and in `Referer` / `Location` / `Content-Location`; `LogResponse` receives detached error text with request URLs, `url.Error` URLs and HTTP(S) URLs redacted (the caller receives the original, [query string included](security-observability.md#logging-and-redaction)). Other layers' hooks (`MetricsHook`, `RetryHook`, the cache hook) get the live request: do not log from them |
 | `WithSensitiveHeaders(names...)` | `...string` | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Refresh-Token`, `X-Csrf-Token`, `X-Amz-Security-Token` | Headers always redacted to `Redacted`, whatever `WithLoggedHeaders` names, in addition to those named like a credential |
 | `WithLoggedHeaders(names...)` | `...string` | `Idempotency-Key`, `Access-Control-Allow-Credentials` | Headers shown although their name has a credential word; one that is always redacted stays so |
@@ -355,6 +356,7 @@ that is separate from retrying the current call.
 - `NewEgressPolicy(allow ...netip.Prefix) *EgressPolicy` — immutable address policy; `Permits` and `CheckURL` inspect inputs
 - `NewMemoryCache(opts...) (*MemoryCache, error)` — bounded `CacheStore`
 - `NewLatencyHook(window) (*LatencyHook, error)`, `NewMultiHook(hooks...)`
+- `NewSlogLoggingHook(logger) LoggingHook` — redacted snapshots as `log/slog` entries
 
 ### Helpers
 
@@ -407,4 +409,4 @@ that is separate from retrying the current call.
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |
 | `AuthProvider` | `AddAuth(*http.Request) error` | Add a credential scheme |
 | `MetricsHook` | `OnRequest`, `OnResponse`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)` | Export metrics. Methods may be added: embed `BaseMetricsHook`, whose methods do nothing, and define the events wanted |
-| `LoggingHook` | `LogRequest(req)`, `LogResponse(req, resp, duration, err)` | Log redacted snapshots; `StructuredLoggingHook` adapts to a `func(LogEntry)` |
+| `LoggingHook` | `LogRequest(req)`, `LogResponse(req, resp, duration, err)` | Log redacted snapshots; `NewSlogLoggingHook(logger)` writes them to a `*slog.Logger`, and `StructuredLoggingHook` adapts to a `func(LogEntry)` |

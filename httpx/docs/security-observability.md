@@ -47,6 +47,27 @@ and `Content-Location` receive URL redaction too, as do request URLs,
 response bodies and TLS state are excluded. Hooks receive a detached sanitized
 error with no original cause available through `errors.Unwrap` or `errors.As`.
 
+`NewSlogLoggingHook(logger)` is the hook for a service that logs through
+`log/slog`. It writes those snapshots and nothing else, with the request's
+context, so a handler that adds ids from the context adds them here too:
+
+```go
+client, err := httpx.NewClient(
+	httpx.WithLogging(httpx.NewSlogLoggingHook(logger)),
+)
+```
+
+| Entry | Level | Attributes |
+|---|---|---|
+| `outbound http response` | `Info`; `Warn` for an error or a 5xx status | `method`, `url`, `duration`, `status` when there is a response, `error` when there is one |
+| `outbound http request` | `Debug` | `method`, `url`, `headers` |
+
+With `Debug` enabled the response entry also has the response's `headers`.
+The messages are fixed strings. At a logger's `Warn` level a healthy client
+writes nothing. The logging layer is outermost in `NewClient`, so there is one
+response entry per call whatever the retries beneath it did. A nil logger logs
+nothing; the hook never falls back to `slog.Default()`.
+
 **The caller's error is not redacted.** The caller receives the original
 transport error for programmatic inspection. From an `http.Client` that is a
 `*url.Error`, whose text holds the request URL with its whole query string, so

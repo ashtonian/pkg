@@ -482,6 +482,8 @@ A `LoggingHook` receives detached snapshots. A header or query parameter with a
 credential word in its name, such as `X-Vault-Token` or `?jwt=`, is redacted;
 `WithSensitiveHeaders` hides more and `WithLoggedHeaders` shows an ordinary name
 the rule catches. `WithURLRedactor` also rewrites what the logged URL shows.
+`NewSlogLoggingHook(logger)` writes the snapshots to a `log/slog` logger: one
+entry per response at `Info`, or at `Warn` for an error or a 5xx status.
 
 ```go
 transport, err := httpx.NewLoggingTransport(base, hook,
@@ -586,7 +588,8 @@ defaults are:
   certificate, needs a store of its own.
 - **Untrusted URLs** belong behind an `EgressPolicy`, which checks the
   resolved address rather than the name.
-- **Logs** get redacted copies through `LoggingHook`. Other hooks receive the
+- **Logs** get redacted copies through `LoggingHook`, and
+  `NewSlogLoggingHook` writes them to `log/slog`. Other hooks receive the
   live request: do not log from them.
 - **Replay** of a POST or PATCH needs an explicit signal, since an opt-in does
   not make the server deduplicate.
