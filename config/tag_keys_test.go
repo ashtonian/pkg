@@ -13,23 +13,23 @@ import (
 )
 
 type misspeltBase struct {
-	Region string `koanf:"region" defualt:"eu"`
+	Region string `config:"region" defualt:"eu"`
 }
 
 type misspeltItem struct {
-	Port int `koanf:"port" vaildate:"min=1"`
+	Port int `config:"port" vaildate:"min=1"`
 }
 
 type misspeltCfg struct {
-	misspeltBase `koanf:",squash"`
+	misspeltBase `config:",squash"`
 
-	Host  string         `koanf:"host" json:"host" yaml:"host" help:"the host"`
-	Items []misspeltItem `koanf:"items"`
+	Host  string         `config:"host" json:"host" yaml:"host" help:"the host"`
+	Items []misspeltItem `config:"items"`
 }
 
 // foreignBase lists the key another library reads on its field.
 type foreignBase struct {
-	Region string `koanf:"region" defualt:"eu"`
+	Region string `config:"region" defualt:"eu"`
 }
 
 func (foreignBase) ForeignTagKeys() []string {
@@ -38,7 +38,7 @@ func (foreignBase) ForeignTagKeys() []string {
 }
 
 type foreignItem struct {
-	Port int `koanf:"port" vaildate:"min=1"`
+	Port int `config:"port" vaildate:"min=1"`
 }
 
 func (*foreignItem) ForeignTagKeys() []string {
@@ -49,20 +49,20 @@ func (*foreignItem) ForeignTagKeys() []string {
 // foreignOther carries the key its own type does not list: foreignBase's
 // list covers foreignBase's fields only.
 type foreignOther struct {
-	Other string `koanf:"other" defualt:"x"`
+	Other string `config:"other" defualt:"x"`
 }
 
 type foreignCfg struct {
-	foreignBase `koanf:",squash"`
+	foreignBase `config:",squash"`
 
-	Host  string        `koanf:"host" defualt:"inherited"`
-	Items []foreignItem `koanf:"items"`
-	More  foreignOther  `koanf:"more"`
+	Host  string        `config:"host" defualt:"inherited"`
+	Items []foreignItem `config:"items"`
+	More  foreignOther  `config:"more"`
 }
 
 type partlyForeignCfg struct {
-	foreignBase `koanf:",squash"`
-	Items       []misspeltItem `koanf:"items"`
+	foreignBase `config:",squash"`
+	Items       []misspeltItem `config:"items"`
 }
 
 // A load refuses every misspelt key of its type's graph, through squashed
@@ -89,8 +89,8 @@ func TestLoad_RefusesMisspeltTagKeys(t *testing.T) {
 	assert.NotContains(t, err.Error(), "vaildate")
 
 	type allForeign struct {
-		foreignBase `koanf:",squash"`
-		Items       []foreignItem `koanf:"items"`
+		foreignBase `config:",squash"`
+		Items       []foreignItem `config:"items"`
 	}
 	got, err := Load[allForeign](t.Context(), WithDefaults(map[string]any{"items": []any{map[string]any{"port": 0}}}), WithSkipValidation())
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestLoad_RefusesMisspeltTagKeys(t *testing.T) {
 // before anything loads: reflect would read only part of it. The types are
 // built at run time, as vet refuses such tags in source.
 func TestLoad_RefusesUnreadableTags(t *testing.T) {
-	for _, tag := range []reflect.StructTag{`koanf:port default:"8"`, `koanf:"port" default:"8" default:"9"`} {
+	for _, tag := range []reflect.StructTag{`config:port default:"8"`, `config:"port" default:"8" default:"9"`} {
 		t.Run(string(tag), func(t *testing.T) {
 			typ := reflect.StructOf([]reflect.StructField{{Name: "Port", Type: reflect.TypeFor[int](), Tag: tag}})
 			_, err := loadSchema(typ, buildOptions(nil))
@@ -114,7 +114,7 @@ func TestLoad_RefusesUnreadableTags(t *testing.T) {
 
 type repeatedSecretCfg struct {
 	//lint:ignore SA5008 the repeated key is what a load refuses
-	Password string `koanf:"password" sensitive:"true" default:"SECRET-MARKER" default:"x"`
+	Password string `config:"password" sensitive:"true" default:"SECRET-MARKER" default:"x"` //nolint:staticcheck // as the line above
 }
 
 // A schema error names the field and the tag key, never a tag's value: a
@@ -127,13 +127,13 @@ func TestLoad_SchemaErrorsLeaveTagValuesOut(t *testing.T) {
 	assert.Contains(t, err.Error(), `field Password: struct tag repeats the key "default"`)
 
 	for _, tag := range []reflect.StructTag{
-		`koanf:"token" default:"SECRET-MARKER" env: "TOKEN"`,
-		`koanf:"token" default:"SECRET-MARKER" default:"x"`,
+		`config:"token" default:"SECRET-MARKER" env: "TOKEN"`,
+		`config:"token" default:"SECRET-MARKER" default:"x"`,
 	} {
 		section := reflect.StructOf([]reflect.StructField{{Name: "Token", Type: reflect.TypeFor[string](), Tag: tag}})
 		root := reflect.StructOf([]reflect.StructField{
-			{Name: "Auth", Type: section, Tag: `koanf:"auth"`},
-			{Name: "Other", Type: reflect.TypeFor[string](), Tag: `koanf:"other" default:"SECRET-MARKER"`},
+			{Name: "Auth", Type: section, Tag: `config:"auth"`},
+			{Name: "Other", Type: reflect.TypeFor[string](), Tag: `config:"other" default:"SECRET-MARKER"`},
 		})
 		_, err := loadSchema(root, buildOptions(nil))
 		require.ErrorIs(t, err, ErrSchema)
@@ -143,23 +143,23 @@ func TestLoad_SchemaErrorsLeaveTagValuesOut(t *testing.T) {
 }
 
 type sharedDeclarations struct {
-	Name string `koanf:"name" defualt:"x" sensitive:"maybe"`
+	Name string `config:"name" defualt:"x" sensitive:"maybe"`
 }
 
 type recursiveDeclarations struct {
-	Name     string                           `koanf:"name"`
-	Children []recursiveDeclarations          `koanf:"children"`
-	ByName   map[string]recursiveDeclarations `koanf:"by_name"`
+	Name     string                           `config:"name"`
+	Children []recursiveDeclarations          `config:"children"`
+	ByName   map[string]recursiveDeclarations `config:"by_name"`
 }
 
 type sharedDeclarationsCfg struct {
-	misspeltBase `koanf:",squash"`
+	misspeltBase `config:",squash"`
 
-	First  sharedDeclarations            `koanf:"first"`
-	Second *sharedDeclarations           `koanf:"second"`
-	Items  []misspeltItem                `koanf:"items"`
-	Named  map[string]sharedDeclarations `koanf:"named"`
-	Tree   recursiveDeclarations         `koanf:"tree"`
+	First  sharedDeclarations            `config:"first"`
+	Second *sharedDeclarations           `config:"second"`
+	Items  []misspeltItem                `config:"items"`
+	Named  map[string]sharedDeclarations `config:"named"`
+	Tree   recursiveDeclarations         `config:"tree"`
 }
 
 // The declaration checks read every struct of a graph once, whatever the
@@ -193,7 +193,7 @@ func TestDeclarationChecks_VisitEachStructOnce(t *testing.T) {
 
 // foreignColumn lists a key another library reads on its own field.
 type foreignColumn struct {
-	Name string `koanf:"name" defaults:"id"`
+	Name string `config:"name" defaults:"id"`
 }
 
 func (foreignColumn) ForeignTagKeys() []string {
@@ -202,7 +202,7 @@ func (foreignColumn) ForeignTagKeys() []string {
 }
 
 type foreignPointerColumn struct {
-	Name string `koanf:"name" defaults:"id"`
+	Name string `config:"name" defaults:"id"`
 }
 
 func (*foreignPointerColumn) ForeignTagKeys() []string {
@@ -213,7 +213,7 @@ func (*foreignPointerColumn) ForeignTagKeys() []string {
 // ForeignColumn is foreignColumn for a struct embedding it as a section,
 // which decoding fills only when its type is exported.
 type ForeignColumn struct {
-	Name string `koanf:"name" defaults:"id"`
+	Name string `config:"name" defaults:"id"`
 }
 
 func (ForeignColumn) ForeignTagKeys() []string {
@@ -224,24 +224,24 @@ func (ForeignColumn) ForeignTagKeys() []string {
 // promotedSquashed, promotedSection and promotedPointer embed a declarer and
 // misspell default on a field of their own.
 type promotedSquashed struct {
-	foreignColumn `koanf:",squash"`
-	Port          int `koanf:"port" defaults:"80"`
+	foreignColumn `config:",squash"`
+	Port          int `config:"port" defaults:"80"`
 }
 
 type promotedSection struct {
-	ForeignColumn `koanf:"col"`
-	Port          int `koanf:"port" defaults:"80"`
+	ForeignColumn `config:"col"`
+	Port          int `config:"port" defaults:"80"`
 }
 
 type promotedPointer struct {
-	foreignPointerColumn `koanf:",squash"`
-	Port                 int `koanf:"port" defaults:"80"`
+	foreignPointerColumn `config:",squash"`
+	Port                 int `config:"port" defaults:"80"`
 }
 
 // shadowingDeclarer embeds a declarer and declares a list of its own.
 type shadowingDeclarer struct {
-	foreignColumn `koanf:",squash"`
-	Port          int `koanf:"port" defaults:"80"`
+	foreignColumn `config:",squash"`
+	Port          int `config:"port" defaults:"80"`
 }
 
 func (shadowingDeclarer) ForeignTagKeys() []string {
@@ -250,7 +250,7 @@ func (shadowingDeclarer) ForeignTagKeys() []string {
 }
 
 type genericDeclarer[T any] struct {
-	Value T `koanf:"value" defaults:"v"`
+	Value T `config:"value" defaults:"v"`
 }
 
 func (genericDeclarer[T]) ForeignTagKeys() []string {

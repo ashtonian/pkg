@@ -273,19 +273,19 @@ func TestSettingsHandler_LogsKeysOnlyAtDebug(t *testing.T) {
 }
 
 type shownSchema struct {
-	Name      string            `koanf:"name"`
-	Tokens    map[string]string `koanf:"tokens" sensitive:"true"`
+	Name      string            `config:"name"`
+	Tokens    map[string]string `config:"tokens" sensitive:"true"`
 	Upstreams map[string]struct {
-		URL string `koanf:"url"`
-	} `koanf:"upstreams"`
+		URL string `config:"url"`
+	} `config:"upstreams"`
 	Tuning struct {
-		Workers int            `koanf:"workers"`
-		Extra   map[string]any `koanf:",remain"`
-	} `koanf:"tuning"`
+		Workers int            `config:"workers"`
+		Extra   map[string]any `config:",remain"`
+	} `config:"tuning"`
 	Vault struct {
-		Addr  string            `koanf:"addr"`
-		Paths map[string]string `koanf:",remain" sensitive:"true"`
-	} `koanf:"vault"`
+		Addr  string            `config:"addr"`
+		Paths map[string]string `config:",remain" sensitive:"true"`
+	} `config:"vault"`
 }
 
 // A logged key withholds what the config package's diagnostics withhold:

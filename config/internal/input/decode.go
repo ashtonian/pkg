@@ -14,7 +14,7 @@ func Decode(hook mapstructure.DecodeHookFunc, root *schema.Node, tree map[string
 	var md mapstructure.Metadata
 	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		DecodeHook: hook, WeaklyTypedInput: true,
-		Result: out, TagName: "koanf", Metadata: &md,
+		Result: out, TagName: schema.TagKey, Metadata: &md,
 	})
 	if err != nil {
 		return md, err

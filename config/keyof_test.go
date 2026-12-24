@@ -9,24 +9,24 @@ import (
 )
 
 type keyOfDB struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
+	Host string `config:"host"`
+	Port int    `config:"port"`
 }
 
 type KeyOfBase struct {
-	Region string `koanf:"region"`
+	Region string `config:"region"`
 }
 
 type keyOfCfg struct {
-	KeyOfBase `koanf:",squash"`
-	DB        keyOfDB           `koanf:"db"`
-	Opt       *keyOfDB          `koanf:"opt"`
-	Limits    map[string]int    `koanf:"limits"`
-	Items     []keyOfDB         `koanf:"items"`
-	Skip      string            `koanf:"-"`
-	Next      *keyOfCfg         `koanf:"next"`
-	Marks     [2]struct{}       `koanf:"marks"`
-	Labels    map[string]string `koanf:"labels"`
+	KeyOfBase `config:",squash"`
+	DB        keyOfDB           `config:"db"`
+	Opt       *keyOfDB          `config:"opt"`
+	Limits    map[string]int    `config:"limits"`
+	Items     []keyOfDB         `config:"items"`
+	Skip      string            `config:"-"`
+	Next      *keyOfCfg         `config:"next"`
+	Marks     [2]struct{}       `config:"marks"`
+	Labels    map[string]string `config:"labels"`
 }
 
 func TestKeyOf(t *testing.T) {

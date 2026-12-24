@@ -12,8 +12,8 @@ import (
 
 // WorkerConfig is the worker's schema. Kong makes a flag of each field.
 type WorkerConfig struct {
-	DBHost  string `koanf:"db_host" default:"localhost" desc:"Database host."`
-	Workers int    `koanf:"workers" default:"4" validate:"min=1" desc:"Concurrent jobs."`
+	DBHost  string `koanf:"db_host" config:"db_host" default:"localhost" desc:"Database host."`
+	Workers int    `koanf:"workers" config:"workers" default:"4" validate:"min=1" desc:"Concurrent jobs."`
 }
 
 type WorkerCmd struct {
@@ -42,7 +42,7 @@ func (c *WorkerCmd) Run(cfg *WorkerConfig) error {
 
 // PublisherConfig is the publisher's schema, a type of its own.
 type PublisherConfig struct {
-	QueueURL string `koanf:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
+	QueueURL string `koanf:"queue_url" config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
 }
 
 type PublisherCmd struct {

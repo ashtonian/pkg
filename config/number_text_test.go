@@ -16,22 +16,22 @@ import (
 )
 
 type numberTextConfig struct {
-	Port    int           `koanf:"port"`
-	Small   int8          `koanf:"small"`
-	Workers uint16        `koanf:"workers"`
-	Limit   *int          `koanf:"limit"`
-	Ports   []int         `koanf:"ports"`
-	Ratio   float64       `koanf:"ratio"`
-	Share   float32       `koanf:"share"`
-	Ratios  []float64     `koanf:"ratios"`
-	Debug   bool          `koanf:"debug"`
-	Timeout time.Duration `koanf:"timeout"`
-	Level   slog.Level    `koanf:"level"`
-	Mode    fs.FileMode   `koanf:"mode"`
-	Any     any           `koanf:"any"`
-	Pin     int           `koanf:"pin" sensitive:"true"`
+	Port    int           `config:"port"`
+	Small   int8          `config:"small"`
+	Workers uint16        `config:"workers"`
+	Limit   *int          `config:"limit"`
+	Ports   []int         `config:"ports"`
+	Ratio   float64       `config:"ratio"`
+	Share   float32       `config:"share"`
+	Ratios  []float64     `config:"ratios"`
+	Debug   bool          `config:"debug"`
+	Timeout time.Duration `config:"timeout"`
+	Level   slog.Level    `config:"level"`
+	Mode    fs.FileMode   `config:"mode"`
+	Any     any           `config:"any"`
+	Pin     int           `config:"pin" sensitive:"true"`
 
-	ByMode map[fs.FileMode]string `koanf:"by_mode"`
+	ByMode map[fs.FileMode]string `config:"by_mode"`
 }
 
 // textSources loads key set to text by each kind of source that holds text.
@@ -107,22 +107,22 @@ func TestLoad_IntegerTextIsReadByItsField(t *testing.T) {
 // A default tag's text is read by the same rules.
 func TestLoad_DefaultTextIsReadByItsField(t *testing.T) {
 	type cfg struct {
-		Port int         `koanf:"port" default:"0080"`
-		Mode fs.FileMode `koanf:"mode" default:"644"`
+		Port int         `config:"port" default:"0080"`
+		Mode fs.FileMode `config:"mode" default:"644"`
 	}
 	got, err := Load[cfg](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, cfg{Port: 80, Mode: 0o644}, *got)
 
 	type empty struct {
-		Port int `koanf:"port" default:""`
+		Port int `config:"port" default:""`
 	}
 	_, err = Load[empty](t.Context())
 	require.ErrorIs(t, err, ErrValidation)
 	require.ErrorContains(t, err, "'port' cannot parse value as 'int': empty text")
 
 	type infinite struct {
-		Ratio float64 `koanf:"ratio" default:"inf"`
+		Ratio float64 `config:"ratio" default:"inf"`
 	}
 	_, err = Load[infinite](t.Context())
 	require.ErrorIs(t, err, ErrValidation)
@@ -251,8 +251,8 @@ func TestLoad_NonFiniteFloatIsRefused(t *testing.T) {
 }
 
 type infiniteDefault struct {
-	Ratio float64 `koanf:"ratio"`
-	Port  int     `koanf:"port"`
+	Ratio float64 `config:"ratio"`
+	Port  int     `config:"port"`
 }
 
 func (c *infiniteDefault) SetDefaults() { c.Ratio = math.Inf(1) }

@@ -16,7 +16,7 @@ func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
 		Host string
 	}
 	type cfg struct {
-		DB      section `koanf:"db" format:"json"`
+		DB      section `config:"db" format:"json"`
 		Enabled bool
 	}
 	first, err := FieldsChecked[cfg]()
@@ -50,11 +50,11 @@ func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
 
 func TestMatchFieldsAnnotationsTargetsAndPointerChanges(t *testing.T) {
 	type child struct {
-		Value configtest.CountedText `koanf:"value" example:"example"`
+		Value configtest.CountedText `config:"value" example:"example"`
 	}
 	type cfg struct {
-		Child *child `koanf:"child" sensitive:"true"`
-		Skip  int    `koanf:"-"`
+		Child *child `config:"child" sensitive:"true"`
+		Skip  int    `config:"-"`
 	}
 	c := cfg{Child: &child{Value: "live"}}
 	old := c.Child
@@ -173,6 +173,6 @@ func BenchmarkMatchFields(b *testing.B) {
 }
 
 type conflictingInspection struct {
-	Port  int `koanf:"Port"`
-	Other int `koanf:"PORT"`
+	Port  int `config:"Port"`
+	Other int `config:"PORT"`
 }

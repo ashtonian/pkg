@@ -15,13 +15,13 @@ import (
 )
 
 type remotes struct {
-	API     *url.URL                  `koanf:"api"`
-	Base    url.URL                   `koanf:"base" default:"https://example.com/base"`
-	Mirrors []*url.URL                `koanf:"mirrors"`
-	Named   map[string]url.URL        `koanf:"named"`
-	Zone    *time.Location            `koanf:"zone" default:"Europe/Paris"`
-	Zones   map[string]*time.Location `koanf:"zones"`
-	Office  time.Location             `koanf:"office"`
+	API     *url.URL                  `config:"api"`
+	Base    url.URL                   `config:"base" default:"https://example.com/base"`
+	Mirrors []*url.URL                `config:"mirrors"`
+	Named   map[string]url.URL        `config:"named"`
+	Zone    *time.Location            `config:"zone" default:"Europe/Paris"`
+	Zones   map[string]*time.Location `config:"zones"`
+	Office  time.Location             `config:"office"`
 }
 
 func parseURL(t *testing.T, text string) *url.URL {

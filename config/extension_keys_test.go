@@ -11,18 +11,18 @@ import (
 )
 
 type ownExtensionCfg struct {
-	Port   int    `koanf:"port"`
-	Tenant string `koanf:"x-tenant" alias:"x-org"`
+	Port   int    `config:"port"`
+	Tenant string `config:"x-tenant" alias:"x-org"`
 }
 
 type aliasExtensionCfg struct {
-	Port   int    `koanf:"port"`
-	Tenant string `koanf:"tenant" alias:"X-Tenant"`
+	Port   int    `config:"port"`
+	Tenant string `config:"tenant" alias:"X-Tenant"`
 }
 
 type remainExtensionCfg struct {
-	Port int            `koanf:"port"`
-	Rest map[string]int `koanf:",remain"`
+	Port int            `config:"port"`
+	Rest map[string]int `config:",remain"`
 }
 
 // A top-level x- key is the file's own: the holder of an anchor loads

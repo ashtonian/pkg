@@ -122,8 +122,8 @@ Keeping the account is cheap: per applier, the reloader holds only the keys wher
 
 ```go
 type Database struct {
-	Host     string `koanf:"host" reload:"restart"`
-	MaxConns int    `koanf:"max_conns" reload:"live"`
+	Host     string `config:"host" reload:"restart"`
+	MaxConns int    `config:"max_conns" reload:"live"`
 }
 ```
 

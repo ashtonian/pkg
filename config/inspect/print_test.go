@@ -8,11 +8,11 @@ import (
 )
 
 type SensitiveConfig struct {
-	Host     string `koanf:"host" default:"localhost"`
-	Password string `koanf:"password" sensitive:"true"`
-	APIKey   string `koanf:"apikey"` // auto-detected sensitive (contains "key")
-	Token    string `koanf:"token"`  // auto-detected sensitive
-	Normal   string `koanf:"normal" default:"hello"`
+	Host     string `config:"host" default:"localhost"`
+	Password string `config:"password" sensitive:"true"`
+	APIKey   string `config:"apikey"` // auto-detected sensitive (contains "key")
+	Token    string `config:"token"`  // auto-detected sensitive
+	Normal   string `config:"normal" default:"hello"`
 }
 
 func TestPrintRedacted_Table(t *testing.T) {
@@ -105,8 +105,8 @@ func TestRedactedMap(t *testing.T) {
 
 func TestRedactedMap_Slice(t *testing.T) {
 	type cfg struct {
-		Tags []string `koanf:"tags"`
-		Name string   `koanf:"name"`
+		Tags []string `config:"tags"`
+		Name string   `config:"name"`
 	}
 	c := &cfg{Tags: []string{"a", "b"}, Name: "test"}
 	m := RedactedMap(c)
@@ -127,7 +127,7 @@ func TestRedactedMap_Slice(t *testing.T) {
 
 func TestRedactedMap_Map(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
+		Labels map[string]string `config:"labels"`
 	}
 	c := &cfg{Labels: map[string]string{"env": "prod"}}
 	m := RedactedMap(c)
@@ -140,9 +140,9 @@ func TestRedactedMap_Map(t *testing.T) {
 
 func TestPrintRedacted_SliceAndMap(t *testing.T) {
 	type cfg struct {
-		Tags   []string          `koanf:"tags"`
-		Labels map[string]string `koanf:"labels"`
-		Secret []string          `koanf:"secret_tokens" sensitive:"true"`
+		Tags   []string          `config:"tags"`
+		Labels map[string]string `config:"labels"`
+		Secret []string          `config:"secret_tokens" sensitive:"true"`
 	}
 	c := &cfg{
 		Tags:   []string{"a", "b"},
@@ -168,11 +168,11 @@ func TestPrintRedacted_SliceAndMap(t *testing.T) {
 }
 
 type DescConfig struct {
-	Host   string `koanf:"host" default:"localhost" desc:"Server hostname"`
-	Port   int    `koanf:"port" default:"8080" desc:"Server port" validate:"min=1,max=65535"`
-	Debug  bool   `koanf:"debug" default:"false" desc:"Enable debug mode"`
-	Secret string `koanf:"secret" sensitive:"true" desc:"API secret key"`
-	NoDesc string `koanf:"nodesc" default:"val"`
+	Host   string `config:"host" default:"localhost" desc:"Server hostname"`
+	Port   int    `config:"port" default:"8080" desc:"Server port" validate:"min=1,max=65535"`
+	Debug  bool   `config:"debug" default:"false" desc:"Enable debug mode"`
+	Secret string `config:"secret" sensitive:"true" desc:"API secret key"`
+	NoDesc string `config:"nodesc" default:"val"`
 }
 
 func TestWithIncludeDescriptions_Table(t *testing.T) {
@@ -225,7 +225,7 @@ func TestWithIncludeDescriptions_JSON(t *testing.T) {
 func TestWithIncludeDescriptions_NoDescFields(t *testing.T) {
 	// Fields without desc:"" tag should show empty description.
 	type NoDCfg struct {
-		Name string `koanf:"name" default:"test"`
+		Name string `config:"name" default:"test"`
 	}
 	cfg := &NoDCfg{Name: "test"}
 	var buf bytes.Buffer

@@ -134,7 +134,7 @@ type printEntry struct {
 	desc     string
 }
 
-// PrintRedacted writes a struct's fields, keyed by koanf path, redacting
+// PrintRedacted writes a struct's fields, keyed by config key, redacting
 // sensitive values. A value is sensitive when its field, or any struct, slice
 // or map field containing it, is tagged sensitive:"true", or when it can
 // hold text and a name it sits under has a credential word among its words
@@ -146,7 +146,7 @@ type printEntry struct {
 // in interfaces and nested to any depth, are expanded element by element, so
 // no container is printed whole while something inside it is unchecked; a
 // sensitive map, list or interface is one redacted value, since the keys it
-// holds may themselves be secrets. A key a koanf:",remain" field collects is
+// holds may themselves be secrets. A key a config:",remain" field collects is
 // a key of its struct (plugins.foo), judged as a map entry is, and a
 // sensitive remain field is one redacted value at section[*]. A value
 // printed whole — a struct decoded from text or by its own decoder, or a

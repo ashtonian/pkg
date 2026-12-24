@@ -18,7 +18,7 @@ settings. It returns `([]Field, error)` in declaration order. For example:
 
 ```go
 type Settings struct {
-	Port int `koanf:"port" default:"8080" desc:"HTTP port"`
+	Port int `config:"port" default:"8080" desc:"HTTP port"`
 }
 fields, err := config.FieldsChecked[Settings]()
 ```
@@ -283,8 +283,8 @@ these value operands for sensitive fields.
 ## Inspection errors
 
 `FieldsChecked[T]()` returns `([]Field, error)` and reports invalid or ambiguous
-keys with `ErrSchema`. For example, fields tagged `koanf:"Port"` and
-`koanf:"PORT"` conflict because matching ignores case. `Fields[T]()` keeps its
+keys with `ErrSchema`. For example, fields tagged `config:"Port"` and
+`config:"PORT"` conflict because matching ignores case. `Fields[T]()` keeps its
 slice-only signature and returns nil for an invalid schema; use the checked
 form when building integrations. Loading uses the checked catalog; the Kong bridge validates metadata while
 matching its flag targets in one traversal.

@@ -27,20 +27,20 @@ import (
 // BootConfig is what the process needs before it can read the table, from
 // the BOOT_* variables.
 type BootConfig struct {
-	DatabaseDriver  string        `koanf:"database_driver" default:"pgx" validate:"oneof=pgx sqlite"`
-	DatabaseURL     string        `koanf:"database_url" validate:"required" sensitive:"true"`
-	MaxOpenConns    int           `koanf:"max_open_conns" default:"2" validate:"min=1"`
-	MaxIdleConns    int           `koanf:"max_idle_conns" default:"1" validate:"min=0,ltefield=MaxOpenConns"`
-	ConnMaxIdleTime time.Duration `koanf:"conn_max_idle_time" default:"5m" validate:"min=1s"`
-	ConnMaxLifetime time.Duration `koanf:"conn_max_lifetime" default:"30m" validate:"min=1s"`
-	QueryTimeout    time.Duration `koanf:"query_timeout" default:"5s" validate:"min=1ms"`
-	PollInterval    time.Duration `koanf:"poll_interval" default:"30s" validate:"min=1s"`
+	DatabaseDriver  string        `config:"database_driver" default:"pgx" validate:"oneof=pgx sqlite"`
+	DatabaseURL     string        `config:"database_url" validate:"required" sensitive:"true"`
+	MaxOpenConns    int           `config:"max_open_conns" default:"2" validate:"min=1"`
+	MaxIdleConns    int           `config:"max_idle_conns" default:"1" validate:"min=0,ltefield=MaxOpenConns"`
+	ConnMaxIdleTime time.Duration `config:"conn_max_idle_time" default:"5m" validate:"min=1s"`
+	ConnMaxLifetime time.Duration `config:"conn_max_lifetime" default:"30m" validate:"min=1s"`
+	QueryTimeout    time.Duration `config:"query_timeout" default:"5s" validate:"min=1ms"`
+	PollInterval    time.Duration `config:"poll_interval" default:"30s" validate:"min=1s"`
 }
 
 type AppConfig struct {
-	RateLimit   int             `koanf:"rate_limit" default:"100" validate:"min=1"`
-	Maintenance bool            `koanf:"maintenance"`
-	Features    map[string]bool `koanf:"features"`
+	RateLimit   int             `config:"rate_limit" default:"100" validate:"min=1"`
+	Maintenance bool            `config:"maintenance"`
+	Features    map[string]bool `config:"features"`
 }
 
 // settings reads the settings table on every load: one row per key in the

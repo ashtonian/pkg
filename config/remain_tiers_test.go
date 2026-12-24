@@ -8,58 +8,58 @@ import (
 )
 
 type remainMisspeltItem struct {
-	Port int `koanf:"port" defualt:"8"`
+	Port int `config:"port" defualt:"8"`
 }
 
 type remainMisspeltCfg struct {
 	Plugins struct {
-		Extra map[string]remainMisspeltItem `koanf:",remain"`
-	} `koanf:"plugins"`
+		Extra map[string]remainMisspeltItem `config:",remain"`
+	} `config:"plugins"`
 }
 
 type remainBadExampleItem struct {
-	Port int `koanf:"port" example:"eight"`
+	Port int `config:"port" example:"eight"`
 }
 
 type remainBadExampleCfg struct {
 	Plugins struct {
-		Extra map[string]remainBadExampleItem `koanf:",remain"`
-	} `koanf:"plugins"`
+		Extra map[string]remainBadExampleItem `config:",remain"`
+	} `config:"plugins"`
 }
 
 // A remain field's element holds a remain field of its own.
 type remainNestedItem struct {
 	Inner struct {
-		Extra map[string]remainMisspeltItem `koanf:",remain"`
-	} `koanf:"inner"`
+		Extra map[string]remainMisspeltItem `config:",remain"`
+	} `config:"inner"`
 }
 
 type remainNestedCfg struct {
 	Plugins struct {
-		Extra map[string]remainNestedItem `koanf:",remain"`
-	} `koanf:"plugins"`
+		Extra map[string]remainNestedItem `config:",remain"`
+	} `config:"plugins"`
 }
 
 // remainLoopRoot and remainLoopLeaf reach each other through their remain
 // fields only.
 type remainLoopRoot struct {
-	Name string                    `koanf:"name"`
-	Rest map[string]remainLoopLeaf `koanf:",remain"`
+	Name string                    `config:"name"`
+	Rest map[string]remainLoopLeaf `config:",remain"`
 }
 
 type remainLoopLeaf struct {
-	Port int                       `koanf:"port" defualt:"8"`
-	More map[string]remainLoopRoot `koanf:",remain"`
+	Port int                       `config:"port" defualt:"8"`
+	More map[string]remainLoopRoot `config:",remain"`
 }
 
 type remainLoopOKRoot struct {
-	Name string                      `koanf:"name"`
-	Rest map[string]remainLoopOKLeaf `koanf:",remain"`
+	Name string                      `config:"name"`
+	Rest map[string]remainLoopOKLeaf `config:",remain"`
 }
 
 type remainLoopOKLeaf struct {
-	Port int                         `koanf:"port"`
-	More map[string]remainLoopOKRoot `koanf:",remain"`
+	Port int                         `config:"port"`
+	More map[string]remainLoopOKRoot `config:",remain"`
 }
 
 // A remain field's element type is a type of the config like any field's:

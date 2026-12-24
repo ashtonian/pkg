@@ -36,14 +36,14 @@ func tempFile(name, content string) (string, func()) {
 // does not depend on where it runs.
 func Example() {
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost"`
-		MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1"`
-		Password string `koanf:"password" default:"hunter2"`
+		Host     string `config:"host" default:"localhost"`
+		MaxConns int    `config:"max_conns" default:"25" validate:"min=1"`
+		Password string `config:"password" default:"hunter2"`
 	}
 	type AppConfig struct {
-		Port    int           `koanf:"port" default:"8080" validate:"min=1,max=65535"`
-		Timeout time.Duration `koanf:"timeout" default:"30s"`
-		DB      DBConfig      `koanf:"db"`
+		Port    int           `config:"port" default:"8080" validate:"min=1,max=65535"`
+		Timeout time.Duration `config:"timeout" default:"30s"`
+		DB      DBConfig      `config:"db"`
 	}
 
 	file, cleanup := tempFile("config.yaml", "db:\n  host: db.internal\n")
@@ -81,11 +81,11 @@ func Example() {
 // each winning over the ones below it.
 func ExampleLoad_layers() {
 	type AppConfig struct {
-		Region   string   `koanf:"region" default:"us-east-1"`
-		LogLevel string   `koanf:"log_level" default:"info"`
-		Replicas int      `koanf:"replicas" default:"1"`
-		Tags     []string `koanf:"tags"`
-		Debug    bool     `koanf:"debug"`
+		Region   string   `config:"region" default:"us-east-1"`
+		LogLevel string   `config:"log_level" default:"info"`
+		Replicas int      `config:"replicas" default:"1"`
+		Tags     []string `config:"tags"`
+		Debug    bool     `config:"debug"`
 	}
 
 	file, cleanup := tempFile("config.yaml", "replicas: 3\ntags: [web, api]\n")
@@ -118,12 +118,12 @@ func ExampleLoad_layers() {
 // reads them.
 func ExampleWithEnvPrefixes() {
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-		MaxConns int    `koanf:"max_conns" default:"10" desc:"Pool size"`
+		Host     string `config:"host" default:"localhost" desc:"Database host"`
+		MaxConns int    `config:"max_conns" default:"10" desc:"Pool size"`
 	}
 	type WorkerConfig struct {
-		DB          DBConfig `koanf:"db"`
-		Concurrency int      `koanf:"concurrency" default:"4" desc:"Jobs run at once"`
+		DB          DBConfig `config:"db"`
+		Concurrency int      `config:"concurrency" default:"4" desc:"Jobs run at once"`
 	}
 	environ := []string{
 		"APP_DB_HOST=db.internal", // every service
@@ -170,8 +170,8 @@ func (overrides) ReadBytes() ([]byte, error) {
 // value meant for a sensitive field is never quoted.
 func ExampleLoad_errors() {
 	type AppConfig struct {
-		Port     int       `koanf:"port" validate:"min=1"`
-		Rotation time.Time `koanf:"rotation" sensitive:"true"`
+		Port     int       `config:"port" validate:"min=1"`
+		Rotation time.Time `config:"rotation" sensitive:"true"`
 	}
 	ctx := context.Background()
 
@@ -209,8 +209,8 @@ func ExampleLoad_errors() {
 func ExampleWithAllowUnknownKeys() {
 	type AppConfig struct {
 		Server struct {
-			Port int `koanf:"port" default:"8080"`
-		} `koanf:"server"`
+			Port int `config:"port" default:"8080"`
+		} `config:"server"`
 	}
 	file, cleanup := tempFile("config.yaml", "server:\n  prot: 9000\n")
 	defer cleanup()
@@ -232,8 +232,8 @@ func ExampleWithAllowUnknownKeys() {
 func ExampleWithUnknownKeys() {
 	type AppConfig struct {
 		Server struct {
-			Port int `koanf:"port" default:"8080"`
-		} `koanf:"server"`
+			Port int `config:"port" default:"8080"`
+		} `config:"server"`
 	}
 	file, cleanup := tempFile("config.yaml", "server:\n  prot: 9000\n")
 	defer cleanup()
@@ -266,8 +266,8 @@ func ExampleWithUnknownKeys() {
 // The edit to log_level changes nothing, because the environment holds it.
 func ExampleLoader() {
 	type AppConfig struct {
-		LogLevel string `koanf:"log_level"`
-		Rate     int    `koanf:"rate"`
+		LogLevel string `config:"log_level"`
+		Rate     int    `config:"rate"`
 	}
 	file, cleanup := tempFile("config.yaml", "log_level: info\nrate: 10\n")
 	defer cleanup()
@@ -314,13 +314,13 @@ func ExampleLoader() {
 // grammar; a credential's change is reported with its values redacted.
 func ExampleDiff() {
 	type Limits struct {
-		Rate int `koanf:"rate"`
+		Rate int `config:"rate"`
 	}
 	type AppConfig struct {
-		Port     int               `koanf:"port"`
-		Password string            `koanf:"password"`
-		Tags     []string          `koanf:"tags"`
-		Features map[string]Limits `koanf:"features"`
+		Port     int               `config:"port"`
+		Password string            `config:"password"`
+		Tags     []string          `config:"tags"`
+		Features map[string]Limits `config:"features"`
 	}
 	old := &AppConfig{Port: 8080, Password: "a", Tags: []string{"web"}, Features: map[string]Limits{"audit": {Rate: 10}}}
 	next := &AppConfig{Port: 9090, Password: "b", Tags: []string{"web", "api"}, Features: map[string]Limits{"audit": {Rate: 20}, "export": {Rate: 1}}}

@@ -18,7 +18,7 @@ import (
 )
 
 type WorkerPool struct {
-	Size int `koanf:"size" default:"4" desc:"Pool size."`
+	Size int `koanf:"size" config:"size" default:"4" desc:"Pool size."`
 }
 
 // Validate is a section's rule, which only Kong calls: it refuses a value
@@ -32,9 +32,9 @@ func (p *WorkerPool) Validate() error {
 }
 
 type WorkerConfig struct {
-	DBHost string     `koanf:"db_host" default:"localhost" desc:"Database host."`
-	DBPort int        `koanf:"db_port" default:"5432" desc:"Database port."`
-	Pool   WorkerPool `koanf:"pool" embed:"" prefix:"pool-"`
+	DBHost string     `koanf:"db_host" config:"db_host" default:"localhost" desc:"Database host."`
+	DBPort int        `koanf:"db_port" config:"db_port" default:"5432" desc:"Database port."`
+	Pool   WorkerPool `koanf:"pool" config:"pool" embed:"" prefix:"pool-"`
 }
 
 type workerCmd struct {
@@ -60,7 +60,7 @@ func (c *workerCmd) Run(cfg *WorkerConfig) error {
 }
 
 type PublisherConfig struct {
-	QueueURL string `koanf:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
+	QueueURL string `koanf:"queue_url" config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
 }
 
 type publisherCmd struct {
@@ -553,7 +553,7 @@ func TestDescribeFlags_InAPostBuildHook(t *testing.T) {
 }
 
 type regionConfig struct {
-	Name string `koanf:"name" default:"none"`
+	Name string `koanf:"name" config:"name" default:"none"`
 }
 
 type regionSubCmd struct {

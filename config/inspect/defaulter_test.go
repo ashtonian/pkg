@@ -15,14 +15,14 @@ import (
 // SetDefaults can turn a tagged section off and set a whole section or a
 // list; the elements of a list it sets take their element defaults.
 type defaultsBlock struct {
-	Count int    `koanf:"count" default:"2"`
-	Label string `koanf:"label"`
+	Count int    `config:"count" default:"2"`
+	Label string `config:"label"`
 }
 
 type defaultsBranches struct {
-	Off     *defaultsBlock  `koanf:"off"`
-	On      defaultsBlock   `koanf:"on"`
-	Entries []defaultsBlock `koanf:"entries"`
+	Off     *defaultsBlock  `config:"off"`
+	On      defaultsBlock   `config:"on"`
+	Entries []defaultsBlock `config:"entries"`
 }
 
 func (d *defaultsBranches) SetDefaults() {

@@ -15,20 +15,20 @@ import (
 )
 
 type route struct {
-	Path    string `koanf:"path"`
-	Timeout string `koanf:"timeout" default:"5s" alias:"wait"`
+	Path    string `config:"path"`
+	Timeout string `config:"timeout" default:"5s" alias:"wait"`
 }
 
 type formatCfg struct {
-	Routes []route          `koanf:"routes" format:"json" desc:"Routes to serve"`
-	Limits map[string]route `koanf:"limits" format:"json"`
-	Tags   []string         `koanf:"tags" format:"json" default:"[\"a,b\",\"c\"]"`
-	DB     formatDB         `koanf:"db" format:"json" env:"DATABASE"`
+	Routes []route          `config:"routes" format:"json" desc:"Routes to serve"`
+	Limits map[string]route `config:"limits" format:"json"`
+	Tags   []string         `config:"tags" format:"json" default:"[\"a,b\",\"c\"]"`
+	DB     formatDB         `config:"db" format:"json" env:"DATABASE"`
 }
 
 type formatDB struct {
-	Host string `koanf:"host" default:"localhost"`
-	Port int    `koanf:"port" default:"5432"`
+	Host string `config:"host" default:"localhost"`
+	Port int    `config:"port" default:"5432"`
 }
 
 func loadFormat(t *testing.T, environ ...string) (*formatCfg, error) {
@@ -147,8 +147,8 @@ func TestFormatJSON_Outputs(t *testing.T) {
 
 	type secretRoutes struct {
 		Routes []struct {
-			Token string `koanf:"token"`
-		} `koanf:"routes" format:"json"`
+			Token string `config:"token"`
+		} `config:"routes" format:"json"`
 	}
 	sec, err := config.Load[secretRoutes](t.Context(), config.WithEnvPrefix("APP"), config.WithSkipValidation(),
 		config.WithEnviron(func() []string {
@@ -166,19 +166,19 @@ func TestFormatJSON_Outputs(t *testing.T) {
 // are refused before anything loads.
 func TestFormatJSON_Refused(t *testing.T) {
 	type anotherFormat struct {
-		Routes []route `koanf:"routes" format:"yaml"`
+		Routes []route `config:"routes" format:"yaml"`
 	}
 	type scalar struct {
-		Port int `koanf:"port" format:"json"`
+		Port int `config:"port" format:"json"`
 	}
 	type withSep struct {
-		Tags []string `koanf:"tags" format:"json" sep:";"`
+		Tags []string `config:"tags" format:"json" sep:";"`
 	}
 	type badDefault struct {
-		Routes []route `koanf:"routes" format:"json" default:"[{\"pth\":\"/a\"}]"`
+		Routes []route `config:"routes" format:"json" default:"[{\"pth\":\"/a\"}]"`
 	}
 	type sectionDefault struct {
-		DB formatDB `koanf:"db" default:"x"`
+		DB formatDB `config:"db" default:"x"`
 	}
 	for want, err := range map[string]error{
 		`the one format is "json"`:               loadErr[anotherFormat](t),

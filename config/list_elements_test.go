@@ -33,14 +33,14 @@ func TestListElements(t *testing.T) {
 }
 
 type listCfg struct {
-	Hosts  []string          `koanf:"hosts" default:"a, b,"`
-	Ports  []int             `koanf:"ports"`
-	Paths  []string          `koanf:"paths" sep:";"`
-	Whole  []string          `koanf:"whole" sep:"none"`
-	Labels map[string]string `koanf:"labels"`
+	Hosts  []string          `config:"hosts" default:"a, b,"`
+	Ports  []int             `config:"ports"`
+	Paths  []string          `config:"paths" sep:";"`
+	Whole  []string          `config:"whole" sep:"none"`
+	Labels map[string]string `config:"labels"`
 	Items  []struct {
-		Tags []string `koanf:"tags" default:" x , y "`
-	} `koanf:"items"`
+		Tags []string `config:"tags" default:" x , y "`
+	} `config:"items"`
 }
 
 // Every source that sets a list from a string trims its elements and drops

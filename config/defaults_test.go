@@ -11,12 +11,12 @@ import (
 // arrays and pointers is copied, not only maps and slices.
 func TestWithDefaults_SnapshotsNestedData(t *testing.T) {
 	type block struct {
-		Names []string `koanf:"names"`
+		Names []string `config:"names"`
 	}
 	type cfg struct {
-		Block block    `koanf:"block"`
-		Ptr   *block   `koanf:"ptr"`
-		Arr   [1][]int `koanf:"arr"`
+		Block block    `config:"block"`
+		Ptr   *block   `config:"ptr"`
+		Arr   [1][]int `config:"arr"`
 	}
 	names := []string{"original"}
 	ptrNames := []string{"original"}
@@ -41,7 +41,7 @@ func TestWithDefaults_SnapshotsNestedData(t *testing.T) {
 func TestWithDefaults_CopiesMapKeys(t *testing.T) {
 	type key struct{ Label string }
 	type cfg struct {
-		Values map[*key]string `koanf:"values"`
+		Values map[*key]string `config:"values"`
 	}
 	k := &key{Label: "original"}
 	opt := WithDefaults(map[string]any{"values": map[*key]string{k: "value"}})

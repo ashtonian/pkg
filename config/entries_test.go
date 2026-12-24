@@ -104,8 +104,8 @@ func TestEntries_Precedence(t *testing.T) {
 // beneath them stays.
 func TestEntries_ThatCannotAllApply(t *testing.T) {
 	type secretsCfg struct {
-		Tokens                map[string]string `koanf:"tokens" sensitive:"true"`
-		configtest.EditConfig `koanf:",squash"`
+		Tokens                map[string]string `config:"tokens" sensitive:"true"`
+		configtest.EditConfig `config:",squash"`
 	}
 	defaults := WithDefaults(map[string]any{"primary": map[string]any{"host": "p", "port": 5}, "pool": []any{map[string]any{"host": "x", "port": 1}}})
 	for _, tc := range []struct {
@@ -148,16 +148,16 @@ func TestEntries_ThatCannotAllApply(t *testing.T) {
 }
 
 type judgedUpstream struct {
-	URL     string        `koanf:"url" validate:"required"`
-	Timeout time.Duration `koanf:"timeout" default:"1s" validate:"min=1ms"`
+	URL     string        `config:"url" validate:"required"`
+	Timeout time.Duration `config:"timeout" default:"1s" validate:"min=1ms"`
 }
 
 type judgedConfig struct {
-	Port      int                       `koanf:"port" default:"8" validate:"min=1,max=100"`
-	Upstreams map[string]judgedUpstream `koanf:"upstreams" validate:"dive"`
-	Pool      []configtest.EditServer   `koanf:"pool"`
-	Min       int                       `koanf:"min" default:"1"`
-	Max       int                       `koanf:"max" default:"10"`
+	Port      int                       `config:"port" default:"8" validate:"min=1,max=100"`
+	Upstreams map[string]judgedUpstream `config:"upstreams" validate:"dive"`
+	Pool      []configtest.EditServer   `config:"pool"`
+	Min       int                       `config:"min" default:"1"`
+	Max       int                       `config:"max" default:"10"`
 }
 
 func (c *judgedConfig) Validate() error {
@@ -206,12 +206,12 @@ func TestEntries_WithInvalidEntriesJudgesEntriesInContext(t *testing.T) {
 // field over the layers beneath, with its other fields applied.
 func TestWithInvalidEntries_ProviderFieldsJudgedInContext(t *testing.T) {
 	type section struct {
-		Min int `koanf:"min" default:"1"`
-		Max int `koanf:"max" default:"10" validate:"gtefield=Min"`
+		Min int `config:"min" default:"1"`
+		Max int `config:"max" default:"10" validate:"gtefield=Min"`
 	}
 	type cfg struct {
-		Limits section `koanf:"limits"`
-		Port   int     `koanf:"port" default:"8" validate:"min=1"`
+		Limits section `config:"limits"`
+		Port   int     `config:"port" default:"8" validate:"min=1"`
 	}
 	provider, err := NewMapProvider(func(context.Context) (map[string]any, error) {
 		values := map[string]any{"limits": map[string]any{"min": 15, "max": 20}, "port": 0}
@@ -265,16 +265,16 @@ func TestEntries_Boundaries(t *testing.T) {
 // jointConfig's a and b are valid only equal, which only its Validate
 // method, naming no field, says.
 type jointConfig struct {
-	A      int                     `koanf:"a"`
-	B      int                     `koanf:"b"`
-	Bad    int                     `koanf:"bad" validate:"max=5"`
-	Pool   []configtest.EditServer `koanf:"pool"`
-	Limits limitsSection           `koanf:"limits"`
+	A      int                     `config:"a"`
+	B      int                     `config:"b"`
+	Bad    int                     `config:"bad" validate:"max=5"`
+	Pool   []configtest.EditServer `config:"pool"`
+	Limits limitsSection           `config:"limits"`
 }
 
 type limitsSection struct {
-	Min int `koanf:"min" validate:"ltefield=Max"`
-	Max int `koanf:"max" default:"10"`
+	Min int `config:"min" validate:"ltefield=Max"`
+	Max int `config:"max" default:"10"`
 }
 
 func (c *jointConfig) Validate() error {
@@ -325,9 +325,9 @@ func TestEntries_WithInvalidEntriesWithholdsOnlyWhatFails(t *testing.T) {
 }
 
 type orderedConfig struct {
-	Min int `koanf:"min" validate:"ltefield=Max"`
-	Max int `koanf:"max" default:"10"`
-	Bad int `koanf:"bad" validate:"max=5"`
+	Min int `config:"min" validate:"ltefield=Max"`
+	Max int `config:"max" default:"10"`
+	Bad int `config:"bad" validate:"max=5"`
 }
 
 // Entries that break a rule together, each valid beside the entries not
@@ -345,10 +345,10 @@ func TestEntries_WithInvalidEntriesKeepsEntriesValidAlone(t *testing.T) {
 }
 
 type layeredConfig struct {
-	Port int    `koanf:"port" default:"1" validate:"min=1"`
-	Max  int    `koanf:"max" default:"1" validate:"max=10"`
-	Name string `koanf:"name"`
-	Bad  int    `koanf:"bad" validate:"max=5"`
+	Port int    `config:"port" default:"1" validate:"min=1"`
+	Max  int    `config:"max" default:"1" validate:"max=10"`
+	Name string `config:"name"`
+	Bad  int    `config:"bad" validate:"max=5"`
 }
 
 // Entries are judged against every source, not the layers beneath alone:
@@ -366,9 +366,9 @@ func TestEntries_WithInvalidEntriesJudgesOverAFailingLayer(t *testing.T) {
 
 // minMaxConfig's Validate names the values it compares.
 type minMaxConfig struct {
-	Min  int    `koanf:"min"`
-	Max  int    `koanf:"max" default:"10"`
-	Name string `koanf:"name"`
+	Min  int    `config:"min"`
+	Max  int    `config:"max" default:"10"`
+	Name string `config:"name"`
 }
 
 func (c *minMaxConfig) Validate() error {
@@ -422,9 +422,9 @@ func TestEntries_WithInvalidEntriesFailsOnTheFinalConfiguration(t *testing.T) {
 
 // requiredConfig's url has no default, so the defaults alone fail.
 type requiredConfig struct {
-	URL  string `koanf:"url" validate:"required"`
-	Name string `koanf:"name"`
-	Bad  int    `koanf:"bad" validate:"max=5"`
+	URL  string `config:"url" validate:"required"`
+	Name string `config:"name"`
+	Bad  int    `config:"bad" validate:"max=5"`
 }
 
 // The defaults are a layer like any other: an entry setting a required
@@ -443,14 +443,14 @@ func TestEntries_WithInvalidEntriesJudgesOverDefaultsThatFail(t *testing.T) {
 }
 
 type spanSection struct {
-	Min  int `koanf:"min" default:"1"`
-	Max  int `koanf:"max" default:"10" validate:"gtefield=Min"`
-	Step int `koanf:"step" default:"1" validate:"ltefield=Max"`
+	Min  int `config:"min" default:"1"`
+	Max  int `config:"max" default:"10" validate:"gtefield=Min"`
+	Step int `config:"step" default:"1" validate:"ltefield=Max"`
 }
 
 type spanConfig struct {
-	Range spanSection `koanf:"range"`
-	Name  string      `koanf:"name"`
+	Range spanSection `config:"range"`
+	Name  string      `config:"name"`
 }
 
 // The entries of every WithInvalidEntries source are judged together: a

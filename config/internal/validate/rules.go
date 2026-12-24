@@ -35,7 +35,7 @@ func DefaultRules(t reflect.Type) error {
 // holds by value, as go-playground descends to them —
 //
 //   - every exported or embedded field not tagged validate:"-", those
-//     tagged koanf:"-" and the structs that decode themselves from text
+//     tagged config:"-" and the structs that decode themselves from text
 //     included;
 //   - into a field's struct, time.Time and types convertible to it aside,
 //     once its rules pass: v reads every tag of a struct it meets, and goes

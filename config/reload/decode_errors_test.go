@@ -15,7 +15,7 @@ import (
 // so neither the reload error callback nor the log sees the value.
 func TestReload_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 	type cfg struct {
-		Token time.Time `koanf:"token" sensitive:"true"`
+		Token time.Time `config:"token" sensitive:"true"`
 	}
 	t.Setenv("DECODE_TOKEN", "2026-10-13T00:00:00Z")
 	var reported []error

@@ -16,15 +16,15 @@ import (
 
 func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 	type settings struct {
-		Window    time.Duration  `koanf:"window" default:"30s" validate:"min=1s,min=100ms"`
-		Quorum    time.Duration  `koanf:"quorum" default:"5s" validate:"min=100ms"`
-		Exclusive time.Duration  `koanf:"exclusive" default:"1s" validate:"gte=100ms,gt=100ms,lt=2s,lte=3s"`
-		Optional  time.Duration  `koanf:"optional" validate:"omitempty,min=1s,max=5s"`
-		Pointer   *time.Duration `koanf:"pointer" validate:"omitempty,min=1s"`
-		Before    time.Duration  `koanf:"before" default:"2s" validate:"min=1s,omitempty,max=5s"`
-		Exact     time.Duration  `koanf:"exact" default:"9007199254740993ns" validate:"eq=9007199254740993ns"`
-		Literal   time.Duration  `koanf:"literal" default:"1s" validate:"min=0x3b9aca00"`
-		Secret    time.Duration  `koanf:"secret" default:"1s" sensitive:"true" validate:"min=1s"`
+		Window    time.Duration  `config:"window" default:"30s" validate:"min=1s,min=100ms"`
+		Quorum    time.Duration  `config:"quorum" default:"5s" validate:"min=100ms"`
+		Exclusive time.Duration  `config:"exclusive" default:"1s" validate:"gte=100ms,gt=100ms,lt=2s,lte=3s"`
+		Optional  time.Duration  `config:"optional" validate:"omitempty,min=1s,max=5s"`
+		Pointer   *time.Duration `config:"pointer" validate:"omitempty,min=1s"`
+		Before    time.Duration  `config:"before" default:"2s" validate:"min=1s,omitempty,max=5s"`
+		Exact     time.Duration  `config:"exact" default:"9007199254740993ns" validate:"eq=9007199254740993ns"`
+		Literal   time.Duration  `config:"literal" default:"1s" validate:"min=0x3b9aca00"`
+		Secret    time.Duration  `config:"secret" default:"1s" sensitive:"true" validate:"min=1s"`
 	}
 	rows, err := Usage[settings]("")
 	require.NoError(t, err)
@@ -78,26 +78,26 @@ func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 }
 
 type omissionConfig struct {
-	Mode     string   `koanf:"mode" validate:"omitempty,oneof=a b"`
-	Limit    int      `koanf:"limit" validate:"omitempty,min=1,max=64"`
-	Pointer  *int     `koanf:"pointer" validate:"omitempty,min=1"`
-	List     []string `koanf:"list" validate:"omitempty,min=1"`
-	Before   string   `koanf:"before" default:"abc" validate:"min=2,omitempty,max=4"`
-	Required *int     `koanf:"required" default:"1" validate:"required,omitempty,min=1"`
-	After    string   `koanf:"after" validate:"omitempty,required,min=2"`
-	Password string   `koanf:"password" validate:"omitempty,min=8,oneof=secret-example"`
-	PIN      int      `koanf:"pin" sensitive:"true" validate:"min=123,max=456"`
+	Mode     string   `config:"mode" validate:"omitempty,oneof=a b"`
+	Limit    int      `config:"limit" validate:"omitempty,min=1,max=64"`
+	Pointer  *int     `config:"pointer" validate:"omitempty,min=1"`
+	List     []string `config:"list" validate:"omitempty,min=1"`
+	Before   string   `config:"before" default:"abc" validate:"min=2,omitempty,max=4"`
+	Required *int     `config:"required" default:"1" validate:"required,omitempty,min=1"`
+	After    string   `config:"after" validate:"omitempty,required,min=2"`
+	Password string   `config:"password" validate:"omitempty,min=8,oneof=secret-example"`
+	PIN      int      `config:"pin" sensitive:"true" validate:"min=123,max=456"`
 }
 
 func TestUsageBoundsAxesAndIntegerPrecision(t *testing.T) {
 	type settings struct {
-		Count int            `koanf:"count" validate:"min=10,min=1,gt=2,lte=20,lt=30"`
-		Ratio float64        `koanf:"ratio" validate:"gt=0.1,lt=0.9"`
-		Text  string         `koanf:"text" validate:"len=3"`
-		Items []int          `koanf:"items" validate:"min=1,max=3"`
-		Named map[string]int `koanf:"named" validate:"min=2,max=4"`
-		Equal int64          `koanf:"equal" validate:"eq=9007199254740993"`
-		Large uint64         `koanf:"large" validate:"omitempty,oneof=18446744073709551614 18446744073709551615,max=18446744073709551615"`
+		Count int            `config:"count" validate:"min=10,min=1,gt=2,lte=20,lt=30"`
+		Ratio float64        `config:"ratio" validate:"gt=0.1,lt=0.9"`
+		Text  string         `config:"text" validate:"len=3"`
+		Items []int          `config:"items" validate:"min=1,max=3"`
+		Named map[string]int `config:"named" validate:"min=2,max=4"`
+		Equal int64          `config:"equal" validate:"eq=9007199254740993"`
+		Large uint64         `config:"large" validate:"omitempty,oneof=18446744073709551614 18446744073709551615,max=18446744073709551615"`
 	}
 	rows, err := Usage[settings]("")
 	require.NoError(t, err)
@@ -123,9 +123,9 @@ func TestUsageBoundsAxesAndIntegerPrecision(t *testing.T) {
 
 func TestCollectionBoundsRejectUnconditionallyInvalidNull(t *testing.T) {
 	type settings struct {
-		Items   []string       `koanf:"items" validate:"min=1"`
-		Named   map[string]int `koanf:"named" validate:"min=1"`
-		Pointer *int           `koanf:"pointer" validate:"min=1"`
+		Items   []string       `config:"items" validate:"min=1"`
+		Named   map[string]int `config:"named" validate:"min=1"`
+		Pointer *int           `config:"pointer" validate:"min=1"`
 	}
 	doc := jsonSchemaOf[settings](t)
 	for _, key := range []string{"items", "named", "pointer"} {

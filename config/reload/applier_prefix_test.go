@@ -17,15 +17,15 @@ import (
 )
 
 type prefixServer struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 type prefixCfg struct {
-	ByInt   map[int]string           `koanf:"by_int"`
-	ByDur   map[time.Duration]string `koanf:"by_dur"`
-	ByLevel map[slog.Level]string    `koanf:"by_level"`
-	ByFloat map[float64]string       `koanf:"by_float"`
-	Primary prefixServer             `koanf:"primary" alias:"main"`
+	ByInt   map[int]string           `config:"by_int"`
+	ByDur   map[time.Duration]string `config:"by_dur"`
+	ByLevel map[slog.Level]string    `config:"by_level"`
+	ByFloat map[float64]string       `config:"by_float"`
+	Primary prefixServer             `config:"primary" alias:"main"`
 }
 
 // prefixSource hands a reloader fresh copies of a config the test edits.

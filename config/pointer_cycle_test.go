@@ -23,12 +23,12 @@ type (
 )
 
 type selfPointerCfg struct {
-	Name   string        `koanf:"name"`
-	Skip   selfPointer   `koanf:"-"`
-	Keyed  selfPointer   `koanf:"keyed"`
-	Into   *selfPointer  `koanf:"-"`
-	Mutual loopA         `koanf:"-"`
-	Dived  []selfPointer `koanf:"dived" validate:"dive"`
+	Name   string        `config:"name"`
+	Skip   selfPointer   `config:"-"`
+	Keyed  selfPointer   `config:"keyed"`
+	Into   *selfPointer  `config:"-"`
+	Mutual loopA         `config:"-"`
+	Dived  []selfPointer `config:"dived" validate:"dive"`
 }
 
 // Every walk over a type ends where its pointer chain loops back on itself:

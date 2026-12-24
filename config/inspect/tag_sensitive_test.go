@@ -11,13 +11,13 @@ import (
 )
 
 type optOutCfg struct {
-	MaxTokens   int               `koanf:"max_tokens" sensitive:"false"`
-	AuthEnabled bool              `koanf:"auth_enabled" sensitive:"false"`
-	TokenTTL    string            `koanf:"token_ttl"`
-	Headers     map[string]string `koanf:"headers" sensitive:"false"`
+	MaxTokens   int               `config:"max_tokens" sensitive:"false"`
+	AuthEnabled bool              `config:"auth_enabled" sensitive:"false"`
+	TokenTTL    string            `config:"token_ttl"`
+	Headers     map[string]string `config:"headers" sensitive:"false"`
 	Vault       struct {
-		KeyPath string `koanf:"key_path" sensitive:"false"`
-	} `koanf:"vault" sensitive:"true"`
+		KeyPath string `config:"key_path" sensitive:"false"`
+	} `config:"vault" sensitive:"true"`
 }
 
 // sensitive:"false" takes a field out of the credential-name rule, in every
@@ -59,7 +59,7 @@ func TestSensitiveFalse_OptsOutOfTheNameRule(t *testing.T) {
 // cannot opt out; a misspelled value still redacts where nothing loads.
 func TestSensitiveTag_Refused(t *testing.T) {
 	type yes struct {
-		Note string `koanf:"note" sensitive:"yes"`
+		Note string `config:"note" sensitive:"yes"`
 	}
 	_, err := config.Load[yes](t.Context(), config.WithSkipValidation())
 	require.ErrorIs(t, err, config.ErrSchema)
@@ -67,7 +67,7 @@ func TestSensitiveTag_Refused(t *testing.T) {
 	assert.Equal(t, map[string]string{"note": redact.Placeholder}, RedactedMap(&yes{Note: "x"}))
 
 	type secretOptOut struct {
-		Password string `koanf:"password" secret:"db#password" sensitive:"false"`
+		Password string `config:"password" secret:"db#password" sensitive:"false"`
 	}
 	_, err = config.Load[secretOptOut](t.Context(), config.WithSkipValidation())
 	require.ErrorIs(t, err, config.ErrSchema)

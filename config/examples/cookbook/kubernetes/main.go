@@ -32,20 +32,20 @@ import (
 )
 
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost"`
-	MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1"`
-	Password string `koanf:"password" validate:"required"`
+	Host     string `config:"host" default:"localhost"`
+	MaxConns int    `config:"max_conns" default:"25" validate:"min=1"`
+	Password string `config:"password" validate:"required"`
 }
 
 type AppConfig struct {
-	LogLevel string   `koanf:"log_level" default:"info" validate:"oneof=debug info warn error"`
-	DB       DBConfig `koanf:"db"`
+	LogLevel string   `config:"log_level" default:"info" validate:"oneof=debug info warn error"`
+	DB       DBConfig `config:"db"`
 }
 
 // BootConfig names the volumes' mount paths, from the BOOT_* variables.
 type BootConfig struct {
-	ConfigDir string `koanf:"config_dir" default:"/etc/app/config"`
-	SecretDir string `koanf:"secret_dir" default:"/etc/app/secrets"`
+	ConfigDir string `config:"config_dir" default:"/etc/app/config"`
+	SecretDir string `config:"secret_dir" default:"/etc/app/secrets"`
 }
 
 // secretVolume reads every key of a mounted Secret as a key of the config:

@@ -105,8 +105,8 @@ func TestNewReloader_WatchedFilesBeyondConfigFiles(t *testing.T) {
 	configtest.WriteFile(t, file, "host: h\n")
 	configtest.WriteFile(t, secret, "one")
 	type cfg struct {
-		Host   string `koanf:"host"`
-		Secret string `koanf:"-"`
+		Host   string `config:"host"`
+		Secret string `config:"-"`
 	}
 	clk := clocktest.New()
 	onReload, reloads := reloadEvents[cfg]()

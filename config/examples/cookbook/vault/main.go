@@ -25,13 +25,13 @@ import (
 )
 
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost"`
-	Password string `koanf:"password" validate:"required"`
+	Host     string `config:"host" default:"localhost"`
+	Password string `config:"password" validate:"required"`
 }
 
 type AppConfig struct {
-	DB         DBConfig `koanf:"db"`
-	SigningKey string   `koanf:"signing_key" validate:"required"`
+	DB         DBConfig `config:"db"`
+	SigningKey string   `config:"signing_key" validate:"required"`
 }
 
 // BootConfig is what the process needs before it can reach Vault, from the
@@ -40,13 +40,13 @@ type AppConfig struct {
 // again.
 type BootConfig struct {
 	Vault struct {
-		Address   string        `koanf:"address" default:"https://vault.internal:8200" validate:"url"`
-		TokenFile string        `koanf:"token_file" validate:"required"`
-		Mount     string        `koanf:"mount" default:"secret"`
-		Path      string        `koanf:"path" default:"app"`
-		Timeout   time.Duration `koanf:"timeout" default:"5s" validate:"min=1ms"`
-		Poll      time.Duration `koanf:"poll" default:"5m" validate:"min=1s"`
-	} `koanf:"vault"`
+		Address   string        `config:"address" default:"https://vault.internal:8200" validate:"url"`
+		TokenFile string        `config:"token_file" validate:"required"`
+		Mount     string        `config:"mount" default:"secret"`
+		Path      string        `config:"path" default:"app"`
+		Timeout   time.Duration `config:"timeout" default:"5s" validate:"min=1ms"`
+		Poll      time.Duration `config:"poll" default:"5m" validate:"min=1s"`
+	} `config:"vault"`
 }
 
 // newVaultClient is the client every load reads through. Vault's own VAULT_*

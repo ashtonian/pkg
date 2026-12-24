@@ -14,8 +14,8 @@ import (
 // benchPortGateway is the route table keyed by port, so each entry's key is
 // read and named through its key type's codec.
 type benchPortGateway struct {
-	Name   string                        `koanf:"name" default:"gateway"`
-	Routes map[int]configtest.BenchRoute `koanf:"routes"`
+	Name   string                        `config:"name" default:"gateway"`
+	Routes map[int]configtest.BenchRoute `config:"routes"`
 }
 
 func benchRoutePort(i int) string {

@@ -24,7 +24,7 @@ func (v *treeText) MarshalText() ([]byte, error) {
 
 func TestTree_ByteArrayRoundTrip(t *testing.T) {
 	type cfg struct {
-		Bytes [3]byte `koanf:"bytes"`
+		Bytes [3]byte `config:"bytes"`
 	}
 	original := cfg{Bytes: [3]byte{0, 128, 255}}
 	tree, err := Tree(original)
@@ -43,21 +43,21 @@ func TestTree_ByteArrayRoundTrip(t *testing.T) {
 
 func TestTree_RoundTripAndLeafPolicies(t *testing.T) {
 	type child struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Password  string              `koanf:"password"`
-		Duration  time.Duration       `koanf:"duration"`
-		Time      time.Time           `koanf:"time"`
-		Text      map[string]treeText `koanf:"text"`
-		Bytes     []byte              `koanf:"bytes"`
-		NilBytes  []byte              `koanf:"nil_bytes"`
-		NilList   []string            `koanf:"nil_list"`
-		EmptyList []string            `koanf:"empty_list"`
-		Child     *child              `koanf:"child"`
-		Tokens    map[string]string   `koanf:"tokens"`
-		Secrets   []string            `koanf:"secrets"`
-		Dynamic   any                 `koanf:"dynamic" sensitive:"true"`
+		Password  string              `config:"password"`
+		Duration  time.Duration       `config:"duration"`
+		Time      time.Time           `config:"time"`
+		Text      map[string]treeText `config:"text"`
+		Bytes     []byte              `config:"bytes"`
+		NilBytes  []byte              `config:"nil_bytes"`
+		NilList   []string            `config:"nil_list"`
+		EmptyList []string            `config:"empty_list"`
+		Child     *child              `config:"child"`
+		Tokens    map[string]string   `config:"tokens"`
+		Secrets   []string            `config:"secrets"`
+		Dynamic   any                 `config:"dynamic" sensitive:"true"`
 	}
 	original := cfg{Password: "pass", Duration: time.Minute, Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		Text: map[string]treeText{"a.b": {value: "hello"}}, Bytes: []byte("data"), EmptyList: []string{},
@@ -104,11 +104,11 @@ func TestTree_RoundTripAndLeafPolicies(t *testing.T) {
 
 func TestTree_InterfaceOwnerAndPointerPolicy(t *testing.T) {
 	type row struct {
-		Value string `koanf:"value"`
+		Value string `config:"value"`
 	}
 	type cfg struct {
-		Data   any  `koanf:"data" desc:"declared interface"`
-		Secret *any `koanf:"secret"`
+		Data   any  `config:"data" desc:"declared interface"`
+		Secret *any `config:"secret"`
 	}
 	secret := any(row{Value: "hidden"})
 	original := cfg{Data: []row{{Value: "visible"}}, Secret: &secret}
@@ -141,16 +141,16 @@ func (*opaqueTreeText) UnmarshalText([]byte) error { return nil }
 
 func TestTree_ProjectionErrors(t *testing.T) {
 	_, err := Tree(struct {
-		Text failingTreeText `koanf:"text"`
+		Text failingTreeText `config:"text"`
 	}{})
 	require.ErrorIs(t, err, errTreeMarshal)
 	assert.Contains(t, err.Error(), "text")
 	_, err = Tree(struct {
-		Text opaqueTreeText `koanf:"text"`
+		Text opaqueTreeText `config:"text"`
 	}{})
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "TextMarshaler")
 	assert.Equal(t, redact.Placeholder, RedactedTree(struct {
-		Text opaqueTreeText `koanf:"text" sensitive:"true"`
+		Text opaqueTreeText `config:"text" sensitive:"true"`
 	}{})["text"])
 }

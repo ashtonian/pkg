@@ -25,10 +25,10 @@ var ErrSecretNotFound = errors.New("secret not found")
 // as a source value is decoded — a string, an int, a duration:
 //
 //	type DBConfig struct {
-//	    Host     string `koanf:"host" default:"localhost"`
-//	    Password string `koanf:"password" secret:"prod/db#password"`
-//	    User     string `koanf:"user" secret:"prod/db#username"`
-//	    APIKey   string `koanf:"api_key" secret:"prod/api-key,optional"`
+//	    Host     string `config:"host" default:"localhost"`
+//	    Password string `config:"password" secret:"prod/db#password"`
+//	    User     string `config:"user" secret:"prod/db#username"`
+//	    APIKey   string `config:"api_key" secret:"prod/api-key,optional"`
 //	}
 //
 //	sm := secretsmanager.NewFromConfig(awsCfg)

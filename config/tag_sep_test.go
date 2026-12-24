@@ -11,13 +11,13 @@ import (
 )
 
 type sepCfg struct {
-	Greetings []string `koanf:"greetings" sep:";" default:"hello, world;hi, there"`
-	Ports     []int    `koanf:"ports" sep:"|" default:"80|443"`
-	Whole     []string `koanf:"whole" sep:"none" default:"a,b"`
-	Plain     []string `koanf:"plain" default:"a,b"`
+	Greetings []string `config:"greetings" sep:";" default:"hello, world;hi, there"`
+	Ports     []int    `config:"ports" sep:"|" default:"80|443"`
+	Whole     []string `config:"whole" sep:"none" default:"a,b"`
+	Plain     []string `config:"plain" default:"a,b"`
 	Routes    []struct {
-		Methods []string `koanf:"methods" sep:" " default:"GET HEAD"`
-	} `koanf:"routes"`
+		Methods []string `config:"methods" sep:" " default:"GET HEAD"`
+	} `config:"routes"`
 }
 
 // A sep tag splits a list's default on its separator, or not at all with
@@ -41,10 +41,10 @@ func TestSep_Defaults(t *testing.T) {
 // way; a list a source gives is left as it is.
 func TestSep_Sources(t *testing.T) {
 	type cfg struct {
-		Greetings []string `koanf:"greetings" sep:";" env:"GREETINGS"`
+		Greetings []string `config:"greetings" sep:";" env:"GREETINGS"`
 		Routes    []struct {
-			Methods []string `koanf:"methods" sep:" "`
-		} `koanf:"routes"`
+			Methods []string `config:"methods" sep:" "`
+		} `config:"routes"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "routes:\n  - methods: GET POST\n  - methods: [PUT, DELETE]\n")
@@ -63,28 +63,28 @@ func TestSep_Sources(t *testing.T) {
 // A sep tag on anything but a list of values, or an empty one, is refused.
 func TestSep_Refused(t *testing.T) {
 	type onString struct {
-		Name string `koanf:"name" sep:";"`
+		Name string `config:"name" sep:";"`
 	}
 	_, err := Load[onString](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), "only a list of values is split")
 
 	type onBytes struct {
-		Raw []byte `koanf:"raw" sep:";"`
+		Raw []byte `config:"raw" sep:";"`
 	}
 	_, err = Load[onBytes](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
 
 	type onStructs struct {
 		Items []struct {
-			X int `koanf:"x"`
-		} `koanf:"items" sep:";"`
+			X int `config:"x"`
+		} `config:"items" sep:";"`
 	}
 	_, err = Load[onStructs](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
 
 	type empty struct {
-		Hosts []string `koanf:"hosts" sep:""`
+		Hosts []string `config:"hosts" sep:""`
 	}
 	_, err = Load[empty](t.Context())
 	require.ErrorIs(t, err, ErrSchema)

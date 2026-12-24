@@ -13,12 +13,12 @@ import (
 )
 
 type beneathInterfaceSection struct {
-	Limits map[string]int `koanf:"limits" validate:"dive,max=5"`
+	Limits map[string]int `config:"limits" validate:"dive,max=5"`
 }
 
 type beneathInterfaceConfig struct {
-	Extra any            `koanf:"extra"`
-	Tags  map[string]any `koanf:"tags"`
+	Extra any            `config:"extra"`
+	Tags  map[string]any `config:"tags"`
 }
 
 // Every output names a key beneath an interface as CanonicalKey spells it: a

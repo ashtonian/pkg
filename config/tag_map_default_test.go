@@ -15,11 +15,11 @@ import (
 // the whole map reads the same way.
 func TestMapDefault_EntriesMergeWithSources(t *testing.T) {
 	type cfg struct {
-		Labels  map[string]string  `koanf:"labels" default:"team=core,tier=backend"`
-		Limits  map[string]int     `koanf:"limits" default:"read=100,write=10"`
-		Routes  map[string]string  `koanf:"routes" default:"api=http://api:8080/v1?a=b"`
-		Weights map[string]float64 `koanf:"weights"`
-		Empty   map[string]string  `koanf:"empty" default:""`
+		Labels  map[string]string  `config:"labels" default:"team=core,tier=backend"`
+		Limits  map[string]int     `config:"limits" default:"read=100,write=10"`
+		Routes  map[string]string  `config:"routes" default:"api=http://api:8080/v1?a=b"`
+		Weights map[string]float64 `config:"weights"`
+		Empty   map[string]string  `config:"empty" default:""`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "labels:\n  tier: frontend\n  owner: web\n")
@@ -43,7 +43,7 @@ func TestMapDefault_EntriesMergeWithSources(t *testing.T) {
 // loads, naming the field and not the entry's text.
 func TestMapDefault_MalformedIsASchemaError(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels" default:"team=core,hunter2"`
+		Labels map[string]string `config:"labels" default:"team=core,hunter2"`
 	}
 	_, err := Load[cfg](t.Context(), WithSkipValidation())
 	require.ErrorIs(t, err, ErrSchema)
@@ -52,7 +52,7 @@ func TestMapDefault_MalformedIsASchemaError(t *testing.T) {
 	assert.NotContains(t, err.Error(), "hunter2")
 
 	type twice struct {
-		Labels map[string]string `koanf:"labels" default:"a=1,a=2"`
+		Labels map[string]string `config:"labels" default:"a=1,a=2"`
 	}
 	_, err = Load[twice](t.Context(), WithSkipValidation())
 	require.ErrorIs(t, err, ErrSchema)
@@ -63,7 +63,7 @@ func TestMapDefault_MalformedIsASchemaError(t *testing.T) {
 // variable, not to the prefix at large.
 func TestMapDefault_WholeVariableProvenance(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
+		Labels map[string]string `config:"labels"`
 	}
 	snap, err := LoadSnapshot[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation(),
 		WithEnviron(func() []string {

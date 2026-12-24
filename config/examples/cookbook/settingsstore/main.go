@@ -61,50 +61,50 @@ INSERT INTO settings_lock (id, writes) VALUES (1, 0) ON CONFLICT (id) DO NOTHING
 // PostgreSQL's btree index takes, about 2.7 KB. MaxWriteKeys left unset is
 // MaxRows (see loadBoot).
 type BootConfig struct {
-	DatabaseDriver    string        `koanf:"database_driver" default:"pgx" validate:"oneof=pgx sqlite"`
-	DatabaseURL       string        `koanf:"database_url" validate:"required" sensitive:"true"`
-	ConfigFile        string        `koanf:"config_file" default:"config.yaml"`
-	Addr              string        `koanf:"addr" default:":8080"`
-	AdminToken        string        `koanf:"admin_token" sensitive:"true"`
-	LogLevel          string        `koanf:"log_level" default:"warn" validate:"oneof=debug info warn error"`
-	MaxOpenConns      int           `koanf:"max_open_conns" default:"4" validate:"min=1"`
-	MaxIdleConns      int           `koanf:"max_idle_conns" default:"2" validate:"min=0,ltefield=MaxOpenConns"`
-	ConnMaxIdleTime   time.Duration `koanf:"conn_max_idle_time" default:"5m" validate:"min=1s"`
-	ConnMaxLifetime   time.Duration `koanf:"conn_max_lifetime" default:"30m" validate:"min=1s"`
-	QueryTimeout      time.Duration `koanf:"query_timeout" default:"5s" validate:"min=1ms"`
-	PollInterval      time.Duration `koanf:"poll_interval" default:"30s" validate:"min=1s"`
-	MaxRows           int           `koanf:"max_rows" default:"1000" validate:"min=1,max=1000000"`
-	MaxTableBytes     int64         `koanf:"max_table_bytes" default:"1048576" validate:"min=1,max=1073741824"`
-	MaxWriteKeys      int           `koanf:"max_write_keys" validate:"min=1,max=1000000"`
-	MaxKeyBytes       int           `koanf:"max_key_bytes" default:"1024" validate:"min=1,max=2048"`
-	MaxBodyBytes      int64         `koanf:"max_body_bytes" default:"1048576" validate:"min=1"`
-	ReadHeaderTimeout time.Duration `koanf:"read_header_timeout" default:"5s" validate:"min=1ms"`
-	ReadTimeout       time.Duration `koanf:"read_timeout" default:"10s" validate:"min=1ms"`
-	WriteTimeout      time.Duration `koanf:"write_timeout" default:"15s" validate:"gtfield=QueryTimeout"`
-	IdleTimeout       time.Duration `koanf:"idle_timeout" default:"60s" validate:"min=1s"`
-	ShutdownTimeout   time.Duration `koanf:"shutdown_timeout" default:"10s" validate:"min=1s"`
+	DatabaseDriver    string        `config:"database_driver" default:"pgx" validate:"oneof=pgx sqlite"`
+	DatabaseURL       string        `config:"database_url" validate:"required" sensitive:"true"`
+	ConfigFile        string        `config:"config_file" default:"config.yaml"`
+	Addr              string        `config:"addr" default:":8080"`
+	AdminToken        string        `config:"admin_token" sensitive:"true"`
+	LogLevel          string        `config:"log_level" default:"warn" validate:"oneof=debug info warn error"`
+	MaxOpenConns      int           `config:"max_open_conns" default:"4" validate:"min=1"`
+	MaxIdleConns      int           `config:"max_idle_conns" default:"2" validate:"min=0,ltefield=MaxOpenConns"`
+	ConnMaxIdleTime   time.Duration `config:"conn_max_idle_time" default:"5m" validate:"min=1s"`
+	ConnMaxLifetime   time.Duration `config:"conn_max_lifetime" default:"30m" validate:"min=1s"`
+	QueryTimeout      time.Duration `config:"query_timeout" default:"5s" validate:"min=1ms"`
+	PollInterval      time.Duration `config:"poll_interval" default:"30s" validate:"min=1s"`
+	MaxRows           int           `config:"max_rows" default:"1000" validate:"min=1,max=1000000"`
+	MaxTableBytes     int64         `config:"max_table_bytes" default:"1048576" validate:"min=1,max=1073741824"`
+	MaxWriteKeys      int           `config:"max_write_keys" validate:"min=1,max=1000000"`
+	MaxKeyBytes       int           `config:"max_key_bytes" default:"1024" validate:"min=1,max=2048"`
+	MaxBodyBytes      int64         `config:"max_body_bytes" default:"1048576" validate:"min=1"`
+	ReadHeaderTimeout time.Duration `config:"read_header_timeout" default:"5s" validate:"min=1ms"`
+	ReadTimeout       time.Duration `config:"read_timeout" default:"10s" validate:"min=1ms"`
+	WriteTimeout      time.Duration `config:"write_timeout" default:"15s" validate:"gtfield=QueryTimeout"`
+	IdleTimeout       time.Duration `config:"idle_timeout" default:"60s" validate:"min=1s"`
+	ShutdownTimeout   time.Duration `config:"shutdown_timeout" default:"10s" validate:"min=1s"`
 }
 
 type Limits struct {
-	Min   int   `koanf:"min" default:"1" validate:"min=1"`
-	Max   int   `koanf:"max" alias:"ceiling" default:"100"`
-	Bytes int64 `koanf:"bytes" default:"1048576" validate:"min=1"`
+	Min   int   `config:"min" default:"1" validate:"min=1"`
+	Max   int   `config:"max" alias:"ceiling" default:"100"`
+	Bytes int64 `config:"bytes" default:"1048576" validate:"min=1"`
 }
 
 type Upstream struct {
-	URL     string        `koanf:"url" validate:"required,url"`
-	Timeout time.Duration `koanf:"timeout" default:"1s" validate:"min=1ms"`
+	URL     string        `config:"url" validate:"required,url"`
+	Timeout time.Duration `config:"timeout" default:"1s" validate:"min=1ms"`
 }
 
 type Route struct {
-	Path     string `koanf:"path" validate:"required,startswith=/"`
-	Upstream string `koanf:"upstream" validate:"required"`
+	Path     string `config:"path" validate:"required,startswith=/"`
+	Upstream string `config:"upstream" validate:"required"`
 }
 
 type AppConfig struct {
-	Limits    Limits              `koanf:"limits"`
-	Upstreams map[string]Upstream `koanf:"upstreams" validate:"dive"`
-	Routes    []Route             `koanf:"routes" validate:"dive"`
+	Limits    Limits              `config:"limits"`
+	Upstreams map[string]Upstream `config:"upstreams" validate:"dive"`
+	Routes    []Route             `config:"routes" validate:"dive"`
 }
 
 // Validate relates settings no single key can: a write that moves both

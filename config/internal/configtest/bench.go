@@ -6,21 +6,21 @@ import (
 
 // BenchRoute is one route of [BenchGateway].
 type BenchRoute struct {
-	Name    string            `koanf:"name"`
-	Host    string            `koanf:"host"`
-	Port    int               `koanf:"port" default:"443"`
-	Enabled bool              `koanf:"enabled"`
-	Limit   int               `koanf:"limit" default:"50"`
-	Timeout int               `koanf:"timeout"`
-	Labels  map[string]string `koanf:"labels"`
-	Delays  []int             `koanf:"delays"`
+	Name    string            `config:"name"`
+	Host    string            `config:"host"`
+	Port    int               `config:"port" default:"443"`
+	Enabled bool              `config:"enabled"`
+	Limit   int               `config:"limit" default:"50"`
+	Timeout int               `config:"timeout"`
+	Labels  map[string]string `config:"labels"`
+	Delays  []int             `config:"delays"`
 }
 
 // BenchGateway is the benchmarks' large config: a gateway's route table that
 // [BenchRoutes] fills.
 type BenchGateway struct {
-	Name   string                `koanf:"name" default:"gateway"`
-	Routes map[string]BenchRoute `koanf:"routes"`
+	Name   string                `config:"name" default:"gateway"`
+	Routes map[string]BenchRoute `config:"routes"`
 }
 
 // BenchRouteName names route i for [BenchRoutes].

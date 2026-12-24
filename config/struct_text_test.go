@@ -14,28 +14,28 @@ import (
 )
 
 type endpoint struct {
-	Path string `koanf:"path"`
-	Port int    `koanf:"port"`
+	Path string `config:"path"`
+	Port int    `config:"port"`
 }
 
 type upstream struct {
-	URL      string `koanf:"url"`
-	Password string `koanf:"password"`
+	URL      string `config:"url"`
+	Password string `config:"password"`
 }
 
 type vaulted struct {
-	Routes []endpoint `koanf:"routes"`
+	Routes []endpoint `config:"routes"`
 }
 
 type structTextCfg struct {
-	Routes    []endpoint          `koanf:"routes"`
-	Pointers  []*endpoint         `koanf:"pointers"`
-	ByName    map[string]endpoint `koanf:"by_name"`
-	One       endpoint            `koanf:"one"`
-	Upstreams []upstream          `koanf:"upstreams"`
-	Tagged    []endpoint          `koanf:"tagged" format:"json"`
-	Ports     []int               `koanf:"ports"`
-	Vault     map[string]vaulted  `koanf:"vault" sensitive:"true"`
+	Routes    []endpoint          `config:"routes"`
+	Pointers  []*endpoint         `config:"pointers"`
+	ByName    map[string]endpoint `config:"by_name"`
+	One       endpoint            `config:"one"`
+	Upstreams []upstream          `config:"upstreams"`
+	Tagged    []endpoint          `config:"tagged" format:"json"`
+	Ports     []int               `config:"ports"`
+	Vault     map[string]vaulted  `config:"vault" sensitive:"true"`
 }
 
 const (

@@ -27,8 +27,8 @@ func changeKeys(changes []Change) []string {
 // Values that render to the same text are still different values.
 func TestDiff_ComparesValuesNotText(t *testing.T) {
 	type cfg struct {
-		Tags  []string `koanf:"tags"`
-		Value any      `koanf:"value"`
+		Tags  []string `config:"tags"`
+		Value any      `config:"value"`
 	}
 	a := &cfg{Tags: []string{"a,b"}, Value: 1}
 	b := &cfg{Tags: []string{"a", "b"}, Value: "1"}
@@ -45,13 +45,13 @@ func TestDiff_ComparesValuesNotText(t *testing.T) {
 
 func TestDiff_Collections(t *testing.T) {
 	type item struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Items  []item          `koanf:"items"`
-		Named  map[string]item `koanf:"named"`
-		Limits map[string]int  `koanf:"limits"`
-		Opt    *item           `koanf:"opt"`
+		Items  []item          `config:"items"`
+		Named  map[string]item `config:"named"`
+		Limits map[string]int  `config:"limits"`
+		Opt    *item           `config:"opt"`
 	}
 	a := &cfg{
 		Items:  []item{{1}, {2}, {3}},
@@ -102,7 +102,7 @@ func TestDiff_Collections(t *testing.T) {
 
 func TestDiff_NilConfigs(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	changes, err := configs[cfg](nil, nil)
 	require.NoError(t, err)
@@ -119,14 +119,14 @@ func TestDiff_NilConfigs(t *testing.T) {
 // map is compared whole so its keys, which may be secrets, are not listed.
 func TestDiff_Sensitive(t *testing.T) {
 	type creds struct {
-		User string `koanf:"user"`
-		Pass string `koanf:"pass"`
+		User string `config:"user"`
+		Pass string `config:"pass"`
 	}
 	type cfg struct {
-		Password string            `koanf:"password"`
-		DB       creds             `koanf:"db" sensitive:"true"`
-		Tokens   map[string]string `koanf:"tokens"`
-		Settings map[string]any    `koanf:"settings"`
+		Password string            `config:"password"`
+		DB       creds             `config:"db" sensitive:"true"`
+		Tokens   map[string]string `config:"tokens"`
+		Settings map[string]any    `config:"settings"`
 	}
 	a := &cfg{Password: "SECRET_A", DB: creds{User: "u", Pass: "SECRET_B"}, Tokens: map[string]string{"SECRET_KEY_A": "x"}, Settings: map[string]any{"api_key": "SECRET_C", "region": "us"}}
 	b := &cfg{Password: "SECRET_D", DB: creds{User: "u", Pass: "SECRET_E"}, Tokens: map[string]string{"SECRET_KEY_B": "x"}, Settings: map[string]any{"api_key": "SECRET_F", "region": "eu"}}
@@ -145,14 +145,14 @@ func TestDiff_Sensitive(t *testing.T) {
 }
 
 type diffNode struct {
-	Name string    `koanf:"name"`
-	Next *diffNode `koanf:"next"`
+	Name string    `config:"name"`
+	Next *diffNode `config:"next"`
 }
 
 func TestDiff_CyclesAndUncomparableValues(t *testing.T) {
 	type cfg struct {
-		Root *diffNode `koanf:"root"`
-		Hook any       `koanf:"hook"`
+		Root *diffNode `config:"root"`
+		Hook any       `config:"hook"`
 	}
 	a := &diffNode{Name: "a"}
 	a.Next = a
@@ -182,10 +182,10 @@ func TestDiff_CyclesAndUncomparableValues(t *testing.T) {
 // either value holds left unlisted; one that keeps its type lists them.
 func TestDiff_InterfaceValues(t *testing.T) {
 	type inner struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Plugin any `koanf:"plugin"`
+		Plugin any `config:"plugin"`
 	}
 	changes, err := configs(&cfg{Plugin: inner{Port: 1}}, &cfg{Plugin: map[string]any{"port": 1}})
 	require.NoError(t, err)
@@ -207,7 +207,7 @@ func TestDiff_InterfaceValues(t *testing.T) {
 
 func TestDiff_DoesNotChangeItsInputs(t *testing.T) {
 	type cfg struct {
-		Named map[string][]int `koanf:"named"`
+		Named map[string][]int `config:"named"`
 	}
 	a := &cfg{Named: map[string][]int{"x": {1}}}
 	b := &cfg{Named: map[string][]int{"x": {2}, "y": nil}}
@@ -221,7 +221,7 @@ func TestDiff_DoesNotChangeItsInputs(t *testing.T) {
 // side, as one through a pointer does.
 func TestDiff_CyclesThroughInterfaces(t *testing.T) {
 	type cfg struct {
-		Data any `koanf:"data"`
+		Data any `config:"data"`
 	}
 	m := map[string]any{}
 	m["next"] = m
@@ -246,7 +246,7 @@ func TestDiff_CyclesThroughInterfaces(t *testing.T) {
 
 func TestDiff_NilInterfacesAndCycleShapes(t *testing.T) {
 	type cfg struct {
-		Data any `koanf:"data"`
+		Data any `config:"data"`
 	}
 	c := &cfg{Data: map[string]string(nil)}
 	changes, err := configs(c, c)
@@ -261,9 +261,9 @@ func TestDiff_NilInterfacesAndCycleShapes(t *testing.T) {
 	a := &diffNode{Name: "a"}
 	a.Next = a
 	changes, err = configs(&struct {
-		Root *diffNode `koanf:"root"`
+		Root *diffNode `config:"root"`
 	}{Root: a}, &struct {
-		Root *diffNode `koanf:"root"`
+		Root *diffNode `config:"root"`
 	}{Root: &diffNode{Name: "a"}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"root.next"}, changeKeys(changes))
@@ -276,8 +276,8 @@ func TestDiff_NilInterfacesAndCycleShapes(t *testing.T) {
 // as anywhere else.
 func TestDiff_RefusesUncomparableValuesComparedWhole(t *testing.T) {
 	type cfg struct {
-		Sensitive map[string]any `koanf:"sensitive" sensitive:"true"`
-		Opaque    map[int]any    `koanf:"opaque"`
+		Sensitive map[string]any `config:"sensitive" sensitive:"true"`
+		Opaque    map[int]any    `config:"opaque"`
 	}
 	handler := func() {}
 	_, err := configs(&cfg{Sensitive: map[string]any{"handler": handler}}, &cfg{Sensitive: map[string]any{"handler": handler}})

@@ -17,11 +17,11 @@ import (
 // value in every redacted output; one whose words include it does not.
 func TestRedactedMap_JudgesFieldNamesByWords(t *testing.T) {
 	type cfg struct {
-		Keyspace  string `koanf:"keyspace"`
-		Tokenizer string `koanf:"tokenizer"`
-		Spinning  string `koanf:"spinning"`
-		Salted    string `koanf:"salted"`
-		APIKey    string `koanf:"api_key"`
+		Keyspace  string `config:"keyspace"`
+		Tokenizer string `config:"tokenizer"`
+		Spinning  string `config:"spinning"`
+		Salted    string `config:"salted"`
+		APIKey    string `config:"api_key"`
 	}
 	got := RedactedMap(cfg{Keyspace: "events", Tokenizer: "unicode", Spinning: "fast", Salted: "lightly", APIKey: "k-123"})
 	assert.Equal(t, map[string]string{
@@ -30,20 +30,20 @@ func TestRedactedMap_JudgesFieldNamesByWords(t *testing.T) {
 }
 
 type namedCredentials struct {
-	JWT        string            `koanf:"jwt"`
-	Bearer     string            `koanf:"bearer"`
-	WebhookURL string            `koanf:"webhook_url"`
-	Salt       string            `koanf:"salt"`
-	OTP        string            `koanf:"otp"`
-	TOTP       string            `koanf:"totp"`
-	Passcode   string            `koanf:"passcode"`
-	PIN        string            `koanf:"pin"`
-	HMAC       string            `koanf:"hmac"`
-	SAS        string            `koanf:"sas"`
-	Signature  string            `koanf:"signature"`
-	License    string            `koanf:"license"`
-	Assertion  string            `koanf:"client_assertion"`
-	Extra      map[string]string `koanf:"extra"`
+	JWT        string            `config:"jwt"`
+	Bearer     string            `config:"bearer"`
+	WebhookURL string            `config:"webhook_url"`
+	Salt       string            `config:"salt"`
+	OTP        string            `config:"otp"`
+	TOTP       string            `config:"totp"`
+	Passcode   string            `config:"passcode"`
+	PIN        string            `config:"pin"`
+	HMAC       string            `config:"hmac"`
+	SAS        string            `config:"sas"`
+	Signature  string            `config:"signature"`
+	License    string            `config:"license"`
+	Assertion  string            `config:"client_assertion"`
+	Extra      map[string]string `config:"extra"`
 }
 
 func newNamedCredentials(mark string) namedCredentials {
@@ -87,9 +87,9 @@ func TestCredentialNames_WithheldByEveryPrinter(t *testing.T) {
 // says otherwise.
 func TestCredentialNames_TagsAndTypesDecideFirst(t *testing.T) {
 	type cfg struct {
-		PIN        int    `koanf:"pin"`
-		OTPDigits  int    `koanf:"otp_digits"`
-		WebhookURL string `koanf:"webhook_url" sensitive:"false"`
+		PIN        int    `config:"pin"`
+		OTPDigits  int    `config:"otp_digits"`
+		WebhookURL string `config:"webhook_url" sensitive:"false"`
 	}
 	got := RedactedMap(cfg{PIN: 13, OTPDigits: 6, WebhookURL: "https://hooks.example.com/public"})
 	assert.Equal(t, map[string]string{"pin": "13", "otp_digits": "6", "webhook_url": "https://hooks.example.com/public"}, got)

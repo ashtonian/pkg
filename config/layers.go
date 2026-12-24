@@ -22,7 +22,7 @@ type layer struct {
 	// all of it, or for a source set entry by entry, what lies outside its
 	// entries.
 	tree map[string]any
-	// unkeyed is the koanf:"-" fields of the typed sections tree sets.
+	// unkeyed is the config:"-" fields of the typed sections tree sets.
 	unkeyed []input.UnkeyedFields
 	// byEntry marks a source set entry by entry over the layers beneath it:
 	// an entry source, or a provider WithInvalidEntries judges.

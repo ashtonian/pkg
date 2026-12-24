@@ -917,12 +917,12 @@ func TestSettings_AWriteWaitsOnTheLockRowAndReadsWhatCommitted(t *testing.T) {
 // cutSchema holds the fields beneath which config spells keys no field
 // describes: a map of interfaces, an interface, and a ",remain" field.
 type cutSchema struct {
-	Labels map[string]any `koanf:"labels"`
-	Plugin any            `koanf:"plugin"`
+	Labels map[string]any `config:"labels"`
+	Plugin any            `config:"plugin"`
 	Tuning struct {
-		Workers int            `koanf:"workers"`
-		Extra   map[string]any `koanf:",remain"`
-	} `koanf:"tuning"`
+		Workers int            `config:"workers"`
+		Extra   map[string]any `config:",remain"`
+	} `config:"tuning"`
 }
 
 // A key beneath an interface or one a ",remain" field collects, written as

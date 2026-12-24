@@ -18,8 +18,8 @@
 // flags.
 //
 //	type AppConfig struct {
-//	    Port  int  `koanf:"port" default:"8080" short:"p" desc:"HTTP listen port"`
-//	    Debug bool `koanf:"debug" negatable:""`
+//	    Port  int  `config:"port" default:"8080" short:"p" desc:"HTTP listen port"`
+//	    Debug bool `config:"debug" negatable:""`
 //	}
 //	type ServeCmd struct {
 //	    AppConfig `embed:""`

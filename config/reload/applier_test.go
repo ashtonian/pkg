@@ -23,33 +23,33 @@ import (
 )
 
 type appLog struct {
-	Level  string `koanf:"level"`
-	Format string `koanf:"format"`
+	Level  string `config:"level"`
+	Format string `config:"format"`
 }
 
 type appDB struct {
-	Host     string `koanf:"host"`
-	MaxConns int    `koanf:"max_conns"`
-	Password string `koanf:"password"`
+	Host     string `config:"host"`
+	MaxConns int    `config:"max_conns"`
+	Password string `config:"password"`
 }
 
 type appFeature struct {
-	Enabled bool   `koanf:"enabled"`
-	Gate    string `koanf:"gate"`
+	Enabled bool   `config:"enabled"`
+	Gate    string `config:"gate"`
 }
 
 type appTLS struct {
-	Cert string `koanf:"cert"`
+	Cert string `config:"cert"`
 }
 
 type appCfg struct {
-	Name     string                `koanf:"name"`
-	Log      appLog                `koanf:"log"`
-	DB       appDB                 `koanf:"db"`
-	Features map[string]appFeature `koanf:"features"`
-	TLS      *appTLS               `koanf:"tls"`
-	Tokens   map[string]string     `koanf:"tokens"`
-	Extra    any                   `koanf:"extra"`
+	Name     string                `config:"name"`
+	Log      appLog                `config:"log"`
+	DB       appDB                 `config:"db"`
+	Features map[string]appFeature `config:"features"`
+	TLS      *appTLS               `config:"tls"`
+	Tokens   map[string]string     `config:"tokens"`
+	Extra    any                   `config:"extra"`
 }
 
 // appSource hands out a fresh copy of a config the test edits between
@@ -145,11 +145,11 @@ func newAppReloader(t *testing.T, src *appSource, opts ...Option) *Reloader[appC
 // most literal entries.
 func TestApplier_OwnershipIsMostSpecific(t *testing.T) {
 	type entry struct {
-		B int `koanf:"b"`
-		C int `koanf:"c"`
+		B int `config:"b"`
+		C int `config:"c"`
 	}
 	type cfg struct {
-		A map[string]entry `koanf:"a"`
+		A map[string]entry `config:"a"`
 	}
 	noop := func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	ro := buildOptions([]Option{
@@ -725,8 +725,8 @@ func TestApplier_ConcurrentReaders(t *testing.T) {
 // old config alive.
 func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 	type keyed struct {
-		Values [12]int `koanf:"values"`
-		Blob   []byte  `koanf:"blob"`
+		Values [12]int `config:"values"`
+		Blob   []byte  `config:"blob"`
 	}
 	var loaded []weak.Pointer[keyed]
 	step := 0
@@ -802,7 +802,7 @@ func TestApplier_UncertainWhileBlocked(t *testing.T) {
 // nothing.
 func TestApplier_CancellationBeforePublication(t *testing.T) {
 	type cfg struct {
-		Value cancelOnText `koanf:"value"`
+		Value cancelOnText `config:"value"`
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -921,10 +921,10 @@ func TestApplier_InterfaceTypeChangesOverDeferredKeys(t *testing.T) {
 // however that text spells the key.
 func TestWriteHeld_FindsAnEntryByItsKeyText(t *testing.T) {
 	type server struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type servers struct {
-		ByText map[configtest.TextLevel]server `koanf:"by_text"`
+		ByText map[configtest.TextLevel]server `config:"by_text"`
 	}
 	cfg := &servers{ByText: map[configtest.TextLevel]server{2: {}}}
 	port := keypath.Path{}.Field("by_text").Key("lvl-02").Field("port")

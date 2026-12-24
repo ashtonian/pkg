@@ -14,8 +14,8 @@ import (
 )
 
 type loaderCfg struct {
-	LogLevel string `koanf:"log_level"`
-	Workers  int    `koanf:"workers" default:"2"`
+	LogLevel string `config:"log_level"`
+	Workers  int    `config:"workers" default:"2"`
 }
 
 func TestLoader_ReadsNothingUntilLoad(t *testing.T) {

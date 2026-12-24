@@ -28,34 +28,34 @@ func (l mkNamedLevel) String() string {
 }
 
 type mkServer struct {
-	Host string `koanf:"host" alias:"hostname"`
-	Port int    `koanf:"port"`
-	Hook string `koanf:"-"`
+	Host string `config:"host" alias:"hostname"`
+	Port int    `config:"port"`
+	Hook string `config:"-"`
 }
 
 type mkConfig struct {
-	ByColor map[mkColor]mkServer              `koanf:"by_color"`
-	ByLevel map[mkLevel]mkServer              `koanf:"by_level"`
-	ByName  map[string]mkServer               `koanf:"by_name"`
-	ByInt   map[int]mkServer                  `koanf:"by_int"`
-	ByUint  map[uint8]string                  `koanf:"by_uint"`
-	ByBool  map[bool]int                      `koanf:"by_bool"`
-	ByFloat map[float64]string                `koanf:"by_float"`
-	ByDur   map[time.Duration]string          `koanf:"by_dur"`
-	BySlog  map[slog.Level]string             `koanf:"by_slog"`
-	ByText  map[configtest.TextLevel]mkServer `koanf:"by_text"`
-	ByNamed map[mkNamedLevel]mkServer         `koanf:"by_named"`
-	ByAddr  map[netip.Addr]string             `koanf:"by_addr"`
-	Route   netip.Prefix                      `koanf:"route"`
-	Extra   any                               `koanf:"extra"`
+	ByColor map[mkColor]mkServer              `config:"by_color"`
+	ByLevel map[mkLevel]mkServer              `config:"by_level"`
+	ByName  map[string]mkServer               `config:"by_name"`
+	ByInt   map[int]mkServer                  `config:"by_int"`
+	ByUint  map[uint8]string                  `config:"by_uint"`
+	ByBool  map[bool]int                      `config:"by_bool"`
+	ByFloat map[float64]string                `config:"by_float"`
+	ByDur   map[time.Duration]string          `config:"by_dur"`
+	BySlog  map[slog.Level]string             `config:"by_slog"`
+	ByText  map[configtest.TextLevel]mkServer `config:"by_text"`
+	ByNamed map[mkNamedLevel]mkServer         `config:"by_named"`
+	ByAddr  map[netip.Addr]string             `config:"by_addr"`
+	Route   netip.Prefix                      `config:"route"`
+	Extra   any                               `config:"extra"`
 	Open    struct {
-		Rest map[string]any `koanf:",remain"`
-	} `koanf:"open"`
-	Arr   [2]mkServer `koanf:"arr"`
-	Other int         `koanf:"other"`
+		Rest map[string]any `config:",remain"`
+	} `config:"open"`
+	Arr   [2]mkServer `config:"arr"`
+	Other int         `config:"other"`
 }
 
-// A typed section in a map keyed by any type keeps its koanf:"-" fields
+// A typed section in a map keyed by any type keeps its config:"-" fields
 // through a load, DecodeKey and DecodeEdits, as one in a map keyed by
 // strings or in an array does: the entry is named, and found again, by its
 // key's text.
@@ -268,11 +268,11 @@ func (k *mkTensKey) UnmarshalText(b []byte) error {
 }
 
 type mkReadBackConfig struct {
-	ByFloat map[float64]string       `koanf:"by_float"`
-	ByDur   map[time.Duration]string `koanf:"by_dur"`
-	BySlog  map[slog.Level]string    `koanf:"by_slog"`
-	ByBool  map[bool]string          `koanf:"by_bool"`
-	ByTens  map[mkTensKey]string     `koanf:"by_tens"`
+	ByFloat map[float64]string       `config:"by_float"`
+	ByDur   map[time.Duration]string `config:"by_dur"`
+	BySlog  map[slog.Level]string    `config:"by_slog"`
+	ByBool  map[bool]string          `config:"by_bool"`
+	ByTens  map[mkTensKey]string     `config:"by_tens"`
 }
 
 // Text names an entry only when its key is one a map holds and finds again:
@@ -367,7 +367,7 @@ func readHookLevel(from, to reflect.Type, data any) (any, error) {
 // the source wrote it.
 func TestMapKeys_AnEntryOnlyAHookReadsIsNamedAsWritten(t *testing.T) {
 	type cfg struct {
-		Levels map[mkHookLevel]mkServer `koanf:"levels"`
+		Levels map[mkHookLevel]mkServer `config:"levels"`
 	}
 	_, err := CanonicalKey[cfg](`levels["low"]`)
 	require.ErrorIs(t, err, ErrKey, "CanonicalKey reads keys without the hook")
@@ -427,14 +427,14 @@ func TestMapKeys_ChangesNameEntriesByKeyText(t *testing.T) {
 }
 
 type mkValidated struct {
-	Host string `koanf:"host" validate:"required"`
+	Host string `config:"host" validate:"required"`
 }
 
 type mkValidatedConfig struct {
-	Named map[mkNamedLevel]mkValidated         `koanf:"named" validate:"dive"`
-	Text  map[configtest.TextLevel]mkValidated `koanf:"text" validate:"dive"`
-	Plain map[mkLevel]mkValidated              `koanf:"plain" validate:"dive"`
-	Port  int                                  `koanf:"port" default:"1" validate:"min=1"`
+	Named map[mkNamedLevel]mkValidated         `config:"named" validate:"dive"`
+	Text  map[configtest.TextLevel]mkValidated `config:"text" validate:"dive"`
+	Plain map[mkLevel]mkValidated              `config:"plain" validate:"dive"`
+	Port  int                                  `config:"port" default:"1" validate:"min=1"`
 }
 
 // A validation failure inside a map entry names the entry by its key's

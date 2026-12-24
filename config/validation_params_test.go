@@ -10,39 +10,39 @@ import (
 )
 
 type paramsLimits struct {
-	Low  int `koanf:"low"`
-	High int `koanf:"high" validate:"gtefield=Low"`
+	Low  int `config:"low"`
+	High int `config:"high" validate:"gtefield=Low"`
 }
 
 type paramsShared struct {
-	Mode string `koanf:"mode"`
+	Mode string `config:"mode"`
 }
 
 type paramsCfg struct {
-	paramsShared `koanf:",squash"`
+	paramsShared `config:",squash"`
 
-	MinWait time.Duration `koanf:"min_wait"`
-	MaxWait time.Duration `koanf:"max_wait" validate:"gtefield=MinWait"`
+	MinWait time.Duration `config:"min_wait"`
+	MaxWait time.Duration `config:"max_wait" validate:"gtefield=MinWait"`
 
 	Store struct {
-		Type   string `koanf:"type"`
-		Bucket string `koanf:"bucket" validate:"required_if=Type s3"`
-		Region string `koanf:"region" validate:"required_unless=Type local"`
-		Owner  string `koanf:"owner" validate:"required_with=Bucket Region"`
-		Notes  string `koanf:"notes" validate:"excluded_with_all=Bucket Region"`
-	} `koanf:"store"`
+		Type   string `config:"type"`
+		Bucket string `config:"bucket" validate:"required_if=Type s3"`
+		Region string `config:"region" validate:"required_unless=Type local"`
+		Owner  string `config:"owner" validate:"required_with=Bucket Region"`
+		Notes  string `config:"notes" validate:"excluded_with_all=Bucket Region"`
+	} `config:"store"`
 
-	Limits paramsLimits   `koanf:"limits"`
-	Pools  []paramsLimits `koanf:"pools" validate:"dive"`
-	Cap    int            `koanf:"cap" validate:"ltecsfield=Limits.High"`
-	Label  string         `koanf:"label" validate:"fieldcontains=Mode"`
-	Proxy  string         `koanf:"proxy" validate:"required_if=Mode 'via proxy'"`
-	Unseen string         `koanf:"unseen" validate:"eqfield=Missing"`
+	Limits paramsLimits   `config:"limits"`
+	Pools  []paramsLimits `config:"pools" validate:"dive"`
+	Cap    int            `config:"cap" validate:"ltecsfield=Limits.High"`
+	Label  string         `config:"label" validate:"fieldcontains=Mode"`
+	Proxy  string         `config:"proxy" validate:"required_if=Mode 'via proxy'"`
+	Unseen string         `config:"unseen" validate:"eqfield=Missing"`
 
-	Secret  string `koanf:"secret" sensitive:"true"`
-	Backup  string `koanf:"backup" validate:"required_if=Secret open"`
-	Mirror  string `koanf:"mirror" validate:"nefield=Secret"`
-	Contact string `koanf:"contact" validate:"required_without_all=Secret Mode"`
+	Secret  string `config:"secret" sensitive:"true"`
+	Backup  string `config:"backup" validate:"required_if=Secret open"`
+	Mirror  string `config:"mirror" validate:"nefield=Secret"`
+	Contact string `config:"contact" validate:"required_without_all=Secret Mode"`
 }
 
 // A summary names the fields a cross-field rule refers to by key, as it
@@ -103,24 +103,24 @@ func TestValidation_NamesFieldListParamsByKey(t *testing.T) {
 }
 
 type rootSection struct {
-	Port int `koanf:"port" validate:"min=1"`
+	Port int `config:"port" validate:"min=1"`
 }
 
 // unnamedRoot has no type name, so the validator's namespaces for it start
 // at the field: DB.Port, not unnamedRoot.DB.Port.
 type unnamedRoot = struct {
-	Port    int          `koanf:"port"`
-	Min     int          `koanf:"min"`
-	Max     int          `koanf:"max" validate:"gtefield=Min"`
-	DB      rootSection  `koanf:"db"`
-	Section *diveSection `koanf:"section"`
+	Port    int          `config:"port"`
+	Min     int          `config:"min"`
+	Max     int          `config:"max" validate:"gtefield=Min"`
+	DB      rootSection  `config:"db"`
+	Section *diveSection `config:"section"`
 }
 
 // genericRoot's type name holds its type argument's: genericRoot[time.Duration].
 type genericRoot[T any] struct {
-	Value T           `koanf:"value"`
-	Port  int         `koanf:"port"`
-	DB    rootSection `koanf:"db"`
+	Value T           `config:"value"`
+	Port  int         `config:"port"`
+	DB    rootSection `config:"db"`
 }
 
 // A failure is named by its own key under a root type of any name: one with

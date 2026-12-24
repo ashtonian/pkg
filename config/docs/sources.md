@@ -105,9 +105,9 @@ A `default` tag says what a field defaults to wherever its type appears. For a d
 
 ```go
 type QueueConfig struct {
-	Channel string `koanf:"channel"`
-	Topic   string `koanf:"topic"`
-	Retries int    `koanf:"retries" default:"3"`
+	Channel string `config:"channel"`
+	Topic   string `config:"topic"`
+	Retries int    `config:"retries" default:"3"`
 }
 
 func (q *QueueConfig) SetDefaults() {
@@ -116,21 +116,21 @@ func (q *QueueConfig) SetDefaults() {
 }
 
 type Broker struct {
-	Host string `koanf:"host"`
-	User string `koanf:"user" default:"guest"`
+	Host string `config:"host"`
+	User string `config:"user" default:"guest"`
 }
 
 type Brokers struct {
-	Primary   Broker `koanf:"primary"`
-	Secondary Broker `koanf:"secondary"`
+	Primary   Broker `config:"primary"`
+	Secondary Broker `config:"secondary"`
 }
 
 // Only the primary broker has a default host.
 func (b *Brokers) SetDefaults() { b.Primary.Host = "tcp://localhost:1883" }
 
 type Worker struct {
-	Queue   QueueConfig `koanf:"queue"`
-	Brokers Brokers     `koanf:"brokers"`
+	Queue   QueueConfig `config:"queue"`
+	Brokers Brokers     `config:"brokers"`
 }
 
 // The worker's own channel and topic; every other queue field keeps its tag.
@@ -194,7 +194,7 @@ section or map, as `WithDefaults` sets them, so `addresses["first"]` set to
 as a null written in any source does. An index edits that element of
 the defaults' list. A key beneath a value decoded from text, such as a
 `netip.Prefix`, names nothing config reads. A key a section's
-`koanf:",remain"` field collects is a key like any other, and so is an entry
+`config:",remain"` field collects is a key like any other, and so is an entry
 of a map keyed by any type with text (see [map entries](schema.md#map-entries)):
 `ports["80"].port`, `levels["WARN"].host`, its fields resolving through
 aliases and case as any section's do. A map keyed by a named type is
@@ -280,7 +280,7 @@ and never a value. A `validate` tag the default validator cannot apply is
 failure no candidate is returned. The baseline is only read, and the
 candidate shares nothing with it or with the edits. The candidate is decoded
 afresh from the baseline's keys, so an unexported field is zero in it; an
-exported `koanf:"-"` field, which no key reaches, holds a copy of the
+exported `config:"-"` field, which no key reaches, holds a copy of the
 baseline's, as a typed section's does in a load, unless an edit replaces
 what holds it. `WithDefaults` applies only when
 the baseline is `nil`; otherwise the options apply as they do to `CheckKey`.
@@ -412,7 +412,7 @@ keys the load-wide handler accepts.
 
 A key is unknown exactly as for `WithUnknownKeys`: the decoder leaves it
 unused as it decodes the merged sources. A key beneath an interface, one a
-`koanf:",remain"` field collects, and the keys a self-decoding value or a
+`config:",remain"` field collects, and the keys a self-decoding value or a
 decode hook reads are not unknown. An entry naming nothing config reads is,
 and under `WithInvalidEntries` on the same source so are the keys inside a
 withheld entry's value. A key is claimed only when every source that set
@@ -511,7 +511,7 @@ An empty variable is not set, whatever the type of the field it names. `APP_PORT
 
 A value is text, read by its field's type: `APP_PORT=0080` is 80, and `APP_MODE=644` is mode `0644` for an `fs.FileMode`. See [numbers as text](schema.md#numbers-as-text).
 
-An `env` tag adds variables a key reads as written, without the prefix, for names a platform or another tool sets: `Port int koanf:"port" env:"PORT"` reads `APP_PORT`, then `PORT`. Every prefixed variable wins, then the first set in the tag's list. Tagged variables are read only when `WithEnvPrefix` turns the environment on; a tag on a section, on a field of a list element or map entry, or naming a variable another field names fails with `ErrSchema`.
+An `env` tag adds variables a key reads as written, without the prefix, for names a platform or another tool sets: `Port int config:"port" env:"PORT"` reads `APP_PORT`, then `PORT`. Every prefixed variable wins, then the first set in the tag's list. Tagged variables are read only when `WithEnvPrefix` turns the environment on; a tag on a section, on a field of a list element or map entry, or naming a variable another field names fails with `ErrSchema`.
 
 Setting a whole map and an entry beneath it in the same environment layer fails with `ErrValidation`, naming both variables; choose one form.
 
@@ -519,12 +519,12 @@ A field tagged `format:"json"` takes its whole value from one variable, as JSON 
 
 ```go
 type Route struct {
-	Path    string        `koanf:"path"`
-	Timeout time.Duration `koanf:"timeout" default:"30s"`
+	Path    string        `config:"path"`
+	Timeout time.Duration `config:"timeout" default:"30s"`
 }
 
 type AppConfig struct {
-	Routes []Route `koanf:"routes" format:"json"`
+	Routes []Route `config:"routes" format:"json"`
 }
 ```
 
@@ -601,8 +601,8 @@ Mark a field that names other variables with `envref:"true"`:
 
 ```go
 type DBConfig struct {
-	PasswordEnv string   `koanf:"password_env" envref:"true"`
-	FallbackEnv []string `koanf:"fallback_env" envref:"true"`
+	PasswordEnv string   `config:"password_env" envref:"true"`
+	FallbackEnv []string `config:"fallback_env" envref:"true"`
 }
 ```
 

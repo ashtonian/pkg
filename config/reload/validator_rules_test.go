@@ -28,24 +28,24 @@ func TestDefaultValidator_ReloaderRefusesUnreadableRules(t *testing.T) {
 }
 
 type applyBadParamCfg struct {
-	Count int `koanf:"count" validate:"min=abc"`
+	Count int `config:"count" validate:"min=abc"`
 }
 
 type applyLenOnBoolCfg struct {
-	On bool `koanf:"on" validate:"len=3"`
+	On bool `config:"on" validate:"len=3"`
 }
 
 type applyOneOfOnFloatCfg struct {
-	Ratio float64 `koanf:"ratio" validate:"oneof=1 2"`
+	Ratio float64 `config:"ratio" validate:"oneof=1 2"`
 }
 
 type applyRequiredIfCfg struct {
-	Mode  string `koanf:"mode"`
-	Count int    `koanf:"count" validate:"required_if=Mode"`
+	Mode  string `config:"mode"`
+	Count int    `config:"count" validate:"required_if=Mode"`
 }
 
 type applyDynamicCfg struct {
-	Plugin any `koanf:"plugin"`
+	Plugin any `config:"plugin"`
 }
 
 type applyDynamicPlugin struct {

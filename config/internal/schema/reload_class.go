@@ -37,7 +37,7 @@ func fieldReload(sf reflect.StructField, parents []reflect.StructField) string {
 // checkReloadTags refuses an invalid reload class, and reload tags on a
 // section type two keys reach, which the tags would claim for both. It checks
 // every declaration on every route through view's type, the inline owners a
-// koanf:",squash" tag names included.
+// config:",squash" tag names included.
 func checkReloadTags(view *gowalker.Schema) error {
 	paths := map[reflect.Type]string{}
 	var failed error
@@ -65,7 +65,7 @@ func checkReloadTags(view *gowalker.Schema) error {
 		// The declared view skips a remain field, whose class the keys it
 		// collects take.
 		for _, d := range shape.Declarations() {
-			matched := len(d.InlineParents) == 0 && KoanfTag(d.GoField).Has("remain")
+			matched := len(d.InlineParents) == 0 && ConfigTag(d.GoField).Has("remain")
 			if matched {
 				err := tagged(d.GoField)
 				if err != nil {

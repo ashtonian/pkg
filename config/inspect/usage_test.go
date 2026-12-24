@@ -14,16 +14,16 @@ import (
 )
 
 type usageLimits struct {
-	MaxPageSize int `koanf:"max_page_size" default:"50" desc:"Largest page"`
+	MaxPageSize int `config:"max_page_size" default:"50" desc:"Largest page"`
 }
 
 type usageCfg struct {
-	Port     int                    `koanf:"port" default:"8080" desc:"HTTP listen port"`
-	Timeout  time.Duration          `koanf:"timeout" default:"30s"`
-	Name     string                 `koanf:"name" validate:"required"`
-	Password string                 `koanf:"password" default:"hunter2"`
-	Features map[string]usageLimits `koanf:"features"`
-	Labels   map[string]string      `koanf:"labels"`
+	Port     int                    `config:"port" default:"8080" desc:"HTTP listen port"`
+	Timeout  time.Duration          `config:"timeout" default:"30s"`
+	Name     string                 `config:"name" validate:"required"`
+	Password string                 `config:"password" default:"hunter2"`
+	Features map[string]usageLimits `config:"features"`
+	Labels   map[string]string      `config:"labels"`
 }
 
 func TestPrintUsage_Table(t *testing.T) {
@@ -82,17 +82,17 @@ func TestPrintUsage_EnvTemplate(t *testing.T) {
 
 func TestField_SensitiveAndEnvVar(t *testing.T) {
 	type vault struct {
-		Addr string `koanf:"addr"`
+		Addr string `config:"addr"`
 	}
 	type auth struct {
-		Issuer string `koanf:"issuer"`
-		Secret string `koanf:"secret"`
+		Issuer string `config:"issuer"`
+		Secret string `config:"secret"`
 	}
 	type cfg struct {
-		Vault  vault  `koanf:"vault" sensitive:"true"`
-		Auth   auth   `koanf:"auth"`
-		APIKey string `koanf:"api_key"`
-		Host   string `koanf:"host"`
+		Vault  vault  `config:"vault" sensitive:"true"`
+		Auth   auth   `config:"auth"`
+		APIKey string `config:"api_key"`
+		Host   string `config:"host"`
 	}
 	got := map[string]bool{}
 	for _, f := range config.Fields[cfg]() {
@@ -126,8 +126,8 @@ func normalizeSpaces(s string) string {
 // shows on the collection's row; its entries' rows carry none.
 func TestPrintUsage_WithholdsCompositeDefaults(t *testing.T) {
 	type cfg struct {
-		Settings map[string]string `koanf:"settings" default:"password=FAKE_SECRET_VALUE"`
-		Tags     []string          `koanf:"tags" default:"web,api"`
+		Settings map[string]string `config:"settings" default:"password=FAKE_SECRET_VALUE"`
+		Tags     []string          `config:"tags" default:"web,api"`
 	}
 	var buf bytes.Buffer
 	require.NoError(t, PrintUsage[cfg]("APP", WithWriter(&buf), WithFormat(FormatJSON)))
@@ -148,8 +148,8 @@ func TestPrintUsage_WithholdsCompositeDefaults(t *testing.T) {
 // out, so sourcing the template cannot set a variable to a placeholder.
 func TestPrintUsage_EnvTemplateCommentsOutWithheldDefaults(t *testing.T) {
 	type cfg struct {
-		Settings map[string]string `koanf:"settings" default:"password=FAKE_SECRET_VALUE"`
-		Any      any               `koanf:"any" default:"FAKE_SECRET_VALUE"`
+		Settings map[string]string `config:"settings" default:"password=FAKE_SECRET_VALUE"`
+		Any      any               `config:"any" default:"FAKE_SECRET_VALUE"`
 	}
 	var buf bytes.Buffer
 	require.NoError(t, PrintUsage[cfg]("APP", WithFormat(FormatEnv), WithWriter(&buf)))
@@ -163,12 +163,12 @@ func TestPrintUsage_EnvTemplateCommentsOutWithheldDefaults(t *testing.T) {
 // remainRow is a slice element whose remain map holds any key a source
 // writes, so a default for the slice is withheld.
 type remainRow struct {
-	Extra map[string]string `koanf:",remain"`
+	Extra map[string]string `config:",remain"`
 }
 
 func TestPrintUsage_WithholdsRemainDefaults(t *testing.T) {
 	type cfg struct {
-		Rows []remainRow `koanf:"rows" default:"[{\"password\":\"FAKE_SECRET_VALUE\"}]"`
+		Rows []remainRow `config:"rows" default:"[{\"password\":\"FAKE_SECRET_VALUE\"}]"`
 	}
 	var buf bytes.Buffer
 	require.NoError(t, PrintUsage[cfg]("APP", WithFormat(FormatJSON), WithWriter(&buf)))
@@ -178,9 +178,9 @@ func TestPrintUsage_WithholdsRemainDefaults(t *testing.T) {
 
 func TestUsage_CatalogMatchesJSONAndSchemaEnums(t *testing.T) {
 	type cfg struct {
-		Mode     string `koanf:"mode" default:"hello world" validate:"oneof='hello world' goodbye" alias:"old_mode" env:"LEGACY_MODE" reload:"live"`
-		Count    int    `koanf:"count" validate:"oneof=1 05 +7"`
-		Password string `koanf:"password" default:"secret-value" validate:"oneof=secret-value other-secret"`
+		Mode     string `config:"mode" default:"hello world" validate:"oneof='hello world' goodbye" alias:"old_mode" env:"LEGACY_MODE" reload:"live"`
+		Count    int    `config:"count" validate:"oneof=1 05 +7"`
+		Password string `config:"password" default:"secret-value" validate:"oneof=secret-value other-secret"`
 	}
 	rows, err := Usage[cfg]("APP")
 	require.NoError(t, err)
@@ -212,18 +212,18 @@ func TestUsage_CatalogMatchesJSONAndSchemaEnums(t *testing.T) {
 }
 
 type usageItem struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 type usageFeature struct {
-	Limit  int               `koanf:"limit"`
-	Labels map[string]string `koanf:"labels"`
+	Limit  int               `config:"limit"`
+	Labels map[string]string `config:"labels"`
 }
 
 type usageVariablesCfg struct {
-	Features map[string]usageFeature `koanf:"features"`
-	ByID     map[int]string          `koanf:"by_id"`
-	Items    []usageItem             `koanf:"items"`
+	Features map[string]usageFeature `config:"features"`
+	ByID     map[int]string          `config:"by_id"`
+	Items    []usageItem             `config:"items"`
 }
 
 func (c *usageVariablesCfg) SetDefaults() { c.Items = []usageItem{{Port: 80}} }
@@ -256,9 +256,9 @@ func TestUsage_NamesOnlyVariablesThatSetAKey(t *testing.T) {
 }
 
 type usageColumnsCfg struct {
-	Level   string        `koanf:"level" default:"info" validate:"oneof=debug info warn" desc:"Log level"`
-	Timeout time.Duration `koanf:"timeout" default:"5s" validate:"min=1s" desc:"Timeout"`
-	Rate    int           `koanf:"rate" default:"10" validate:"oneof=10 20,min=10" desc:"Rate"`
+	Level   string        `config:"level" default:"info" validate:"oneof=debug info warn" desc:"Log level"`
+	Timeout time.Duration `config:"timeout" default:"5s" validate:"min=1s" desc:"Timeout"`
+	Rate    int           `config:"rate" default:"10" validate:"oneof=10 20,min=10" desc:"Rate"`
 }
 
 // A caller's column follows the variables, or the key without a prefix, in
@@ -309,8 +309,8 @@ func TestPrintUsage_Columns(t *testing.T) {
 // The Reload column appears once some key's reload class is not restart.
 func TestPrintUsage_ReloadColumnWhenItInforms(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port" default:"80"`
-		Rate int `koanf:"rate" default:"5" reload:"live"`
+		Port int `config:"port" default:"80"`
+		Rate int `config:"rate" default:"5" reload:"live"`
 	}
 	for _, format := range []string{FormatTable, FormatMarkdown} {
 		var buf bytes.Buffer

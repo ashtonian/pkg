@@ -18,8 +18,8 @@ import (
 )
 
 type validatedCfg struct {
-	Name string `koanf:"name" validate:"required"`
-	Port int    `koanf:"port" default:"8080"`
+	Name string `config:"name" validate:"required"`
+	Port int    `config:"port" default:"8080"`
 }
 
 func TestNewReloader_InitialLoad(t *testing.T) {

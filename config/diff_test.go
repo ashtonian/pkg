@@ -12,24 +12,24 @@ import (
 )
 
 type fieldForInner struct {
-	Port  int    `koanf:"port" desc:"listen port"`
-	Token string `koanf:"token"`
+	Port  int    `config:"port" desc:"listen port"`
+	Token string `config:"token"`
 }
 
 type FieldForSquashed struct {
-	Region string `koanf:"region"`
+	Region string `config:"region"`
 }
 
 type fieldForCfg struct {
-	FieldForSquashed `koanf:",squash"`
-	DB               fieldForInner            `koanf:"db"`
-	Items            []fieldForInner          `koanf:"items"`
-	Named            map[string]fieldForInner `koanf:"named"`
-	Limits           map[string]int           `koanf:"limits"`
-	Fixed            [2]int                   `koanf:"fixed"`
-	Value            any                      `koanf:"value"`
-	Started          time.Time                `koanf:"started"`
-	Secret           fieldForInner            `koanf:"secret" sensitive:"true"`
+	FieldForSquashed `config:",squash"`
+	DB               fieldForInner            `config:"db"`
+	Items            []fieldForInner          `config:"items"`
+	Named            map[string]fieldForInner `config:"named"`
+	Limits           map[string]int           `config:"limits"`
+	Fixed            [2]int                   `config:"fixed"`
+	Value            any                      `config:"value"`
+	Started          time.Time                `config:"started"`
+	Secret           fieldForInner            `config:"secret" sensitive:"true"`
 }
 
 func TestFieldFor(t *testing.T) {
@@ -78,11 +78,11 @@ func TestFieldFor(t *testing.T) {
 
 func TestSchema_RejectsKeysThatCannotBeToldApart(t *testing.T) {
 	type dotted struct {
-		A int `koanf:"a.b"`
+		A int `config:"a.b"`
 	}
 	type twice struct {
-		A int `koanf:"x"`
-		B int `koanf:"x"`
+		A int `config:"x"`
+		B int `config:"x"`
 	}
 	_, err := FieldFor[dotted]("a")
 	require.ErrorIs(t, err, ErrSchema)

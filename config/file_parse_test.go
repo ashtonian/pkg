@@ -12,14 +12,14 @@ import (
 )
 
 type yamlDatabase struct {
-	Host string `koanf:"host" default:"localhost"`
-	Port int    `koanf:"port" default:"5432"`
+	Host string `config:"host" default:"localhost"`
+	Port int    `config:"port" default:"5432"`
 }
 
 type yamlConfig struct {
-	Port    int          `koanf:"port" default:"8080"`
-	Primary yamlDatabase `koanf:"primary"`
-	Replica yamlDatabase `koanf:"replica"`
+	Port    int          `config:"port" default:"8080"`
+	Primary yamlDatabase `config:"primary"`
+	Replica yamlDatabase `config:"replica"`
 }
 
 // loadNamed loads body from a file called name, whose path it returns.

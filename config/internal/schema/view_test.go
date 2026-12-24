@@ -11,10 +11,10 @@ import (
 
 func TestViewAccessPreservesCapabilitiesAndMissingState(t *testing.T) {
 	type Inner struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type config struct {
-		*Inner `koanf:",squash" sensitive:"true"`
+		*Inner `config:",squash" sensitive:"true"`
 	}
 	n, err := Root(reflect.TypeFor[config]())
 	require.NoError(t, err)

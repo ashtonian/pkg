@@ -17,7 +17,7 @@ import (
 // live source is reported and the reload still publishes.
 func TestUnknownKeys_HandlerRunsOnReload(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	var mu sync.Mutex
 	settings := map[string]any{"port": 1}
@@ -54,7 +54,7 @@ func TestUnknownKeys_HandlerRunsOnReload(t *testing.T) {
 // config in use.
 func TestUnknownKeys_VariableFailsTheReload(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	var mu sync.Mutex
 	environ := []string{"APP_PORT=1"}

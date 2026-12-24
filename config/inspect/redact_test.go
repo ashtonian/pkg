@@ -14,9 +14,9 @@ import (
 )
 
 type shapeConfig struct {
-	Endpoint string            `koanf:"endpoint" sensitive:"false"`
-	Values   []string          `koanf:"values"`
-	Named    map[string]string `koanf:"named"`
+	Endpoint string            `config:"endpoint" sensitive:"false"`
+	Values   []string          `config:"values"`
+	Named    map[string]string `config:"named"`
 }
 
 func TestCredentialShapesAcrossDiagnostics(t *testing.T) {
@@ -62,7 +62,7 @@ func TestCredentialShapesAcrossDiagnostics(t *testing.T) {
 
 func TestCredentialDefaultsAreWithheldInsteadOfChangingTemplates(t *testing.T) {
 	type settings struct {
-		Endpoint string `koanf:"endpoint" default:"https://alice:example-password@api.test/path"`
+		Endpoint string `config:"endpoint" default:"https://alice:example-password@api.test/path"`
 	}
 	rows, err := Usage[settings]("")
 	require.NoError(t, err)

@@ -49,7 +49,7 @@ func TestProvenance_AllLayersAndEqualAssignments(t *testing.T) {
 	assert.Equal(t, origin(SourceFile, file), p["db.password"])
 }
 
-// The merge is koanf's: maps merge entry by entry, an empty map changes
+// Maps merge entry by entry, an empty map changes
 // nothing, a list is replaced whole, and an explicit null is the source's.
 func TestProvenance_MapMergeListReplaceNull(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
@@ -82,8 +82,8 @@ func TestProvenance_MapMergeListReplaceNull(t *testing.T) {
 // as a one-element list is that element.
 func TestProvenance_ElementDefaultsAndReshaping(t *testing.T) {
 	type cfg struct {
-		Items map[string]configtest.ProvenanceItem `koanf:"items"`
-		List  []configtest.ProvenanceItem          `koanf:"list"`
+		Items map[string]configtest.ProvenanceItem `config:"items"`
+		List  []configtest.ProvenanceItem          `config:"list"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "items:\n  audit:\n    port: 1\nlist:\n  port: 2\n")
@@ -168,11 +168,11 @@ func TestProvenance_Transforms(t *testing.T) {
 	assert.Equal(t, origin(SourceZero, ""), p["region"])
 }
 
-// A map keyed by anything but strings merges as koanf merges it — by its
-// keys' text, entry by entry — and is attributed the same way.
+// A map keyed by anything but strings merges like one keyed by strings, by its
+// keys' text, entry by entry, and is attributed the same way.
 func TestProvenance_NormalizedMaps(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
+		Labels map[string]string `config:"labels"`
 	}
 	base := &originProvider{data: map[string]any{"labels": map[any]any{"old": "base"}}}
 	over := &originProvider{data: map[string]any{"labels": map[any]any{"new": "override"}}}
@@ -188,8 +188,8 @@ func TestProvenance_NormalizedMaps(t *testing.T) {
 // maps decoded into a map.
 func TestProvenance_ListElementDefaults(t *testing.T) {
 	type cfg struct {
-		List []configtest.ProvenanceItem          `koanf:"list"`
-		Rows map[string]configtest.ProvenanceItem `koanf:"rows"`
+		List []configtest.ProvenanceItem          `config:"list"`
+		Rows map[string]configtest.ProvenanceItem `config:"rows"`
 	}
 	p := configtest.MapSource{
 		"list": []any{map[string]any{"port": 3}},
@@ -208,8 +208,8 @@ func TestProvenance_ListElementDefaults(t *testing.T) {
 // A decode hook that rebuilds a map leaves what is in it untraceable.
 func TestProvenance_DecodeHookRebuildingIsInexact(t *testing.T) {
 	type cfg struct {
-		Left  string `koanf:"left"`
-		Right string `koanf:"right"`
+		Left  string `config:"left"`
+		Right string `config:"right"`
 	}
 	swap := func(from, to reflect.Type, v any) (any, error) {
 		typeFor := reflect.TypeFor[cfg]()
@@ -241,8 +241,8 @@ func TestProvenance_DecodeHookRebuildingIsInexact(t *testing.T) {
 // source set leaves it the zero value's, transformed.
 func TestProvenance_HookSetKeysKeepTheirInput(t *testing.T) {
 	type cfg struct {
-		Region string            `koanf:"region"`
-		Labels map[string]string `koanf:"labels"`
+		Region string            `config:"region"`
+		Labels map[string]string `config:"labels"`
 	}
 	snap, err := LoadSnapshot[cfg](t.Context(),
 		WithDefaults(map[string]any{"labels.left": "from-default"}),
@@ -264,8 +264,8 @@ func TestProvenance_HookSetKeysKeepTheirInput(t *testing.T) {
 // spellings of one key cannot name two sources.
 func TestProvenance_AnnotationsAreChecked(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
-		Extra  any               `koanf:"extra"`
+		Labels map[string]string `config:"labels"`
+		Extra  any               `config:"extra"`
 	}
 	load := func(data map[string]any, annotations map[string]Source) error {
 		_, err := LoadSnapshot[cfg](t.Context(), WithBaseProvider(&originProvider{data: data, annotations: annotations}, nil), WithSkipValidation())

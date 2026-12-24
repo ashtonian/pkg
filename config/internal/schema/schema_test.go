@@ -10,16 +10,16 @@ import (
 // section or element in hand.
 func TestSchema_CompilesOnlyTheRoot(t *testing.T) {
 	type section struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type entry struct {
-		Name string `koanf:"name"`
+		Name string `config:"name"`
 	}
 	type cfg struct {
-		Server section            `koanf:"server"`
-		Items  []entry            `koanf:"items"`
-		ByName map[string]*entry  `koanf:"by_name"`
-		Nested map[string][]entry `koanf:"nested"`
+		Server section            `config:"server"`
+		Items  []entry            `config:"items"`
+		ByName map[string]*entry  `config:"by_name"`
+		Nested map[string][]entry `config:"nested"`
 	}
 	before := configView.CacheStats().Entries
 	root, err := Root(reflect.TypeFor[cfg]())

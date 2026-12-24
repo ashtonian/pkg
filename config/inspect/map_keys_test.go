@@ -12,11 +12,11 @@ import (
 // that text.
 func TestMapKeys_PrintsNameEntriesByKeyText(t *testing.T) {
 	type server struct {
-		Host string `koanf:"host"`
+		Host string `config:"host"`
 	}
 	type cfg struct {
-		ByInt map[int]server           `koanf:"by_int"`
-		ByDur map[time.Duration]string `koanf:"by_dur"`
+		ByInt map[int]server           `config:"by_int"`
+		ByDur map[time.Duration]string `config:"by_dur"`
 	}
 	printed, err := RedactedMapChecked(&cfg{
 		ByInt: map[int]server{80: {Host: "b"}},

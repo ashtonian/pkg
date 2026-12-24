@@ -15,15 +15,15 @@ import (
 )
 
 type redactInner struct {
-	Value string `koanf:"value"`
+	Value string `config:"value"`
 }
 
 type redactContainers struct {
-	Block  redactInner            `koanf:"block" sensitive:"true"`
-	Ptr    *redactInner           `koanf:"ptr" sensitive:"true"`
-	Blocks []redactInner          `koanf:"blocks" sensitive:"true"`
-	ByName map[string]redactInner `koanf:"by_name" sensitive:"true"`
-	Plain  redactInner            `koanf:"plain"`
+	Block  redactInner            `config:"block" sensitive:"true"`
+	Ptr    *redactInner           `config:"ptr" sensitive:"true"`
+	Blocks []redactInner          `config:"blocks" sensitive:"true"`
+	ByName map[string]redactInner `config:"by_name" sensitive:"true"`
+	Plain  redactInner            `config:"plain"`
 }
 
 func newRedactContainers() redactContainers {
@@ -66,9 +66,9 @@ func TestRedaction_SensitiveContainerTag(t *testing.T) {
 }
 
 type redactLoop struct {
-	Name     string      `koanf:"name"`
-	Password string      `koanf:"password"`
-	Next     *redactLoop `koanf:"next"`
+	Name     string      `config:"name"`
+	Password string      `config:"password"`
+	Next     *redactLoop `config:"next"`
 }
 
 func TestRedaction_PointerCycleTerminates(t *testing.T) {
@@ -87,8 +87,8 @@ func TestRedaction_PointerCycleTerminates(t *testing.T) {
 func TestPrintRedacted_PointerLeafPrintsValue(t *testing.T) {
 	port := 8443
 	cfg := struct {
-		Port  *int `koanf:"port"`
-		Unset *int `koanf:"unset"`
+		Port  *int `config:"port"`
+		Unset *int `config:"unset"`
 	}{Port: &port}
 
 	m := RedactedMap(cfg)
@@ -110,7 +110,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errWriteFailed }
 // export looked successful.
 func TestPrintRedacted_ReturnsWriterError(t *testing.T) {
 	cfg := struct {
-		Host string `koanf:"host" desc:"server host"`
+		Host string `config:"host" desc:"server host"`
 	}{Host: "h"}
 
 	for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
@@ -145,7 +145,7 @@ func TestPrintRedacted_UnknownFormat(t *testing.T) {
 // map was printed whole.
 func TestRedaction_DynamicMapKeys(t *testing.T) {
 	cfg := struct {
-		Settings map[string]any `koanf:"settings"`
+		Settings map[string]any `config:"settings"`
 	}{Settings: map[string]any{
 		"password": "SECRET_TOP",
 		"region":   "us",
@@ -186,11 +186,11 @@ func (k *keyPair) UnmarshalText(b []byte) error {
 
 func TestRedaction_SelfDecodedStructHoldingACredential(t *testing.T) {
 	type cfg struct {
-		Signing keyPair   `koanf:"signing"`
-		Rotated []keyPair `koanf:"rotated"`
-		Empty   []keyPair `koanf:"empty"`
-		Started time.Time `koanf:"started"`
-		DSN     string    `koanf:"dsn"`
+		Signing keyPair   `config:"signing"`
+		Rotated []keyPair `config:"rotated"`
+		Empty   []keyPair `config:"empty"`
+		Started time.Time `config:"started"`
+		DSN     string    `config:"dsn"`
 	}
 	c := &cfg{
 		Signing: keyPair{Public: "pub", Private: "SECRET_PRIVATE"},

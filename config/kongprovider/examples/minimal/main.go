@@ -12,8 +12,8 @@ import (
 
 // AppConfig is the schema: Kong makes --port and --log-level of it.
 type AppConfig struct {
-	Port     int    `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-	LogLevel string `koanf:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Port     int    `koanf:"port" config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+	LogLevel string `koanf:"log_level" config:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
 }
 
 type CLI struct {

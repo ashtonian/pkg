@@ -91,7 +91,7 @@ func textCapableType(t reflect.Type, seen map[reflect.Type]bool) bool {
 // value beneath it: a struct field tagged sensitive:"true" or named like a
 // credential, or a map or interface, whose keys are only known per value.
 // Every exported field counts — of a struct decoded from text as much as of
-// any other, and a koanf:",remain" field's map — because a custom decoder
+// any other, and a config:",remain" field's map — because a custom decoder
 // may fill any of them. A type already being inspected adds nothing.
 func MayHoldSensitive(t reflect.Type, seen map[reflect.Type]bool) bool {
 	t = DerefType(t)

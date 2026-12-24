@@ -24,7 +24,7 @@ import (
 //
 // A key is unknown exactly as [WithUnknownKeys] describes: the decoder
 // leaves it unused as it decodes the merged sources, so a key beneath an
-// interface, one a koanf:",remain" field collects and one a self-decoding
+// interface, one a config:",remain" field collects and one a self-decoding
 // value or a decode hook consumes are not. An entry of [WithBaseEntries] or
 // [WithOverrideEntries] naming nothing config reads is unknown as well,
 // and under [WithInvalidEntries] so are the keys inside a withheld

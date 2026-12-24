@@ -21,9 +21,9 @@ import (
 // AppConfig: the listener's settings take effect at start, the greeting on
 // every request.
 type AppConfig struct {
-	Addr            string        `koanf:"addr" default:":8080" desc:"Listen address"`
-	ShutdownTimeout time.Duration `koanf:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
-	Greeting        string        `koanf:"greeting" default:"hello" validate:"required" desc:"What GET / answers"`
+	Addr            string        `koanf:"addr" config:"addr" default:":8080" desc:"Listen address"`
+	ShutdownTimeout time.Duration `koanf:"shutdown_timeout" config:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
+	Greeting        string        `koanf:"greeting" config:"greeting" default:"hello" validate:"required" desc:"What GET / answers"`
 }
 
 type ServeCmd struct {

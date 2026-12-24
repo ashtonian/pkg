@@ -13,12 +13,12 @@ import (
 
 func TestUnknownInput_AdjacentTranspositions(t *testing.T) {
 	type mail struct {
-		From string `koanf:"from"`
-		Port int    `koanf:"port"`
-		Host string `koanf:"host"`
+		From string `config:"from"`
+		Port int    `config:"port"`
+		Host string `config:"host"`
 	}
 	type cfg struct {
-		Mail mail `koanf:"mail"`
+		Mail mail `config:"mail"`
 	}
 	_, err := Decode[cfg](t.Context(), map[string]any{"mail": map[string]any{"prot": 25, "hots": "localhost"}})
 	var unknown *UnknownKeysError
@@ -36,12 +36,12 @@ func TestUnknownInput_AdjacentTranspositions(t *testing.T) {
 
 func TestUnknownInput_ReferencedVariables(t *testing.T) {
 	type ref struct {
-		Name string `koanf:"name" envref:"true"`
+		Name string `config:"name" envref:"true"`
 	}
 	type cfg struct {
-		PasswordEnv string   `koanf:"password_env" envref:"true"`
-		Names       []string `koanf:"names" envref:"true"`
-		Items       []ref    `koanf:"items"`
+		PasswordEnv string   `config:"password_env" envref:"true"`
+		Names       []string `config:"names" envref:"true"`
+		Items       []ref    `config:"items"`
 	}
 	var report *UnknownKeysError
 	got, err := Decode[cfg](t.Context(), map[string]any{"password_env": "APP_PASSWORD", "names": []string{"APP_FIRST", "APP_SECOND"}, "items": []any{map[string]any{"name": "APP_ITEM"}}},
@@ -59,11 +59,11 @@ func TestUnknownInput_ReferencedVariables(t *testing.T) {
 
 func TestUnknownInput_ClaimsAndEffectiveReferences(t *testing.T) {
 	type ref struct {
-		Name string `koanf:"name" envref:"true"`
+		Name string `config:"name" envref:"true"`
 	}
 	type cfg struct {
-		Name string         `koanf:"name" envref:"true" default:"APP_DEFAULT" env:"ref"`
-		Refs map[string]ref `koanf:"refs"`
+		Name string         `config:"name" envref:"true" default:"APP_DEFAULT" env:"ref"`
+		Refs map[string]ref `config:"refs"`
 	}
 	var report *UnknownKeysError
 	opts := []Option{WithEnvPrefix("APP"), WithKnownVariables("APP_KNOWN"), WithVariableFilter(func(name string) bool {
@@ -90,15 +90,15 @@ func TestUnknownInput_ClaimsAndEffectiveReferences(t *testing.T) {
 
 func TestUnknownInput_InvalidReferencesAreSchemaErrors(t *testing.T) {
 	_, err := FieldsChecked[struct {
-		Value int `koanf:"value" envref:"true"`
+		Value int `config:"value" envref:"true"`
 	}]()
 	require.ErrorIs(t, err, ErrSchema)
 	_, err = FieldsChecked[struct {
-		Value string `koanf:"value" envref:"yes"`
+		Value string `config:"value" envref:"yes"`
 	}]()
 	require.ErrorIs(t, err, ErrSchema)
 	_, err = FieldsChecked[struct {
-		Ignored int `koanf:"-" envref:"true"`
+		Ignored int `config:"-" envref:"true"`
 	}]()
 	require.NoError(t, err)
 }
@@ -107,7 +107,7 @@ func TestUnknownInput_InvalidReferencesAreSchemaErrors(t *testing.T) {
 // handler fails with nor the log of one whose handler accepts the rest.
 func TestUnknownInput_ClaimsFilterDiagnostics(t *testing.T) {
 	type cfg struct {
-		Reference string `koanf:"reference" envref:"true" default:"APP_SECRET"`
+		Reference string `config:"reference" envref:"true" default:"APP_SECRET"`
 	}
 	for _, handler := range []bool{false, true} {
 		var out bytes.Buffer

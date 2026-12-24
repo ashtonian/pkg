@@ -6,13 +6,13 @@ Typed configuration for long-running Go services, declared as one tagged Go stru
 
 ```go
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-	MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1,max=500" desc:"Connection pool size"`
-	Password string `koanf:"password" validate:"required" secret:"prod/db#password" desc:"Database password"`
+	Host     string `config:"host" default:"localhost" desc:"Database host"`
+	MaxConns int    `config:"max_conns" default:"25" validate:"min=1,max=500" desc:"Connection pool size"`
+	Password string `config:"password" validate:"required" secret:"prod/db#password" desc:"Database password"`
 }
 
 type AppConfig struct {
-	DB DBConfig `koanf:"db"`
+	DB DBConfig `config:"db"`
 }
 ```
 

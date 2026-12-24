@@ -25,22 +25,22 @@ import (
 )
 
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost"`
-	User     string `koanf:"user" secret:"db#username"`
-	Password string `koanf:"password" secret:"db#password" validate:"required"`
+	Host     string `config:"host" default:"localhost"`
+	User     string `config:"user" secret:"db#username"`
+	Password string `config:"password" secret:"db#password" validate:"required"`
 }
 
 type AppConfig struct {
-	DB         DBConfig `koanf:"db"`
-	WebhookKey string   `koanf:"webhook_key" secret:"webhook-key,optional"` // a dev file may set it instead
+	DB         DBConfig `config:"db"`
+	WebhookKey string   `config:"webhook_key" secret:"webhook-key,optional"` // a dev file may set it instead
 }
 
 // BootConfig is what the process needs before it can reach the store, from
 // the BOOT_* variables.
 type BootConfig struct {
-	SecretPrefix  string        `koanf:"secret_prefix" validate:"required"` // e.g. prod/app/
-	FetchTimeout  time.Duration `koanf:"fetch_timeout" default:"10s" validate:"min=1ms"`
-	RotationCheck time.Duration `koanf:"rotation_check" default:"15m" validate:"min=1m"`
+	SecretPrefix  string        `config:"secret_prefix" validate:"required"` // e.g. prod/app/
+	FetchTimeout  time.Duration `config:"fetch_timeout" default:"10s" validate:"min=1ms"`
+	RotationCheck time.Duration `config:"rotation_check" default:"15m" validate:"min=1m"`
 }
 
 // secretValues is the part of the Secrets Manager client a fetch uses.

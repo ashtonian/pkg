@@ -127,7 +127,7 @@ func TestEncoder_ReuseMatchesFresh(t *testing.T) {
 // An input a key edit set in a list element is named by its element's key.
 func TestShadow_NamesTheListElementAnEntrySet(t *testing.T) {
 	type cfg struct {
-		Pool []configtest.EditServer `koanf:"pool"`
+		Pool []configtest.EditServer `config:"pool"`
 	}
 	entries := WithBaseEntries(func(context.Context) (map[string]any, error) {
 		stored := map[string]any{"pool[0].port": 7}

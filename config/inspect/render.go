@@ -405,7 +405,7 @@ func (n *outNode) plain() any {
 // from (a duration as "30s", a time as its text) — with every sensitive value
 // replaced by "[REDACTED]", as [PrintRedacted] judges it; a sensitive map,
 // list or interface is replaced whole, its keys included, and so are the
-// keys a sensitive koanf:",remain" field collects, as the "[*]" entry of
+// keys a sensitive config:",remain" field collects, as the "[*]" entry of
 // their section. Marshal it with any koanf parser to show a loaded config as
 // YAML, JSON, TOML or dotenv. Loading supported finite values back gives the
 // same config, apart from redaction; [Tree] describes the scalar and cycle
@@ -431,7 +431,7 @@ func RedactedTreeChecked(cfg any) (map[string]any, error) {
 // types without a scalar/text representation return [config.ErrSchema]; MarshalText
 // errors are returned with the key. Custom decoders must accept that text.
 // Like [config.Fields], it checks only that a type's structure is sound, so it can
-// export a type whose tags are wrong. Each key a koanf:",remain" field
+// export a type whose tags are wrong. Each key a config:",remain" field
 // collects is a key of its section, sensitive or not.
 func Tree(cfg any) (map[string]any, error) {
 	tree, err := TreeFunc(cfg, nil)
@@ -441,7 +441,7 @@ func Tree(cfg any) (map[string]any, error) {
 // TreeFunc projects cfg into a tree, replacing each leaf with leaf's result.
 // The key uses [config.ParseKey]'s grammar; Field carries the declared metadata.
 // Sensitive maps, lists and interfaces are passed once, whole, including
-// their keys, and so is a sensitive koanf:",remain" field, keyed
+// their keys, and so is a sensitive config:",remain" field, keyed
 // section[*]: a map it returns sets keys of the section, as the field
 // holds them, and anything else is the section's "[*]" entry. A key a
 // remain field that is not sensitive collects is a leaf of its section,

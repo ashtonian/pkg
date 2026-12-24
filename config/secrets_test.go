@@ -16,20 +16,20 @@ import (
 )
 
 type secretsDB struct {
-	Host     string `koanf:"host" default:"localhost"`
-	Password string `koanf:"password" secret:"db/password"`
-	Replica  string `koanf:"replica" secret:"db/password"`
+	Host     string `config:"host" default:"localhost"`
+	Password string `config:"password" secret:"db/password"`
+	Replica  string `config:"replica" secret:"db/password"`
 }
 
 type secretsOpt struct {
-	Key string `koanf:"key" secret:"opt/key"`
+	Key string `config:"key" secret:"opt/key"`
 }
 
 type secretsCfg struct {
-	DB      secretsDB     `koanf:"db"`
-	Workers int           `koanf:"workers" secret:"app/workers"`
-	TTL     time.Duration `koanf:"ttl" secret:"app/ttl"`
-	Opt     *secretsOpt   `koanf:"opt"`
+	DB      secretsDB     `config:"db"`
+	Workers int           `config:"workers" secret:"app/workers"`
+	TTL     time.Duration `config:"ttl" secret:"app/ttl"`
+	Opt     *secretsOpt   `config:"opt"`
 }
 
 func fakeStore(values map[string]string, calls map[string]int) func(context.Context, string) (string, error) {
@@ -81,7 +81,7 @@ func TestSecretsFrom_Failures(t *testing.T) {
 	assert.Contains(t, err.Error(), "the secret does not decode into int")
 
 	type listed struct {
-		Items []secretsDB `koanf:"items"`
+		Items []secretsDB `config:"items"`
 	}
 	_, err = config.Load[listed](t.Context(), config.WithSecretPopulator(config.SecretsFrom(fakeStore(nil, map[string]int{}))))
 	require.ErrorIs(t, err, config.ErrSecretProvider)
@@ -93,7 +93,7 @@ func TestSecretsFrom_UsesTheLoadContext(t *testing.T) {
 	type key struct{}
 	var seen any
 	type cfg struct {
-		Token string `koanf:"token" secret:"t"`
+		Token string `config:"token" secret:"t"`
 	}
 	ctx := context.WithValue(t.Context(), key{}, "load")
 	_, err := config.Load[cfg](ctx, config.WithSecretPopulator(config.SecretsFrom(func(ctx context.Context, _ string) (string, error) {
@@ -109,12 +109,12 @@ func TestSecretsFrom_UsesTheLoadContext(t *testing.T) {
 // store has no such secret or member.
 func TestSecretsFrom_MembersAndOptional(t *testing.T) {
 	type cfg struct {
-		User     string `koanf:"user" secret:"prod/db#username"`
-		Password string `koanf:"password" secret:"prod/db#password"`
-		Port     int    `koanf:"port" secret:"prod/db#port"`
-		Region   string `koanf:"region" secret:"prod/db#region,optional"`
-		APIKey   string `koanf:"api_key" secret:"prod/api,optional"`
-		Plain    string `koanf:"plain" secret:"-"`
+		User     string `config:"user" secret:"prod/db#username"`
+		Password string `config:"password" secret:"prod/db#password"`
+		Port     int    `config:"port" secret:"prod/db#port"`
+		Region   string `config:"region" secret:"prod/db#region,optional"`
+		APIKey   string `config:"api_key" secret:"prod/api,optional"`
+		Plain    string `config:"plain" secret:"-"`
 	}
 	calls := map[string]int{}
 	fetch := func(_ context.Context, ref string) (string, error) {
@@ -143,14 +143,14 @@ func TestSecretsFrom_MembersAndOptional(t *testing.T) {
 	assert.Equal(t, "p", inspect.RedactedMap(got)["plain"], `secret:"-" is not a secret`)
 
 	type required struct {
-		Key string `koanf:"key" secret:"prod/api"`
+		Key string `config:"key" secret:"prod/api"`
 	}
 	_, err = config.Load[required](t.Context(), config.WithSecretPopulator(config.SecretsFrom(fetch)))
 	require.ErrorIs(t, err, config.ErrSecretProvider)
 	require.ErrorIs(t, err, config.ErrSecretNotFound)
 
 	type notJSON struct {
-		Key string `koanf:"key" secret:"plain#field"`
+		Key string `config:"key" secret:"plain#field"`
 	}
 	_, err = config.Load[notJSON](t.Context(), config.WithSecretPopulator(config.SecretsFrom(func(context.Context, string) (string, error) {
 		return "SECRET_RAW", nil
@@ -166,19 +166,19 @@ func TestSecretsFrom_MembersAndOptional(t *testing.T) {
 // and a remain field.
 func TestSecretTagWithoutPopulator(t *testing.T) {
 	type tree struct {
-		Key   string           `koanf:"key" secret:"tree"`
-		Child map[string]*tree `koanf:"child"`
+		Key   string           `config:"key" secret:"tree"`
+		Child map[string]*tree `config:"child"`
 	}
 	type cfg struct {
-		DB     secretsDB            `koanf:"db"`
-		Backup secretsDB            `koanf:"backup"`
-		Opt    *secretsOpt          `koanf:"opt"`
-		Items  []secretsOpt         `koanf:"items"`
-		Tree   tree                 `koanf:"tree"`
-		User   string               `koanf:"user" secret:"prod/db#username"`
-		Dev    string               `koanf:"dev" secret:"dev/key,optional"`
-		Plain  string               `koanf:"plain" secret:"-"`
-		Rest   map[string]secretsDB `koanf:",remain"`
+		DB     secretsDB            `config:"db"`
+		Backup secretsDB            `config:"backup"`
+		Opt    *secretsOpt          `config:"opt"`
+		Items  []secretsOpt         `config:"items"`
+		Tree   tree                 `config:"tree"`
+		User   string               `config:"user" secret:"prod/db#username"`
+		Dev    string               `config:"dev" secret:"dev/key,optional"`
+		Plain  string               `config:"plain" secret:"-"`
+		Rest   map[string]secretsDB `config:",remain"`
 	}
 	_, err := config.Load[cfg](t.Context(), config.WithDefaults(map[string]any{"db.password": "SECRET_FROM_A_FILE"}))
 	require.ErrorIs(t, err, config.ErrSecretProvider)
@@ -192,8 +192,8 @@ func TestSecretTagWithoutPopulator(t *testing.T) {
 // ones that check stored values without filling any do not.
 func TestSecretTagWithoutPopulator_EntryPoints(t *testing.T) {
 	type cfg struct {
-		User     string `koanf:"user" default:"svc"`
-		Password string `koanf:"password" secret:"prod/db#password"`
+		User     string `config:"user" default:"svc"`
+		Password string `config:"password" secret:"prod/db#password"`
 	}
 	const want = `password: secret "prod/db#password" has no populator; add WithSecretPopulator, or mark the tag ,optional to take the value from the sources`
 	values := map[string]any{"user": "app", "password": "SECRET_VALUE"}
@@ -224,7 +224,7 @@ func TestSecretTagWithoutPopulator_EntryPoints(t *testing.T) {
 // An ,optional secret with no populator takes the value the sources set.
 func TestOptionalSecretWithoutPopulator(t *testing.T) {
 	type cfg struct {
-		Password string `koanf:"password" secret:"prod/db#password,optional"`
+		Password string `config:"password" secret:"prod/db#password,optional"`
 	}
 	got, err := config.Decode[cfg](t.Context(), map[string]any{"password": "dev-only"})
 	require.NoError(t, err)
@@ -236,14 +236,14 @@ func TestOptionalSecretWithoutPopulator(t *testing.T) {
 func TestSecretsFrom_RemainField(t *testing.T) {
 	populator := config.WithSecretPopulator(config.SecretsFrom(fakeStore(map[string]string{"db/password": "p", "rest": "r"}, map[string]int{})))
 	type entries struct {
-		Rest map[string]secretsDB `koanf:",remain"`
+		Rest map[string]secretsDB `config:",remain"`
 	}
 	_, err := config.Load[entries](t.Context(), populator)
 	require.ErrorIs(t, err, config.ErrSecretProvider)
 	require.ErrorContains(t, err, `[*].password has secret:"db/password" inside a map or list`)
 
 	type tagged struct {
-		Rest map[string]string `koanf:",remain" secret:"rest"`
+		Rest map[string]string `config:",remain" secret:"rest"`
 	}
 	_, err = config.Load[tagged](t.Context(), populator)
 	require.ErrorIs(t, err, config.ErrSecretProvider)
@@ -254,12 +254,12 @@ func TestSecretsFrom_RemainField(t *testing.T) {
 // secrets in a map of their own.
 func TestSecretsFrom_MapBackedPopulator(t *testing.T) {
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost"`
-		User     string `koanf:"user" secret:"prod/db#username"`
-		Password string `koanf:"password" secret:"prod/db#password"`
+		Host     string `config:"host" default:"localhost"`
+		User     string `config:"user" secret:"prod/db#username"`
+		Password string `config:"password" secret:"prod/db#password"`
 	}
 	type AppConfig struct {
-		DB DBConfig `koanf:"db"`
+		DB DBConfig `config:"db"`
 	}
 	secrets := map[string]string{"prod/db": `{"username":"app","password":"test"}`}
 	populator := config.SecretsFrom(func(_ context.Context, ref string) (string, error) {

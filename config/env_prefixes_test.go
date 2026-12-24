@@ -17,14 +17,14 @@ import (
 )
 
 type layeredDB struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
+	Host string `config:"host"`
+	Port int    `config:"port"`
 }
 
 type layeredCfg struct {
-	DB     layeredDB         `koanf:"db"`
-	Port   int               `koanf:"port" env:"PORT"`
-	Labels map[string]string `koanf:"labels"`
+	DB     layeredDB         `config:"db"`
+	Port   int               `config:"port" env:"PORT"`
+	Labels map[string]string `config:"labels"`
 }
 
 func environ(vars ...string) config.Option {
@@ -125,13 +125,13 @@ func TestEnvPrefixes_UnknownVariables(t *testing.T) {
 }
 
 type publisherCfg struct {
-	QueueURL string            `koanf:"queue_url"`
-	Region   string            `koanf:"region" env:"APP_REGION_NAME"`
-	Topics   map[string]string `koanf:"topics"`
+	QueueURL string            `config:"queue_url"`
+	Region   string            `config:"region" env:"APP_REGION_NAME"`
+	Topics   map[string]string `config:"topics"`
 }
 
 type auditCfg struct {
-	Sink string `koanf:"sink"`
+	Sink string `config:"sink"`
 }
 
 // A load claims what a sibling service's config reads under that service's
@@ -217,8 +217,8 @@ func TestWithVariablesOf_RefusedType(t *testing.T) {
 	assert.Contains(t, err.Error(), "claiming the variables of int")
 
 	type conflicting struct {
-		A string `koanf:"port"`
-		B string `koanf:"PORT"`
+		A string `config:"port"`
+		B string `config:"PORT"`
 	}
 	_, err = config.Load[layeredCfg](t.Context(), config.WithVariablesOf[conflicting]("APP"))
 	require.ErrorIs(t, err, config.ErrSchema)
@@ -229,12 +229,12 @@ func TestWithVariablesOf_RefusedType(t *testing.T) {
 // fails the load naming every reading and where it comes from.
 func TestEnvPrefixes_AmbiguousAcrossPrefixes(t *testing.T) {
 	type worker struct {
-		DB layeredDB `koanf:"db"`
+		DB layeredDB `config:"db"`
 	}
 	type cfg struct {
-		DB     layeredDB `koanf:"db"`
-		Worker worker    `koanf:"worker"`
-		Port   int       `koanf:"port" env:"APP_WORKER_DB_PORT"`
+		DB     layeredDB `config:"db"`
+		Worker worker    `config:"worker"`
+		Port   int       `config:"port" env:"APP_WORKER_DB_PORT"`
 	}
 	_, err := config.Load[cfg](t.Context(), config.WithEnvPrefixes("APP_WORKER", "APP"), environ("APP_WORKER_DB_HOST=h"))
 	require.ErrorIs(t, err, config.ErrValidation)
@@ -249,8 +249,8 @@ func TestEnvPrefixes_AmbiguousAcrossPrefixes(t *testing.T) {
 // set, under one prefix or across two: the load fails naming both variables.
 func TestEnvPrefixes_ValueAndKeysBeneathIt(t *testing.T) {
 	type cfg struct {
-		DB     layeredDB         `koanf:"db" format:"json"`
-		Labels map[string]string `koanf:"labels"`
+		DB     layeredDB         `config:"db" format:"json"`
+		Labels map[string]string `config:"labels"`
 	}
 	for _, tt := range []struct {
 		name    string
@@ -357,11 +357,11 @@ func TestEnvPrefixes_Diagnostics(t *testing.T) {
 // that another key reads under any prefix of the load.
 func TestEnvPrefixes_PrintEnv(t *testing.T) {
 	type worker struct {
-		DB layeredDB `koanf:"db"`
+		DB layeredDB `config:"db"`
 	}
 	type cfg struct {
-		DB     layeredDB `koanf:"db"`
-		Worker worker    `koanf:"worker"`
+		DB     layeredDB `config:"db"`
+		Worker worker    `config:"worker"`
 	}
 	c := cfg{DB: layeredDB{Host: "h", Port: 1}, Worker: worker{DB: layeredDB{Host: "w"}}}
 

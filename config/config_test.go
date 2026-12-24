@@ -53,68 +53,68 @@ func mapPopulator(secrets map[string]string) SecretPopulator {
 	return populator
 }
 
-// --- Test config structs (koanf tags) ---
+// --- Test config structs ---
 
 type BasicConfig struct {
-	Host    string        `koanf:"host" default:"localhost"`
-	Port    int           `koanf:"port" default:"8080"`
-	Debug   bool          `koanf:"debug" default:"false"`
-	Timeout time.Duration `koanf:"timeout" default:"30s"`
+	Host    string        `config:"host" default:"localhost"`
+	Port    int           `config:"port" default:"8080"`
+	Debug   bool          `config:"debug" default:"false"`
+	Timeout time.Duration `config:"timeout" default:"30s"`
 }
 
 type NestedConfig struct {
-	Server   ServerSubConfig   `koanf:"server"`
-	Database DatabaseSubConfig `koanf:"database"`
+	Server   ServerSubConfig   `config:"server"`
+	Database DatabaseSubConfig `config:"database"`
 }
 
 type ServerSubConfig struct {
-	Host string `koanf:"host" default:"0.0.0.0"`
-	Port int    `koanf:"port" default:"8080"`
+	Host string `config:"host" default:"0.0.0.0"`
+	Port int    `config:"port" default:"8080"`
 }
 
 type DatabaseSubConfig struct {
-	DSN      string `koanf:"dsn" validate:"required"`
-	MaxConns int    `koanf:"maxconns" default:"25"`
+	DSN      string `config:"dsn" validate:"required"`
+	MaxConns int    `config:"maxconns" default:"25"`
 }
 
 type SecretConfig struct {
-	DBPassword string `koanf:"dbpassword" secret:"db/password" sensitive:"true"`
-	APIKey     string `koanf:"apikey" secret:"api/key"`
+	DBPassword string `config:"dbpassword" secret:"db/password" sensitive:"true"`
+	APIKey     string `config:"apikey" secret:"api/key"`
 }
 
 type ValidationConfig struct {
-	Port    int    `koanf:"port" default:"8080" validate:"min=1,max=65535"`
-	Workers int    `koanf:"workers" default:"4" validate:"min=1,max=100"`
-	Email   string `koanf:"email" validate:"omitempty,email"`
+	Port    int    `config:"port" default:"8080" validate:"min=1,max=65535"`
+	Workers int    `config:"workers" default:"4" validate:"min=1,max=100"`
+	Email   string `config:"email" validate:"omitempty,email"`
 }
 
 type AllTypesConfig struct {
-	Str     string        `koanf:"str" default:"hello"`
-	Bool    bool          `koanf:"bool" default:"true"`
-	Int     int           `koanf:"int" default:"42"`
-	Float64 float64       `koanf:"float64" default:"2.5"`
-	Dur     time.Duration `koanf:"dur" default:"5s"`
+	Str     string        `config:"str" default:"hello"`
+	Bool    bool          `config:"bool" default:"true"`
+	Int     int           `config:"int" default:"42"`
+	Float64 float64       `config:"float64" default:"2.5"`
+	Dur     time.Duration `config:"dur" default:"5s"`
 }
 
 type IgnoredFieldConfig struct {
-	Host    string `koanf:"host" default:"localhost"`
-	Ignored string `koanf:"-"`
+	Host    string `config:"host" default:"localhost"`
+	Ignored string `config:"-"`
 }
 
 type RequiredFieldConfig struct {
-	Name string `koanf:"name" validate:"required"`
-	Port int    `koanf:"port" default:"8080"`
+	Name string `config:"name" validate:"required"`
+	Port int    `config:"port" default:"8080"`
 }
 
 type FlagConfig struct {
-	Host string `koanf:"host" default:"localhost" flag:"host"`
-	Port int    `koanf:"port" default:"8080" flag:"port"`
-	DB   FlagDB `koanf:"db"`
+	Host string `config:"host" default:"localhost" flag:"host"`
+	Port int    `config:"port" default:"8080" flag:"port"`
+	DB   FlagDB `config:"db"`
 }
 
 type FlagDB struct {
-	Host string `koanf:"host" default:"localhost" flag:"db-host"`
-	Port int    `koanf:"port" default:"5432" flag:"db-port"`
+	Host string `config:"host" default:"localhost" flag:"db-host"`
+	Port int    `config:"port" default:"5432" flag:"db-port"`
 }
 
 // --- DefaultsFromTags Tests ---
@@ -138,11 +138,11 @@ func TestDefaultsFromTags_Basic(t *testing.T) {
 
 func TestDefaultsFromTags_Nested(t *testing.T) {
 	type Inner struct {
-		Val string `koanf:"val" default:"inner-default"`
+		Val string `config:"val" default:"inner-default"`
 	}
 	type Outer struct {
-		Name  string `koanf:"name" default:"outer-name"`
-		Inner Inner  `koanf:"inner"`
+		Name  string `config:"name" default:"outer-name"`
+		Inner Inner  `config:"inner"`
 	}
 
 	defaults := DefaultsFromTags[Outer]()
@@ -157,7 +157,7 @@ func TestDefaultsFromTags_Nested(t *testing.T) {
 
 func TestDefaultsFromTags_NoDefaults(t *testing.T) {
 	type NoDefaults struct {
-		Name string `koanf:"name"`
+		Name string `config:"name"`
 	}
 	defaults := DefaultsFromTags[NoDefaults]()
 	if len(defaults) != 0 {
@@ -740,7 +740,7 @@ func TestGetConfig_YAMLArray(t *testing.T) {
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
-		Tags []string `koanf:"tags"`
+		Tags []string `config:"tags"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -762,7 +762,7 @@ func TestGetConfig_SliceFromEnvVar(t *testing.T) {
 	t.Setenv("APP_TAGS", "x,y,z")
 
 	type cfg struct {
-		Tags []string `koanf:"tags"`
+		Tags []string `config:"tags"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation())
@@ -781,7 +781,7 @@ func TestGetConfig_SliceFromEnvVar(t *testing.T) {
 
 func TestGetConfig_SliceFromDefault(t *testing.T) {
 	type cfg struct {
-		Tags []string `koanf:"tags" default:"a,b,c"`
+		Tags []string `config:"tags" default:"a,b,c"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithSkipValidation())
@@ -802,7 +802,7 @@ func TestGetConfig_SliceEnvOverridesDefault(t *testing.T) {
 	t.Setenv("APP_TAGS", "x,y")
 
 	type cfg struct {
-		Tags []string `koanf:"tags" default:"a,b,c"`
+		Tags []string `config:"tags" default:"a,b,c"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation())
@@ -824,7 +824,7 @@ func TestGetConfig_IntSlice(t *testing.T) {
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
-		Ports []int `koanf:"ports"`
+		Ports []int `config:"ports"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -844,11 +844,11 @@ func TestGetConfig_SliceOfStructs(t *testing.T) {
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type server struct {
-		Host string `koanf:"host"`
-		Port int    `koanf:"port"`
+		Host string `config:"host"`
+		Port int    `config:"port"`
 	}
 	type cfg struct {
-		Servers []server `koanf:"servers"`
+		Servers []server `config:"servers"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -873,7 +873,7 @@ func TestGetConfig_YAMLMap(t *testing.T) {
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
+		Labels map[string]string `config:"labels"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -892,13 +892,12 @@ func TestGetConfig_YAMLMap(t *testing.T) {
 }
 
 func TestGetConfig_MapFromEnvVar(t *testing.T) {
-	// koanf env provider maps APP_LABELS_ENV to koanf key "labels.env"
-	// which koanf stores as a nested map, then unmarshals to map[string]string.
+	// APP_LABELS_ENV sets the entry env of the map: the key labels.env.
 	t.Setenv("APP_LABELS_ENV", "prod")
 	t.Setenv("APP_LABELS_REGION", "eu")
 
 	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
+		Labels map[string]string `config:"labels"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation())
@@ -921,7 +920,7 @@ func TestGetConfig_MapOfSlices(t *testing.T) {
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
-		Routes map[string][]string `koanf:"routes"`
+		Routes map[string][]string `config:"routes"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -941,7 +940,7 @@ func TestGetConfig_MapOfSlices(t *testing.T) {
 
 func TestGetConfig_MapFromProgrammaticDefaults(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
+		Labels map[string]string `config:"labels"`
 	}
 
 	c, err := Load[cfg](t.Context(),
@@ -971,9 +970,9 @@ func TestGetConfig_PointerFields(t *testing.T) {
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
-		Name  *string `koanf:"name"`
-		Count *int    `koanf:"count"`
-		Opt   *string `koanf:"opt"` // not set
+		Name  *string `config:"name"`
+		Count *int    `config:"count"`
+		Opt   *string `config:"opt"` // not set
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -996,9 +995,9 @@ func TestGetConfig_PointerFieldsFromEnv(t *testing.T) {
 	t.Setenv("APP_COUNT", "99")
 
 	type cfg struct {
-		Name  *string `koanf:"name"`
-		Count *int    `koanf:"count"`
-		Opt   *string `koanf:"opt"`
+		Name  *string `config:"name"`
+		Count *int    `config:"count"`
+		Opt   *string `config:"opt"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation())
@@ -1021,12 +1020,12 @@ func TestGetConfig_PointerToStruct(t *testing.T) {
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type dbCfg struct {
-		Host string `koanf:"host"`
-		Port int    `koanf:"port"`
+		Host string `config:"host"`
+		Port int    `config:"port"`
 	}
 	type cfg struct {
-		DB    *dbCfg `koanf:"db"`
-		Cache *dbCfg `koanf:"cache"` // not set
+		DB    *dbCfg `config:"db"`
+		Cache *dbCfg `config:"cache"` // not set
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -1043,11 +1042,11 @@ func TestGetConfig_PointerToStruct(t *testing.T) {
 
 func TestGetConfig_PointerToStructWithDefaults(t *testing.T) {
 	type inner struct {
-		Host string `koanf:"host" default:"defaulthost"`
-		Port int    `koanf:"port" default:"3000"`
+		Host string `config:"host" default:"defaulthost"`
+		Port int    `config:"port" default:"3000"`
 	}
 	type cfg struct {
-		Server *inner `koanf:"server"`
+		Server *inner `config:"server"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithSkipValidation())
@@ -1088,18 +1087,18 @@ app:
 	path := configtest.WriteYAML(t, yamlContent)
 
 	type server struct {
-		Host string `koanf:"host"`
-		Port int    `koanf:"port"`
+		Host string `config:"host"`
+		Port int    `config:"port"`
 	}
 	type appCfg struct {
-		Name    string            `koanf:"name"`
-		Debug   bool              `koanf:"debug"`
-		Tags    []string          `koanf:"tags"`
-		Labels  map[string]string `koanf:"labels"`
-		Servers []server          `koanf:"servers"`
+		Name    string            `config:"name"`
+		Debug   bool              `config:"debug"`
+		Tags    []string          `config:"tags"`
+		Labels  map[string]string `config:"labels"`
+		Servers []server          `config:"servers"`
 	}
 	type cfg struct {
-		App appCfg `koanf:"app"`
+		App appCfg `config:"app"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithFile(path), WithSkipValidation())
@@ -1137,12 +1136,12 @@ func TestGetConfig_NestedEnvWithUnderscoreInTag(t *testing.T) {
 	t.Setenv("APP_DB_IDLE_TIMEOUT", "30s")
 
 	type dbCfg struct {
-		Host        string        `koanf:"host"`
-		MaxConns    int           `koanf:"max_conns"`
-		IdleTimeout time.Duration `koanf:"idle_timeout"`
+		Host        string        `config:"host"`
+		MaxConns    int           `config:"max_conns"`
+		IdleTimeout time.Duration `config:"idle_timeout"`
 	}
 	type cfg struct {
-		DB dbCfg `koanf:"db"`
+		DB dbCfg `config:"db"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation())
@@ -1166,15 +1165,15 @@ func TestGetConfig_DeepNestedEnvWithUnderscores(t *testing.T) {
 	t.Setenv("APP_SERVER_TLS_MIN_VERSION", "1.3")
 
 	type tlsCfg struct {
-		CertFile   string `koanf:"cert_file"`
-		KeyFile    string `koanf:"key_file"`
-		MinVersion string `koanf:"min_version"`
+		CertFile   string `config:"cert_file"`
+		KeyFile    string `config:"key_file"`
+		MinVersion string `config:"min_version"`
 	}
 	type serverCfg struct {
-		TLS tlsCfg `koanf:"tls"`
+		TLS tlsCfg `config:"tls"`
 	}
 	type cfg struct {
-		Server serverCfg `koanf:"server"`
+		Server serverCfg `config:"server"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation())
@@ -1199,8 +1198,8 @@ func TestGetConfig_MapFieldsStillWorkFromEnv(t *testing.T) {
 	t.Setenv("APP_NAME", "myapp")
 
 	type cfg struct {
-		Name   string            `koanf:"name"`
-		Labels map[string]string `koanf:"labels"`
+		Name   string            `config:"name"`
+		Labels map[string]string `config:"labels"`
 	}
 
 	c, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation())

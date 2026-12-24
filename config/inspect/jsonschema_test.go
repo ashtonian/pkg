@@ -18,47 +18,47 @@ import (
 )
 
 type schemaTree struct {
-	Name     string        `koanf:"name"`
-	Children []*schemaTree `koanf:"children"`
+	Name     string        `config:"name"`
+	Children []*schemaTree `config:"children"`
 }
 
 type schemaLimits struct {
-	Rate  int    `koanf:"rate" default:"10" validate:"min=1,max=100" desc:"Requests per second"`
-	Label string `koanf:"label" default:"std"`
+	Rate  int    `config:"rate" default:"10" validate:"min=1,max=100" desc:"Requests per second"`
+	Label string `config:"label" default:"std"`
 }
 
 type SchemaBase struct {
-	Region string `koanf:"region" default:"eu" validate:"oneof=eu us"`
+	Region string `config:"region" default:"eu" validate:"oneof=eu us"`
 }
 
 type schemaExtra struct {
-	Keep  string         `koanf:"keep"`
-	Other map[string]any `koanf:",remain"`
+	Keep  string         `config:"keep"`
+	Other map[string]any `config:",remain"`
 }
 
 type schemaCfg struct {
-	SchemaBase `koanf:",squash"`
+	SchemaBase `config:",squash"`
 
-	Port    int                     `koanf:"port" default:"8080" validate:"required,min=1,max=65535" desc:"HTTP port"`
-	Timeout time.Duration           `koanf:"timeout" default:"30s"`
-	Debug   bool                    `koanf:"debug" default:"true"`
-	Ratio   float64                 `koanf:"ratio" validate:"gt=0,lte=1"`
-	Mode    string                  `koanf:"mode" validate:"omitempty,min=3"`
-	Level   int                     `koanf:"level" validate:"oneof=1 2 3"`
-	Tags    []string                `koanf:"tags" validate:"min=1,max=5"`
-	Pair    [2]int                  `koanf:"pair"`
-	Limits  map[string]schemaLimits `koanf:"limits" validate:"max=10"`
-	Opt     *schemaLimits           `koanf:"opt"`
+	Port    int                     `config:"port" default:"8080" validate:"required,min=1,max=65535" desc:"HTTP port"`
+	Timeout time.Duration           `config:"timeout" default:"30s"`
+	Debug   bool                    `config:"debug" default:"true"`
+	Ratio   float64                 `config:"ratio" validate:"gt=0,lte=1"`
+	Mode    string                  `config:"mode" validate:"omitempty,min=3"`
+	Level   int                     `config:"level" validate:"oneof=1 2 3"`
+	Tags    []string                `config:"tags" validate:"min=1,max=5"`
+	Pair    [2]int                  `config:"pair"`
+	Limits  map[string]schemaLimits `config:"limits" validate:"max=10"`
+	Opt     *schemaLimits           `config:"opt"`
 	Nested  *struct {
-		Inner *schemaLimits `koanf:"inner"`
-	} `koanf:"nested"`
-	Started  time.Time         `koanf:"started"`
-	Plugin   any               `koanf:"plugin"`
-	Tree     schemaTree        `koanf:"tree"`
-	Extra    schemaExtra       `koanf:"extra"`
-	Password string            `koanf:"password" default:"hunter2" validate:"min=8,oneof=hunter2 secret12"`
-	Token    string            `koanf:"token" sensitive:"true" validate:"eq=abcdef"`
-	Secrets  map[string]string `koanf:"secrets"`
+		Inner *schemaLimits `config:"inner"`
+	} `config:"nested"`
+	Started  time.Time         `config:"started"`
+	Plugin   any               `config:"plugin"`
+	Tree     schemaTree        `config:"tree"`
+	Extra    schemaExtra       `config:"extra"`
+	Password string            `config:"password" default:"hunter2" validate:"min=8,oneof=hunter2 secret12"`
+	Token    string            `config:"token" sensitive:"true" validate:"eq=abcdef"`
+	Secrets  map[string]string `config:"secrets"`
 }
 
 func jsonSchemaOf[T any](t *testing.T) map[string]any {
@@ -176,12 +176,12 @@ func TestJSONSchema_DeterministicAndRefusesNonStructs(t *testing.T) {
 }
 
 type schemaGenericTree[T any] struct {
-	Next  *schemaGenericTree[T] `koanf:"next"`
-	Value T                     `koanf:"value"`
+	Next  *schemaGenericTree[T] `config:"next"`
+	Value T                     `config:"value"`
 }
 
 type schemaGenericCfg struct {
-	Tree schemaGenericTree[url.URL] `koanf:"tree"`
+	Tree schemaGenericTree[url.URL] `config:"tree"`
 }
 
 // A definition's name is one JSON Pointer token and a URI fragment as
@@ -200,17 +200,17 @@ func TestJSONSchema_DefinitionNamesResolve(t *testing.T) {
 }
 
 type SchemaRemain struct {
-	Other map[string]any `koanf:",remain"`
+	Other map[string]any `config:",remain"`
 }
 
 type schemaSquashedRemain struct {
-	SchemaRemain `koanf:",squash"`
+	SchemaRemain `config:",squash"`
 }
 
 type schemaQuotedOneOf struct {
-	Mode  string  `koanf:"mode" validate:"oneof='hello world' goodbye"`
-	Count int     `koanf:"count" validate:"oneof=1 05 +7 8"`
-	Ratio float64 `koanf:"ratio" validate:"oneof=0.5 1"`
+	Mode  string  `config:"mode" validate:"oneof='hello world' goodbye"`
+	Count int     `config:"count" validate:"oneof=1 05 +7 8"`
+	Ratio float64 `config:"ratio" validate:"oneof=0.5 1"`
 }
 
 // Rules are read as the validator reads them: quoted values keep their
@@ -229,23 +229,23 @@ func TestJSONSchema_RulesAsTheValidatorReadsThem(t *testing.T) {
 // schemaRecNode is a recursive section whose annotations come from where it
 // is held: a reload class and sensitivity it inherits.
 type schemaRecNode struct {
-	Value    int             `koanf:"value"`
-	Label    string          `koanf:"label" example:"SYNTHETIC-EXAMPLE" validate:"omitempty,oneof=SYNTHETIC-ENUM other"`
-	Children []schemaRecNode `koanf:"children"`
+	Value    int             `config:"value"`
+	Label    string          `config:"label" example:"SYNTHETIC-EXAMPLE" validate:"omitempty,oneof=SYNTHETIC-ENUM other"`
+	Children []schemaRecNode `config:"children"`
 }
 
 type schemaLiveFirst struct {
-	Live    schemaRecNode `koanf:"live" reload:"live"`
-	Restart schemaRecNode `koanf:"restart" reload:"restart"`
-	Hidden  schemaRecNode `koanf:"hidden" sensitive:"true"`
-	Again   schemaRecNode `koanf:"again" reload:"live"`
+	Live    schemaRecNode `config:"live" reload:"live"`
+	Restart schemaRecNode `config:"restart" reload:"restart"`
+	Hidden  schemaRecNode `config:"hidden" sensitive:"true"`
+	Again   schemaRecNode `config:"again" reload:"live"`
 }
 
 type schemaRestartFirst struct {
-	Restart schemaRecNode `koanf:"restart" reload:"restart"`
-	Hidden  schemaRecNode `koanf:"hidden" sensitive:"true"`
-	Live    schemaRecNode `koanf:"live" reload:"live"`
-	Again   schemaRecNode `koanf:"again" reload:"live"`
+	Restart schemaRecNode `config:"restart" reload:"restart"`
+	Hidden  schemaRecNode `config:"hidden" sensitive:"true"`
+	Live    schemaRecNode `config:"live" reload:"live"`
+	Again   schemaRecNode `config:"again" reload:"live"`
 }
 
 // resolved is s, or the $defs entry s refers to.
@@ -363,19 +363,19 @@ type (
 	schemaRing    [2]*schemaRing
 	schemaKids    []schemaKid
 	schemaKid     struct {
-		Name string     `koanf:"name"`
-		Kids schemaKids `koanf:"kids"`
+		Name string     `config:"name"`
+		Kids schemaKids `config:"kids"`
 	}
 )
 
 type schemaRecCollections struct {
-	List     schemaRecList  `koanf:"list" validate:"max=3"`
-	Map      schemaRecMap   `koanf:"map" validate:"min=1"`
-	Ring     schemaRing     `koanf:"ring"`
-	Kids     schemaKids     `koanf:"kids"`
-	Plain    []int          `koanf:"plain" validate:"max=2"`
-	PlainMap map[string]int `koanf:"plain_map"`
-	Secret   schemaRecList  `koanf:"secret" sensitive:"true"`
+	List     schemaRecList  `config:"list" validate:"max=3"`
+	Map      schemaRecMap   `config:"map" validate:"min=1"`
+	Ring     schemaRing     `config:"ring"`
+	Kids     schemaKids     `config:"kids"`
+	Plain    []int          `config:"plain" validate:"max=2"`
+	PlainMap map[string]int `config:"plain_map"`
+	Secret   schemaRecList  `config:"secret" sensitive:"true"`
 }
 
 // A named list or map holding itself, directly or through a struct, is a
@@ -417,7 +417,7 @@ func TestJSONSchema_RecursiveCollectionsAreReferenced(t *testing.T) {
 }
 
 type ownExtensionSchema struct {
-	Tenant string `koanf:"x-tenant"`
+	Tenant string `config:"x-tenant"`
 }
 
 // The schema allows the top-level x- keys a load accepts, and no others.

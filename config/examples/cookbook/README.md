@@ -116,14 +116,14 @@ Tag the fields with their secrets and resolve them with `SecretsFrom`. The refs 
 
 ```go
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost"`
-	User     string `koanf:"user" secret:"db#username"`
-	Password string `koanf:"password" secret:"db#password" validate:"required"`
+	Host     string `config:"host" default:"localhost"`
+	User     string `config:"user" secret:"db#username"`
+	Password string `config:"password" secret:"db#password" validate:"required"`
 }
 
 type AppConfig struct {
-	DB         DBConfig `koanf:"db"`
-	WebhookKey string   `koanf:"webhook_key" secret:"webhook-key,optional"` // a dev file may set it instead
+	DB         DBConfig `config:"db"`
+	WebhookKey string   `config:"webhook_key" secret:"webhook-key,optional"` // a dev file may set it instead
 }
 ```
 
@@ -348,21 +348,21 @@ One struct is the schema for the file, `APP_*` variables, the flags and their he
 
 ```go
 type HTTPConfig struct {
-	Addr              string        `koanf:"addr" default:":8080" desc:"Listen address"`
-	ReadHeaderTimeout time.Duration `koanf:"read_header_timeout" default:"5s" validate:"min=1ms" desc:"Time to read request headers"`
-	ShutdownTimeout   time.Duration `koanf:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
+	Addr              string        `config:"addr" default:":8080" desc:"Listen address"`
+	ReadHeaderTimeout time.Duration `config:"read_header_timeout" default:"5s" validate:"min=1ms" desc:"Time to read request headers"`
+	ShutdownTimeout   time.Duration `config:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
 }
 
 type LogConfig struct {
-	Level string `koanf:"level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Level string `config:"level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
 }
 
 // AppConfig is the whole schema: keys, defaults, validation, help and flags.
 type AppConfig struct {
-	HTTP       HTTPConfig `koanf:"http" embed:"" prefix:"http-"`
-	Log        LogConfig  `koanf:"log" embed:"" prefix:"log-"`
-	Greeting   string     `koanf:"greeting" default:"hello" desc:"What GET / answers"`
-	AdminToken string     `koanf:"admin_token" validate:"required" kong:"-"` // file or APP_ADMIN_TOKEN only
+	HTTP       HTTPConfig `config:"http" embed:"" prefix:"http-"`
+	Log        LogConfig  `config:"log" embed:"" prefix:"log-"`
+	Greeting   string     `config:"greeting" default:"hello" desc:"What GET / answers"`
+	AdminToken string     `config:"admin_token" validate:"required" kong:"-"` // file or APP_ADMIN_TOKEN only
 }
 
 // Validate holds the rule no tag states. It runs on the loaded config, on

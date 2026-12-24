@@ -28,7 +28,7 @@ func (w wrappingValidator) Struct(v any) error {
 // well as the field errors inside it.
 func TestValidation_KeepsTheValidatorsWholeError(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port" validate:"min=1"`
+		Port int `config:"port" validate:"min=1"`
 	}
 	v := validator.New()
 	v.RegisterTagNameFunc(FieldName)
@@ -43,15 +43,15 @@ func TestValidation_KeepsTheValidatorsWholeError(t *testing.T) {
 // names the field by the key an operator writes.
 func TestValidation_NamesSquashedFieldsByKey(t *testing.T) {
 	type shared struct {
-		Port int `koanf:"port" validate:"min=1"`
+		Port int `config:"port" validate:"min=1"`
 	}
 	type cfg struct {
-		Shared shared `koanf:",squash"`
+		Shared shared `config:",squash"`
 		DB     struct {
 			Pools []struct {
-				Max int `koanf:"max" validate:"min=1"`
-			} `koanf:"pools" validate:"dive"`
-		} `koanf:"db"`
+				Max int `config:"max" validate:"min=1"`
+			} `config:"pools" validate:"dive"`
+		} `config:"db"`
 	}
 	_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"db.pools": []map[string]any{{"max": 0}}}))
 	if err == nil {

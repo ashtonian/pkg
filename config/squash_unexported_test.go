@@ -20,14 +20,14 @@ import (
 
 // shared is unexported, as a package's common settings often are.
 type shared struct {
-	Order    int    `koanf:"order" default:"5" desc:"Sort order"`
-	Name     string `koanf:"name"`
-	Password string `koanf:"password" secret:"db#password"`
+	Order    int    `config:"order" default:"5" desc:"Sort order"`
+	Name     string `config:"name"`
+	Password string `config:"password" secret:"db#password"`
 }
 
 type withShared struct {
-	shared `koanf:",squash"`
-	Port   int `koanf:"port"`
+	shared `config:",squash"`
+	Port   int `config:"port"`
 }
 
 // An unexported embedded struct that is squashed contributes its fields to
@@ -114,8 +114,8 @@ func TestUnexportedSquash_IsPromoted(t *testing.T) {
 // refused rather than silently left unset.
 func TestUnexportedSquash_PointerRefused(t *testing.T) {
 	type viaPointer struct {
-		*shared `koanf:",squash"`
-		Port    int `koanf:"port"`
+		*shared `config:",squash"`
+		Port    int `config:"port"`
 	}
 	_, err := config.Load[viaPointer](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
@@ -125,13 +125,13 @@ func TestUnexportedSquash_PointerRefused(t *testing.T) {
 // promotedLists is unexported; its lists and map reach the config only by
 // promotion through a squashed embedding.
 type promotedLists struct {
-	Hosts  []string          `koanf:"hosts" default:"a,b"`
-	Labels map[string]string `koanf:"labels" default:"team=core"`
+	Hosts  []string          `config:"hosts" default:"a,b"`
+	Labels map[string]string `config:"labels" default:"team=core"`
 }
 
 type promotedListsCfg struct {
-	promotedLists `koanf:",squash"`
-	Port          int `koanf:"port"`
+	promotedLists `config:",squash"`
+	Port          int `config:"port"`
 }
 
 // A post-load hook editing a list or map in place, promoted through an
@@ -154,7 +154,7 @@ func TestProvenance_InPlaceEditThroughUnexportedSquash(t *testing.T) {
 }
 
 type promotedListsDefaulted struct {
-	promotedLists `koanf:",squash"`
+	promotedLists `config:",squash"`
 }
 
 func (c *promotedListsDefaulted) SetDefaults() {

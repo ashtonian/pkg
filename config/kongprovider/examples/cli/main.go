@@ -18,21 +18,21 @@ const envPrefix = "APP"
 
 // DBConfig becomes the --db-* flags through the prefix on its field below.
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-	MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
-	Password string `koanf:"password" validate:"required" kong:"-"` // file or APP_DB_PASSWORD only
+	Host     string `koanf:"host" config:"host" default:"localhost" desc:"Database host"`
+	MaxConns int    `koanf:"max_conns" config:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
+	Password string `koanf:"password" config:"password" validate:"required" kong:"-"` // file or APP_DB_PASSWORD only
 }
 
 // AppConfig is the whole schema: keys, defaults, descriptions, validation and
 // the flags Kong makes of it.
 type AppConfig struct {
-	Port     int               `koanf:"port" default:"8080" validate:"min=1,max=65535" short:"p" desc:"HTTP listen port"`
-	LogLevel string            `koanf:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
-	Timeout  time.Duration     `koanf:"timeout" default:"30s" desc:"Request timeout"`
-	Metrics  bool              `koanf:"metrics" default:"true" negatable:"" desc:"Serve /metrics"`
-	DB       DBConfig          `koanf:"db" embed:"" prefix:"db-"`
-	Limits   map[string]int    `koanf:"limits" kong:"-"` // per-route limits, from the file
-	Labels   map[string]string `koanf:"labels" kong:"-"`
+	Port     int               `koanf:"port" config:"port" default:"8080" validate:"min=1,max=65535" short:"p" desc:"HTTP listen port"`
+	LogLevel string            `koanf:"log_level" config:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Timeout  time.Duration     `koanf:"timeout" config:"timeout" default:"30s" desc:"Request timeout"`
+	Metrics  bool              `koanf:"metrics" config:"metrics" default:"true" negatable:"" desc:"Serve /metrics"`
+	DB       DBConfig          `koanf:"db" config:"db" embed:"" prefix:"db-"`
+	Limits   map[string]int    `koanf:"limits" config:"limits" kong:"-"` // per-route limits, from the file
+	Labels   map[string]string `koanf:"labels" config:"labels" kong:"-"`
 }
 
 // Validate holds the rule no tag states. It sees the loaded config: the

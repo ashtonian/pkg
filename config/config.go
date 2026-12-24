@@ -84,8 +84,8 @@ func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
 // [WithSecretPopulator] or ,optional, even when data holds its value.
 //
 //	type Plugin struct {
-//	    Name    string        `koanf:"name" validate:"required"`
-//	    Timeout time.Duration `koanf:"timeout" default:"5s"`
+//	    Name    string        `config:"name" validate:"required"`
+//	    Timeout time.Duration `config:"timeout" default:"5s"`
 //	}
 //	p, err := config.Decode[Plugin](ctx, map[string]any{"name": "audit"})
 func Decode[T any](ctx context.Context, data map[string]any, opts ...Option) (*T, error) {
@@ -117,7 +117,7 @@ type merger struct {
 	origins    *originNode // nil unless the load attributes values or finds shadowed inputs
 	provenance bool        // origins holds all provenance reads, not only what shadow detection does
 	inputs     *inputs     // nil unless the load finds shadowed inputs
-	// unkeyed is the koanf:"-" fields of the typed sections the merge
+	// unkeyed is the config:"-" fields of the typed sections the merge
 	// keeps, set on the decoded config (see input.UnkeyedSections).
 	unkeyed input.UnkeyedSections
 	// keyClaims drops the entries naming keys a WithKeysOf type reads.
@@ -167,7 +167,7 @@ func (l *merger) merge(name string, tree map[string]any, label labeler) {
 }
 
 // mergeSource is merge for a source whose walk recorded unkeyed, the
-// koanf:"-" fields of the typed sections it sets.
+// config:"-" fields of the typed sections it sets.
 func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []input.UnkeyedFields, label labeler) {
 	input.Merge(tree, l.merged)
 	l.unkeyed.Merge(tree, unkeyed)
@@ -672,7 +672,7 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 	}
 	if len(o.envPrefixes) > 0 {
 		// Named from T's fields so a key with an underscore in it
-		// (koanf:"max_conns") keeps it; see schema.Env.
+		// (config:"max_conns") keeps it; see schema.Env.
 		read.env = schema.NewEnv(schema.VariableFields(l.root), o.envPrefixes)
 		var environ []string
 		err := cfgerr.Recover(ctx, l.logger, "env "+read.env.Pattern(), func() error {

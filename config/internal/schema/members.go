@@ -9,7 +9,7 @@ import (
 )
 
 // A branch's keys are its members: its declared fields, then the keys its
-// koanf:",remain" field collects, each directly beneath the branch
+// config:",remain" field collects, each directly beneath the branch
 // (plugins.foo) and owned by the remain field. Every walk steps beneath a
 // branch through its members, so each sees the same keys, owned and made
 // sensitive the same way. A sensitive remain field is one member,

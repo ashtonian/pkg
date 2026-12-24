@@ -39,7 +39,7 @@ func tempFile(name, content string) (string, func()) {
 // one is refused and the previous config stays live.
 func ExampleNew() {
 	type AppConfig struct {
-		Rate int `koanf:"rate" validate:"min=1"`
+		Rate int `config:"rate" validate:"min=1"`
 	}
 	file, cleanup := tempFile("config.yaml", "rate: 10\n")
 	defer cleanup()
@@ -126,7 +126,7 @@ func (c *failureCounter) Inc(trigger string) {
 // Run to return.
 func ExampleReloader_Run() {
 	type AppConfig struct {
-		Rate int `koanf:"rate" default:"10" validate:"min=1"`
+		Rate int `config:"rate" default:"10" validate:"min=1"`
 	}
 	path, cleanup := tempFile("config.yaml", "rate: 20\n")
 	defer cleanup()
@@ -196,15 +196,15 @@ func (p *connPool) SetMaxConns(n int) {
 // restart.
 func ExampleWithApplier() {
 	type LogConfig struct {
-		Level string `koanf:"level" default:"info"`
+		Level string `config:"level" default:"info"`
 	}
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost"`
-		MaxConns int    `koanf:"max_conns" default:"10"`
+		Host     string `config:"host" default:"localhost"`
+		MaxConns int    `config:"max_conns" default:"10"`
 	}
 	type AppConfig struct {
-		Log LogConfig `koanf:"log"`
-		DB  DBConfig  `koanf:"db"`
+		Log LogConfig `config:"log"`
+		DB  DBConfig  `config:"db"`
 	}
 	path, cleanup := tempFile("config.yaml", "db:\n  max_conns: 10\n")
 	defer cleanup()
@@ -276,11 +276,11 @@ func ExampleWithApplier() {
 // applier gets the live max_conns change, and the host waits for a restart.
 func ExampleWithTags() {
 	type Database struct {
-		Host     string `koanf:"host" reload:"restart"`
-		MaxConns int    `koanf:"max_conns" reload:"live"`
+		Host     string `config:"host" reload:"restart"`
+		MaxConns int    `config:"max_conns" reload:"live"`
 	}
 	type AppConfig struct {
-		DB Database `koanf:"db"`
+		DB Database `config:"db"`
 	}
 	path, cleanup := tempFile("config.yaml", "db:\n  host: db1.internal\n  max_conns: 10\n")
 	defer cleanup()
@@ -339,8 +339,8 @@ func ExampleWithTags() {
 // both.
 func Example_reloadEndpoint() {
 	type AppConfig struct {
-		Port   int    `koanf:"port" default:"8080" validate:"min=1"`
-		APIKey string `koanf:"api_key"`
+		Port   int    `config:"port" default:"8080" validate:"min=1"`
+		APIKey string `config:"api_key"`
 	}
 	ctx := context.Background()
 	logger := slog.New(slog.DiscardHandler)      // a service passes its own

@@ -10,10 +10,10 @@ import (
 )
 
 type cycNode struct {
-	Name     string              `koanf:"name"`
-	Next     *cycNode            `koanf:"next"`
-	Prev     *cycNode            `koanf:"prev"`
-	Children map[string]*cycNode `koanf:"children" validate:"dive"`
+	Name     string              `config:"name"`
+	Next     *cycNode            `config:"next"`
+	Prev     *cycNode            `config:"prev"`
+	Children map[string]*cycNode `config:"children" validate:"dive"`
 }
 
 // cycValuer is validated as the node it returns.
@@ -22,19 +22,19 @@ type cycValuer struct{ node *cycNode }
 func (v cycValuer) ValidatorValue() any { return v.node }
 
 type cycUnwalkedCfg struct {
-	Name     string     `koanf:"name"`
-	Skipped  *cycNode   `koanf:"-" validate:"-"`
-	NoStruct *cycNode   `koanf:"-" validate:"nostructlevel"`
-	Only     *cycNode   `koanf:"-" validate:"structonly"`
-	List     []*cycNode `koanf:"-"`
+	Name     string     `config:"name"`
+	Skipped  *cycNode   `config:"-" validate:"-"`
+	NoStruct *cycNode   `config:"-" validate:"nostructlevel"`
+	Only     *cycNode   `config:"-" validate:"structonly"`
+	List     []*cycNode `config:"-"`
 	hidden   *cycNode
 }
 
 type cycSharedCfg struct {
-	Name  string     `koanf:"name"`
-	A     *cycNode   `koanf:"-"`
-	B     *cycNode   `koanf:"-"`
-	Nodes []*cycNode `koanf:"-" validate:"dive"`
+	Name  string     `config:"name"`
+	A     *cycNode   `config:"-"`
+	B     *cycNode   `config:"-"`
+	Nodes []*cycNode `config:"-" validate:"dive"`
 }
 
 // The walk enters each struct once whatever the number of paths to it: a
@@ -56,39 +56,39 @@ func TestRefuseCycles_WalksASharedStructOnce(t *testing.T) {
 type selfPointer *selfPointer
 
 type cycServer struct {
-	Host string `koanf:"host" validate:"required"`
-	Port int    `koanf:"port" validate:"min=1"`
+	Host string `config:"host" validate:"required"`
+	Port int    `config:"port" validate:"min=1"`
 }
 
 // cycAcyclicCfg holds what configs hold: no type on the validator's walk
 // reaches itself, and no value there is an interface.
 type cycAcyclicCfg struct {
-	Name     string                `koanf:"name" validate:"required"`
-	Server   cycServer             `koanf:"server"`
-	TLS      *cycServer            `koanf:"tls"`
-	Pools    []cycServer           `koanf:"pools" validate:"dive"`
-	Named    map[string]*cycServer `koanf:"named" validate:"dive,keys,min=1,endkeys"`
-	Started  time.Time             `koanf:"started"`
-	Unwalked *cycNode              `koanf:"-" validate:"-"`
-	Extra    map[string]any        `koanf:",remain"`
+	Name     string                `config:"name" validate:"required"`
+	Server   cycServer             `config:"server"`
+	TLS      *cycServer            `config:"tls"`
+	Pools    []cycServer           `config:"pools" validate:"dive"`
+	Named    map[string]*cycServer `config:"named" validate:"dive,keys,min=1,endkeys"`
+	Started  time.Time             `config:"started"`
+	Unwalked *cycNode              `config:"-" validate:"-"`
+	Extra    map[string]any        `config:",remain"`
 }
 
 type cycAnyCfg struct {
-	Name  string `koanf:"name"`
-	Extra any    `koanf:"-"`
+	Name  string `config:"name"`
+	Extra any    `config:"-"`
 }
 
 type cycRemainCfg struct {
-	Name  string         `koanf:"name"`
-	Extra map[string]any `koanf:",remain" validate:"dive"`
+	Name  string         `config:"name"`
+	Extra map[string]any `config:",remain" validate:"dive"`
 }
 
 type cycValuedCfg struct {
-	Valued cycValuer `koanf:"-"`
+	Valued cycValuer `config:"-"`
 }
 
 type cycSelfCfg struct {
-	Self selfPointer `koanf:"-"`
+	Self selfPointer `config:"-"`
 }
 
 // Whether a config type can hold a cycle on the validator's paths is decided

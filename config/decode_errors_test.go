@@ -27,13 +27,13 @@ func (e *echoText) UnmarshalText(b []byte) error {
 // ErrValidation.
 func TestLoad_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 	type creds struct {
-		Pin echoText `koanf:"pin"`
+		Pin echoText `config:"pin"`
 	}
 	type cfg struct {
-		Tagged   time.Time           `koanf:"tagged" sensitive:"true"`
-		Password echoText            `koanf:"password"`
-		Vault    creds               `koanf:"vault" sensitive:"true"`
-		Labels   map[string]echoText `koanf:"labels"`
+		Tagged   time.Time           `config:"tagged" sensitive:"true"`
+		Password echoText            `config:"password"`
+		Vault    creds               `config:"vault" sensitive:"true"`
+		Labels   map[string]echoText `config:"labels"`
 	}
 	for _, tt := range []struct {
 		name, env, field string
@@ -59,8 +59,8 @@ func TestLoad_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 // reachable as a *mapstructure.DecodeError, even beside a withheld one.
 func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	type cfg struct {
-		Plain  echoText `koanf:"plain"`
-		Secret echoText `koanf:"secret"`
+		Plain  echoText `config:"plain"`
+		Secret echoText `config:"secret"`
 	}
 	t.Setenv("DECODE_PLAIN", "visible-input")
 	_, err := Load[cfg](t.Context(), WithEnvPrefix("DECODE"), WithSkipValidation())
@@ -84,15 +84,15 @@ func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 // covers a value given to the struct itself.
 func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 	type inner struct {
-		Port  int       `koanf:"port"`
-		Start time.Time `koanf:"start"`
+		Port  int       `config:"port"`
+		Start time.Time `config:"start"`
 	}
 	type authBlock struct {
-		Mode string `koanf:"mode"`
+		Mode string `config:"mode"`
 	}
 	type cfg struct {
-		Byname map[string]inner `koanf:"byname"`
-		Auth   authBlock        `koanf:"auth"`
+		Byname map[string]inner `config:"byname"`
+		Auth   authBlock        `config:"auth"`
 	}
 	quoting := func(_, to reflect.Type, data any) (any, error) {
 		typeFor := reflect.TypeFor[authBlock]()
@@ -129,10 +129,10 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 // it contributes.
 func TestLoad_DecodeErrorWithholdsThroughSquash(t *testing.T) {
 	type inner struct {
-		Rotated time.Time `koanf:"rotated"`
+		Rotated time.Time `config:"rotated"`
 	}
 	type cfg struct {
-		Inner inner `koanf:",squash" sensitive:"true"`
+		Inner inner `config:",squash" sensitive:"true"`
 	}
 	_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"rotated": configtest.LeakedSecret}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
@@ -144,14 +144,14 @@ func TestLoad_DecodeErrorWithholdsThroughSquash(t *testing.T) {
 // names relative to it.
 type nestedDecode struct {
 	Rows []struct {
-		Token time.Time `koanf:"token"`
-	} `koanf:"rows"`
+		Token time.Time `config:"token"`
+	} `config:"rows"`
 }
 
 func (v *nestedDecode) UnmarshalMapstructure(in any) error {
 	type raw nestedDecode
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "koanf", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
+		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
 	})
 	if err != nil {
 		return err
@@ -164,7 +164,7 @@ func (v *nestedDecode) UnmarshalMapstructure(in any) error {
 // beneath it — here a slice of structs with a token — is withheld whole.
 func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 	type cfg struct {
-		Block nestedDecode `koanf:"block"`
+		Block nestedDecode `config:"block"`
 	}
 	_, err := Load[cfg](t.Context(),
 		WithBaseProvider(configtest.RawBytes("block:\n  rows:\n    - token: "+configtest.LeakedSecret+"\n"), yamlParser{}), WithSkipValidation())
@@ -177,13 +177,13 @@ func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 // remainDecode decodes itself into a remain map of times, so whatever key a
 // source writes under it — a token — reaches a value-quoting decoder.
 type remainDecode struct {
-	Extra map[string]time.Time `koanf:",remain"`
+	Extra map[string]time.Time `config:",remain"`
 }
 
 func (v *remainDecode) UnmarshalMapstructure(in any) error {
 	type raw remainDecode
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "koanf", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
+		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
 	})
 	if err != nil {
 		return err
@@ -195,13 +195,13 @@ func (v *remainDecode) UnmarshalMapstructure(in any) error {
 // textComposite decodes a whole struct from one string, reporting the nested
 // decode's error, which quotes it.
 type textComposite struct {
-	Token time.Time `koanf:"token"`
+	Token time.Time `config:"token"`
 }
 
 func (v *textComposite) UnmarshalText(in []byte) error {
 	type raw textComposite
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "koanf", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
+		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
 	})
 	if err != nil {
 		return err
@@ -215,7 +215,7 @@ func (v *textComposite) UnmarshalText(in []byte) error {
 func TestLoad_DecodeErrorWithholdsSelfDecodingStructs(t *testing.T) {
 	t.Run("remain map", func(t *testing.T) {
 		type cfg struct {
-			Block remainDecode `koanf:"block"`
+			Block remainDecode `config:"block"`
 		}
 		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("block:\n  token: "+configtest.LeakedSecret+"\n"), yamlParser{}), WithSkipValidation())
 		require.ErrorIs(t, err, ErrValidation)
@@ -224,7 +224,7 @@ func TestLoad_DecodeErrorWithholdsSelfDecodingStructs(t *testing.T) {
 	})
 	t.Run("text unmarshaler", func(t *testing.T) {
 		type cfg struct {
-			Block textComposite `koanf:"block"`
+			Block textComposite `config:"block"`
 		}
 		_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"block": configtest.LeakedSecret}), WithSkipValidation())
 		require.ErrorIs(t, err, ErrValidation)
@@ -238,11 +238,11 @@ func TestLoad_DecodeErrorWithholdsSelfDecodingStructs(t *testing.T) {
 // cannot leak through it.
 func TestLoad_DecodeHookErrorIsWithheldLikeADecodeError(t *testing.T) {
 	type block struct {
-		Token string `koanf:"token"`
-		Port  int    `koanf:"port"`
+		Token string `config:"token"`
+		Port  int    `config:"port"`
 	}
 	type cfg struct {
-		Block block `koanf:"block"`
+		Block block `config:"block"`
 	}
 	hook := func(_, to reflect.Type, data any) (any, error) {
 		typeFor := reflect.TypeFor[block]()
@@ -263,8 +263,8 @@ func TestLoad_DecodeHookErrorIsWithheldLikeADecodeError(t *testing.T) {
 // that quotes nothing is kept whole even on a map.
 func TestLoad_DecodeErrorOrdinaryFieldsKeepTheirMessage(t *testing.T) {
 	type cfg struct {
-		Start time.Time      `koanf:"start"`
-		Ports map[string]int `koanf:"ports"`
+		Start time.Time      `config:"start"`
+		Ports map[string]int `config:"ports"`
 	}
 	_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"start": "not-a-time"}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)

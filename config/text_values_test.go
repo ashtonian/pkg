@@ -17,12 +17,12 @@ type durationText string
 // elsewhere; any named string type bound for a duration is its string.
 func TestLoad_JSONNumbersAndNamedStrings(t *testing.T) {
 	type numbers struct {
-		Timeout time.Duration `koanf:"timeout"`
-		Large   int64         `koanf:"large"`
-		Ratio   float64       `koanf:"ratio"`
-		Ports   []uint16      `koanf:"ports"`
-		Label   string        `koanf:"label"`
-		Raw     json.Number   `koanf:"raw"`
+		Timeout time.Duration `config:"timeout"`
+		Large   int64         `config:"large"`
+		Ratio   float64       `config:"ratio"`
+		Ports   []uint16      `config:"ports"`
+		Label   string        `config:"label"`
+		Raw     json.Number   `config:"raw"`
 	}
 	provider, err := NewMapProvider(func(context.Context) (map[string]any, error) {
 		data := map[string]any{

@@ -37,7 +37,7 @@ type Node struct {
 	View   *gowalker.Schema // NodeBranch: shared field identities and matching
 	Elem   *Node            // NodeMap, NodeList
 	Keys   *KeyCodec        // NodeMap
-	// remain is a NodeBranch's koanf:",remain" field — its own, or one of a
+	// remain is a NodeBranch's config:",remain" field — its own, or one of a
 	// struct it squashes — which collects the keys no other field takes;
 	// AcceptsUnknown reports one. remainErr is why its remain declaration
 	// cannot collect them.
@@ -45,7 +45,7 @@ type Node struct {
 	Remain         *RemainField
 	remainErr      error
 	// Unkeyed is the index, from the branch's type through the structs it
-	// squashes, of each exported field tagged koanf:"-": state a typed
+	// squashes, of each exported field tagged config:"-": state a typed
 	// section carries that no key reaches (see input.UnkeyedSections).
 	Unkeyed [][]int
 	// OpaqueUnsafe reports a value decoded whole that could hold a func,
@@ -72,7 +72,7 @@ type NodeField struct {
 	access      *gowalker.Accessor
 }
 
-// RemainField is a branch's koanf:",remain" field: a map keyed by strings,
+// RemainField is a branch's config:",remain" field: a map keyed by strings,
 // each of whose entries is a key directly beneath the branch. It owns each
 // key it collects, as an interface field owns what its value holds, and
 // the field's tags are that owner's.
@@ -421,6 +421,13 @@ func (b *schemaBuilder) fields(n *Node, shape *gowalker.Shape) {
 		return
 	}
 	n.View = view
+	for _, d := range view.Root().Declarations() {
+		err = checkKoanfTag(d)
+		if err != nil {
+			b.fail(err)
+			return
+		}
+	}
 	remain, err := remainder(view.Root())
 	if err != nil {
 		n.remainErr = err
@@ -436,7 +443,7 @@ func (b *schemaBuilder) fields(n *Node, shape *gowalker.Shape) {
 	}
 	n.AcceptsUnknown = n.Remain != nil
 	for _, d := range view.Root().Declarations() {
-		matched := d.GoField.IsExported() && KoanfTag(d.GoField).Name == "-"
+		matched := d.GoField.IsExported() && ConfigTag(d.GoField).Name == "-"
 		if matched {
 			n.Unkeyed = append(n.Unkeyed, d.Index)
 		}
@@ -456,7 +463,7 @@ func (b *schemaBuilder) fields(n *Node, shape *gowalker.Shape) {
 }
 
 // remainder is the declaration of the field of shape, or of a struct it
-// squashes, that a koanf:",remain" tag makes collect the keys no other field
+// squashes, that a config:",remain" tag makes collect the keys no other field
 // takes: nil when none is tagged, an ErrSchema when the tags name one
 // decoding cannot fill. The decoder fills one map of strings to values it
 // can set, so the field must be exported — promoted through an unexported
@@ -465,7 +472,7 @@ func (b *schemaBuilder) fields(n *Node, shape *gowalker.Shape) {
 func remainder(shape *gowalker.Shape) (*gowalker.Declaration, error) {
 	var found *gowalker.Declaration
 	for _, d := range shape.Declarations() {
-		tag := KoanfTag(d.GoField)
+		tag := ConfigTag(d.GoField)
 		if !tag.Has("remain") {
 			continue
 		}
@@ -473,16 +480,16 @@ func remainder(shape *gowalker.Shape) (*gowalker.Declaration, error) {
 		t := f.Type
 		switch {
 		case found != nil:
-			err := fmt.Errorf("%w: fields %s of %s and %s of %s are both tagged koanf:\",remain\"; decoding fills only one", cfgerr.ErrSchema, found.GoField.Name, gowalker.TypeText(found.DeclaringType), f.Name, gowalker.TypeText(d.DeclaringType))
+			err := fmt.Errorf("%w: fields %s of %s and %s of %s are both tagged config:\",remain\"; decoding fills only one", cfgerr.ErrSchema, found.GoField.Name, gowalker.TypeText(found.DeclaringType), f.Name, gowalker.TypeText(d.DeclaringType))
 			return nil, err
 		case tag.Has("squash"):
 			err := fmt.Errorf("%w: field %s of %s is tagged both squash and remain", cfgerr.ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType))
 			return nil, err
 		case !f.IsExported():
-			err := fmt.Errorf("%w: field %s of %s is tagged koanf:\",remain\", but decoding cannot set an unexported field; export it", cfgerr.ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType))
+			err := fmt.Errorf("%w: field %s of %s is tagged config:\",remain\", but decoding cannot set an unexported field; export it", cfgerr.ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType))
 			return nil, err
 		case t.Kind() != reflect.Map || t.Key().Kind() != reflect.String:
-			err := fmt.Errorf("%w: field %s of %s is tagged koanf:\",remain\", but it is a %s; the keys it collects need a map keyed by strings", cfgerr.ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType), gowalker.TypeText(t))
+			err := fmt.Errorf("%w: field %s of %s is tagged config:\",remain\", but it is a %s; the keys it collects need a map keyed by strings", cfgerr.ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType), gowalker.TypeText(t))
 			return nil, err
 		}
 		found = &d
@@ -503,7 +510,7 @@ func (b *schemaBuilder) validateTags(n *Node) {
 		switch {
 		case d.State != gowalker.Skipped:
 			err = checkTags(d.DeclaringType, d.GoField)
-		case KoanfTag(d.GoField).Has("remain"):
+		case ConfigTag(d.GoField).Has("remain"):
 			err = checkSensitiveTag(d.DeclaringType, d.GoField)
 		case !d.GoField.IsExported():
 			err = checkUnexported(d)
@@ -514,11 +521,29 @@ func (b *schemaBuilder) validateTags(n *Node) {
 	}
 }
 
+// checkKoanfTag refuses a koanf tag on d where config:"..." is missing: the
+// field would take its lowercased name as its key, or be loaded where the tag
+// says "-", without a word. It is structural, unlike the other tag checks: a
+// diff or redaction by the wrong key misnames a change or misses a secret. A
+// field may have both, for a struct koanf decodes too.
+func checkKoanfTag(d gowalker.Declaration) error {
+	written, ok := d.GoField.Tag.Lookup("koanf")
+	if !ok {
+		return nil
+	}
+	_, named := d.GoField.Tag.Lookup(TagKey)
+	if named {
+		return nil
+	}
+	err := fmt.Errorf("%w: field %s of %s is tagged koanf:%q, which config does not read; rename the tag to config:%q", cfgerr.ErrSchema, d.GoField.Name, gowalker.TypeText(d.DeclaringType), written, written)
+	return err
+}
+
 // checkUnexported refuses a tag config reads on d, an unexported field:
 // decoding cannot set the field, so the tag would be ignored without a word.
-// One tagged koanf:"-" says that itself.
+// One tagged config:"-" says that itself.
 func checkUnexported(d gowalker.Declaration) error {
-	key := KoanfTag(d.GoField)
+	key := ConfigTag(d.GoField)
 	if key.Name == "-" {
 		return nil
 	}
@@ -770,7 +795,7 @@ func (c Cursor) IntoEntry(s keypath.Segment, elem reflect.Type) Cursor {
 	return next
 }
 
-// intoRemain steps into r, the koanf:",remain" field of the branch at c:
+// intoRemain steps into r, the config:",remain" field of the branch at c:
 // the map whose entries are the keys no other field of the branch reads.
 // Those keys sit directly beneath the branch, so the path stays the
 // branch's; the pattern, and the Path of r's Field, name any key r

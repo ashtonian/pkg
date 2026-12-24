@@ -49,9 +49,9 @@ func (nopValidator) Struct(any) error { return nil }
 func TestNewMapProvider(t *testing.T) {
 	type cfg struct {
 		DB struct {
-			Host string `koanf:"host"`
-			Port int    `koanf:"port"`
-		} `koanf:"db"`
+			Host string `config:"host"`
+			Port int    `config:"port"`
+		} `config:"db"`
 	}
 	rows := map[string]any{"db.host": "a", "db.port": 1}
 	var seen context.Context

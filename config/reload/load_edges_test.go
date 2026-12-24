@@ -12,8 +12,8 @@ import (
 // a Reloader built from it reads the same defaults on every reload.
 func TestWithDefaults_SnapshotsTheCallersMap(t *testing.T) {
 	type cfg struct {
-		Port int      `koanf:"port"`
-		Tags []string `koanf:"tags"`
+		Port int      `config:"port"`
+		Tags []string `config:"tags"`
 	}
 	tags := []any{"a"}
 	defaults := map[string]any{"port": 1, "tags": tags}

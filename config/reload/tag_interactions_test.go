@@ -17,11 +17,11 @@ import (
 
 func TestTags_ReloadDiffAndApplier(t *testing.T) {
 	type Embedded struct {
-		Hosts []string `koanf:"hosts" alias:"old" sep:";" default:"a;b" env:"HOSTS"`
+		Hosts []string `config:"hosts" alias:"old" sep:";" default:"a;b" env:"HOSTS"`
 	}
 	type cfg struct {
-		Embedded  `koanf:",squash"`
-		MaxTokens int `koanf:"max_tokens" sensitive:"false" default:"10" example:"20"`
+		Embedded  `config:",squash"`
+		MaxTokens int `config:"max_tokens" sensitive:"false" default:"10" example:"20"`
 	}
 	var value = "c;d"
 	var applied []string

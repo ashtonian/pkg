@@ -9,9 +9,9 @@ import (
 )
 
 type plugin struct {
-	Name    string        `koanf:"name" validate:"required"`
-	Timeout time.Duration `koanf:"timeout" default:"5s"`
-	Hosts   []string      `koanf:"hosts" alias:"servers"`
+	Name    string        `config:"name" validate:"required"`
+	Timeout time.Duration `config:"timeout" default:"5s"`
+	Hosts   []string      `config:"hosts" alias:"servers"`
 }
 
 // Decode runs data through Load's pipeline: defaults beneath it, aliases,

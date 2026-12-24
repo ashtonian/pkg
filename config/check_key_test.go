@@ -21,15 +21,15 @@ import (
 )
 
 type keyConfig struct {
-	Port   int `koanf:"port" alias:"old_port" default:"8" validate:"min=1,max=100"`
-	Floor  int `koanf:"floor" default:"1"`
+	Port   int `config:"port" alias:"old_port" default:"8" validate:"min=1,max=100"`
+	Floor  int `config:"floor" default:"1"`
 	Nested struct {
-		Count int `koanf:"count" default:"2" validate:"min=1"`
-	} `koanf:"nested"`
+		Count int `config:"count" default:"2" validate:"min=1"`
+	} `config:"nested"`
 	Items []struct {
-		Port int `koanf:"port" default:"3" validate:"min=1"`
-	} `koanf:"items" format:"json" validate:"dive"`
-	Names map[string]int `koanf:"names" validate:"dive,min=1"`
+		Port int `config:"port" default:"3" validate:"min=1"`
+	} `config:"items" format:"json" validate:"dive"`
+	Names map[string]int `config:"names" validate:"dive,min=1"`
 }
 
 func (c *keyConfig) Validate() error {
@@ -296,7 +296,7 @@ func TestCheckKey_ValidatorSeesTheSiblingsAnEditKeeps(t *testing.T) {
 // or a higher source sets one entry of it and the others keep theirs.
 func TestDecodeKey_IntegerKeyedMapMergesByEntry(t *testing.T) {
 	type cfg struct {
-		IDs map[int]string `koanf:"ids"`
+		IDs map[int]string `config:"ids"`
 	}
 	defaults := WithDefaults(map[string]any{"ids": map[int]string{1: "a", 2: "b"}})
 	got, err := DecodeKey[cfg](t.Context(), `ids["1"]`, "z", defaults)
@@ -311,13 +311,13 @@ func TestDecodeKey_IntegerKeyedMapMergesByEntry(t *testing.T) {
 }
 
 type aliasedServer struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port" alias:"listen"`
+	Host string `config:"host"`
+	Port int    `config:"port" alias:"listen"`
 }
 
 type integerKeyed struct {
-	Ports map[int]aliasedServer    `koanf:"ports"`
-	Named map[string]aliasedServer `koanf:"named"`
+	Ports map[int]aliasedServer    `config:"ports"`
+	Named map[string]aliasedServer `config:"named"`
 }
 
 // An edit beneath a map keyed by integers spells its keys as a file's are
@@ -395,14 +395,14 @@ func TestCanonicalKey(t *testing.T) {
 // only what no field reads.
 func TestCanonicalKey_RefusesAFieldSpelledAsAMapKey(t *testing.T) {
 	type cfg struct {
-		Port   int `koanf:"port"`
+		Port   int `config:"port"`
 		Limits struct {
-			Max int `koanf:"max"`
-		} `koanf:"limits"`
+			Max int `config:"max"`
+		} `config:"limits"`
 		Open struct {
-			Max  int            `koanf:"max"`
-			Rest map[string]any `koanf:",remain"`
-		} `koanf:"open"`
+			Max  int            `config:"max"`
+			Rest map[string]any `config:",remain"`
+		} `config:"open"`
 	}
 	for _, key := range []string{`["port"]`, `["limits"].max`, `limits["max"]`, `open["max"]`, `["a.b"]`} {
 		_, err := CanonicalKey[cfg](key)
@@ -420,12 +420,12 @@ func TestCanonicalKey_RefusesAFieldSpelledAsAMapKey(t *testing.T) {
 // field reads, in the key grammar, whatever the names hold.
 func TestDecodeEdits_RefusedKeysParse(t *testing.T) {
 	type entry struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Server entry            `koanf:"server"`
-		Named  map[string]entry `koanf:"named"`
-		Items  []entry          `koanf:"items"`
+		Server entry            `config:"server"`
+		Named  map[string]entry `config:"named"`
+		Items  []entry          `config:"items"`
 	}
 	odd := map[string]any{"a.b": 1, "": 2, "port.x": 3, `q"z`: 4, "a b": 5}
 	_, err := DecodeEdits[cfg](t.Context(), nil, map[string]any{
@@ -454,8 +454,8 @@ func TestDecodeEdits_RefusedKeysParse(t *testing.T) {
 // is.
 func TestCanonicalKey_IgnoresValidateTags(t *testing.T) {
 	type misspeltRule struct {
-		Port  int `koanf:"port" alias:"listen"`
-		Other int `koanf:"other" validate:"requird"`
+		Port  int `config:"port" alias:"listen"`
+		Other int `config:"other" validate:"requird"`
 	}
 	_, err := Load[misspeltRule](t.Context())
 	require.ErrorIs(t, err, ErrSchema, "the tag is one the default validator refuses")
@@ -470,14 +470,14 @@ func TestCanonicalKey_IgnoresValidateTags(t *testing.T) {
 // undivable's validate tag parses but cannot apply to its field: the
 // validator meets it only as it validates a value.
 type undivable struct {
-	Count int `koanf:"count" validate:"dive"`
+	Count int `config:"count" validate:"dive"`
 }
 
 // interfaceHolder's extra holds whatever a decode hook makes of it, an
 // undivable among them, which the validator reaches only through a value.
 type interfaceHolder struct {
-	Port  int `koanf:"port" default:"1" validate:"min=1"`
-	Extra any `koanf:"extra"`
+	Port  int `config:"port" default:"1" validate:"min=1"`
+	Extra any `config:"extra"`
 }
 
 // A validate tag the validator cannot apply is the declaration's fault, no
@@ -526,12 +526,12 @@ func TestKeyChecks_ValidatorDeclarationErrorsAreSchemaErrors(t *testing.T) {
 }
 
 type limitedSection struct {
-	Port  int `koanf:"port"`
-	Limit int `koanf:"-"`
+	Port  int `config:"port"`
+	Limit int `config:"-"`
 }
 
 type limitedConfig struct {
-	Section limitedSection `koanf:"section"`
+	Section limitedSection `config:"section"`
 }
 
 // Validate reads the unkeyed Limit, which only a typed section sets.
@@ -543,7 +543,7 @@ func (c *limitedConfig) Validate() error {
 	return nil
 }
 
-// A candidate holds the koanf:"-" fields of the typed sections beneath its
+// A candidate holds the config:"-" fields of the typed sections beneath its
 // edits as a load does, so a rule reading one judges it as Load would: the
 // defaults' typed section for CheckKey, DecodeKey, DecodeEdits over the
 // defaults and a WithInvalidEntries filter, the baseline's for DecodeEdits

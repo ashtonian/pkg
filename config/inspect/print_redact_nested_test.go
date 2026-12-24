@@ -17,13 +17,13 @@ import (
 // and the sensitive-name heuristic are exercised, through PrintRedacted and RedactedMap.
 func TestRedaction_NestedCompositeSecrets(t *testing.T) {
 	type Upstream struct {
-		URL      string `koanf:"url"`
-		APIKey   string `koanf:"api_key" sensitive:"true"` // tag-sensitive
-		Password string `koanf:"password"`                 // name-sensitive
+		URL      string `config:"url"`
+		APIKey   string `config:"api_key" sensitive:"true"` // tag-sensitive
+		Password string `config:"password"`                 // name-sensitive
 	}
 	type Cfg struct {
-		Upstreams []Upstream          `koanf:"upstreams"`
-		ByName    map[string]Upstream `koanf:"by_name"`
+		Upstreams []Upstream          `config:"upstreams"`
+		ByName    map[string]Upstream `config:"by_name"`
 	}
 	cfg := Cfg{
 		Upstreams: []Upstream{{URL: "https://a", APIKey: "SECRET_A", Password: "PW_A"}},
