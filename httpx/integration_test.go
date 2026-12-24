@@ -439,7 +439,7 @@ func TestConstructorsComposeInTheCallersOrder(t *testing.T) {
 	defer base.CloseIdleConnections()
 	compressed := must(httpx.NewCompressionTransport(base))
 	cache := must(httpx.NewCacheTransport(compressed, nil))
-	defer cache.Close()
+	defer func() { must(0, cache.Close()) }()
 	breaker := must(httpx.NewCircuitTransport(cache, httpx.WithFailureThreshold(5)))
 	retrying := must(httpx.NewRetryTransport(breaker,
 		httpx.WithMaxAttempts(3),

@@ -207,7 +207,7 @@ func TestConstructorsRefuseATypedNilBase(t *testing.T) {
 	source := must(NewTokenSource("t", time.Time{}, func(context.Context) (string, time.Time, error) {
 		return "t", time.Time{}, nil
 	}))
-	defer source.Close()
+	defer func() { must(0, source.Close()) }()
 
 	for _, tt := range []struct {
 		name  string

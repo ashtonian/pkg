@@ -204,7 +204,7 @@ func TestLifecycleLeavesBorrowedResources(t *testing.T) {
 	t.Run("another client's cache as the base", func(t *testing.T) {
 		earlier := must(NewClient(WithTransport(ok), WithCache(nil)))
 		beneath := earlier.Transport.(*CacheTransport)
-		defer beneath.Close()
+		defer func() { must(0, beneath.Close()) }()
 		var life Lifecycle
 		must(NewClient(WithTransport(beneath), WithCache(nil), WithLifecycle(&life)))
 		must(0, life.Close())
