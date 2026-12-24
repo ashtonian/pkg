@@ -69,11 +69,11 @@ func TestApplier_ReloadTagChecksClaimASensitiveRemainFieldWhole(t *testing.T) {
 	}
 	apply := func(context.Context, ApplyEvent[liveVaultCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(owners ...[]string) error {
-		opts := []Option{WithTagChecks(), WithLogger(configtest.DiscardLogger())}
+		opts := []Option{WithTagChecks()}
 		for _, prefixes := range owners {
 			opts = append(opts, WithApplier(Applier[liveVaultCfg]{Name: prefixes[0], Prefixes: prefixes, Apply: apply}))
 		}
-		r, err := NewFunc(t.Context(), load, opts...)
+		r, err := NewFunc(t.Context(), load, configtest.DiscardLogger(), opts...)
 		if err == nil {
 			require.NoError(t, r.Stop(t.Context()))
 		}

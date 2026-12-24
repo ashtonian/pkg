@@ -33,7 +33,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"time"
 
@@ -48,39 +48,49 @@ type DBConfig struct {
 }
 
 type AppConfig struct {
-	Port    int           `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-	Timeout time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
-	DB      DBConfig      `koanf:"db"`
+	Port     int           `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+	Timeout  time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
+	LogLevel slog.Level    `koanf:"log_level" default:"info" desc:"Lowest level logged"`
+	DB       DBConfig      `koanf:"db"`
 }
 
 func main() {
+	logLevel := new(slog.LevelVar) // info until the config sets it
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
 	cfg, err := config.Load[AppConfig](context.Background(),
 		config.WithFile("config.yaml"), // optional: skipped when absent
 		config.WithEnvPrefix("APP"),    // APP_PORT, APP_DB_MAX_CONNS, APP_DB_PASSWORD, ...
+		config.WithLogger(logger),      // a load given no logger logs nothing
 	)
 	if err != nil {
-		log.Fatal(err) // names the failing key, never a secret's value
+		logger.Error("loading config", slog.Any("error", err)) // names the failing key, never a secret's value
+		os.Exit(1)
 	}
+	logLevel.Set(cfg.LogLevel)
 	err = inspect.PrintRedacted(cfg, inspect.WithWriter(os.Stderr))
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("printing config", slog.Any("error", err))
+		os.Exit(1)
 	}
 }
 ```
 
 ```txt
 $ go run .
-2026/10/13 09:00:00 validating config: configuration validation failed: db.password(required)
+{"time":"2026-10-13T09:00:00Z","level":"ERROR","msg":"loading config","error":"validating config: configuration validation failed: db.password(required)"}
 
 $ APP_DB_PASSWORD=s3cret APP_DB_MAX_CONNS=50 go run .
 FIELD         VALUE       TYPE
 ------------------------------------------
 port          8080        int
 timeout       30s         time.Duration
+log_level     INFO        slog.Level
 db.host       localhost   string
 db.max_conns  50          int
 db.password   [REDACTED]  string
 ```
+
+The logger exists before the load, and its `slog.LevelVar` takes the level the config sets. A load given no logger logs nothing; a reloader requires one.
 
 The program is [`examples/quickstart`](examples/quickstart/main.go). Every Go block below is cut from an example that runs as a test, with its output checked, and appears on [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/config#pkg-examples).
 
@@ -263,7 +273,7 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
 | Reload triggers | `reload.WithFileWatch` (500ms debounce at 0), `reload.WithWatchedFiles`, `reload.WithPollInterval`, `reload.WithSignal` | [Hot reload](docs/reloading.md) |
 | Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Applying changes](docs/reloading.md#applying-changes) |
-| Logging | `WithLogger` (default `slog.Default()`) | [Observability](docs/reference.md#observability) |
+| Logging | `WithLogger` (a load logs nothing without it); the logger `reload.New` and `reload.NewFunc` require | [Observability](docs/reference.md#observability) |
 
 Every option with its default is in the [options reference](docs/reference.md#options). A load, every generator and checked redaction refuse a tag key that misspells one of config's (`defualt`, `envRef`); a type lists another library's keys with a `ForeignTagKeys` method.
 
@@ -342,7 +352,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `config.go`, `options.go`, `layers.go`, `loader.go` | The `Load` pipeline and source options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
 | `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's, with top-level `x-` keys |
 | `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
-| `provenance.go`, `shadow.go` | Value origins, and shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
+| `provenance.go`, `shadow.go`, `former_keys.go` | Value origins; shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply; and the keys sources set under a former name |
 | `inspect/` | Everything that prints or documents a config: values as trees and tables with secrets redacted (`print.go`, `render.go`), as environment variables (`envout.go`) and with where each came from (`explain.go`); a type's usage (`usage.go`, `constraints.go`, `read_defaults.go`), starter files (`template.go`) and JSON Schema (`jsonschema.go`) |
 | `reload/` | The reloader: publication, triggers and policy (`reloader.go`, `options.go`, `tags.go`), what each applier has applied (`applier.go`), and what a reload reports (`snapshot.go`, `errors.go`) |
 | `internal/configtest` | Fixtures the packages' tests share |

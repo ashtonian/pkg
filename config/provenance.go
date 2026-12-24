@@ -118,6 +118,10 @@ type Snapshot[T any] struct {
 	// inside the environment are designed overrides and never listed (see
 	// [WithShadowedInputs]).
 	Shadowed []Shadow `json:"shadowed,omitempty"`
+	// FormerKeys lists the keys the load's sources set under a former name,
+	// for a field with an alias tag, sorted by key, then former name, then
+	// source: what to rename before the alias goes.
+	FormerKeys []FormerKey `json:"former_keys,omitempty"`
 }
 
 // WithProvenance records where every key's value came from on each load by a
@@ -144,7 +148,7 @@ func LoadSnapshot[T any](ctx context.Context, opts ...Option) (Snapshot[T], erro
 	if err != nil {
 		return Snapshot[T]{}, err
 	}
-	snapshot := Snapshot[T]{Config: l.cfg, Provenance: l.origins, UnknownKeys: l.unknown, Shadowed: l.shadowed}
+	snapshot := Snapshot[T]{Config: l.cfg, Provenance: l.origins, UnknownKeys: l.unknown, Shadowed: l.shadowed, FormerKeys: l.former}
 	return snapshot, nil
 }
 

@@ -17,7 +17,7 @@ import (
 
 func TestReloadStats_ZeroBeforeAnyReload(t *testing.T) {
 	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestReloadStats_ZeroBeforeAnyReload(t *testing.T) {
 
 func TestReloadStats_CountsSuccess(t *testing.T) {
 	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestReloadStats_CountsFailureAndKeepsLastSuccess(t *testing.T) {
 	path := configtest.WriteYAML(t, "name: valid\nport: 9090\n")
 
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestReloadStats_SuccessClearsLastError(t *testing.T) {
 	path := configtest.WriteYAML(t, "name: ok\n")
 
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
 	var calls []call
 
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader, WithOnError(func(trigger string, err error) {
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(trigger string, err error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, call{trigger, err})
@@ -212,7 +212,7 @@ func TestWithOnReloadError_PanicRecovery(t *testing.T) {
 
 	fired := make(chan struct{}, 2)
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader, WithOnError(func(string, error) { panic("boom") }), WithOnError(func(string, error) { fired <- struct{}{} }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(string, error) { panic("boom") }), WithOnError(func(string, error) { fired <- struct{}{} }))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestReload_SingleFlightSkipReturnsInProgress(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestReloader_FileWatch_DetectsConfigMapSymlinkSwap(t *testing.T) {
 	clk := clocktest.New()
 	onReload, reloads := reloadEvents[configtest.ListenConfig]()
 	loader := config.NewLoader[configtest.ListenConfig](config.WithRequiredFile(cfgFile), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 	clk := clocktest.New()
 	onReload, reloads := reloadEvents[configtest.ListenConfig]()
 	loader := config.NewLoader[configtest.ListenConfig](config.WithRequiredFile(link), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

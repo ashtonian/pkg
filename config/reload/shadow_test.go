@@ -75,9 +75,9 @@ func TestShadow_ReloadReportsAChangeAHigherSourceKeeps(t *testing.T) {
 			configtest.WriteFile(t, file, "log_level: info\nworkers: 4\n")
 			env := configtest.NewEnvironment("APP_LOG_LEVEL=info")
 			var logs jsonLog
-			opts := append([]config.Option{config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(env.Environ), config.WithLogger(logs.logger())}, tt.opts...)
+			opts := append([]config.Option{config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(env.Environ)}, tt.opts...)
 			loader := config.NewLoader[configtest.ShadowConfig](opts...)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, logs.logger())
 			require.NoError(t, err)
 			want := []config.Shadow{{Key: "log_level", Source: fileInput(file), By: envSource("APP_LOG_LEVEL", "APP")}}
 			assert.Equal(t, want, r.Snapshot().Shadowed, "the initial load records what is shadowed")
@@ -120,7 +120,7 @@ func TestShadow_FlagOutranksAFileKey(t *testing.T) {
 			}
 			opts := append([]config.Option{config.WithFile(file), config.WithOverrideProvider(flags, nil)}, tt.opts...)
 			loader := config.NewLoader[configtest.ShadowConfig](opts...)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger())
 			require.NoError(t, err)
 
 			configtest.WriteFile(t, file, "log_level: debug\n")
@@ -140,7 +140,7 @@ func TestShadow_EarlierFileEditKeptByALaterFile(t *testing.T) {
 	configtest.WriteFile(t, base, "workers: 4\n")
 	configtest.WriteFile(t, over, "workers: 5\n")
 	loader := config.NewLoader[configtest.ShadowConfig](config.WithFiles(base, over))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 
 	configtest.WriteFile(t, base, "workers: 40\n")
@@ -159,7 +159,7 @@ func TestShadow_SourceNewToAReload(t *testing.T) {
 	configtest.WriteFile(t, main, "log_level: warn\n")
 	env := configtest.NewEnvironment("APP_WORKERS=2", "APP_LOG_LEVEL=error")
 	loader := config.NewLoader[configtest.ShadowConfig](config.WithFiles(optional, main), config.WithEnvPrefix("APP"), config.WithEnviron(env.Environ))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 
 	configtest.WriteFile(t, optional, "workers: 9\n")
@@ -177,7 +177,7 @@ func TestShadow_RemovedKeysAndChangesAboveThem(t *testing.T) {
 	configtest.WriteFile(t, file, "log_level: info\nworkers: 4\n")
 	env := configtest.NewEnvironment("APP_LOG_LEVEL=info")
 	loader := config.NewLoader[configtest.ShadowConfig](config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(env.Environ))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	want := []config.Shadow{{Key: "log_level", Source: fileInput(file), By: envSource("APP_LOG_LEVEL", "APP")}}
 
@@ -222,7 +222,7 @@ func TestShadow_ListAndTypedMapReplaceWhole(t *testing.T) {
 	for _, tt := range withAndWithoutProvenance {
 		t.Run(tt.name, func(t *testing.T) {
 			loader := config.NewLoader[cfg](slices.Concat(opts, tt.opts)...)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger())
 			require.NoError(t, err)
 			assert.Equal(t, want, r.Snapshot().Shadowed)
 			configtest.WriteFile(t, file, "limits:\n  a: 10\n  b: 20\nextra:\n  x: 10\n  y: 2\n")
@@ -272,7 +272,7 @@ func TestShadow_DefaultsBeneathDoNotChangeTheAnswer(t *testing.T) {
 	for _, tt := range withAndWithoutProvenance {
 		t.Run(tt.name, func(t *testing.T) {
 			loader := config.NewLoader[cfg](slices.Concat(opts, tt.opts)...)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger())
 			require.NoError(t, err)
 			assert.Equal(t, want, r.Snapshot().Shadowed)
 			configtest.WriteFile(t, file, "db:\n  host: file-host-2\n  port: 1\nextra: other\n")
@@ -300,7 +300,7 @@ func TestShadow_DesignedOverridesAreNotReported(t *testing.T) {
 		config.WithEnviron(env.Environ),
 		config.WithAllowUnknownKeys(),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	assert.Empty(t, r.Snapshot().Shadowed)
 	assert.Equal(t, 2, r.Config().Workers)
@@ -330,8 +330,8 @@ func TestShadow_SensitiveKeys(t *testing.T) {
 	assert.Equal(t, want, snap.Shadowed)
 
 	var logs jsonLog
-	loader := config.NewLoader[configtest.ShadowConfig](append(opts, config.WithLogger(logs.logger()))...)
-	r, err := New(t.Context(), loader)
+	loader := config.NewLoader[configtest.ShadowConfig](opts...)
+	r, err := New(t.Context(), loader, logs.logger())
 	require.NoError(t, err)
 	configtest.WriteFile(t, file, "password: FAKE_FILE_SECRET_2\ntokens:\n  fake_entry: FAKE_FILE_TOKEN_2\n")
 	res, err := r.Reload(t.Context())
@@ -383,7 +383,7 @@ func TestWithShadowedInputs(t *testing.T) {
 
 	seen = nil
 	loader := config.NewLoader[configtest.ShadowConfig](config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(env), config.WithShadowedInputs(accept))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	_, err = r.Reload(t.Context())
 	require.NoError(t, err)
@@ -401,7 +401,7 @@ func TestWithShadowedInputs_RefusedReload(t *testing.T) {
 		config.WithEnviron(env.Environ),
 		config.WithShadowedInputs(func(_ context.Context, shadowed *config.ShadowedInputsError) error { return shadowed }),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 
 	env.Set("APP_LOG_LEVEL=debug")
@@ -420,7 +420,7 @@ func TestShadow_NewReloaderFuncReportsNothing(t *testing.T) {
 	r, err := NewFunc(t.Context(), func(ctx context.Context) (*configtest.ShadowConfig, error) {
 		cfg, err := config.Load[configtest.ShadowConfig](ctx, config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string { return env }))
 		return cfg, err
-	})
+	}, configtest.DiscardLogger())
 	require.NoError(t, err)
 	configtest.WriteFile(t, file, "log_level: debug\n")
 	res, err := r.Reload(t.Context())
@@ -439,7 +439,7 @@ func TestShadow_FailedReloadKeepsTheComparison(t *testing.T) {
 		return env
 	}
 	loader := config.NewLoader[configtest.ShadowConfig](config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(env))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	before := r.Snapshot().Shadowed
 	require.Len(t, before, 1)
@@ -476,7 +476,7 @@ func TestShadow_TypedMapRemovesWhatItLacks(t *testing.T) {
 	for _, tt := range withAndWithoutProvenance {
 		t.Run(tt.name, func(t *testing.T) {
 			loader := config.NewLoader[cfg](slices.Concat(opts, tt.opts)...)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger())
 			require.NoError(t, err)
 			assert.Equal(t, map[string]configtest.EditServer{"first": {Host: "a", Port: 1}, "third": {Host: "x"}}, r.Snapshot().Config.Addresses)
 			assert.Equal(t, want, r.Snapshot().Shadowed)
@@ -512,7 +512,7 @@ func TestShadow_ListElementEntryUnderAHigherEntry(t *testing.T) {
 					config.WithOverrideEntries(read(tc.high)),
 				}
 				loader := config.NewLoader[cfg](slices.Concat(opts, tt.opts)...)
-				r, err := New(t.Context(), loader)
+				r, err := New(t.Context(), loader, configtest.DiscardLogger())
 				require.NoError(t, err)
 				assert.Equal(t, tc.want, r.Snapshot().Shadowed)
 			})

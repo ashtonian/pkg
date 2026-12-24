@@ -20,7 +20,7 @@ const armWaitsForReload = "config reload waiting for the reload in flight trigge
 // Arm refuses and Start returns at once.
 func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
 	loader := config.NewLoader[configtest.PortConfig](config.WithFile(configtest.WriteYAML(t, "port: 9000\n")), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithFileWatch(0))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +55,8 @@ func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
 // second Arm before Start, sets up nothing more.
 func TestArm_StartServesWhatArmSetUp(t *testing.T) {
 	logs := newLogRecorder()
-	loader := config.NewLoader[configtest.PortConfig](config.WithFile(configtest.WriteYAML(t, "port: 9000\n")), config.WithSkipValidation(), config.WithLogger(slog.New(logs)))
-	r, err := New(t.Context(), loader, WithFileWatch(0))
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(configtest.WriteYAML(t, "port: 9000\n")), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, slog.New(logs), WithFileWatch(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,6 @@ func TestArm_QueuedArmHonoursItsContext(t *testing.T) {
 	loader := config.NewLoader[configtest.PortConfig](
 		config.WithFile(configtest.WriteYAML(t, "port: 9000\n")),
 		config.WithSkipValidation(),
-		config.WithLogger(slog.New(logs)),
 		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if hold.Load() {
 				close(entered)
@@ -107,7 +106,7 @@ func TestArm_QueuedArmHonoursItsContext(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, WithFileWatch(time.Hour))
+	r, err := New(t.Context(), loader, slog.New(logs), WithFileWatch(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +150,6 @@ func TestStop_BoundedWhileArmWaits(t *testing.T) {
 	loader := config.NewLoader[configtest.PortConfig](
 		config.WithFile(configtest.WriteYAML(t, "port: 9000\n")),
 		config.WithSkipValidation(),
-		config.WithLogger(slog.New(logs)),
 		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if hold.Load() {
 				close(entered)
@@ -160,7 +158,7 @@ func TestStop_BoundedWhileArmWaits(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, WithFileWatch(time.Hour))
+	r, err := New(t.Context(), loader, slog.New(logs), WithFileWatch(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

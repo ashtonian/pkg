@@ -5,7 +5,7 @@
 //	loader := config.NewLoader[AppConfig](
 //	    config.WithFile("config.yaml"), config.WithEnvPrefix("APP"),
 //	)
-//	reloader, err := reload.New(ctx, loader,
+//	reloader, err := reload.New(ctx, loader, logger,
 //	    reload.WithFileWatch(0), // 0 = DefaultFileWatchDebounce
 //	    reload.WithSignal(syscall.SIGHUP),
 //	    reload.WithApplier(reload.Applier[AppConfig]{

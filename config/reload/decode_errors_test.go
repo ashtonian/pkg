@@ -20,7 +20,7 @@ func TestReload_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 	t.Setenv("DECODE_TOKEN", "2026-10-13T00:00:00Z")
 	var reported []error
 	loader := config.NewLoader[cfg](config.WithEnvPrefix("DECODE"), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithOnError(func(_ string, err error) { reported = append(reported, err) }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(_ string, err error) { reported = append(reported, err) }))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(t.Context()) })
 

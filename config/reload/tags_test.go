@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type reloadSection struct {
@@ -55,7 +56,7 @@ func TestReloadTags_MetadataAndRouting(t *testing.T) {
 				copy := value
 				cfg := &copy
 				return cfg, nil
-			}, opts...)
+			}, configtest.DiscardLogger(), opts...)
 			require.NoError(t, err)
 			stopReloader(t, r)
 			require.Len(t, events, 1)
@@ -87,7 +88,7 @@ func TestReloadTags_UntaggedSchemaKeepsPrefixRouting(t *testing.T) {
 	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) {
 		p := &cfg{Count: value}
 		return p, nil
-	}, WithTagChecks(),
+	}, configtest.DiscardLogger(), WithTagChecks(),
 		WithApplier(Applier[cfg]{Name: "count", Prefixes: []string{"count"}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { calls++; return ApplyResult{}, nil }}))
 	require.NoError(t, err)
 	stopReloader(t, r)
@@ -106,7 +107,7 @@ func TestReloadTags_RestartWithoutAppliers(t *testing.T) {
 	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) {
 		p := &cfg{Count: value}
 		return p, nil
-	}, WithTags())
+	}, configtest.DiscardLogger(), WithTags())
 	require.NoError(t, err)
 	stopReloader(t, r)
 	value++
@@ -146,7 +147,7 @@ func TestReloadTags_OwnershipChecks(t *testing.T) {
 				loaded = true
 				p := &cfg{}
 				return p, nil
-			}, opts...)
+			}, configtest.DiscardLogger(), opts...)
 			if tt.want != "" {
 				require.ErrorIs(t, err, config.ErrSchema)
 				assert.Contains(t, err.Error(), tt.want)
@@ -169,7 +170,7 @@ func TestReloadTags_MixedStructuralChangeWaitsForRestart(t *testing.T) {
 		copy := value
 		p := &copy
 		return p, nil
-	}, WithTagChecks(),
+	}, configtest.DiscardLogger(), WithTagChecks(),
 		WithApplier(Applier[cfg]{Name: "section", Prefixes: []string{"section"}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { calls++; return ApplyResult{}, nil }}))
 	require.NoError(t, err)
 	stopReloader(t, r)
@@ -195,7 +196,7 @@ func TestReloadTags_FixedArrayOwnership(t *testing.T) {
 	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) {
 		p := &cfg{}
 		return p, nil
-	}, opts...)
+	}, configtest.DiscardLogger(), opts...)
 	require.NoError(t, err)
 	stopReloader(t, r)
 }
@@ -210,7 +211,7 @@ func TestReloadTags_EmptyObjectHasLivePresence(t *testing.T) {
 		copy := value
 		p := &copy
 		return p, nil
-	}, WithTagChecks(),
+	}, configtest.DiscardLogger(), WithTagChecks(),
 		WithApplier(Applier[cfg]{Name: "switch", Prefixes: []string{"switch"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
 			keys = keysOf(ev.Changes)
 			return ApplyResult{}, nil
@@ -236,7 +237,7 @@ func TestReloadTags_RecursiveObjectHasLivePresence(t *testing.T) {
 		copy := value
 		p := &copy
 		return p, nil
-	}, WithTagChecks(),
+	}, configtest.DiscardLogger(), WithTagChecks(),
 		WithApplier(Applier[cfg]{Name: "root", Prefixes: []string{"root"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
 			keys = keysOf(ev.Changes)
 			return ApplyResult{}, nil

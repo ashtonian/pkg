@@ -63,5 +63,5 @@ reloader, err := reload.NewFunc(ctx, func(context.Context) (*AppConfig, error) {
 		return nil, err // return only a complete, valid config
 	}
 	return cfg, nil
-}, reload.WithWatchedFiles(path), reload.WithFileWatch(0))
+}, logger, reload.WithWatchedFiles(path), reload.WithFileWatch(0))
 ```

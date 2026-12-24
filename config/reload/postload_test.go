@@ -26,7 +26,7 @@ func TestWithPostLoad_ReloaderPreservesConfigOnHookFailure(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

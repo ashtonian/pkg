@@ -127,7 +127,7 @@ func TestSettings_WriteIsCheckedByTheLoad(t *testing.T) {
 	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
 		loader := config.NewLoader[AppConfig](s.Options()...)
-		r, err := reload.New(t.Context(), loader, reload.WithPollInterval(time.Hour))
+		r, err := reload.New(t.Context(), loader, slog.New(slog.DiscardHandler), reload.WithPollInterval(time.Hour))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = r.Stop(t.Context()) })
 		apply := func(edits map[string]any) {

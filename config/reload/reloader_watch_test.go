@@ -25,7 +25,7 @@ func watchedReloader(t *testing.T, opts ...config.Option) (*clocktest.Clock, <-c
 	clk := clocktest.New()
 	onReload, reloads := reloadEvents[configtest.ListenConfig]()
 	loader := config.NewLoader[configtest.ListenConfig](append(opts, config.WithSkipValidation())...)
-	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 	clk := clocktest.New()
 	failed := make(chan error, 16)
 	loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(50*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +142,8 @@ func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 		clk := clocktest.New()
 		onReload, reloads := reloadEvents[configtest.ListenConfig]()
 		logs := newLogRecorder()
-		loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation(), config.WithLogger(slog.New(logs)))
-		r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
+		loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation())
+		r, err := New(t.Context(), loader, slog.New(logs), WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,8 +197,8 @@ func TestReloader_AncestorReplacedIsReloaded(t *testing.T) {
 	clk := clocktest.New()
 	logs := newLogRecorder()
 	onReload, reloads := reloadEvents[configtest.PortConfig]()
-	loader := config.NewLoader[configtest.PortConfig](config.WithFile(file), config.WithSkipValidation(), config.WithLogger(slog.New(logs)))
-	r, err := New(t.Context(), loader, WithFileWatch(10*time.Millisecond), withClock(clk), onReload)
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(file), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, slog.New(logs), WithFileWatch(10*time.Millisecond), withClock(clk), onReload)
 	require.NoError(t, err)
 	armReloader(t, r)
 	runReloader(t, r)
@@ -221,8 +221,8 @@ func TestReloader_LostDirectoryLinkIsReported(t *testing.T) {
 	require.NoError(t, os.Symlink(".", link))
 	clk := clocktest.New()
 	failed := make(chan error, 16)
-	loader := config.NewLoader[configtest.PortConfig](config.WithRequiredFile(filepath.Join(link, "config.yaml")), config.WithSkipValidation(), config.WithLogger(configtest.DiscardLogger()))
-	r, err := New(t.Context(), loader, WithFileWatch(5*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
+	loader := config.NewLoader[configtest.PortConfig](config.WithRequiredFile(filepath.Join(link, "config.yaml")), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(5*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
 	require.NoError(t, err)
 	armReloader(t, r)
 	runReloader(t, r)
@@ -256,7 +256,7 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 				config.WithEnvPrefix("APP"),
 				config.WithEnviron(func() []string { return env }),
 			)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger())
 			require.NoError(t, err)
 			assert.Equal(t, configtest.ListenConfig{Host: "from-b", Port: 1}, *r.Config(), "b wins on host, a sets port")
 
@@ -286,7 +286,7 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 		r, err := NewFunc(t.Context(), func(ctx context.Context) (*configtest.ListenConfig, error) {
 			cfg, err := config.Load[configtest.ListenConfig](ctx, config.WithRequiredFile(read), config.WithSkipValidation())
 			return cfg, err
-		}, opt, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
+		}, configtest.DiscardLogger(), opt, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 		require.NoError(t, err)
 		armReloader(t, r)
 		runReloader(t, r)

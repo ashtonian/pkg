@@ -28,7 +28,7 @@ func TestSetDefaults_Reload(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "queue:\n  channel: from-file\n")
 	loader := config.NewLoader[workerConfig](config.WithFile(file))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	assert.Empty(t, r.Snapshot().Shadowed)
 	configtest.WriteFile(t, file, "queue:\n  topic: edited\n")

@@ -23,7 +23,7 @@ import (
 func TestSnapshot_ConfigGenerationAndStatsMoveTogether(t *testing.T) {
 	path := configtest.WriteYAML(t, "name: one\n")
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 
 	initial := r.Snapshot()
@@ -59,7 +59,7 @@ func TestSnapshot_ConfigGenerationAndStatsMoveTogether(t *testing.T) {
 // empty, not nil, change list, so it encodes as [].
 func TestReload_UnchangedSourcesReportNoChanges(t *testing.T) {
 	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	res, err := r.Reload(t.Context())
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestReloadStats_JSON(t *testing.T) {
 
 	path := configtest.WriteYAML(t, "name: one\n")
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte("port: 1\n"), 0o644))
 	_, err = r.Reload(t.Context())
@@ -113,7 +113,7 @@ func TestReloadStats_JSON(t *testing.T) {
 func TestReloadStats_ReturnsCopies(t *testing.T) {
 	path := configtest.WriteYAML(t, "name: one\n")
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte("port: 1\n"), 0o644))
 	_, err = r.Reload(t.Context())
@@ -132,7 +132,7 @@ func TestWithOnReloadSuccess_Event(t *testing.T) {
 	path := configtest.WriteYAML(t, "name: one\n")
 	var got []Event[validatedCfg]
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader, WithOnSuccess(func(ctx context.Context, ev Event[validatedCfg]) {
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnSuccess(func(ctx context.Context, ev Event[validatedCfg]) {
 		require.NoError(t, ctx.Err())
 		got = append(got, ev)
 	}))
@@ -157,7 +157,7 @@ func TestWithOnReloadSuccess_CallbacksGetTheirOwnChanges(t *testing.T) {
 	path := configtest.WriteYAML(t, "name: one\n")
 	var second []config.Change
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[validatedCfg]) {
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnSuccess(func(_ context.Context, ev Event[validatedCfg]) {
 		for i := range ev.Result.Changes {
 			ev.Result.Changes[i].Key = "rewritten"
 		}
@@ -186,7 +186,7 @@ func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 	require.NoError(t, err)
 	var logs safeBuffer
 	loader := config.NewLoader[configtest.PortConfig](config.WithBaseProvider(source, nil), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	r, err := New(t.Context(), loader, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	require.NoError(t, err)
 
 	poll := func() string {

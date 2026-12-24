@@ -30,10 +30,9 @@ func TestReloader_SourcePanicKeepsTheLiveConfig(t *testing.T) {
 	require.NoError(t, err)
 	loader := config.NewLoader[configtest.ListenConfig](
 		config.WithBaseProvider(secret, nil),
-		config.WithLogger(configtest.DiscardLogger()),
 		config.WithSkipValidation(),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.WithoutCancel(t.Context())) })
 	require.Equal(t, "remote", r.Config().Host)
@@ -73,7 +72,7 @@ func TestReloaderFunc_LoadPanicKeepsTheLiveConfig(t *testing.T) {
 		return cfg, nil
 	}
 	var logs jsonLog
-	r, err := NewFunc(t.Context(), load, WithLogger(logs.logger()))
+	r, err := NewFunc(t.Context(), load, logs.logger())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.WithoutCancel(t.Context())) })
 

@@ -97,11 +97,11 @@ func TestWatchedDirectory_VolumeChangesReload(t *testing.T) {
 		loader := config.NewLoader[configtest.ListenConfig](
 			config.WithOverrideProvider(volumeSource(t, mount), nil),
 			config.WithSkipValidation(),
-			config.WithLogger(slog.New(logs)),
 		)
 		r, err := New(
 			t.Context(),
 			loader,
+			slog.New(logs),
 			WithWatchedFiles(mount),
 			WithFileWatch(50*time.Millisecond),
 			withClock(clk),

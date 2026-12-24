@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 
@@ -66,6 +67,11 @@ func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*k
 // the live value. *cfg is the startup config — what keys that wait for a
 // restart hold for the life of the process — and never changes after Parse.
 //
+// The options opts returns must include config.WithLogger: the reloader's
+// events go to that logger, as a reload that fails in the background has no
+// caller to return its error to. Parse fails with config.ErrOption without
+// one. opts runs after the command line is parsed, so a flag can set its level.
+//
 // LoadReloader does not arm, run or stop the reloader; that stays with the
 // command:
 //
@@ -115,7 +121,7 @@ func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 	reloadOpts = slices.Clone(reloadOpts)
 	load := func(ctx context.Context, kctx *kong.Context, loadOpts []config.Option) (*T, error) {
 		loader := config.NewLoader[T](loadOpts...)
-		r, err := reload.New(ctx, loader, reloadOpts...)
+		r, err := newReloader(ctx, loader, reloadOpts)
 		if err != nil {
 			return nil, err
 		}
@@ -126,6 +132,33 @@ func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 		return p, nil
 	}
 	return load
+}
+
+var errNoLogger = fmt.Errorf("%w: a reloading command has no logger for its reload events; add config.WithLogger to its options, with slog.New(slog.DiscardHandler) to log nothing", config.ErrOption)
+
+// newReloader builds the reloader over loader, its events going to loader's
+// logger.
+//
+// reload.New takes that logger as a parameter from config v0.19.0 on, and
+// reads it from the loader in v0.18.0. This module is built against both, the
+// release it requires and the working tree, until it requires v0.19.0; then
+// this calls reload.New alone.
+func newReloader[T any](ctx context.Context, loader *config.Loader[T], opts []reload.Option) (*reload.Reloader[T], error) {
+	logger := loader.Logger()
+	if logger == nil {
+		return nil, errNoLogger
+	}
+	switch construct := any(reload.New[T]).(type) {
+	case func(context.Context, *config.Loader[T], *slog.Logger, ...reload.Option) (*reload.Reloader[T], error):
+		r, err := construct(ctx, loader, logger, opts...)
+		return r, err
+	case func(context.Context, *config.Loader[T], ...reload.Option) (*reload.Reloader[T], error):
+		r, err := construct(ctx, loader, opts...)
+		return r, err
+	default:
+		err := fmt.Errorf("kongprovider does not support this version of config: reload.New is a %T", construct)
+		return nil, err
+	}
 }
 
 // wire is Load and LoadReloader for the binding they build: its help, the

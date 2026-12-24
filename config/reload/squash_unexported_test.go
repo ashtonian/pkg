@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type shared struct {
@@ -34,7 +35,7 @@ func TestUnexportedSquash_Reloads(t *testing.T) {
 	require.NoError(t, err)
 	var applied []int
 	loader := config.NewLoader[withShared](config.WithBaseProvider(src, nil), config.WithSkipValidation())
-	r, err := New(t.Context(), loader,
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(),
 		WithApplier(Applier[withShared]{Name: "order", Prefixes: []string{"order"},
 			Apply: func(_ context.Context, ev ApplyEvent[withShared]) (ApplyResult, error) {
 				applied = append(applied, ev.Desired.Order)

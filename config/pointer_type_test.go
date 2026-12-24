@@ -11,6 +11,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/reload"
 )
 
@@ -29,7 +30,7 @@ func TestPointerConfigTypeIsRefused(t *testing.T) {
 		return err
 	}
 	reloader := func(ctx context.Context, opts ...reload.Option) error {
-		_, err := reload.New(ctx, config.NewLoader[pointedCfg](), opts...)
+		_, err := reload.New(ctx, config.NewLoader[pointedCfg](), configtest.DiscardLogger(), opts...)
 		return err
 	}
 	for name, run := range map[string]func(context.Context) error{
@@ -86,12 +87,12 @@ func TestPointerConfigTypeIsRefused(t *testing.T) {
 			return err
 		},
 		"reload.New": func(ctx context.Context) error {
-			_, err := reload.New(ctx, config.NewLoader[*pointedCfg]())
+			_, err := reload.New(ctx, config.NewLoader[*pointedCfg](), configtest.DiscardLogger())
 			return err
 		},
 		"reload.NewFunc": func(ctx context.Context) error {
 			loaded := &cfg
-			_, err := reload.NewFunc(ctx, func(context.Context) (**pointedCfg, error) { return loaded, nil })
+			_, err := reload.NewFunc(ctx, func(context.Context) (**pointedCfg, error) { return loaded, nil }, configtest.DiscardLogger())
 			return err
 		},
 		"reload.WithApplier": func(ctx context.Context) error {

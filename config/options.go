@@ -529,12 +529,13 @@ func WithSkipValidation() Option {
 	return option
 }
 
-// WithLogger sets the logger for load diagnostics (the sources loaded, and
-// environment variables that fit no key or are empty, at debug level) and,
-// for a reloader built on a [Loader] with the option, its reload events.
-// Without it, or with a nil logger, every line goes to slog.Default() as it
-// is when the line is written, so a logger configured after construction —
-// from the config just loaded, say — takes effect.
+// WithLogger sets the logger for load diagnostics: at debug level the sources
+// loaded, and environment variables that are empty or that a [WithUnknownKeys]
+// handler accepted, at warn level the keys set under a former name, and the
+// stack of a source that panics. A load given none, or a nil one, logs
+// nothing: its error and [Snapshot] say what a program acts on. A program
+// that builds its logger from the config gives the load a logger whose level
+// is a [slog.LevelVar], and sets the level once the config has loaded.
 func WithLogger(logger *slog.Logger) Option {
 	option := func(o *options) {
 		o.logger = logger
@@ -542,13 +543,13 @@ func WithLogger(logger *slog.Logger) Option {
 	return option
 }
 
-// log is the logger for one line: WithLogger's, or slog.Default() now.
+// log is WithLogger's logger, or one that discards.
 func (o *options) log() *slog.Logger {
 	if o.logger != nil {
 		return o.logger
 	}
-	log := slog.Default()
-	return log
+	discard := slog.New(slog.DiscardHandler)
+	return discard
 }
 
 // decodeHook composes the caller's decode hooks, first, with the built-in

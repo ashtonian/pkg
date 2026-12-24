@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // Under a Reloader the handler runs on every reload, so a key added to a
@@ -36,7 +37,7 @@ func TestUnknownKeys_HandlerRunsOnReload(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
 
@@ -62,7 +63,7 @@ func TestUnknownKeys_VariableFailsTheReload(t *testing.T) {
 		defer mu.Unlock()
 		return environ
 	}))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
 
@@ -73,6 +74,6 @@ func TestUnknownKeys_VariableFailsTheReload(t *testing.T) {
 	require.ErrorContains(t, err, "APP_PROT (did you mean APP_PORT?)")
 	assert.Equal(t, 1, r.Config().Port)
 
-	_, err = New(t.Context(), loader)
+	_, err = New(t.Context(), loader, configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrValidation)
 }

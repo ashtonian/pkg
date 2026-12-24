@@ -84,7 +84,7 @@ func TestApplier_PrefixesAreSpelledAsDiffSpellsKeys(t *testing.T) {
 				events = append(events, ev)
 				return ApplyResult{}, nil
 			}
-			r, err := NewFunc(t.Context(), src.load, WithLogger(configtest.DiscardLogger()),
+			r, err := NewFunc(t.Context(), src.load, configtest.DiscardLogger(),
 				WithApplier(Applier[prefixCfg]{Name: "a", Prefixes: []string{tt.prefix}, Apply: apply}))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = r.Stop(context.Background()) })
@@ -109,12 +109,12 @@ func TestApplier_RefusesAPrefixWhoseKeyDoesNotReadBack(t *testing.T) {
 	load := (&prefixSource{}).load
 	apply := func(context.Context, ApplyEvent[prefixCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(appliers ...Applier[prefixCfg]) error {
-		opts := []Option{WithLogger(configtest.DiscardLogger())}
+		var opts []Option
 		for _, a := range appliers {
 			a.Apply = apply
 			opts = append(opts, WithApplier(a))
 		}
-		r, err := NewFunc(t.Context(), load, opts...)
+		r, err := NewFunc(t.Context(), load, configtest.DiscardLogger(), opts...)
 		if err == nil {
 			require.NoError(t, r.Stop(t.Context()))
 		}

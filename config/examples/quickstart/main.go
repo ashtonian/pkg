@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"time"
 
@@ -17,21 +17,28 @@ type DBConfig struct {
 }
 
 type AppConfig struct {
-	Port    int           `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-	Timeout time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
-	DB      DBConfig      `koanf:"db"`
+	Port     int           `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+	Timeout  time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
+	LogLevel slog.Level    `koanf:"log_level" default:"info" desc:"Lowest level logged"`
+	DB       DBConfig      `koanf:"db"`
 }
 
 func main() {
+	logLevel := new(slog.LevelVar) // info until the config sets it
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
 	cfg, err := config.Load[AppConfig](context.Background(),
 		config.WithFile("config.yaml"), // optional: skipped when absent
 		config.WithEnvPrefix("APP"),    // APP_PORT, APP_DB_MAX_CONNS, APP_DB_PASSWORD, ...
+		config.WithLogger(logger),      // a load given no logger logs nothing
 	)
 	if err != nil {
-		log.Fatal(err) // names the failing key, never a secret's value
+		logger.Error("loading config", slog.Any("error", err)) // names the failing key, never a secret's value
+		os.Exit(1)
 	}
+	logLevel.Set(cfg.LogLevel)
 	err = inspect.PrintRedacted(cfg, inspect.WithWriter(os.Stderr))
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("printing config", slog.Any("error", err))
+		os.Exit(1)
 	}
 }

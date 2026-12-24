@@ -3,7 +3,9 @@ package reload
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -36,66 +38,89 @@ func (b *safeBuffer) String() string {
 	return buf
 }
 
+// debugLogger writes every line of debug level and above to w.
+func debugLogger(w io.Writer) *slog.Logger {
+	logger := slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return logger
+}
+
 // captureDefault installs a slog default writing to a buffer for the test.
 func captureDefault(t *testing.T) *safeBuffer {
 	t.Helper()
 	var buf safeBuffer
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(debugLogger(&buf))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	buffer := &buf
 	return buffer
 }
 
-// Without a logger, lines go to slog.Default() as it is when they are
-// written, so a reloader built before the process logger is configured logs
-// through the configured one.
-func TestLogger_FollowsSetDefault(t *testing.T) {
-	synctest.Test(t, testLoggerFollowsSetDefault)
+// Neither a load with no logger nor a reloader writes to the process's
+// default logger: the loads are silent, and the reloader's events go to the
+// logger it was given.
+func TestLogger_NothingReachesTheDefault(t *testing.T) {
+	synctest.Test(t, testLoggerNothingReachesTheDefault)
 }
 
-func testLoggerFollowsSetDefault(t *testing.T) {
-	loader := config.NewLoader[configtest.PortConfig](config.WithDefaults(map[string]any{"port": 1}), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, WithPollInterval(time.Hour))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = r.Stop(context.Background()) })
-
+func testLoggerNothingReachesTheDefault(t *testing.T) {
 	buf := captureDefault(t)
+	environ := func() []string {
+		vars := []string{"APP_PROT=1", "APP_PORT="}
+		return vars
+	}
+	loader := config.NewLoader[configtest.PortConfig](config.WithEnvPrefix("APP"), config.WithEnviron(environ),
+		config.WithAllowUnknownKeys(), config.WithSkipValidation())
+	var events safeBuffer
+	r, err := New(t.Context(), loader, debugLogger(&events), WithPollInterval(time.Hour))
+	require.NoError(t, err)
 	_, err = r.Reload(t.Context())
 	require.NoError(t, err)
-	assert.Contains(t, buf.String(), "config sources loaded", "the load's lines")
 	runReloader(t, r)
 	synctest.Wait()
-	assert.Contains(t, buf.String(), "config reloader started", "the reloader's start line")
+	require.NoError(t, r.Stop(context.Background()))
+
+	assert.Contains(t, events.String(), "config reloader started")
+	assert.NotContains(t, events.String(), "config sources loaded", "a load logs to its own logger alone")
+	assert.Empty(t, buf.String())
 }
 
-// An explicit logger stays fixed; WithLogger(nil) sends the reloader's
-// lines to the default even when the load options name a logger.
-func TestLogger_ExplicitAndExplicitNil(t *testing.T) {
-	synctest.Test(t, testLoggerExplicitAndExplicitNil)
+// A loader's logger gets the loads' lines inside a reloader too, and the
+// reloader's gets the reload events.
+func TestLogger_LoadsAndEventsGoToTheirOwn(t *testing.T) {
+	synctest.Test(t, testLoggerLoadsAndEventsGoToTheirOwn)
 }
 
-func testLoggerExplicitAndExplicitNil(t *testing.T) {
-	var fixed safeBuffer
-	logger := slog.New(slog.NewTextHandler(&fixed, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	buf := captureDefault(t)
-
-	loader := config.NewLoader[configtest.PortConfig](config.WithDefaults(map[string]any{"port": 1}), config.WithSkipValidation(), config.WithLogger(logger))
-	r, err := New(t.Context(), loader, WithPollInterval(time.Hour))
+func testLoggerLoadsAndEventsGoToTheirOwn(t *testing.T) {
+	var loads, events safeBuffer
+	loader := config.NewLoader[configtest.PortConfig](config.WithDefaults(map[string]any{"port": 1}), config.WithSkipValidation(), config.WithLogger(debugLogger(&loads)))
+	r, err := New(t.Context(), loader, debugLogger(&events), WithPollInterval(time.Hour))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
+	_, err = r.Reload(t.Context())
+	require.NoError(t, err)
 	runReloader(t, r)
 	synctest.Wait()
-	assert.Contains(t, fixed.String(), "config reloader started", "the inherited logger")
-	assert.NotContains(t, buf.String(), "config reloader started")
 
-	loader = config.NewLoader[configtest.PortConfig](config.WithDefaults(map[string]any{"port": 1}), config.WithSkipValidation(), config.WithLogger(logger))
-	r2, err := New(t.Context(), loader, WithPollInterval(time.Hour), WithLogger(nil))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = r2.Stop(context.Background()) })
-	runReloader(t, r2)
-	synctest.Wait()
-	assert.Contains(t, buf.String(), "config reloader started", "the default logger")
+	assert.Equal(t, 2, strings.Count(loads.String(), "config sources loaded"), "the first load and the reload")
+	assert.NotContains(t, loads.String(), "config reloader started")
+	assert.Contains(t, events.String(), "config reloader started")
+	assert.NotContains(t, events.String(), "config sources loaded")
+}
+
+// A nil logger fails construction before anything loads: a failed background
+// reload would have nowhere to go.
+func TestNew_NilLogger(t *testing.T) {
+	load := func(context.Context) (*configtest.PortConfig, error) {
+		t.Error("the config loaded")
+		return nil, nil
+	}
+	r, err := New(t.Context(), config.NewLoader[configtest.PortConfig](), nil)
+	require.ErrorIs(t, err, config.ErrOption)
+	require.ErrorContains(t, err, "logger is nil")
+	assert.Nil(t, r)
+	r, err = NewFunc(t.Context(), load, nil)
+	require.ErrorIs(t, err, config.ErrOption)
+	assert.Nil(t, r)
 }
 
 // A failed Validate under a reloader keeps the previous config.
@@ -104,7 +129,7 @@ func TestValidation_RootValidateGatesTheSwap(t *testing.T) {
 	src, err := config.NewMapProvider(func(context.Context) (map[string]any, error) { return values, nil }, "")
 	require.NoError(t, err)
 	loader := config.NewLoader[configtest.RangeConfig](config.WithBaseProvider(src, nil))
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 

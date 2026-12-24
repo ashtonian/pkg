@@ -21,7 +21,7 @@ import (
 func TestReload_MalformedOptionalFileKeepsLastConfig(t *testing.T) {
 	path := configtest.WriteYAML(t, "port: 9000\n")
 	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestReload_MalformedOptionalFileKeepsLastConfig(t *testing.T) {
 func TestReload_OptionalFileRemovedAfterLoadFails(t *testing.T) {
 	path := configtest.WriteYAML(t, "port: 9000\n")
 	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestReload_OptionalFileRemovedAfterLoadFails(t *testing.T) {
 func TestReload_OptionalFileCreatedLaterIsLoadedThenRequired(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "overlay.yaml")
 	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithSkipValidation())
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	if err != nil {
 		t.Fatalf("New with the optional file absent: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			b := tt.setup(t)
 			loader := config.NewLoader[causeCfg](b.opts...)
-			r, err := New(t.Context(), loader)
+			r, err := New(t.Context(), loader, configtest.DiscardLogger())
 			if err != nil {
 				t.Fatalf("initial load: %v", err)
 			}
@@ -274,7 +274,7 @@ func TestNew_SecretTagWithoutPopulator(t *testing.T) {
 	type cfg struct {
 		Password string `koanf:"password" secret:"prod/db#password"`
 	}
-	r, err := New(t.Context(), config.NewLoader[cfg]())
+	r, err := New(t.Context(), config.NewLoader[cfg](), configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrSecretProvider)
 	require.ErrorContains(t, err, `password: secret "prod/db#password" has no populator`)
 	assert.Nil(t, r)

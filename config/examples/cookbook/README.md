@@ -80,7 +80,7 @@ func newReloader(ctx context.Context, secret config.ContextProvider, poll time.D
 		config.WithOverrideProvider(secret, nil),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(poll))
+	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(poll))
 	return reloader, err
 }
 ```
@@ -162,7 +162,7 @@ func newReloader(ctx context.Context, sm secretValues, boot *BootConfig, logger 
 		config.WithSecretPopulator(config.SecretsFrom(fetchSecret(sm, boot.SecretPrefix))),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.RotationCheck))
+	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(boot.RotationCheck))
 	return reloader, err
 }
 ```
@@ -239,7 +239,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog
 		config.WithOverrideProvider(table, nil),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.PollInterval))
+	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(boot.PollInterval))
 	return reloader, err
 }
 ```
@@ -307,7 +307,7 @@ func newReloader(ctx context.Context, boot *BootConfig, logger *slog.Logger) (*r
 		config.WithOverrideProvider(secretVolume(boot.SecretDir), nil),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader,
+	reloader, err := reload.New(ctx, loader, logger,
 		reload.WithFileWatch(0),
 		reload.WithWatchedFiles(boot.SecretDir),
 	)

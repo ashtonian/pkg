@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,6 +120,7 @@ func Example_existingKoanfLoader() {
 	defer cleanup()
 	ctx := context.Background()
 
+	logger := slog.New(slog.DiscardHandler) // a service passes its own
 	reloader, err := reload.NewFunc(ctx, func(context.Context) (*AppConfig, error) {
 		k := koanf.New(".")
 		err := k.Load(file.Provider(path), yaml.Parser())
@@ -135,7 +137,7 @@ func Example_existingKoanfLoader() {
 			return nil, err // return only a complete, valid config
 		}
 		return cfg, nil
-	}, reload.WithWatchedFiles(path), reload.WithFileWatch(0))
+	}, logger, reload.WithWatchedFiles(path), reload.WithFileWatch(0))
 	if err != nil {
 		fmt.Println("load:", err)
 		return

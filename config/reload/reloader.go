@@ -54,7 +54,7 @@ type Reloader[T any] struct {
 	app *application
 	// load runs the loader once.
 	load   func(ctx context.Context) (attempt[T], error)
-	logger *slog.Logger // nil: slog.Default() at each line
+	logger *slog.Logger
 	clock  clock.Clock
 
 	onSuccess    []successHook
@@ -107,24 +107,31 @@ const (
 	TriggerSourceChanged = "source_changed" // the caller reported a change via SourceChanged
 )
 
-var errNilLoader = fmt.Errorf("%w: the Loader is nil", config.ErrOption)
+var (
+	errNilLoader = fmt.Errorf("%w: the Loader is nil", config.ErrOption)
+	errNilLogger = fmt.Errorf("%w: the reloader's logger is nil; pass slog.New(slog.DiscardHandler) to log nothing", config.ErrOption)
+)
 
 // New loads the initial config with loader and returns a Reloader that loads it
 // again on every reload. Each reload uses the ctx passed to Reload, or Run's
 // for automatic triggers. The file watch covers the loader's files, and any
-// [WithWatchedFiles] adds; reload events go to the loader's logger unless
-// [WithLogger] sets another.
+// [WithWatchedFiles] adds.
 //
-// A first load that fails, a nil loader, or an option that cannot be honoured
-// fails construction. A ctx that ends before generation 1 is published fails
+// logger gets the reload events: a reload [Reloader.Run] triggers fails with
+// no caller to return the error to, so a program that wants silence asks for
+// it, with slog.New(slog.DiscardHandler). The loads log to the loader's own
+// logger, the one [config.WithLogger] gave, and to nothing without it.
+//
+// A first load that fails, a nil loader or logger, or an option that cannot be
+// honoured fails construction. A ctx that ends before generation 1 is published fails
 // it with an error wrapping ctx.Err() and its cause; an [AbandonedApplyError]
 // names the ApplyInitial appliers that had already applied it.
-func New[T any](ctx context.Context, loader *config.Loader[T], opts ...Option) (*Reloader[T], error) {
+func New[T any](ctx context.Context, loader *config.Loader[T], logger *slog.Logger, opts ...Option) (*Reloader[T], error) {
 	if loader == nil {
 		return nil, errNilLoader
 	}
 	ro := buildOptions(opts)
-	r, err := newReloader[T](ro, loader.Logger(), loader.Files())
+	r, err := newReloader[T](ro, logger, loader.Files())
 	if err != nil {
 		return nil, err
 	}
@@ -151,21 +158,22 @@ func New[T any](ctx context.Context, loader *config.Loader[T], opts ...Option) (
 
 // NewFunc returns a Reloader whose loader is the caller's: load builds a
 // complete, validated config, and its error keeps the previous one live. A
-// panic in load does too: it is a [config.ErrSource], and its stack is logged.
+// panic in load does too: it is a [config.ErrSource], and its stack goes to
+// logger, as the reload events do ([New] says why it is required).
 // Use it to give an existing loading path the reload lifecycle. The file watch
 // covers the files given to [WithWatchedFiles]; each reload compares them with
 // what they held just before the previous load. A ctx that ends first fails
 // construction as it does [New]'s.
-func NewFunc[T any](ctx context.Context, load func(ctx context.Context) (*T, error), opts ...Option) (*Reloader[T], error) {
+func NewFunc[T any](ctx context.Context, load func(ctx context.Context) (*T, error), logger *slog.Logger, opts ...Option) (*Reloader[T], error) {
 	ro := buildOptions(opts)
-	r, err := newReloader[T](ro, nil, nil)
+	r, err := newReloader[T](ro, logger, nil)
 	if err != nil {
 		return nil, err
 	}
 	r.load = func(ctx context.Context) (attempt[T], error) {
 		var cfg *T
 		var err error
-		panicked := cfgerr.Recover(ctx, r.log(), "the reloader's load function", func() error {
+		panicked := cfgerr.Recover(ctx, r.logger, "the reloader's load function", func() error {
 			cfg, err = load(ctx)
 			return nil
 		})
@@ -185,17 +193,15 @@ func NewFunc[T any](ctx context.Context, load func(ctx context.Context) (*T, err
 	return r, nil
 }
 
-// newReloader builds a Reloader whose events go to inherited — the load
-// options' logger, nil for none — unless WithLogger set one.
-func newReloader[T any](ro *options, inherited *slog.Logger, configFiles []string) (*Reloader[T], error) {
+// newReloader builds a Reloader whose events go to logger.
+func newReloader[T any](ro *options, logger *slog.Logger, configFiles []string) (*Reloader[T], error) {
+	if logger == nil {
+		return nil, errNilLogger
+	}
 	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		err = fmt.Errorf("config: a reloader compares the configs it publishes: %w", err)
 		return nil, err
-	}
-	logger := inherited
-	if ro.loggerSet {
-		logger = ro.logger
 	}
 	checkHookTypesErr := ro.checkHookTypes(reflect.TypeFor[*T]())
 	if checkHookTypesErr != nil {
@@ -334,6 +340,7 @@ func (a attempt[T]) snapshot() *Snapshot[T] {
 		UnknownKeys: read.UnknownKeys,
 		Provenance:  read.Provenance,
 		Shadowed:    read.Shadowed,
+		FormerKeys:  read.FormerKeys,
 	}
 	return snapshot
 }
@@ -438,7 +445,7 @@ func (r *Reloader[T]) acquire(ctx context.Context, trigger string, wait bool) er
 		if !wait {
 			return ErrInProgress
 		}
-		r.log().DebugContext(ctx, "config reload waiting for the reload in flight", "trigger", trigger)
+		r.logger.DebugContext(ctx, "config reload waiting for the reload in flight", slog.String("trigger", trigger))
 		select {
 		case r.slot <- struct{}{}:
 		case <-r.stopCh:
@@ -545,8 +552,9 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*Result[T
 	}
 	r.state.Store(next)
 	for _, s := range shadowed {
-		r.log().WarnContext(ctx, "config input changed beneath a higher-precedence source; the change does not take effect",
-			"trigger", trigger, "generation", next.Generation, "key", s.Key, "source", s.Source.String(), "by", s.By.String())
+		r.logger.WarnContext(ctx, "config input changed beneath a higher-precedence source; the change does not take effect",
+			slog.String("trigger", trigger), slog.Uint64("generation", next.Generation), slog.String("key", s.Key),
+			slog.String("source", s.Source.String()), slog.String("by", s.By.String()))
 	}
 	result := Result[T]{Changes: changes, Shadowed: shadowed}
 	if result.Changes == nil {
@@ -577,7 +585,7 @@ func (r *Reloader[T]) publishFailure(prev *Snapshot[T], trigger string, err erro
 	next := &Snapshot[T]{
 		Config: prev.Config, Generation: prev.Generation, Stats: prev.Stats,
 		Appliers: prev.Appliers, PendingRestart: prev.PendingRestart, Provenance: prev.Provenance, UnknownKeys: prev.UnknownKeys,
-		Shadowed: prev.Shadowed,
+		Shadowed: prev.Shadowed, FormerKeys: prev.FormerKeys,
 	}
 	next.Stats.Attempts++
 	next.Stats.Failures++
@@ -682,7 +690,7 @@ func (t *triggers) close() error {
 func (r *Reloader[T]) arm(ctx context.Context) (*triggers, error) {
 	t := &triggers{}
 	if r.fileWatch {
-		watch, err := filewatch.New(r.paths, cmp.Or(max(r.debounce, 0), DefaultFileWatchDebounce), r.clock, r.log)
+		watch, err := filewatch.New(r.paths, cmp.Or(max(r.debounce, 0), DefaultFileWatchDebounce), r.clock, r.logger)
 		if err != nil {
 			err = fmt.Errorf("setting up file watch: %w", err)
 			return nil, err
@@ -735,7 +743,7 @@ func (r *Reloader[T]) unserve(ctx context.Context, t *triggers) {
 	r.running.Store(false)
 	err := t.close()
 	if err != nil {
-		r.log().WarnContext(ctx, "closing config file watcher", "error", err)
+		r.logger.WarnContext(ctx, "closing config file watcher", slog.Any("error", err))
 	}
 }
 
@@ -814,10 +822,10 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 		defer pollTicker.Stop()
 	}
 
-	r.log().InfoContext(ctx, "config reloader started",
-		"file_watch", t.watch != nil,
-		"poll_interval", r.pollInterval,
-		"signal_count", len(r.signals),
+	r.logger.InfoContext(ctx, "config reloader started",
+		slog.Bool("file_watch", t.watch != nil),
+		slog.Duration("poll_interval", r.pollInterval),
+		slog.Int("signal_count", len(r.signals)),
 	)
 
 	for {
@@ -833,12 +841,12 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 			r.autoReload(runCtx, TriggerSourceChanged)
 
 		case sig := <-t.signals:
-			r.log().InfoContext(ctx, "config reload triggered by signal", "signal", sig)
+			r.logger.InfoContext(ctx, "config reload triggered by signal", slog.Any("signal", sig))
 			r.autoReload(runCtx, TriggerSignal)
 
 		case ev, ok := <-events:
 			if !ok {
-				r.log().ErrorContext(ctx, "config file watcher closed unexpectedly; file-change reloads are off")
+				r.logger.ErrorContext(ctx, "config file watcher closed unexpectedly; file-change reloads are off")
 				events, watchErrs, settled, recheck = nil, nil, nil, nil
 				continue
 			}
@@ -849,7 +857,7 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 				watchErrs = nil
 				continue
 			}
-			r.log().ErrorContext(ctx, "config file watcher error", "error", err)
+			r.logger.ErrorContext(ctx, "config file watcher error", slog.Any("error", err))
 
 		case <-settled:
 			r.fileChanged(ctx, runCtx)(t.watch.Settle())
@@ -865,10 +873,10 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 func (r *Reloader[T]) fileChanged(ctx, runCtx context.Context) func(path string, changed bool, err error) {
 	fileChanged := func(path string, changed bool, err error) {
 		if err != nil {
-			r.log().ErrorContext(ctx, "config file watch is missing directories; changes there will not reload", "error", err)
+			r.logger.ErrorContext(ctx, "config file watch is missing directories; changes there will not reload", slog.Any("error", err))
 		}
 		if changed {
-			r.autoReload(runCtx, TriggerFileChange, "path", path)
+			r.autoReload(runCtx, TriggerFileChange, slog.String("path", path))
 		}
 	}
 	return fileChanged
@@ -878,17 +886,17 @@ func (r *Reloader[T]) fileChanged(ctx, runCtx context.Context) func(path string,
 // ctx.Err() when the caller's ctx ended.
 func (r *Reloader[T]) exit(ctx context.Context) error {
 	if r.stopped() {
-		r.log().InfoContext(ctx, "config reloader stopped")
+		r.logger.InfoContext(ctx, "config reloader stopped")
 		return nil
 	}
-	r.log().InfoContext(ctx, "config reloader context cancelled")
+	r.logger.InfoContext(ctx, "config reloader context cancelled")
 	err := ctx.Err()
 	return err
 }
 
 // autoReload runs one watcher-driven reload, waiting for any reload already in
 // flight so the change that triggered this one is read after it lands.
-func (r *Reloader[T]) autoReload(ctx context.Context, trigger string, attrs ...any) {
+func (r *Reloader[T]) autoReload(ctx context.Context, trigger string, attrs ...slog.Attr) {
 	err := r.acquire(ctx, trigger, true)
 	if err != nil {
 		return // stopping: Stop or ctx ended, and Run's loop exits next
@@ -907,7 +915,7 @@ func (r *Reloader[T]) catchUp(ctx context.Context) {
 	defer r.release()
 	path, changed := r.changedSinceLoad()
 	if changed {
-		r.reloadAndLog(ctx, TriggerFileChange, "path", path, "changed", "before the watch started")
+		r.reloadAndLog(ctx, TriggerFileChange, slog.String("path", path), slog.String("changed", "before the watch started"))
 	}
 }
 
@@ -940,15 +948,15 @@ func (r *Reloader[T]) heldAtLoad(path string) ([sha256.Size]byte, bool) {
 
 // reloadAndLog runs one automatic reload and logs its outcome. The caller
 // holds the slot.
-func (r *Reloader[T]) reloadAndLog(ctx context.Context, trigger string, attrs ...any) {
-	args := append([]any{"trigger", trigger}, attrs...)
+func (r *Reloader[T]) reloadAndLog(ctx context.Context, trigger string, attrs ...slog.Attr) {
+	attrs = append([]slog.Attr{slog.String("trigger", trigger)}, attrs...)
 	res, err := r.reloadHeld(ctx, trigger)
 	if res == nil {
 		ctxErr := ctx.Err()
 		if ctxErr != nil {
 			return
 		}
-		r.log().ErrorContext(ctx, "config reload failed", append(args, "error", err)...)
+		r.logger.LogAttrs(ctx, slog.LevelError, "config reload failed", append(attrs, slog.Any("error", err))...)
 		return
 	}
 	keys := make([]string, len(res.Changes))
@@ -959,18 +967,18 @@ func (r *Reloader[T]) reloadAndLog(ctx context.Context, trigger string, attrs ..
 	if trigger == TriggerPoll && len(keys) == 0 {
 		level = slog.LevelDebug // a poll reloads on every tick; Info would flood
 	}
-	args = append(args, "generation", res.Snapshot.Generation, "changed_keys", keys)
+	attrs = append(attrs, slog.Uint64("generation", res.Snapshot.Generation), slog.Any("changed_keys", keys))
 	pendingRestart := res.Snapshot.PendingRestart
 	if len(pendingRestart) > 0 {
 		waiting := make([]string, len(pendingRestart))
 		for i, ch := range pendingRestart {
 			waiting[i] = ch.Key
 		}
-		args = append(args, "pending_restart", waiting)
+		attrs = append(attrs, slog.Any("pending_restart", waiting))
 	}
-	r.log().Log(ctx, level, "config reloaded", args...)
+	r.logger.LogAttrs(ctx, level, "config reloaded", attrs...)
 	if err != nil {
-		r.log().ErrorContext(ctx, "config published but not fully applied", append(args, "error", err)...)
+		r.logger.LogAttrs(ctx, slog.LevelError, "config published but not fully applied", append(attrs, slog.Any("error", err))...)
 	}
 }
 
@@ -1007,7 +1015,7 @@ func (r *Reloader[T]) Stop(ctx context.Context) error {
 			if r.armed != nil {
 				err := r.armed.close()
 				if err != nil {
-					r.log().WarnContext(logCtx, "closing config file watcher", "error", err)
+					r.logger.WarnContext(logCtx, "closing config file watcher", slog.Any("error", err))
 				}
 				r.armed = nil
 			}
@@ -1038,7 +1046,7 @@ func (r *Reloader[T]) notifySuccess(ctx context.Context, ev Event[T]) {
 			defer func() {
 				p := recover()
 				if p != nil {
-					r.log().ErrorContext(ctx, "config reload success callback panicked", "panic", p)
+					r.logger.ErrorContext(ctx, "config reload success callback panicked", slog.Any("panic", p))
 				}
 			}()
 			h.run(ctx, ev)
@@ -1054,19 +1062,10 @@ func (r *Reloader[T]) notifyReloadError(ctx context.Context, trigger string, err
 			defer func() {
 				p := recover()
 				if p != nil {
-					r.log().ErrorContext(ctx, "config reload error callback panicked", "panic", p)
+					r.logger.ErrorContext(ctx, "config reload error callback panicked", slog.Any("panic", p))
 				}
 			}()
 			fn(trigger, err)
 		}()
 	}
-}
-
-// log is the logger for one line: the configured one, or slog.Default() now.
-func (r *Reloader[T]) log() *slog.Logger {
-	if r.logger != nil {
-		return r.logger
-	}
-	log := slog.Default()
-	return log
 }

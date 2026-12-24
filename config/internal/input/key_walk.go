@@ -16,6 +16,13 @@ import (
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
+// AliasedKey is a key written under a former name, one its field's alias tag
+// lists.
+type AliasedKey struct {
+	Key    string // the key now, or the sensitive field it lies inside
+	Former string // the key as written, empty inside a sensitive field
+}
+
 // KeyWalk rewrites one source's tree so every key naming a struct field is
 // spelled as the field is, and every map entry's key as its text (see
 // schema.KeyCodec). Sources merge key by key, and mapstructure prefers a key
@@ -35,7 +42,7 @@ import (
 type KeyWalk struct {
 	Schema  *schema.Node
 	Twice   []string
-	Aliased []string // "old.key (now new.key)"
+	Aliased []AliasedKey
 	NotJSON []string // "key (line n)"; never the text
 	// NotFinite is the keys of floats set to NaN or an infinity, as YAML's
 	// .nan and .inf are; their text is the decode's to refuse. A source's
@@ -189,9 +196,9 @@ func (w *KeyWalk) StructMap(t reflect.Type, v reflect.Value, path keypath.Path) 
 			at := path.Field(key)
 			safe := schema.DiagnosticPath(w.Schema, at)
 			if len(safe) < len(at) {
-				w.Aliased = append(w.Aliased, safe.String()+" (sensitive contents)")
+				w.Aliased = append(w.Aliased, AliasedKey{Key: safe.String()})
 			} else {
-				w.Aliased = append(w.Aliased, fmt.Sprintf("%s (now %s)", path.Field(k), at))
+				w.Aliased = append(w.Aliased, AliasedKey{Key: at.String(), Former: path.Field(k).String()})
 			}
 		}
 		raw := written[k]

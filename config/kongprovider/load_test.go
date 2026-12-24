@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,13 @@ import (
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/reload"
 )
+
+// discardLogs is the logger a reloading command needs, for a test that does
+// not read it.
+func discardLogs() config.Option {
+	option := config.WithLogger(slog.New(slog.DiscardHandler))
+	return option
+}
 
 type DBSection struct {
 	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
@@ -407,7 +415,7 @@ func TestLoadReloader(t *testing.T) {
 		Serve reloadCmd `cmd:""`
 	}
 	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, nil, func(*kong.Context) ([]config.Option, error) {
-		opts := []config.Option{config.WithRequiredFile(path)}
+		opts := []config.Option{config.WithRequiredFile(path), discardLogs()}
 		return opts, nil
 	}))
 	require.NoError(t, err)
@@ -465,7 +473,7 @@ func TestLoadReloader_StartupCopyOwnsPromotedFields(t *testing.T) {
 		Serve promotingCmd `cmd:""`
 	}
 	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.promotingConfig, nil, func(*kong.Context) ([]config.Option, error) {
-		opts := []config.Option{config.WithRequiredFile(path)}
+		opts := []config.Option{config.WithRequiredFile(path), discardLogs()}
 		return opts, nil
 	}))
 	require.NoError(t, err)
@@ -495,7 +503,7 @@ func TestLoadReloader_BindsNoStaticConfig(t *testing.T) {
 		opts := []config.Option{config.WithEnviron(func() []string {
 			environ := []string{"APP_PORT=9000"}
 			return environ
-		})}
+		}), discardLogs()}
 		return opts, nil
 	}))
 	require.NoError(t, err)
@@ -509,10 +517,26 @@ func TestLoadReloader_FailedInitialLoad(t *testing.T) {
 	var cli struct {
 		Serve reloadCmd `cmd:""`
 	}
-	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, nil, nil))
+	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, nil, func(*kong.Context) ([]config.Option, error) {
+		opts := []config.Option{discardLogs()}
+		return opts, nil
+	}))
 	require.NoError(t, err)
 	_, err = parser.Parse([]string{"serve"})
 	require.ErrorIs(t, err, config.ErrValidation, "the defaults fail Validate in the reloader's initial load")
+}
+
+// A reload that fails in the background has only the logger to say so, so a
+// reloading command without one fails Parse.
+func TestLoadReloader_NeedsALogger(t *testing.T) {
+	var cli struct {
+		Serve reloadCmd `cmd:""`
+	}
+	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, nil, nil))
+	require.NoError(t, err)
+	_, err = parser.Parse([]string{"serve"})
+	require.ErrorIs(t, err, config.ErrOption)
+	require.ErrorContains(t, err, "add config.WithLogger to its options")
 }
 
 type codeDefaulted struct {
@@ -563,7 +587,7 @@ func TestLoadReloader_ReportsAFlagShadowingAFileKey(t *testing.T) {
 		Serve reloadCmd `cmd:""`
 	}
 	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, nil, func(*kong.Context) ([]config.Option, error) {
-		opts := []config.Option{config.WithRequiredFile(path)}
+		opts := []config.Option{config.WithRequiredFile(path), discardLogs()}
 		return opts, nil
 	}))
 	require.NoError(t, err)

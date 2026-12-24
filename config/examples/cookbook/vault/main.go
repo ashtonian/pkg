@@ -99,7 +99,7 @@ func newReloader(ctx context.Context, secret config.ContextProvider, poll time.D
 		config.WithOverrideProvider(secret, nil),
 		config.WithLogger(logger),
 	)
-	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(poll))
+	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(poll))
 	return reloader, err
 }
 

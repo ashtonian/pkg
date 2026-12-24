@@ -15,14 +15,14 @@ import (
 // is published.
 func TestDefaultValidator_ReloaderRefusesUnreadableRules(t *testing.T) {
 	loader := config.NewLoader[configtest.MisspeltRuleConfig]()
-	r, err := New(t.Context(), loader)
+	r, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Nil(t, r)
 
 	r, err = NewFunc(t.Context(), func(ctx context.Context) (*configtest.MisspeltRuleConfig, error) {
 		loaded, loadErr := config.Load[configtest.MisspeltRuleConfig](ctx)
 		return loaded, loadErr
-	})
+	}, configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Nil(t, r)
 }
@@ -88,7 +88,7 @@ func TestDefaultValidator_RuleThatCannotApplyIsSchemaError(t *testing.T) {
 		}, "plugin", "Undefined validation function 'requird' on field 'Port'"},
 		{"reloader's first load", func(ctx context.Context) error {
 			loader := config.NewLoader[applyBadParamCfg](config.WithDefaults(map[string]any{"count": 1}))
-			r, err := New(ctx, loader)
+			r, err := New(ctx, loader, configtest.DiscardLogger())
 			assert.Nil(t, r)
 			return err
 		}, "count", `parsing "abc": invalid syntax`},
