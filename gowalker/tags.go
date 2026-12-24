@@ -275,7 +275,8 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 //   - A tag's name ends at the first comma. When a backslash, quote or
 //     backtick ends it instead, the tag names nothing and the field keeps
 //     its Go name: json:"a\"b" and json:"'a b'" name nothing. Built with Go
-//     1.27, the name's leading Go identifier is the name, and only a tag
+//     1.27, the name's leading identifier is the name (a letter or
+//     underscore, then letters, numbers and underscores), and only a tag
 //     without one names nothing: json:"a\"b" names "a". Invalid UTF-8
 //     becomes U+FFFD.
 //   - An exported field without a tag name keeps its Go name.
@@ -442,8 +443,9 @@ func (n *tagNaming) tagName(tag string) (string, bool) {
 // uses): the text before the first reserved character (comma, backslash,
 // quote, backtick). A comma or the tag's end makes that text the name. Any
 // other reserved character names nothing from Go 1.28, and on Go 1.27 cuts
-// the name to its leading identifier. ok is false when the tag names
-// nothing, and the field keeps its Go name.
+// the name to its leading identifier: a letter or underscore, then letters,
+// numbers of any Unicode kind and underscores. ok is false when the tag
+// names nothing, and the field keeps its Go name.
 func jsonTagName(tag string) (name string, ok bool) {
 	if tag == "" || strings.HasPrefix(tag, ",") {
 		return "", false
@@ -462,7 +464,7 @@ func jsonTagName(tag string) (name string, ok bool) {
 			return "", false
 		}
 		m := len(tag) - len(strings.TrimLeftFunc(tag, func(r rune) bool {
-			matched := r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+			matched := r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 			return matched
 		}))
 		name = tag[:m]

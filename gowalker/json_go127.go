@@ -7,7 +7,7 @@ package gowalker
 // compiles it.
 const (
 	// jsonNamesLeadingIdentifier: a tag name that a backslash, quote or
-	// backtick ends names the field by its leading Go identifier, so
+	// backtick ends names the field by its leading identifier, so
 	// json:"a\"b" names "a".
 	jsonNamesLeadingIdentifier = true
 	// jsonReadsNullIntegerKey: the member name "null" reads into an integer

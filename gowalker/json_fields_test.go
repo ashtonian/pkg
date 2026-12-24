@@ -61,10 +61,10 @@ func oneValue(typ reflect.Type) any {
 
 // The name a json tag gives is the one json.Marshal writes, for every tag
 // value up to four characters over the characters that end a name, start
-// an identifier or are neither.
+// or continue an identifier or are neither.
 func TestWithJSONFields_NamesAsJSONWrites(t *testing.T) {
 	e := engine(t, gowalker.WithJSONFields("json"))
-	alphabet := []string{"a", "_", "1", " ", ",", "\\", "'", "\"", "`", "-", "é", "\xff"}
+	alphabet := []string{"a", "_", "1", "½", " ", ",", "\\", "'", "\"", "`", "-", "é", "\xff"}
 	values, level := []string{""}, []string{""}
 	for range 4 {
 		var next []string
