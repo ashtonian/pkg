@@ -485,9 +485,11 @@ A non-nil interface containing a typed nil pointer is `Present` at the interface
 location. Its `DynamicType` reports the pointer type. Explicitly dereferencing the
 interface reaches a `Nil` pointer terminal.
 
-Likewise, `GetAs[int]` on a field declared `any` returns `ErrType` even if it
-currently contains an int. Resolve `path.Of(path.Field("Value"), path.Deref())`
-to read its concrete int instead. The executable examples show both results.
+`GetAs[int]` on a field declared `any` reads the int it holds. It converts
+nothing: an int64 there is `ErrType`, as are a nil interface and a pointer to an
+int, and the error names the type the interface holds. `Get` reports the declared
+type, with `DynamicType` beside it; resolve `path.Of(path.Field("Value"),
+path.Deref())` to make the contents the location.
 
 `Value.Type` is the declared terminal type when known; a missing dynamic tail may
 leave it nil. `DynamicType` describes a reached interface's concrete contents,
@@ -497,7 +499,8 @@ the failed step separately; reaching a nil terminal succeeds with State `Nil`.
 
 `Get` returns `(Value, error)`; both `Nil` and `Missing` normally have a nil
 error. `GetAs[T]` returns `(T, error)`, using `ErrMissing` for an unreachable
-location and `ErrType` for a terminal that cannot be assigned to T.
+location and `ErrType` for a terminal that cannot be assigned to T, by its
+declared type or, for an interface, by the type it holds.
 
 `Interface()` returns the borrowed value; check `State` to distinguish a nil
 interface from a missing result. `Reflect()` exposes normal reflect capabilities,

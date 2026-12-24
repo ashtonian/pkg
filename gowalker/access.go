@@ -1,12 +1,15 @@
 package gowalker
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strconv"
 
 	"github.com/ashtonian/pkg/gowalker/path"
 )
+
+var errNilInterface = errors.New("the interface is nil")
 
 // State distinguishes an ordinary value, a nil terminal and an unreachable value.
 type State uint8
@@ -84,7 +87,9 @@ func defaultAccessor(root any, text string) (*Accessor, error) {
 }
 
 // GetAs reads an assignable terminal value without decoding or numeric coercion.
-// A Missing result returns ErrMissing; a compatible typed nil is valid.
+// A terminal declared as an interface, as every value of a decoded JSON tree
+// is, is also read as what it holds. A Missing result returns ErrMissing; a
+// compatible typed nil is valid.
 func GetAs[T any](root any, text string) (T, error) {
 	a, err := defaultAccessor(root, text)
 	if err != nil {
@@ -98,8 +103,10 @@ func GetAs[T any](root any, text string) (T, error) {
 // GetAs reads through a reusable accessor and returns an assignable T without
 // decoding or coercion. The path and root still undergo normal runtime checks.
 // A missing terminal returns ErrMissing; compatible typed nils remain valid.
-// An interface terminal must be assignable to T as declared; append path.Deref
-// to select its concrete contents before requesting that type.
+// An interface terminal that is not assignable to T as declared is read as the
+// value it holds, much as v.(T) reads it: an any holding an int is an int, and
+// not an int64. A nil interface holds nothing and returns ErrType, and a
+// pointer it holds is not followed.
 func (a *Accessor) GetAs[T any](root any) (T, error) {
 	var result T
 	v, err := a.Get(root)
@@ -111,14 +118,21 @@ func (a *Accessor) GetAs[T any](root any) (T, error) {
 		return result, err
 	}
 	target := reflect.TypeFor[T]()
-	valueType := v.value.Type()
-	if !valueType.AssignableTo(target) {
-		err = failure("get", ErrType, v.Type, v.Reached, v.Reached.Len()-1, nil)
+	held := v.value
+	heldType := v.Type
+	kind := heldType.Kind()
+	assignable := heldType.AssignableTo(target)
+	if !assignable && kind == reflect.Interface && v.DynamicType != nil {
+		held = held.Elem()
+		heldType = v.DynamicType
+		assignable = heldType.AssignableTo(target)
+	}
+	if !assignable {
+		err = failure("get", ErrType, v.Type, v.Reached, v.Reached.Len()-1, v.contents())
 		return result, err
 	}
-	valueType = v.value.Type()
-	if valueType == target {
-		value := v.value.Interface()
+	if heldType == target {
+		value := held.Interface()
 		if value == nil {
 			return result, nil // a reached nil interface has the zero value of T
 		}
@@ -128,8 +142,22 @@ func (a *Accessor) GetAs[T any](root any) (T, error) {
 	// Distinct named/unnamed assignable types still require Go assignment;
 	// a type assertion alone would reject those valid assignments.
 	var assigned T
-	reflect.ValueOf(&assigned).Elem().Set(v.value)
+	reflect.ValueOf(&assigned).Elem().Set(held)
 	return assigned, nil
+}
+
+// contents says what an interface holds, for the error of a read that refuses
+// it: the error's type is the declared one. It is nil for any other value.
+func (v Value) contents() error {
+	kind := v.Type.Kind()
+	if kind != reflect.Interface {
+		return nil
+	}
+	if v.DynamicType == nil {
+		return errNilInterface
+	}
+	err := errors.New("the interface holds " + TypeText(v.DynamicType))
+	return err
 }
 
 // Get accepts T or a non-nil *T for a schema of T. Exact T wins
