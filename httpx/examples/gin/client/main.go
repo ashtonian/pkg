@@ -273,22 +273,16 @@ func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string
 }
 
 // checkResponse checks the status before the helper's error: the body of an
-// unexpected status says more than the error does. It closes every returned
-// body, including those returned with an error.
-func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err error) {
+// unexpected status says more than the error, which leaves it out. The helper
+// has closed resp.Body, which replays what it read.
+func checkResponse(resp *http.Response, requestErr error, wantStatus int) error {
 	if resp == nil {
-		if requestErr != nil {
-			return requestErr
-		}
-		err = errors.New("missing HTTP response")
-		return err
+		return requestErr
 	}
-	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode != wantStatus {
-		// Bound an unexpected error body as well as successful typed responses.
 		body, readErr := httpx.ReadAtMost(resp.Body, 16<<10)
 		statusErr := fmt.Errorf("unexpected HTTP %d (want %d): %s", resp.StatusCode, wantStatus, body)
-		err = errors.Join(statusErr, requestErr, readErr)
+		err := errors.Join(statusErr, requestErr, readErr)
 		return err
 	}
 	return requestErr
@@ -401,14 +395,13 @@ func testCRUD(ctx context.Context, client *http.Client, baseURL string) error {
 }
 
 // readAPIError decodes the API's error from a response with the failed status
-// wantStatus. The helper's own error for that status is the expected outcome;
-// an error in reading the body shows up again when the body is read here.
-func readAPIError(resp *http.Response, requestErr error, wantStatus int) (apiErr APIError, err error) {
-	if resp == nil || resp.StatusCode != wantStatus {
-		err = checkResponse(resp, requestErr, wantStatus)
+// wantStatus, which the call accepted.
+func readAPIError(resp *http.Response, requestErr error, wantStatus int) (APIError, error) {
+	var apiErr APIError
+	err := checkResponse(resp, requestErr, wantStatus)
+	if err != nil {
 		return apiErr, err
 	}
-	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	body, err := httpx.ReadAtMost(resp.Body, 16<<10)
 	if err != nil {
 		return apiErr, err
@@ -420,10 +413,11 @@ func readAPIError(resp *http.Response, requestErr error, wantStatus int) (apiErr
 	return apiErr, nil
 }
 
-// A failed status returns zero T and the response, whose body holds the API's
-// own error.
+// An accepted status is a result, not an error: zero T and the response, whose
+// body holds the API's own error.
 func testErrorHandling(ctx context.Context, client *http.Client, baseURL string) error {
-	user, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/9999")
+	user, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/9999",
+		httpx.WithAcceptedStatus(http.StatusNotFound))
 	apiErr, err := readAPIError(resp, err, http.StatusNotFound)
 	if err != nil {
 		err = fmt.Errorf("reading missing-user response: %w", err)
@@ -441,7 +435,8 @@ func testErrorHandling(ctx context.Context, client *http.Client, baseURL string)
 		return err
 	}
 	defer noAuthClient.CloseIdleConnections()
-	_, resp, err = httpx.Get[User](ctx, noAuthClient, baseURL+"/api/users/1")
+	_, resp, err = httpx.Get[User](ctx, noAuthClient, baseURL+"/api/users/1",
+		httpx.WithAcceptedStatus(http.StatusUnauthorized))
 	apiErr, err = readAPIError(resp, err, http.StatusUnauthorized)
 	if err != nil {
 		err = fmt.Errorf("reading no-auth response: %w", err)

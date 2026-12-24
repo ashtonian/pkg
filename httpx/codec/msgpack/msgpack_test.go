@@ -83,13 +83,9 @@ func TestNilLeavesAPointerNil(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				got, fetched, err := httpx.Do[*item](client, req, httpx.WithResponseCodecs(codec))
+				got, _, err := httpx.Do[*item](client, req, httpx.WithResponseCodecs(codec))
 				if err != nil || (got == nil) != tt.wantNil {
 					t.Fatalf("Do[*item] = %v, %v", got, err)
-				}
-				closeErr := fetched.Body.Close()
-				if closeErr != nil {
-					t.Fatal(closeErr)
 				}
 				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {httpx.ContentTypeMsgpack}}, Body: io.NopCloser(bytes.NewReader(data))}
 				var explicit *item

@@ -42,15 +42,8 @@ err = httpx.EncodeRequest(req, proto.Codec, wrapperspb.String("Ada"))
 if err != nil {
 	return err
 }
-reply, resp, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(proto.Codec))
-if resp != nil {
-	defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
-}
+reply, _, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(proto.Codec))
 if err != nil {
-	return err
-}
-if resp.StatusCode != http.StatusOK {
-	err = fmt.Errorf("greeting: HTTP %d", resp.StatusCode)
 	return err
 }
 ```
@@ -68,9 +61,6 @@ Select `proto.Codec` on protobuf endpoints:
 ```go
 reply, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, client, endpoint,
 	httpx.WithResponseCodecs(proto.Codec))
-if resp != nil {
-	defer func() { _ = resp.Body.Close() }()
-}
 if errors.Is(err, httpx.ErrNoCodec) {
 	err = fmt.Errorf("getting greeting: %s is not protobuf: %w", resp.Header.Get("Content-Type"), err)
 	return err
@@ -98,10 +88,12 @@ err = httpx.DecodeResponse(resp, proto.Codec, &reply, httpx.WithMaxResponseBytes
   `httpx.Do[pb.Message]`, also decodes, but returns a copy of the message
   struct, which protobuf-go forbids.
 - **An empty body** decodes to a zero-valued message, never a nil one, since
-  protobuf has no null. A response the helpers do not decode (non-2xx, HEAD,
-  204, 205 or no `Content-Type`) returns the zero `T`, a nil pointer.
-- **Only 2xx responses are decoded.** Check `resp.StatusCode`, and close
-  every non-nil `resp.Body`, a decoding failure included.
+  protobuf has no null. A response with nothing to decode (HEAD, 204, 205, or an
+  empty body without a `Content-Type`) returns the zero `T`, a nil pointer.
+- **Only 2xx responses are decoded.** Any other status is an
+  `*httpx.StatusError` and the zero `T`. The helper has read and closed the body
+  when it returns, and `resp.Body` replays what arrived; see
+  [bodies](../../docs/requests.md#bodies).
 
 ## Documentation
 

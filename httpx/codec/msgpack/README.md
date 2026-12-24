@@ -56,15 +56,8 @@ err = httpx.EncodeRequest(req, msgpack.Codec, User{ID: 1, Name: "Ada"})
 if err != nil {
 	return err
 }
-user, resp, err := httpx.Do[User](client, req, httpx.WithResponseCodecs(msgpack.Codec))
-if resp != nil {
-	defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
-}
+user, _, err := httpx.Do[User](client, req, httpx.WithResponseCodecs(msgpack.Codec))
 if err != nil {
-	return err
-}
-if resp.StatusCode != http.StatusOK {
-	err = fmt.Errorf("saving user: HTTP %d", resp.StatusCode)
 	return err
 }
 ```
@@ -79,7 +72,7 @@ JSON and XML and a MessagePack response is `httpx.ErrNoCodec`. Select
 `NativeCodec` on the endpoints of a native peer:
 
 ```go
-attachment, resp, err := httpx.Get[Attachment](ctx, client, endpoint,
+attachment, _, err := httpx.Get[Attachment](ctx, client, endpoint,
 	httpx.WithResponseCodecs(msgpack.NativeCodec))
 ```
 
@@ -225,9 +218,10 @@ Both codecs name the value they refused and its byte offset; `Codec` puts
   library or in a type's own decode method: the error names the target, so
   decode the same body into it in a test to get the stack trace.
 
-Typed helpers decode successful representations by content type. Check
-`resp.StatusCode` and close every non-nil response body, including after a
-decode error; see [body ownership](../../docs/requests.md#optional-typed-calls).
+A typed helper returns with the response body read and closed. A status outside
+2xx is an `*httpx.StatusError`, and a body in a media type the call selected no
+codec for is `httpx.ErrNoCodec`. After either, `resp.Body` replays what arrived;
+see [bodies](../../docs/requests.md#bodies).
 
 ## Security
 

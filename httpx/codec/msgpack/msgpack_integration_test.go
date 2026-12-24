@@ -52,9 +52,6 @@ func TestMessagePackHTTPInteroperability(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, resp, err := httpx.Do[message](srv.Client(), req, httpx.WithResponseCodecs(msgpack.Codec))
-	if resp != nil {
-		defer resp.Body.Close()
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
