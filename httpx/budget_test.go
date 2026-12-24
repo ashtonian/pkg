@@ -413,7 +413,11 @@ func TestBudgetCountsARequestOnceAndItsResendsNever(t *testing.T) {
 				WithMetrics(hook),
 			))
 
-			resp, err := client.Get("https://" + budgetHostA + "/x")
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+budgetHostA+"/x", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -98,10 +98,21 @@ func alwaysFailing() http.RoundTripper {
 	return failing
 }
 
-func getAndClose(c *http.Client) {
-	resp, err := c.Get("https://api.example.com/items")
-	if err == nil {
-		resp.Body.Close()
+// getAndClose sends one GET and closes what comes back. A refused request is
+// the event these tests count, so its error is not a failure.
+func getAndClose(t *testing.T, c *http.Client) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return
+	}
+	closeErr := resp.Body.Close()
+	if closeErr != nil {
+		t.Error(closeErr)
 	}
 }
 
@@ -119,8 +130,8 @@ func TestClientMetricsHookSeesEveryLayer(t *testing.T) {
 			))
 			// The first request fails and opens the breaker. The second
 			// finds the bucket empty, outside the breaker.
-			getAndClose(c)
-			getAndClose(c)
+			getAndClose(t, c)
+			getAndClose(t, c)
 			changes, refused := hook.CircuitStateChanges.Load(), hook.RateLimited.Load()
 			if changes != 1 || refused != 1 {
 				t.Fatalf("state changes=%d rate limited=%d, want 1 and 1", changes, refused)
@@ -138,7 +149,7 @@ func TestClientMetricsHookSeesEveryLayer(t *testing.T) {
 			))
 			// The hedge is sent at 50ms and waits for the one slot, which
 			// the first attempt holds until it answers.
-			getAndClose(c)
+			getAndClose(t, c)
 			hedges, blocked, wins := hook.Hedges.Load(), hook.LimiterBlocked.Load(), hook.HedgeWins.Load()
 			if hedges != 1 || blocked != 1 || wins != 0 {
 				t.Fatalf("hedges=%d blocked=%d hedge wins=%d, want 1, 1 and 0", hedges, blocked, wins)
@@ -154,8 +165,8 @@ func TestClientMetricsHookSeesEveryLayer(t *testing.T) {
 				WithRateLimit(1, 1, WithRateLimitHook(rateHook)),
 				WithMetrics(clientHook),
 			))
-			getAndClose(c)
-			getAndClose(c)
+			getAndClose(t, c)
+			getAndClose(t, c)
 			unexpected := clientHook.CircuitStateChanges.Load() != 0 || clientHook.RateLimited.Load() != 0
 			if unexpected {
 				t.Fatal("the client hook still received a layer's events")

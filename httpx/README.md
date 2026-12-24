@@ -230,9 +230,19 @@ one that starts failing is not sent three times its load. It is off by
 default.
 
 ```go
-budget, err := httpx.NewRetryBudget(0.2, 10) // one retry per five requests, and ten a second
-client, err := httpx.NewClient(httpx.WithRetry(), httpx.WithBudget(budget))
+budget, err := httpx.NewRetryBudget(0.2, 10)
+if err != nil {
+	return err
+}
+client, err := httpx.NewClient(
+	httpx.WithRetry(),
+	httpx.WithHedging(200*time.Millisecond),
+	httpx.WithBudget(budget),
+)
 ```
+
+`0.2, 10` allows one retry or hedge for every five requests, and ten a second
+whatever the traffic.
 
 See [retries](docs/resilience.md#retries) for the replay and body rules,
 [attempt timeouts](docs/resilience.md#attempt-timeouts) for what the bound covers

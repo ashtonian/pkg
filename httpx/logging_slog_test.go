@@ -70,7 +70,8 @@ func slogRoundTrip(t *testing.T, level slog.Level, base stubRoundTripper) (strin
 		}
 		entries = append(entries, entry)
 	}
-	return out.String(), entries
+	written := out.String()
+	return written, entries
 }
 
 func slogResponder(status int) stubRoundTripper {
