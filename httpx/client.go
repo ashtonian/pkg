@@ -34,6 +34,52 @@ func NewClient(opts ...Option) (*http.Client, error) {
 	return client, err
 }
 
+// Option configures a client.
+type Option func(*clientConfig)
+
+// clientConfig holds configuration for building an http.Client.
+type clientConfig struct {
+	transport    http.RoundTripper
+	transportSet bool // true when WithTransport() was applied
+	timeout      time.Duration
+	timeoutSet   bool // true when WithTimeout() was applied; zero means "default"
+	jar          http.CookieJar
+
+	// Transport stack configuration
+	baseOpts        []BaseOption
+	compressionOpts []CompressionOption
+	cacheStore      CacheStore
+	cacheOpts       []CacheOption
+	retryOpts       []RetryOption
+	metricsHook     MetricsHook
+	loggingHook     LoggingHook
+	loggingOpts     []LoggingOption
+	limiterMax      int
+	limiterOpts     []LimiterOption
+	rateLimitRPS    float64
+	rateLimitBurst  int
+	rateLimitOpts   []RateLimitOption
+	circuitOpts     []CircuitOption
+	hedgingDelay    time.Duration
+	hedgingOpts     []HedgingOption
+	budget          *RetryBudget
+	authBindings    []AuthBinding
+	tokenBindings   []TokenBinding
+	lifecycle       *Lifecycle
+	lifecycleSet    bool // true when WithLifecycle() was applied, even with nil
+
+	// Feature flags
+	useCompression    bool
+	useCache          bool
+	useRetry          bool
+	useMetrics        bool
+	useLogging        bool
+	useLimiter        bool
+	useRateLimit      bool
+	useCircuitBreaker bool
+	useHedging        bool
+}
+
 // clientLayer is one optional decorator in the fixed NewClient stack.
 type clientLayer struct {
 	name    string
@@ -342,6 +388,14 @@ func WithHedging(delay time.Duration, opts ...HedgingOption) Option {
 func WithAuth(originURL string, provider AuthProvider) Option {
 	option := func(cfg *clientConfig) {
 		cfg.authBindings = append(cfg.authBindings, AuthBinding{URL: originURL, Provider: provider})
+	}
+	return option
+}
+
+// WithTokenAuth attaches credentials before cache lookup and replays a 401 once.
+func WithTokenAuth(originURL string, src TokenSource) Option {
+	option := func(cfg *clientConfig) {
+		cfg.tokenBindings = append(cfg.tokenBindings, TokenBinding{URL: originURL, Source: src})
 	}
 	return option
 }

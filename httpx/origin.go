@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 )
@@ -84,4 +85,19 @@ func (o Origin) String() string {
 	}
 	s := o.scheme + "://" + o.host
 	return s
+}
+
+// requestAuthorityOrigin accounts for virtual-host routing: URL.Host is the
+// connection destination, while Request.Host is the authority sent to it.
+// Both must match the binding before a provider's credentials are applied.
+func requestAuthorityOrigin(req *http.Request) Origin {
+	if req.URL == nil {
+		return Origin{}
+	}
+	u := *req.URL
+	if req.Host != "" {
+		u.Host = req.Host
+	}
+	authorityOrigin := OriginOf(&u)
+	return authorityOrigin
 }
