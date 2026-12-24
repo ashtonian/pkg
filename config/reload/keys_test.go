@@ -48,3 +48,31 @@ func TestUnknownKeys_HandlerRunsOnReload(t *testing.T) {
 	assert.Equal(t, 2, r.Config().Port)
 	assert.Equal(t, [][]config.UnknownKey{{{Key: "prot", Suggestion: "port"}}}, reported)
 }
+
+// A reload refuses an unknown variable as the first load does, and keeps the
+// config in use.
+func TestUnknownKeys_VariableFailsTheReload(t *testing.T) {
+	type cfg struct {
+		Port int `koanf:"port"`
+	}
+	var mu sync.Mutex
+	environ := []string{"APP_PORT=1"}
+	loader := config.NewLoader[cfg](config.WithEnvPrefix("APP"), config.WithEnviron(func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return environ
+	}))
+	r, err := New(t.Context(), loader)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
+
+	mu.Lock()
+	environ = []string{"APP_PORT=2", "APP_PROT=3"}
+	mu.Unlock()
+	_, err = r.Reload(t.Context())
+	require.ErrorContains(t, err, "APP_PROT (did you mean APP_PORT?)")
+	assert.Equal(t, 1, r.Config().Port)
+
+	_, err = New(t.Context(), loader)
+	require.ErrorIs(t, err, config.ErrValidation)
+}

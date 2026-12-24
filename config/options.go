@@ -49,7 +49,7 @@ type options struct {
 	base           []providerSource
 	overrides      []providerSource
 	decodeHooks    []mapstructure.DecodeHookFunc
-	unknownKeys    func(context.Context, *UnknownKeysError) error // nil: keys fail the load
+	unknownKeys    func(context.Context, *UnknownKeysError) error // nil: any fails the load
 	shadowedInputs func(context.Context, *ShadowedInputsError) error
 	secrets        SecretPopulator
 	postLoad       []postLoadHook
@@ -392,11 +392,13 @@ func WithDecodeHook(hook mapstructure.DecodeHookFunc) Option {
 //	    return nil
 //	})
 //
-// Without it, a load fails on unknown keys, naming each one (server.prot,
-// items[0].prot, named["primary"].prot), so a misspelled key cannot leave a
-// service running on the default it was meant to override; unknown
-// variables are logged at debug level and never fail it, since other
-// programs may share the prefix. A nil handle restores that default.
+// Without it, a load fails on unknown input, naming each key (server.prot,
+// items[0].prot, named["primary"].prot) and each variable (APP_SERVER_PROT),
+// so a misspelling cannot leave a service running on the default it was meant
+// to override. A nil handle restores that default. Claim the variables other
+// programs read under the same prefix with [WithVariablesOf],
+// [WithKnownVariables] or [WithVariableFilter]: a claimed variable is not
+// unknown.
 //
 // The decoder reports the keys it did not use while it decodes the merged
 // sources, so the check follows decoding exactly: into slice elements and map
@@ -421,7 +423,8 @@ func WithUnknownKeys(handle func(ctx context.Context, unknown *UnknownKeysError)
 }
 
 // WithAllowUnknownKeys lets a load succeed when a source sets a key no field
-// decodes — for a file shared with another program — by accepting every one
+// decodes, or the environment a variable under the prefix that names no key —
+// for a file or a prefix shared with another program — by accepting every one
 // silently. Use [WithUnknownKeys] to accept them and still report them.
 func WithAllowUnknownKeys() Option {
 	option := WithUnknownKeys(acceptUnknown)
@@ -432,12 +435,8 @@ func acceptUnknown(context.Context, *UnknownKeysError) error { return nil }
 
 // unknownInput is the load's verdict on input no field reads: the keys the
 // decoder left unused in merged, and the variables under env's prefixes that
-// named no key. Without a handler, unknown keys fail and variables are
-// ignored.
+// named no key. Without a handler, either fails the load.
 func (o *options) unknownInput(ctx context.Context, root reflect.Type, node *schema.Node, merged map[string]any, unused []string, env schema.Env, variables []string, additional []UnknownKey) (*UnknownKeysError, error) {
-	if o.unknownKeys == nil {
-		variables = nil
-	}
 	if len(unused) == 0 && len(variables) == 0 && len(additional) == 0 {
 		return nil, nil
 	}
@@ -446,7 +445,11 @@ func (o *options) unknownInput(ctx context.Context, root reflect.Type, node *sch
 		unknown.Keys = append(unknown.Keys, UnknownKey(input.UnusedKey(node, merged, name)))
 	}
 	for _, name := range variables {
-		unknown.Variables = append(unknown.Variables, UnknownKey{Key: name, Suggestion: env.Closest(name)})
+		variable := UnknownKey{Key: name, Hint: env.ElementHint(name)}
+		if variable.Hint == "" {
+			variable.Suggestion = env.Closest(name)
+		}
+		unknown.Variables = append(unknown.Variables, variable)
 	}
 	byKey := func(a, b UnknownKey) int {
 		n := strings.Compare(a.Key, b.Key)

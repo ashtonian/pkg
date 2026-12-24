@@ -219,6 +219,28 @@ func TestCommands_UnknownVariables(t *testing.T) {
 	}
 }
 
+// With no handler, a command's load accepts what its siblings and the other
+// declared instances read, so one environment serves every command.
+func TestCommands_SiblingVariablesLoadWithoutAHandler(t *testing.T) {
+	environ := []string{"APP_WORKER_DB_HOST=db", "APP_WORKER_GREEN_DB_HOST=green", "APP_PUBLISHER_QUEUE_URL=nats://pub:4222", "APP_QUEUE_URL=nats://queue:4222"}
+	opts := func(*kong.Context) ([]config.Option, error) {
+		out := []config.Option{config.WithEnviron(func() []string { return environ })}
+		return out, nil
+	}
+	for _, args := range [][]string{{"worker"}, {"worker", "--instance", "blue"}, {"publisher"}} {
+		var cli commandsCLI
+		parser, err := kong.New(&cli, Commands(t.Context(), opts))
+		require.NoError(t, err)
+		_, err = parser.Parse(args)
+		require.NoError(t, err, "%v", args)
+		if args[0] == "worker" {
+			assert.Equal(t, "db", cli.Worker.Config.DBHost)
+		} else {
+			assert.Equal(t, "nats://pub:4222", cli.Publisher.Config.QueueURL)
+		}
+	}
+}
+
 func TestCommands_UndeclaredInstanceFailsTheLoad(t *testing.T) {
 	_, err := parseCommands(t, nil, "worker", "--instance", "bleu")
 	require.Error(t, err)

@@ -40,6 +40,7 @@ type Env struct {
 	prefixes []string              // each with its trailing "_", e.g. "APP_WORKER_", "APP_"
 	named    map[string][]envNamed // every leaf's name under each prefix, and the names env tags list
 	maps     []envMap
+	lists    []string // the name, under each prefix, of every list of structs
 }
 
 // envNamed is a key one variable name reads, and the reading's rank: a lower
@@ -83,11 +84,15 @@ func NewEnv(fields []Field, prefixes []string) Env {
 				}
 			}
 		}
+		structs := listOfStructs(f.Type)
 		for rank, p := range prefixes {
 			name := envName(p, f.Path)
 			s.named[name] = append(s.named[name], envNamed{path: f.Path, rank: rank})
 			if entries {
 				s.maps = append(s.maps, envMap{prefix: name + "_", path: f.Path, rank: rank, leaves: leaves})
+			}
+			if structs {
+				s.lists = append(s.lists, name)
 			}
 		}
 		for i, tagName := range envTagNames(f.Tag) {
@@ -102,6 +107,15 @@ func NewEnv(fields []Field, prefixes []string) Env {
 func envEntryMap(t reflect.Type) bool {
 	t = DerefType(t)
 	ok := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+	return ok
+}
+
+// listOfStructs reports a list whose elements have keys, which no variable
+// addresses.
+func listOfStructs(t reflect.Type) bool {
+	t = DerefType(t)
+	list := t.Kind() == reflect.Slice || t.Kind() == reflect.Array
+	ok := list && !decodesItself(t) && IsBranch(DerefType(t.Elem()))
 	return ok
 }
 
@@ -218,6 +232,24 @@ func dotPath(path string) keypath.Path {
 func (s Env) Closest(name string) string {
 	text := Closest(name, maps.Keys(s.named))
 	return text
+}
+
+// elementOf matches what follows a list's variable in a name that indexes
+// into the list: "_0", or "_0_PORT".
+var elementOf = regexp.MustCompile(`^_[0-9]+(_|$)`)
+
+// ElementHint is how to set the list of structs that name, a variable no key
+// reads, indexes into, as APP_ITEMS_0_PORT does APP_ITEMS; "" when it indexes
+// into none.
+func (s Env) ElementHint(name string) string {
+	for _, list := range s.lists {
+		rest, ok := strings.CutPrefix(name, list)
+		if ok && elementOf.MatchString(rest) {
+			hint := "a list of structs" + takesJSON + "; set " + list
+			return hint
+		}
+	}
+	return ""
 }
 
 // EnvVariable is the variable a value of the environment layer came from,

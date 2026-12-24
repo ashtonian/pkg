@@ -275,13 +275,14 @@ func TestLoad_StrictKeys(t *testing.T) {
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "servr")
 
-	// An environment variable that fits no key is never loaded.
+	// An environment variable that fits no key is refused as a file's key is.
 	_, err = Load[strictCfg](t.Context(), WithEnvPrefix("STRICT"), WithSkipValidation(),
 		WithEnviron(func() []string {
 			values := []string{"STRICT_SERVR_PORT=1"}
 			return values
 		}))
-	require.NoError(t, err)
+	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorContains(t, err, "STRICT_SERVR_PORT (did you mean STRICT_SERVER_PORT?)")
 
 	// WithAllowUnknownKeys lets them through.
 	configtest.WriteFile(t, file, "server:\n  prot: 80\n")

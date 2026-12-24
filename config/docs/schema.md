@@ -183,7 +183,9 @@ unmarshaling config: configuration validation failed: keys no field of main.AppC
 
 The check follows decoding exactly: it looks inside list elements and map entries of structs, through squashed structs, and lets through a map's own keys, anything beneath an interface, keys a `,remain` field collects, and [top-level `x-` keys](#top-level-x--keys). A section no field holds is one key (`legacy`, not `legacy.old`).
 
-`WithUnknownKeys(handle)` decides instead. The handler gets the unknown keys, and the variables under the `WithEnvPrefix` prefix that name no key, whenever either exists, at every load and reload; a nil return accepts the load, an error fails it with `ErrValidation`. Accept and warn:
+A variable under the `WithEnvPrefix` prefix that names no key [fails the load too](sources.md#unknown-variables).
+
+`WithUnknownKeys(handle)` decides instead. The handler gets the unknown keys and variables whenever either exists, at every load and reload; a nil return accepts the load, an error fails it with `ErrValidation`. Accept and warn:
 
 ```go
 warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
@@ -204,7 +206,9 @@ included; a clean publication sets it to nil. Refused or
 canceled attempts preserve the previous publication's report. Reports contain
 names and suggestions, never values, and every handler/snapshot/result receives
 a detached copy. JSON uses `unknown_keys` with `keys` and `variables` arrays of
-`key`/optional `suggestion`; the Go `reflect.Type` is omitted.
+`key`, an optional `suggestion` and an optional `hint`, which says how to set
+what a variable that misspells nothing was meant to; the Go `reflect.Type` is
+omitted.
 
 ### Top-level `x-` keys
 

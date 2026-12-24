@@ -7,6 +7,7 @@
 - [Code defaults](#code-defaults)
 - [Any koanf provider](#any-koanf-provider)
 - [Environment variables](#environment-variables)
+  - [Unknown variables](#unknown-variables)
   - [Layered prefixes](#layered-prefixes)
 
 Highest wins:
@@ -535,7 +536,20 @@ The JSON is parsed before decoding, so each element's keys are checked as strict
 
 Without the tag, a string set for a list of structs, a map of structs or a struct fails with `ErrValidation`, and the error names the tag: `routes: a list of structs takes one JSON value from a field tagged format:"json"`.
 
-A variable that two keys could read — `db.port` and `db_port`, a field and a map entry, or a tagged name that is another key's own variable — fails the load naming every reading, instead of guessing. A variable under the prefix that names no key is ignored and logged at debug level — other programs may share the prefix — unless a `WithUnknownKeys` handler is set, which sees it with the variable it most likely misspells. `WithEnviron(fn)` replaces `os.Environ`, which keeps tests independent of the machine. `inspect.PrintUsage` lists every variable a config reads.
+A variable that two keys could read — `db.port` and `db_port`, a field and a map entry, or a tagged name that is another key's own variable — fails the load naming every reading, instead of guessing. `WithEnviron(fn)` replaces `os.Environ`, which keeps tests independent of the machine. `inspect.PrintUsage` lists every variable a config reads.
+
+### Unknown variables
+
+A variable under the prefix that names no key fails the load with `ErrValidation`, as an [unknown key](schema.md#unknown-keys) in a file does, naming the variable it most likely misspells:
+
+```txt
+unmarshaling config: configuration validation failed: environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
+```
+
+- **Outside the prefix** nothing is looked at: `APPLE` is not under `APP`. An empty variable is not set, so it is never unknown.
+- **A shared prefix.** Claim the variables other programs read under it: another config type's with [`WithVariablesOf`](#layered-prefixes), names of your own with [`envref`, `WithKnownVariables` or `WithVariableFilter`](#variables-read-by-the-application). A `WithUnknownKeys` handler can accept what is left, and a load whose handler does logs the names at debug level.
+- **Kubernetes service links.** For a Service named like the prefix, Kubernetes sets `APP_SERVICE_HOST`, `APP_PORT_80_TCP` and more in the pods of its namespace, and `APP_PORT` itself to `tcp://…`. Set `enableServiceLinks: false` on the pod, or choose a prefix no Service is named after.
+- **A list of structs** has no variable for an element. `APP_ITEMS_0_PORT` is reported with what sets the list instead: `a list of structs takes one JSON value from a field tagged format:"json"; set APP_ITEMS`.
 
 ### Layered prefixes
 
@@ -564,14 +578,13 @@ The prefixes are one layer, between the files and the override providers, with e
 
 - **Ambiguity spans prefixes.** A name that reads one key under one prefix and another key under a second fails the load naming both: with a `worker` section in the struct, `APP_WORKER_DB_HOST` is `db.host` under `APP_WORKER` and `worker.db.host` under `APP`. Rename the field or choose another prefix.
 - **A value and keys beneath it.** Map entries and section keys merge across prefixes key by key, the narrower prefix winning on a shared key, and a whole map or `format:"json"` section under the narrower prefix replaces the one under the broader. Setting a whole map or section under one prefix and a key beneath it under another fails with `ErrValidation` naming both variables, as it does under one prefix: no merge of the two is the one an operator obviously meant.
-- **Unknown variables.** A variable under a broad prefix that a narrower prefix's key reads (`APP_WORKER_DB_HOST`, seen from `APP`) is not unknown. One under the shared prefix that only another service reads is: claim those with `WithVariablesOf`, naming that service's config type and prefixes, so a strict `WithUnknownKeys` handler still reports a misspelling with the variable it most likely meant. It claims exactly what a load of that type reads, `APP_API_PORT` and `APP_PORT` alike, and not `APP_API_PROT`:
+- **Unknown variables.** A variable under a broad prefix that a narrower prefix's key reads (`APP_WORKER_DB_HOST`, seen from `APP`) is not unknown. One under the shared prefix that only another service reads is, and fails the load: claim those with `WithVariablesOf`, naming that service's config type and prefixes, so a misspelling still fails, with the variable it most likely meant. It claims exactly what a load of that type reads, `APP_API_PORT` and `APP_PORT` alike, and not `APP_API_PROT`:
 
 ```go
 cfg, err := config.Load[WorkerConfig](ctx,
 	config.WithEnvPrefixes("APP_WORKER", "APP"),
 	config.WithEnviron(environ),
 	config.WithVariablesOf[APIConfig]("APP_API", "APP"), // the api service's
-	failUnknown,
 )
 ```
 
@@ -608,5 +621,5 @@ variable under each prefix, the names its `env` tags list and its map
 entries' variables; repeated calls accumulate, and a `T` a load would refuse
 fails the load with `ErrSchema`. Claims affect otherwise unmatched
 variables only. Ordinary field decoding, ambiguity detection and unknown
-config-key checks remain in force. Unclaimed names still reach the
-`WithUnknownKeys` handler, or debug logging when no handler is installed.
+config-key checks remain in force. An unclaimed name reaches the
+`WithUnknownKeys` handler, or fails the load when no handler is installed.

@@ -93,7 +93,8 @@ func TestEnvPrefixes_List(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, *got, "with no prefix the environment, env tags included, is not read")
 
-	got, err = config.Load[layeredCfg](t.Context(), config.WithEnvPrefixes("APP_WORKER", "APP"), config.WithEnvPrefix("APP"), environ("APP_WORKER_DB_HOST=w", "APP_DB_HOST=h"))
+	got, err = config.Load[layeredCfg](t.Context(), config.WithEnvPrefixes("APP_WORKER", "APP"), config.WithEnvPrefix("APP"), config.WithKnownVariables("APP_WORKER_DB_HOST"),
+		environ("APP_WORKER_DB_HOST=w", "APP_DB_HOST=h"))
 	require.NoError(t, err)
 	assert.Equal(t, "h", got.DB.Host, "the last call wins")
 }
