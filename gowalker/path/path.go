@@ -3,6 +3,13 @@
 // Use [Of] with [Field], [Key], [Index] and [Deref] for exact key types, arbitrary
 // field names, or explicit pointer/interface dereferencing. A zero [Path] selects
 // the root. Paths do not support wildcards or implicit key conversion.
+//
+// A path is not a configuration key. A key names a setting as a source or a
+// report spells it, so its grammar takes a field such as log-level, every
+// map key as text and [*] for a pattern, and the empty text is no key; the
+// config module of this repository keeps that grammar to itself. A path
+// selects one existing place in one Go value, so a map key keeps its Go
+// type, the empty path is the root and nothing spells a pattern.
 package path
 
 import (
