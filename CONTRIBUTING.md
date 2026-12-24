@@ -15,7 +15,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
 | `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks below. `RELEASE_CHECKS='httpx-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
-| `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, the Gin and tracing examples' tests and benchmark smoke tests |
+| `make httpx-release-check` | Six module ZIPs downloaded by fresh consumers, both tagged lanes, the Gin and tracing examples' tests and benchmark smoke tests |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
 | `make release-config-check` | The release-please configuration against what a release needs of it: the tags, any linked group, every version a release moves, and one release PR for all of it ([Release configuration](MAINTAINING.md#release-configuration)) |
 | `make release-tools` | Fetches the release tools, go-ci-actions at the commit `release-please.yml` pins, into `RELEASE_TOOLS`; the release targets run it |

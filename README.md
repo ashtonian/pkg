@@ -16,6 +16,7 @@ its own dependencies, version, changelog and releases.
 | [httpx MessagePack](httpx/codec/msgpack/README.md) | `github.com/ashtonian/pkg/httpx/codec/msgpack` | MessagePack codecs for httpx: the API's JSON data model, or native MessagePack. Its `native` package decodes untrusted native MessagePack without httpx. |
 | [httpx Protocol Buffers](httpx/codec/proto/README.md) | `github.com/ashtonian/pkg/httpx/codec/proto` | A Protocol Buffers codec for httpx, for `application/protobuf`. |
 | [httpx brotli](httpx/compress/brotli/README.md) | `github.com/ashtonian/pkg/httpx/compress/brotli` | Brotli for httpx's compression layer. |
+| [httpx Prometheus](httpx/metrics/prometheus/README.md) | `github.com/ashtonian/pkg/httpx/metrics/prometheus` | Prometheus metrics for an httpx client, with every label from a fixed set. |
 
 Quarry, the struct-tag filter and SQL compiler, and its clients are at
 [github.com/ashtonian/quarry](https://github.com/ashtonian/quarry). The last versions under
@@ -33,13 +34,14 @@ go get github.com/ashtonian/pkg/httpx/oauth2@latest          # golang.org/x/oaut
 go get github.com/ashtonian/pkg/httpx/codec/msgpack@latest   # MessagePack bodies
 go get github.com/ashtonian/pkg/httpx/codec/proto@latest     # Protocol Buffers bodies
 go get github.com/ashtonian/pkg/httpx/compress/brotli@latest # Brotli responses
+go get github.com/ashtonian/pkg/httpx/metrics/prometheus@latest # Prometheus metrics
 go get github.com/ashtonian/pkg/gowalker@latest
 go get github.com/ashtonian/pkg/process@latest
 go get github.com/ashtonian/pkg/state@latest
 go get github.com/ashtonian/pkg/onepassword@latest
 ```
 
-httpx and its four add-on modules require **Go 1.26 or later**; every other module requires
+httpx and its five add-on modules require **Go 1.26 or later**; every other module requires
 **Go 1.27 or later**.
 
 ## httpx
@@ -66,7 +68,7 @@ or the [standard-client example](httpx/README.md#quick-start).
 - [Runnable cookbook](config/examples/cookbook/README.md): complete programs with tests.
 - [httpx quick start](httpx/README.md): add compression, retry/backoff and ETag caching to a standard `http.Client`.
 - [httpx guides](httpx/docs/README.md): transport composition, use cases, HTTP behaviour, streaming and complete reference.
-- [httpx OAuth2](httpx/oauth2/README.md), [MessagePack](httpx/codec/msgpack/README.md), [Protocol Buffers](httpx/codec/proto/README.md) and [Brotli](httpx/compress/brotli/README.md): the add-on modules.
+- [httpx OAuth2](httpx/oauth2/README.md), [MessagePack](httpx/codec/msgpack/README.md), [Protocol Buffers](httpx/codec/proto/README.md), [Brotli](httpx/compress/brotli/README.md) and [Prometheus metrics](httpx/metrics/prometheus/README.md): the add-on modules.
 - [httpx Gin example](httpx/examples/gin/README.md): a runnable server and client with integration tests.
 - [httpx tracing example](httpx/examples/tracing/README.md): OpenTelemetry's HTTP instrumentation under an httpx client, one span per attempt.
 - [Gowalker quick start](gowalker/README.md): when to use it, picking a tag naming convention, reading your first tags.

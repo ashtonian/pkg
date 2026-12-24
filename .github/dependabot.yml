@@ -17,6 +17,7 @@ updates:
       - /httpx/examples/gin
       - /httpx/examples/tracing
       - /httpx/internal/bench
+      - /httpx/metrics/prometheus
       - /httpx/oauth2
       - /onepassword
       - /process

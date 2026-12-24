@@ -31,6 +31,7 @@
         "httpx/codec/msgpack",
         "httpx/codec/proto",
         "httpx/compress/brotli",
+        "httpx/metrics/prometheus",
         "httpx/examples/gin",
         "httpx/examples/tracing",
         "httpx/internal/bench"
@@ -50,6 +51,10 @@
     },
     "httpx/compress/brotli": {
       "component": "httpx/compress/brotli",
+      "initial-version": "0.1.0"
+    },
+    "httpx/metrics/prometheus": {
+      "component": "httpx/metrics/prometheus",
       "initial-version": "0.1.0"
     },
     "gowalker": {

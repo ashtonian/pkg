@@ -128,7 +128,7 @@ jobs:
               "test": {"go": ["./..."]},
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
               "cookbook-integration": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/**", "config/examples/cookbook/awssecrets/**", "config/examples/cookbook/database/**", "config/examples/cookbook/settingsstore/**", "config/examples/cookbook/vault/**"], "go": ["./config"]},
-              "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/..."]},
+              "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./httpx/metrics/prometheus/..."]},
               "modules": ["**"],
               "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
             }
@@ -394,7 +394,8 @@ jobs:
           (cd "$workspace" && GOWORK=off go work init \
             "$GITHUB_WORKSPACE/httpx" "$GITHUB_WORKSPACE/httpx/oauth2" \
             "$GITHUB_WORKSPACE/httpx/codec/msgpack" \
-            "$GITHUB_WORKSPACE/httpx/codec/proto" "$GITHUB_WORKSPACE/httpx/compress/brotli")
+            "$GITHUB_WORKSPACE/httpx/codec/proto" "$GITHUB_WORKSPACE/httpx/compress/brotli" \
+            "$GITHUB_WORKSPACE/httpx/metrics/prometheus")
           GOWORK="$workspace/go.work" make test-httpx-unit test-httpx-integration
   modules:
     needs: scope
