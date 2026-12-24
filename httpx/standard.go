@@ -33,8 +33,9 @@ import (
 // leaves them to the base transport's timeouts.
 //
 // No HTTP cache is wired by default. Callers that want one opt in with
-// WithCache, which partitions stored responses by Authorization, Cookie and
-// any WithCacheIdentityHeaders. Configure all additional identity headers;
+// WithCache, which partitions stored responses by the request headers that hold
+// a credential by their name, an API key provider's header and any
+// WithCacheIdentityHeaders. Configure all other identity headers;
 // identities hidden in a transport, such as mTLS, need separate stores. Pass
 // WithLifecycle to stop the cache's background revalidations at shutdown.
 //

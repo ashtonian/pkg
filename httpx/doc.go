@@ -28,10 +28,10 @@
 // [WithOnCacheError]; uncertain mutations disable their coordination stripe.
 // Stale reuse is opt-in through origin directives or options.
 //
-// Identity includes Authorization, Cookie, effective authority and configured
-// identity headers. Configure all additional identity headers, including
-// API-key headers; use separate stores for identities hidden in a transport,
-// such as mTLS.
+// Identity includes the effective authority, every request header that holds a
+// credential by its name (Authorization, Cookie, X-Api-Key) and the headers
+// [WithCacheIdentityHeaders] adds. Configure all other identity headers; use
+// separate stores for identities hidden in a transport, such as mTLS.
 // [WithQueryCache] keys QUERY results by content and representation headers.
 // Caller-conditional, ranged, HEAD and body-bearing GET requests bypass cache.
 //

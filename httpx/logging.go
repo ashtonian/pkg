@@ -69,12 +69,11 @@ func NewLoggingTransport(base http.RoundTripper, hook LoggingHook, opts ...Loggi
 		base:          base,
 		hook:          loggingHookOrNoop(hook),
 		headers:       make(map[string]struct{}, len(credentialHeaders)),
-		loggedHeaders: make(map[string]struct{}, len(nonCredentialHeaders)),
+		loggedHeaders: make(map[string]struct{}),
 		params:        make(map[string]struct{}, len(credentialQueryParams)),
 		loggedParams:  make(map[string]struct{}),
 	}
 	WithSensitiveHeaders(credentialHeaders[:]...)(t)
-	WithLoggedHeaders(nonCredentialHeaders[:]...)(t)
 	WithSensitiveQueryParams(credentialQueryParams[:]...)(t)
 	for _, opt := range opts {
 		opt(t)
@@ -241,7 +240,7 @@ func (t *LoggingTransport) redactsHeader(canonicalName string) bool {
 		return true
 	}
 	_, logged := t.loggedHeaders[canonicalName]
-	redacts := !logged && isCredentialName(canonicalName)
+	redacts := !logged && isCredentialHeader(canonicalName)
 	return redacts
 }
 

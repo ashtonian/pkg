@@ -46,7 +46,7 @@ cookie jar, redirect policy, timeout and custom transport.
 | Memory/socket pressure | `NewLimiterTransport` plus transport pool settings | A slot lasts until body EOF/error/Close; HTTP/2 connection count differs from in-flight requests |
 | Read-heavy, latency-sensitive service | `NewHedgingTransport` with measured delay and strict budgets | Hedging adds load and accepts the first response, including an error status |
 | Credentials for a particular API origin | `NewAuthTransport` | Bind the provider to the scheme/host/port; the application owns authorization and token refresh |
-| Cached responses that depend on an API-key or other custom header | `WithCacheIdentityHeaders("X-API-Key")` | Auth must run before cache lookup. Configure every identity header; use separate stores for identities hidden in a transport, such as mTLS |
+| Cached responses that depend on a tenant or other custom header | `WithCacheIdentityHeaders("X-Tenant")` | Auth must run before cache lookup. Credential headers partition by default; configure every other identity header, and use separate stores for identities hidden in a transport, such as mTLS |
 | SSE or long polling | Raw `client.Do`; per-request context; possibly `WithTimeout(0)` | Also tune the response-header timeout; leave cache/hedging off for streams and manage reconnection explicitly |
 | Large upload | Reader body with a deadline | A non-replayable stream is sent once unless retry records the entire first attempt within its bound |
 | Ranged download | Raw `client.Do` with `Range` | Partial encoded representations stay encoded; the caller interprets `Content-Range` and coding |

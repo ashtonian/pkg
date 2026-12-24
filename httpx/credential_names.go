@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"iter"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -75,6 +76,17 @@ var credentialQueryParams = [...]string{ //nolint:gochecknoglobals // immutable 
 	"x-amz-security-token",
 	"x-goog-signature",
 	"x-goog-credential",
+}
+
+// isCredentialHeader reports whether the header canonicalName, a canonical MIME
+// header key, holds a credential by its name. LoggingTransport redacts such
+// headers and CacheTransport partitions on them.
+func isCredentialHeader(canonicalName string) bool {
+	if slices.Contains(nonCredentialHeaders[:], canonicalName) {
+		return false
+	}
+	ok := isCredentialName(canonicalName)
+	return ok
 }
 
 // isCredentialName reports whether name, a header's or a query parameter's,

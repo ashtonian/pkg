@@ -3,6 +3,7 @@ package httpx
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -76,7 +77,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	// and is served even while the breaker is open (stale-if-error included),
 	// while its refreshes take the protected path below it. Auth is outside
 	// the cache so the cache partitions by the credential the request
-	// actually carries.
+	// actually carries, whatever header an API key provider sends it in.
 	// A client-level metrics hook also receives the retry and cache layers'
 	// events; a WithRetryHook or WithCacheHook passed to that layer is applied
 	// after it and takes precedence.
@@ -85,6 +86,11 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		retryOpts = append([]RetryOption{WithRetryHook(cfg.metricsHook)}, retryOpts...)
 		cacheOpts = append([]CacheOption{WithCacheHook(cfg.metricsHook)}, cacheOpts...)
 	}
+	var keyHeaders []string
+	for _, binding := range cfg.authBindings {
+		keyHeaders = append(keyHeaders, apiKeyHeaders(binding.Provider)...)
+	}
+	cacheOpts = slices.Concat(cacheOpts, []CacheOption{WithCacheIdentityHeaders(keyHeaders...)})
 	layers := []clientLayer{
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(NewCompressionTransport(rt, cfg.compressionOpts...))
@@ -306,6 +312,10 @@ func WithHedging(delay time.Duration, opts ...HedgingOption) Option {
 // originURL; any path is ignored. Credentials are added only to requests for
 // that origin — never to another host, port or scheme, including redirect
 // hops the client follows. Repeat WithAuth to bind further origins.
+//
+// WithCache keeps callers apart by the header an [APIKeyProvider] sends, alone
+// or in a [ChainAuthProvider]. A header another provider sets needs
+// [WithCacheIdentityHeaders] unless its name says credential.
 func WithAuth(originURL string, provider AuthProvider) Option {
 	option := func(cfg *clientConfig) {
 		cfg.authBindings = append(cfg.authBindings, AuthBinding{URL: originURL, Provider: provider})
