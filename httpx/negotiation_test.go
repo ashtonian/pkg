@@ -94,6 +94,7 @@ func TestDoMatchesResponseMediaTypesCaseInsensitively(t *testing.T) {
 		{name: "malformed parameter", contentType: "application/json; charset", wantErr: ErrNoCodec},
 		{name: "conflicting parameter", contentType: "application/json; charset=utf-8; charset=latin1", wantErr: ErrNoCodec},
 		{name: "custom type in another case", contentType: "application/vnd.ACME+json", wantCustom: true},
+		{name: "a +json type without a codec of its own", contentType: "application/hal+json"},
 		{name: "unregistered", contentType: "text/csv", wantErr: ErrNoCodec},
 		{name: "no subtype", contentType: "json", wantErr: ErrNoCodec},
 		{name: "not a media type", contentType: "application/json/extra", wantErr: ErrNoCodec},
@@ -155,10 +156,10 @@ func TestRegisterCodecKeysEquivalentSpellingsOnce(t *testing.T) {
 	if count != 1 || strings.Contains(accept, "X-Test") || strings.Contains(accept, "charset") {
 		t.Fatalf("Accept = %q, want application/x-test listed once, canonical and without parameters", accept)
 	}
-	for _, malformed := range []string{"json", "application/x-test; charset"} {
-		_, matched := GetCodec(malformed)
+	for _, unregistered := range []string{"json", "application/x-test; charset", "application/x-test+json", "text/json"} {
+		_, matched := GetCodec(unregistered)
 		if matched {
-			t.Fatalf("GetCodec(%q) found a codec", malformed)
+			t.Fatalf("GetCodec(%q) found a codec", unregistered)
 		}
 	}
 

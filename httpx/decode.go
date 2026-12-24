@@ -75,7 +75,7 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 				err = invalidConfig("decode: WithResponseCodecs: %v", err)
 				return c, err
 			}
-			_, taken := c.codecFor(key)
+			_, taken := c.exactCodec(key)
 			if taken {
 				err = invalidConfig("decode: WithResponseCodecs names %s twice", key)
 				return c, err
@@ -88,10 +88,12 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 
 // WithResponseCodecs selects the codecs a typed request helper may decode a
 // successful response with, in the order its automatic Accept lists them.
-// A response in another media type returns ErrNoCodec, even when a codec is
-// registered for it. Without this option the helpers use every registered
-// codec. Repeated options add to the selection. A nil codec, a media type
-// named twice in any spelling, or an empty selection is ErrInvalidConfig.
+// The selection matches a response as [Do] describes, so JSON alone decodes a
+// +json type too. A response it does not match returns ErrNoCodec, even when a
+// codec is registered for its media type. Without this option the helpers use
+// every registered codec. Repeated options add to the selection. A nil codec,
+// a media type named twice in any spelling, or an empty selection is
+// ErrInvalidConfig.
 // An explicit Accept header on the request is sent unchanged; the selection
 // still decides which responses decode. DecodeResponse and DecodeProblem,
 // which are given their decoding policy, ignore it.
@@ -105,8 +107,23 @@ func WithResponseCodecs(selection ...Codec) DecodeOption {
 }
 
 // codecFor returns the codec this call decodes a response of media type key
-// with: the selected one, or without a selection the registered one.
+// with: the media type's own, or else the one for the format it is written in.
 func (c *decodeConfig) codecFor(key string) (Codec, bool) {
+	codec, ok := c.exactCodec(key)
+	if ok {
+		return codec, true
+	}
+	format, ok := formatKey(key)
+	if !ok {
+		return nil, false
+	}
+	codec, ok = c.exactCodec(format)
+	return codec, ok
+}
+
+// exactCodec returns the codec whose own media type is key: the selected one,
+// or without a selection the registered one.
+func (c *decodeConfig) exactCodec(key string) (Codec, bool) {
 	if !c.selectsCodecs {
 		codec, ok := codecs.load(key)
 		return codec, ok

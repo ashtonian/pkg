@@ -151,12 +151,18 @@ ordinary `*http.Client`, including one configured with your own transports.
 They decode a 2xx representation with the codec for its media type; JSON
 and XML are built in. Media types match as HTTP defines them: type and
 subtype case-insensitively, parameters ignored, so `Application/JSON;
-charset=utf-8` decodes as JSON. By default, non-2xx responses return zero `T`,
-the response, and nil error. HEAD, 204 and 205 return zero `T` without
-decoding. A missing content type also leaves the body undecoded. An
-unregistered type, or a `Content-Type` that `mime.ParseMediaType` rejects
-(malformed or conflicting parameters included), returns `ErrNoCodec` with the
-body unread. Check both the Go error and the HTTP status.
+charset=utf-8` decodes as JSON. A media type with no codec of its own falls
+back to the format it is written in: a `+json` type
+([RFC 6838 §4.2.8](https://www.rfc-editor.org/rfc/rfc6838.html#section-4.2.8)),
+such as `application/vnd.api+json`, and `text/json` decode with the
+`application/json` codec, and a `+xml` type and `text/xml` with the
+`application/xml` one. A codec registered or selected for the exact type
+always wins. Any other type, or a `Content-Type` that `mime.ParseMediaType`
+rejects (malformed or conflicting parameters included), returns `ErrNoCodec`
+with the body unread. By default, non-2xx responses return zero `T`, the
+response, and nil error. HEAD, 204 and 205 return zero `T` without decoding.
+A missing content type also leaves the body undecoded. Check both the Go
+error and the HTTP status.
 
 | Result | What the caller owns |
 |---|---|
@@ -218,14 +224,18 @@ item, resp, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
 ```
 
 The selection replaces the registry for that call: `Accept` lists its media
-types in the order given, and a successful response in any other media type
-returns `ErrNoCodec`, even when a codec is registered for it. An explicit
-`Accept` header is still sent unchanged, and the selection still decides what
-decodes. Repeated `WithResponseCodecs` options add to the selection; an empty
-selection, a nil codec or one media type named twice (in any spelling) is
-`ErrInvalidConfig`, returned before anything is sent. An option value holds no
-per-call state, so keep one per endpoint and share it across goroutines. The
-global registry is unchanged, so other endpoints keep import-based discovery.
+types in the order given, and a successful response decodes by the same rule,
+so `WithResponseCodecs(httpx.JSON)` decodes `application/vnd.api+json` too. A
+response the selection does not match returns `ErrNoCodec`, even when a codec
+is registered for its media type. `Accept` never lists the types the fallback
+covers; an API that insists on `application/vnd.api+json` in `Accept` needs it
+set on the request passed to `Do[T]`. An explicit `Accept` header is still
+sent unchanged, and the selection still decides what decodes. Repeated
+`WithResponseCodecs` options add to the selection; an empty selection, a nil
+codec or one media type named twice (in any spelling) is `ErrInvalidConfig`,
+returned before anything is sent. An option value holds no per-call state, so
+keep one per endpoint and share it across goroutines. The global registry is
+unchanged, so other endpoints keep import-based discovery.
 
 ## Error inspection
 

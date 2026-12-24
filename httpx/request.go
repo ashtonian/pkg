@@ -11,11 +11,10 @@ import (
 
 // Get sends a GET request and decodes the response body into T.
 //
-// The codec is auto-detected from the response Content-Type using the global
-// codec registry. Only 2xx responses are decoded; non-2xx responses return
-// zero T with the response body intact and nil error unless WithProblemErrors
-// is enabled. A body larger than WithMaxResponseBytes (default
-// DefaultMaxResponseBytes) fails with
+// The response Content-Type chooses the codec, as [Do] describes. Only 2xx
+// responses are decoded; non-2xx responses return zero T with the response
+// body intact and nil error unless WithProblemErrors is enabled. A body larger
+// than WithMaxResponseBytes (default DefaultMaxResponseBytes) fails with
 // ErrResponseTooLarge.
 //
 // All transport decorators on the client (retry, auth, cache, compression, etc.)
@@ -78,10 +77,13 @@ func Delete(ctx context.Context, client *http.Client, url string) (*http.Respons
 // If the request has no Accept header, Do sends a copy of it that lists the
 // media types it can decode (see WithResponseCodecs), so req itself is left
 // unchanged for reuse. Only 2xx responses are decoded, by the codec for the
-// response's media type, matched case-insensitively and ignoring parameters;
-// a malformed Content-Type is ErrNoCodec. Non-2xx responses return zero T
-// with the response body intact and nil error, unless WithProblemErrors is
-// enabled. That option returns *Problem for accepted problem media types.
+// response's media type, matched case-insensitively and ignoring parameters.
+// Without a codec of its own, a +json type or text/json decodes with the codec
+// for application/json, and a +xml type or text/xml with the one for
+// application/xml. Any other type, or a malformed Content-Type, is
+// ErrNoCodec. Non-2xx responses return zero T with the response body intact
+// and nil error, unless WithProblemErrors is enabled. That option returns
+// *Problem for accepted problem media types.
 // The body is read up to WithMaxResponseBytes: a larger one fails with
 // ErrResponseTooLarge and the returned response still reads the whole body,
 // which the caller must close.

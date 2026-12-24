@@ -165,16 +165,93 @@ func TestGet_NonSuccessStatus(t *testing.T) {
 	}
 }
 
-func TestGet_NoCodec(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		fmt.Fprint(w, "hello")
-	}))
-	defer srv.Close()
+// upperCodec decodes a media type of its own, upper-casing the name, so a
+// test can tell its decoding from the JSON codec's.
+type upperCodec struct{ contentType string }
 
-	_, _, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL)
-	if !errors.Is(err, httpx.ErrNoCodec) {
-		t.Errorf("expected ErrNoCodec, got %v", err)
+func (c upperCodec) ContentType() string      { return c.contentType }
+func (upperCodec) Encode(any) ([]byte, error) { return nil, errors.ErrUnsupported }
+func (upperCodec) Decode(data []byte, v any) error {
+	err := json.Unmarshal(data, v)
+	if err != nil {
+		return err
+	}
+	user, ok := v.(*reqTestUser)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	user.Name = strings.ToUpper(user.Name)
+	return nil
+}
+
+func TestGet_DecodesByMediaType(t *testing.T) {
+	const (
+		jsonUser = `{"id":1,"name":"Alice"}`
+		xmlUser  = `<user><ID>1</ID><Name>Alice</Name></user>`
+		vendor   = "application/vnd.acme+json"
+	)
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		codecs      []httpx.Codec // nil: every registered codec
+		wantName    string        // empty: ErrNoCodec
+	}{
+		{name: "JSON", contentType: "application/json", body: jsonUser, wantName: "Alice"},
+		{name: "a +json type", contentType: "application/vnd.api+json", body: jsonUser, wantName: "Alice"},
+		{name: "another +json type", contentType: "application/hal+json", body: jsonUser, wantName: "Alice"},
+		{name: "a +json type in another case with a parameter", contentType: "Application/HAL+JSON; charset=utf-8", body: jsonUser, wantName: "Alice"},
+		{name: "text/json", contentType: "text/json", body: jsonUser, wantName: "Alice"},
+		{name: "XML", contentType: "application/xml", body: xmlUser, wantName: "Alice"},
+		{name: "a +xml type", contentType: "application/atom+xml", body: xmlUser, wantName: "Alice"},
+		{name: "text/xml", contentType: "text/xml", body: xmlUser, wantName: "Alice"},
+
+		{name: "an unrelated type", contentType: "text/plain", body: jsonUser},
+		{name: "another suffix", contentType: "application/problem+cbor", body: jsonUser},
+		{name: "json without the suffix's plus", contentType: "application/notjson", body: jsonUser},
+		{name: "a malformed +json type", contentType: "application/hal+json; charset", body: jsonUser},
+
+		{name: "JSON selected, a +json type", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.JSON}, wantName: "Alice"},
+		{name: "XML selected, a +json type", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.XML}},
+		{name: "JSON selected, text/xml", contentType: "text/xml", body: xmlUser, codecs: []httpx.Codec{httpx.JSON}},
+		{name: "the type's own codec selected after JSON", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.JSON, upperCodec{vendor}}, wantName: "ALICE"},
+		{name: "a +json type's codec does not decode another", contentType: "application/hal+json", body: jsonUser, codecs: []httpx.Codec{upperCodec{vendor}}},
+		{name: "a +json type's codec does not decode JSON", contentType: "application/json", body: jsonUser, codecs: []httpx.Codec{upperCodec{vendor}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tt.contentType)
+				_, err := io.WriteString(w, tt.body)
+				if err != nil {
+					t.Errorf("writing the response: %v", err)
+				}
+			}))
+			defer srv.Close()
+			var opts []httpx.DecodeOption
+			if tt.codecs != nil {
+				opts = append(opts, httpx.WithResponseCodecs(tt.codecs...))
+			}
+
+			user, resp, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL, opts...)
+			if resp == nil {
+				t.Fatalf("no response: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if tt.wantName == "" {
+				if !errors.Is(err, httpx.ErrNoCodec) {
+					t.Fatalf("decoded %+v, err = %v, want ErrNoCodec", user, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			want := reqTestUser{ID: 1, Name: tt.wantName}
+			if user != want {
+				t.Fatalf("decoded %+v, want %+v", user, want)
+			}
+		})
 	}
 }
 
