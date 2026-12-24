@@ -138,33 +138,6 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-func TestGet_NonSuccessStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, `{"error":"not found"}`)
-	}))
-	defer srv.Close()
-
-	user, resp, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL)
-	if err != nil {
-		t.Fatalf("expected nil error for 404, got %v", err)
-	}
-	if resp.StatusCode != 404 {
-		t.Errorf("expected 404, got %d", resp.StatusCode)
-	}
-	// T should be zero.
-	if user.ID != 0 || user.Name != "" {
-		t.Errorf("expected zero value, got %+v", user)
-	}
-	// Body should be intact for error inspection.
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(body), "not found") {
-		t.Errorf("expected error body, got %s", string(body))
-	}
-}
-
 // upperCodec decodes a media type of its own, upper-casing the name, so a
 // test can tell its decoding from the JSON codec's.
 type upperCodec struct{ contentType string }

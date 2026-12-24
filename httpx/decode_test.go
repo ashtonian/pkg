@@ -68,28 +68,111 @@ func TestDoSkipsBodylessSuccessResponses(t *testing.T) {
 	}
 }
 
-func TestDecodeRejectsBodiesOverTheLimit(t *testing.T) {
+// DecodeResponse leaves an oversized body to the caller, who made the request
+// and may stream it.
+func TestDecodeResponseLeavesAnOversizedBodyWhole(t *testing.T) {
 	body := `{"name":"` + strings.Repeat("x", 64) + `"}`
-
-	_, resp, err := Get[named](context.Background(), fixedResponse(200, ContentTypeJSON, body, nil), itemEndpoint, WithMaxResponseBytes(16))
-	if !errors.Is(err, ErrResponseTooLarge) {
-		t.Fatalf("Get: want ErrResponseTooLarge, got %v", err)
-	}
-	got, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if string(got) != body {
-		t.Fatalf("the response must still read the whole body, got %q", got)
-	}
-
-	direct := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
+	source := &brokenBody{prefix: strings.NewReader(body), err: io.EOF}
+	resp := &http.Response{Body: source}
 	var v named
-	err = DecodeResponse(direct, JSON, &v, WithMaxResponseBytes(16))
-	if !errors.Is(err, ErrResponseTooLarge) {
-		t.Fatalf("DecodeResponse: want ErrResponseTooLarge, got %v", err)
+	err := DecodeResponse(resp, JSON, &v, WithMaxResponseBytes(16))
+	if !errors.Is(err, ErrResponseTooLarge) || source.closed != 0 {
+		t.Fatalf("err = %v, closed %d times; want ErrResponseTooLarge and an open body", err, source.closed)
 	}
-	got, _ = io.ReadAll(direct.Body)
-	if string(got) != body {
-		t.Fatalf("DecodeResponse must leave the whole body readable, got %q", got)
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || string(got) != body {
+		t.Fatalf("resp.Body reads %q, %v; want the whole body", got, err)
+	}
+	err = resp.Body.Close()
+	if err != nil || source.closed != 1 {
+		t.Fatalf("Close = %v, body closed %d times", err, source.closed)
+	}
+}
+
+// Whatever a typed helper returns, it has closed the network body once and
+// resp.Body replays what arrived, ending in the error that cut it short.
+func TestTypedHelpersFinishTheBody(t *testing.T) {
+	const item = `{"name":"ok"}`
+	errReset := errors.New("connection reset")
+	limit := []DecodeOption{WithMaxResponseBytes(4)}
+	accepted := []DecodeOption{WithAcceptedStatus(http.StatusNotFound)}
+	for _, tt := range []struct {
+		name        string
+		method      string // default GET
+		status      int
+		contentType string
+		body        string
+		readErr     error // ends the network body in place of io.EOF
+		opts        []DecodeOption
+		fails       bool
+		wantErr     error  // the error it fails with, where a sentinel names it
+		wantBody    string // default body
+		wantBodyErr error
+	}{
+		{name: "decoded", status: 200, contentType: ContentTypeJSON, body: item},
+		{name: "undecodable", status: 200, contentType: ContentTypeJSON, body: `{"name":`, fails: true},
+		{name: "failed status", status: 500, contentType: ContentTypeJSON, body: item, fails: true},
+		{name: "accepted status", status: 404, contentType: ContentTypeJSON, body: item, opts: accepted},
+		{name: "HEAD", method: http.MethodHead, status: 200, contentType: ContentTypeJSON},
+		{name: "reset content with a body", status: 205, contentType: ContentTypeJSON, body: item},
+		{name: "no codec", status: 200, contentType: "text/plain", body: item, fails: true, wantErr: ErrNoCodec},
+		{name: "malformed media type", status: 200, contentType: "json", body: item, fails: true, wantErr: ErrNoCodec},
+
+		{name: "over the limit", status: 200, contentType: ContentTypeJSON, body: item, opts: limit, fails: true, wantErr: ErrResponseTooLarge, wantBody: item[:4], wantBodyErr: ErrResponseTooLarge},
+		{name: "over the limit without a codec", status: 200, contentType: "text/plain", body: item, opts: limit, fails: true, wantErr: ErrNoCodec, wantBody: item[:4], wantBodyErr: ErrResponseTooLarge},
+		{name: "failed read", status: 200, contentType: ContentTypeJSON, body: item, readErr: errReset, fails: true, wantErr: errReset, wantBodyErr: errReset},
+		{name: "failed read of a failed status", status: 500, contentType: ContentTypeJSON, body: item, readErr: errReset, fails: true, wantErr: errReset, wantBodyErr: errReset},
+		{name: "failed read of an accepted status", status: 404, contentType: ContentTypeJSON, body: item, readErr: errReset, opts: accepted, wantBodyErr: errReset},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := &brokenBody{prefix: strings.NewReader(tt.body), err: io.EOF}
+			if tt.readErr != nil {
+				source.err = tt.readErr
+			}
+			client := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+				response := &http.Response{StatusCode: tt.status, Header: http.Header{"Content-Type": {tt.contentType}}, Body: source, Request: r}
+				return response, nil
+			})}
+			req, err := http.NewRequestWithContext(t.Context(), tt.method, itemEndpoint, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, resp, err := Do[named](client, req, tt.opts...)
+			if (err != nil) != tt.fails || !errors.Is(err, tt.wantErr) && tt.wantErr != nil {
+				t.Fatalf("err = %v, want failure %v, %v", err, tt.fails, tt.wantErr)
+			}
+			_, isStatus := errors.AsType[*StatusError](err)
+			if isStatus != (tt.status >= 500) {
+				t.Fatalf("err = %v is a *StatusError: %v", err, isStatus)
+			}
+			if resp == nil || source.closed != 1 {
+				t.Fatalf("response %v, network body closed %d times, want once", resp, source.closed)
+			}
+			wantBody := tt.body
+			if tt.wantBody != "" {
+				wantBody = tt.wantBody
+			}
+			got, readErr := io.ReadAll(resp.Body)
+			if string(got) != wantBody || !errors.Is(readErr, tt.wantBodyErr) {
+				t.Fatalf("resp.Body reads %q, %v; want %q, %v", got, readErr, wantBody, tt.wantBodyErr)
+			}
+			err = resp.Body.Close()
+			if err != nil || source.closed != 1 {
+				t.Fatalf("Close = %v, network body closed %d times", err, source.closed)
+			}
+		})
+	}
+}
+
+func TestWithAcceptedStatusRefusesASuccessAndANonStatus(t *testing.T) {
+	for _, code := range []int{0, 101, 200, 204, 299, 1000} {
+		var sent atomic.Int32
+		_, resp, err := Get[named](t.Context(), fixedResponse(200, ContentTypeJSON, `{}`, &sent), itemEndpoint, WithAcceptedStatus(http.StatusNotFound, code))
+		requests := sent.Load()
+		if !errors.Is(err, ErrInvalidConfig) || resp != nil || requests != 0 {
+			t.Fatalf("WithAcceptedStatus(%d): err = %v, response %v, %d requests sent", code, err, resp, requests)
+		}
 	}
 }
 

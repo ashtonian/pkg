@@ -41,9 +41,11 @@ func TestCheckResponseClosesAndChecksStatus(t *testing.T) {
 }
 
 func TestReadAPIError(t *testing.T) {
-	body := &trackedBody{Reader: strings.NewReader(`{"code":"NOT_FOUND","message":"user not found"}`)}
-	apiErr, err := readAPIError(&http.Response{StatusCode: 404, Body: body}, nil, http.StatusNotFound)
-	if err != nil || apiErr.Code != "NOT_FOUND" || !body.closed {
-		t.Fatalf("error body=%+v err=%v closed=%v", apiErr, err, body.closed)
+	for _, requestErr := range []error{nil, errors.New("HTTP 404")} {
+		body := &trackedBody{Reader: strings.NewReader(`{"code":"NOT_FOUND","message":"user not found"}`)}
+		apiErr, err := readAPIError(&http.Response{StatusCode: 404, Body: body}, requestErr, http.StatusNotFound)
+		if err != nil || apiErr.Code != "NOT_FOUND" || !body.closed {
+			t.Fatalf("helper error %v: error body=%+v err=%v closed=%v", requestErr, apiErr, err, body.closed)
+		}
 	}
 }

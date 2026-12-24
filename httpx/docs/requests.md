@@ -46,8 +46,8 @@ second deferred `Close`, call it repeatedly or use the body concurrently.
 It does not close the client or its transport.
 
 The result has `BytesDrained`, `EOF`, `DrainErr` and `CloseErr` fields. The budget
-counts bytes exposed by that body, including a buffered prefix retained after
-an oversized typed decode; it does not count earlier reads. Zero is close-only.
+counts bytes exposed by that body, including the prefix `DecodeResponse` puts
+back in front of an oversized one; it does not count earlier reads. Zero is close-only.
 A negative budget or nil context records `ErrInvalidConfig` in `DrainErr`
 without reading. Nil and typed-nil bodies are absent, and `http.NoBody` is known
 empty; these report `EOF=true`. Other bodies report completion only when a read
@@ -106,15 +106,9 @@ base transport, its connection settings remain in effect.
 and proxies support [QUERY](https://www.rfc-editor.org/rfc/rfc10008.html).
 
 ```go
-items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
-if resp != nil {
-	defer func() { _ = resp.Body.Close() }()
-}
+items, _, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
 if err != nil {
-	return err
-}
-if resp.StatusCode != http.StatusOK {
-	err = fmt.Errorf("querying active items: HTTP %d", resp.StatusCode)
+	err = fmt.Errorf("querying active items: %w", err)
 	return err
 }
 ```
@@ -142,11 +136,11 @@ Replay errors propagate. The limit is ten requests.
 
 ## Optional typed calls
 
-`Get[T]`, `Query[T]`, `Post[T]`, `Put[T]` and `Patch[T]` create requests with your context.
-`Do[T](client, req)` accepts a request you constructed when you need custom
-headers, a method, an idempotency key or a different request codec.
-`Delete` returns an undecoded `*http.Response`. These helpers accept an
-ordinary `*http.Client`, including one configured with your own transports.
+`Get[T]`, `Query[T]`, `Post[T]`, `Put[T]` and `Patch[T]` create requests with
+your context. `Do[T](client, req)` accepts a request you constructed when you
+need custom headers, a method, an idempotency key or a different request codec.
+`Delete` returns the response undecoded. These helpers accept an ordinary
+`*http.Client`, including one configured with your own transports.
 
 They decode a 2xx representation with the codec for its media type; JSON
 and XML are built in. Media types match as HTTP defines them: type and
@@ -158,25 +152,81 @@ such as `application/vnd.api+json`, and `text/json` decode with the
 `application/json` codec, and a `+xml` type and `text/xml` with the
 `application/xml` one. A codec registered or selected for the exact type
 always wins. Any other type, or a `Content-Type` that `mime.ParseMediaType`
-rejects (malformed or conflicting parameters included), returns `ErrNoCodec`
-with the body unread. By default, non-2xx responses return zero `T`, the
-response, and nil error. HEAD, 204 and 205 return zero `T` without decoding.
-A missing content type also leaves the body undecoded. Check both the Go
-error and the HTTP status.
+rejects (malformed or conflicting parameters included), returns `ErrNoCodec`.
+HEAD, 204 and 205 return zero `T` without decoding. A missing content type
+also leaves the body undecoded.
 
-| Result | What the caller owns |
-|---|---|
-| Successful typed decode | A response whose body contains the decoded bytes; close it |
-| Non-2xx or a bodyless success | The live response body; inspect or close it |
-| Codec/decode error with a non-nil response | The response body remains available; close it |
-| `ErrResponseTooLarge` | The body reads from the beginning, including the unread remainder; close or deliberately stream it |
-| Body read error after the headers arrived | The response, with its status and headers, and the read error unchanged for `errors.Is`. The helper has closed the failed body, releasing its connection; `resp.Body` replays the bytes received and then fails with the same error, and closing it is a no-op |
-| Error before any response | A nil response |
+### Statuses
 
-Check `resp != nil` and arrange its close before returning a decoding error.
-`WithMaxResponseBytes(n)` bounds the decoded/decompressed bytes a typed
-helper reads (10 MiB by default). It does not bound raw `client.Do` reads.
-Typed helpers buffer a complete value; they are not streaming decoders.
+A status outside 2xx, `Delete`'s included, is a `*StatusError`: zero `T`, the
+response, and an error with the status, a copy of the headers and the method of
+the request that drew it. That covers a 3xx the client does not follow and a 304
+to a conditional request you built yourself. The error's text names the method
+and the status only, never the URL, the body or the server's reason phrase, so
+it is safe to log.
+
+Name the statuses you handle yourself with `WithAcceptedStatus`. They return
+zero `T`, the response and a nil error:
+
+```go
+item, resp, err := httpx.Get[Item](ctx, client, endpoint,
+	httpx.WithAcceptedStatus(http.StatusNotFound))
+statusErr, isStatus := errors.AsType[*httpx.StatusError](err)
+if isStatus && statusErr.StatusCode >= http.StatusInternalServerError {
+	err = fmt.Errorf("item service is down: %w", err)
+	return err
+}
+if err != nil {
+	return err
+}
+if resp.StatusCode == http.StatusNotFound {
+	fmt.Println("no such item")
+	return nil
+}
+```
+
+Accept a 404 on `Delete` when the resource may already be gone. An accepted
+status is never an error, also when it holds a problem document or its body
+fails to arrive; read `resp.Body` or call `DecodeProblem(resp)` to look.
+Naming a 2xx is `ErrInvalidConfig`: every 2xx is a success already.
+
+`errors.Is` and `errors.As` see through a `*StatusError` to what its body had to
+say: the [problem](#problem-details) it held, or the error that kept the body
+from being read. The transport layers do not judge statuses:
+[retry](resilience.md#failure-handling-and-failover) returns the last response,
+and the helper turns it into the error.
+
+### Bodies
+
+A typed helper has read the body, up to `WithMaxResponseBytes(n)` (10 MiB by
+default, counted after decompression), and closed it when it returns. The
+connection and any limiter slot are free, so you may drop the response.
+`resp.Body` replays what was read, and closing it is a no-op:
+
+| Result | Error | What `resp.Body` replays |
+|---|---|---|
+| Decoded 2xx, or one with nothing to decode | nil | The whole body |
+| Accepted status | nil | The whole body, or what arrived of it, then the error that cut it short |
+| Any other status | `*StatusError` | The same; nothing for a 101, whose connection is closed unread |
+| No codec for the media type | `ErrNoCodec` | The same |
+| Decoding failed | The codec's | The whole body |
+| Body over the limit | `ErrResponseTooLarge` | The first `n` bytes, then the same error. The rest is gone |
+| Body read failed after the headers arrived | The read's, unchanged for `errors.Is` | The bytes that arrived, then the same error |
+| No response | The transport's | The response is nil |
+
+The `bodyclose` linter cannot see that a helper closed the body, so it reports
+a response you drop. Exclude the helpers' calls, in golangci-lint with a
+`source` rule matching `httpx\.(Get|Query|Post|Put|Patch|Do)\[|httpx\.Delete\(`,
+or close the body anyway.
+
+Buffering is what makes this safe, and it has a price: a helper returns only
+once the body has ended, reached the limit or failed, whatever the status. Use
+`client.Do` for a stream, a protocol upgrade, or a body of any size; there you
+own the body, as [above](#use-standard-requests-and-responses).
+`DecodeResponse` and `DecodeProblem` serve that path: they judge no status, and
+leave a body over the limit open and readable from its start.
+
+### Request bodies
 
 `Post`, `Put` and `Patch` encode ordinary values as JSON. For any other
 representation, pass `NewBody(contentType, reader)`: the helper sends the
@@ -187,14 +237,15 @@ answer with 415.
 
 ```go
 upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
-result, resp, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
+result, _, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
 ```
 
-`EncodeRequest(req, codec,
-value)` replaces and closes the old request body, sets its content type and
-length, and installs `GetBody` from the same bytes so retries and 307/308
-redirects replay the new payload. Encoding is in-memory; use a reader for
-large uploads.
+`EncodeRequest(req, codec, value)` replaces and closes the old request body,
+sets its content type and length, and installs `GetBody` from the same bytes so
+retries and 307/308 redirects replay the new payload. Encoding is in-memory;
+use a reader for large uploads.
+
+### Decode targets
 
 A typed helper decodes `T` through a `*T`, exactly as
 `DecodeResponse(resp, codec, &v)` decodes into `var v T`, so both paths give
@@ -220,7 +271,7 @@ decode protobuf. Select the codecs one call or endpoint uses instead:
 
 ```go
 jsonOnly := httpx.WithResponseCodecs(httpx.JSON)
-item, resp, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
+item, _, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
 ```
 
 The selection replaces the registry for that call: `Accept` lists its media
@@ -241,15 +292,13 @@ unchanged, so other endpoints keep import-based discovery.
 
 ### Problem details
 
-Pass `WithProblemErrors()` to a typed helper to decode non-2xx
-`application/problem+json` responses into `*httpx.Problem` errors:
+Pass `WithProblemErrors()` to a typed helper or `Delete` to decode a failed
+`application/problem+json` response into the `*httpx.Problem` its
+`*StatusError` wraps:
 
 ```go
-item, resp, err := httpx.Get[Item](ctx, client, endpoint,
+item, _, err := httpx.Get[Item](ctx, client, endpoint,
 	httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
-if resp != nil {
-	defer func() { _ = resp.Body.Close() }()
-}
 problem, isProblem := errors.AsType[*httpx.Problem](err)
 if isProblem {
 	var code string
@@ -257,7 +306,7 @@ if isProblem {
 	if decodeErr != nil {
 		return decodeErr
 	}
-	err = fmt.Errorf("getting item (code %s, HTTP %d): %w", code, resp.StatusCode, err)
+	err = fmt.Errorf("getting item: %s (code %s): %w", problem.Title, code, err)
 	return err
 }
 if err != nil {
@@ -271,7 +320,8 @@ if err != nil {
 `Extension(name, target)` explicitly decodes one; a missing member returns
 `ErrProblemExtensionNotFound`. Standard members with incompatible types are
 ignored. A missing or empty `type` is `about:blank`. HTTP status codes in
-`Status` are advisory; always use `resp.StatusCode` for the transport outcome.
+`Status` are advisory; the `*StatusError` and `resp.StatusCode` have the
+transport's.
 Relative type and instance URIs resolve against `resp.Request.URL` when
 available, without its credentials, query and fragment, so neither reaches the
 problem or its `Error()`. Nothing fetches those URIs.
@@ -291,14 +341,14 @@ neither is enough. Any other `application/json` document returns
 `ErrNotProblem` after the bounded read, its body replaying the bytes read.
 
 Unselected media types return `ErrNotProblem` without reading or closing the
-body. With `WithProblemErrors`, those responses, and `application/json`
-documents that are not problems, retain the default nil-error behavior; HEAD
-responses are also left alone. Inspect their status and body.
+body. With `WithProblemErrors`, those responses, `application/json` documents
+that are not problems, and responses to HEAD are a `*StatusError` that wraps
+nothing. A malformed or oversized document is a `*StatusError` that wraps the
+decoding error or `ErrResponseTooLarge`, never a partly decoded problem.
 
-Both paths use the same bounded read and body-retention rules as
-`DecodeResponse`. A malformed or oversized document returns a decode error,
-not a partially decoded problem; the response remains available. With typed
-problem errors enabled, the automatic `Accept` lists the decodable media
+`DecodeProblem` follows `DecodeResponse`'s rules for the read and the body; a
+typed helper follows [its own](#bodies). With typed problem errors enabled, the
+automatic `Accept` lists the decodable media
 types, then `application/problem+json` and any `WithProblemMediaTypes`, each
 once; an explicit `Accept` is preserved. Problem media types match
 case-insensitively, like response codecs. Server text is untrusted.
@@ -316,7 +366,8 @@ A successful HTTP status can still contain an application-level error that
 your code must interpret.
 
 An error while reading, decompressing or decoding a body can occur after
-`client.Do` succeeds. Handle that error and close the body; the retry layer
-does not restart a response once body consumption has begun. See
+`client.Do` succeeds. Handle that error, and close the body unless a typed
+helper read it; the retry layer does not restart a response once body
+consumption has begun. See
 [failure handling and failover](resilience.md#failure-handling-and-failover)
 for retry exhaustion, local admission errors and fallback behavior.

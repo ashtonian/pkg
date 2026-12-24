@@ -201,58 +201,55 @@ func TestDecodeProblemBodyOwnership(t *testing.T) {
 }
 
 func TestTypedProblemErrors(t *testing.T) {
+	problems := WithProblemErrors()
 	for _, tt := range []struct {
 		name, method, mediaType, document string
 		status                            int
 		opts                              []DecodeOption
-		wantProblem, wantError            bool
-		// wantRead is a body inspected for a problem and found none: read in
-		// full, closed and replayed rather than left unread.
-		wantRead bool
+		wantProblem                       bool
+		wantCause                         bool // the *StatusError wraps an error
 	}{
-		{"default", "GET", ContentTypeProblemJSON, `{"title":"refused"}`, 400, nil, false, false, false},
-		{"opt in", "GET", ContentTypeProblemJSON, `{"title":"refused"}`, 400, []DecodeOption{WithProblemErrors()}, true, true, false},
-		{"ordinary JSON", "GET", ContentTypeJSON, `{"title":"refused"}`, 400, []DecodeOption{WithProblemErrors()}, false, false, false},
-		{"custom JSON", "GET", ContentTypeJSON, `{"title":"refused","status":400}`, 400, []DecodeOption{WithProblemErrors(), WithProblemMediaTypes(ContentTypeJSON)}, true, true, false},
-		{"custom JSON that is no problem", "GET", ContentTypeJSON, `{"title":"refused"}`, 400, []DecodeOption{WithProblemErrors(), WithProblemMediaTypes(ContentTypeJSON)}, false, false, true},
-		{"malformed", "GET", ContentTypeProblemJSON, `{"title":`, 400, []DecodeOption{WithProblemErrors()}, false, true, false},
-		{"oversized", "GET", ContentTypeProblemJSON, `{"title":"refused"}`, 400, []DecodeOption{WithProblemErrors(), WithMaxResponseBytes(4)}, false, true, false},
-		{"HEAD", "HEAD", ContentTypeProblemJSON, "", 400, []DecodeOption{WithProblemErrors()}, false, false, false},
-		{"success", "GET", ContentTypeJSON, `{"name":"ok"}`, 200, []DecodeOption{WithProblemErrors()}, false, false, false},
+		{"default", "GET", ContentTypeProblemJSON, `{"title":"refused"}`, 400, nil, false, false},
+		{"opt in", "GET", ContentTypeProblemJSON, `{"title":"refused"}`, 400, []DecodeOption{problems}, true, true},
+		{"ordinary JSON", "GET", ContentTypeJSON, `{"title":"refused"}`, 400, []DecodeOption{problems}, false, false},
+		{"custom JSON", "GET", ContentTypeJSON, `{"title":"refused","status":400}`, 400, []DecodeOption{problems, WithProblemMediaTypes(ContentTypeJSON)}, true, true},
+		{"custom JSON that is no problem", "GET", ContentTypeJSON, `{"title":"refused"}`, 400, []DecodeOption{problems, WithProblemMediaTypes(ContentTypeJSON)}, false, false},
+		{"malformed", "GET", ContentTypeProblemJSON, `{"title":`, 400, []DecodeOption{problems}, false, true},
+		{"oversized", "GET", ContentTypeProblemJSON, `{"title":"refused"}`, 400, []DecodeOption{problems, WithMaxResponseBytes(4)}, false, true},
+		{"HEAD", "HEAD", ContentTypeProblemJSON, "", 400, []DecodeOption{problems}, false, false},
+		{"success", "GET", ContentTypeJSON, `{"name":"ok"}`, 200, []DecodeOption{problems}, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var sent *http.Response
-			var body *problemBody
 			client := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-				resp, b := problemResponse(tt.document, tt.mediaType)
-				resp.StatusCode = tt.status
-				resp.Request = r
-				sent, body = resp, b
-				return resp, nil
+				sent, _ = problemResponse(tt.document, tt.mediaType)
+				sent.StatusCode = tt.status
+				sent.Request = r
+				return sent, nil
 			}), Timeout: time.Second}
-			req, _ := http.NewRequestWithContext(t.Context(), tt.method, "https://example.test/items", nil)
-			_, got, err := Do[map[string]any](client, req, tt.opts...)
-			var p *Problem
-			if errors.As(err, &p) != tt.wantProblem || (err != nil) != tt.wantError || got != sent {
-				t.Fatalf("response=%p err=%v", got, err)
-			}
-			unexpected := tt.wantProblem && !strings.Contains(got.Request.Header.Get("Accept"), ContentTypeProblemJSON)
-			if unexpected {
-				t.Fatalf("Accept=%q", got.Request.Header.Get("Accept"))
-			}
-			if tt.status != 200 && !tt.wantError {
-				read := body.closed != 0
-				if read != tt.wantRead {
-					t.Fatalf("body read and closed = %v, want %v", read, tt.wantRead)
-				}
-				data, readErr := io.ReadAll(got.Body)
-				if readErr != nil || string(data) != tt.document {
-					t.Fatalf("body=%q err=%v", data, readErr)
-				}
-			}
-			err = got.Body.Close()
+			req, err := http.NewRequestWithContext(t.Context(), tt.method, "https://example.test/items", nil)
 			if err != nil {
 				t.Fatal(err)
+			}
+			_, got, err := Do[map[string]any](client, req, tt.opts...)
+			if got != sent {
+				t.Fatalf("response %p, want the transport's", got)
+			}
+			statusErr, failed := errors.AsType[*StatusError](err)
+			if failed != (tt.status != 200) || failed != (err != nil) {
+				t.Fatalf("err = %v for status %d", err, tt.status)
+			}
+			if !failed {
+				return
+			}
+			_, isProblem := errors.AsType[*Problem](err)
+			cause := statusErr.Unwrap()
+			if isProblem != tt.wantProblem || (cause != nil) != tt.wantCause {
+				t.Fatalf("problem %v, cause %v", isProblem, cause)
+			}
+			accept := got.Request.Header.Get("Accept")
+			if tt.wantProblem && !strings.Contains(accept, ContentTypeProblemJSON) {
+				t.Fatalf("Accept = %q", accept)
 			}
 		})
 	}

@@ -3,7 +3,6 @@ package httpx
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,11 +10,10 @@ import (
 
 // Get sends a GET request and decodes the response body into T.
 //
-// The response Content-Type chooses the codec, as [Do] describes. Only 2xx
-// responses are decoded; non-2xx responses return zero T with the response
-// body intact and nil error unless WithProblemErrors is enabled. A body larger
-// than WithMaxResponseBytes (default DefaultMaxResponseBytes) fails with
-// ErrResponseTooLarge.
+// The response Content-Type chooses the codec, and a status outside 2xx is a
+// [*StatusError], as [Do] describes. A body larger than WithMaxResponseBytes
+// (default DefaultMaxResponseBytes) fails with ErrResponseTooLarge. The body
+// is already closed when Get returns, and resp.Body replays it.
 //
 // All transport decorators on the client (retry, auth, cache, compression, etc.)
 // apply transparently.
@@ -59,14 +57,25 @@ func Patch[T any](ctx context.Context, client *http.Client, url string, body any
 	return withBody, response, err
 }
 
-// Delete sends a DELETE request. The response body is not decoded.
-func Delete(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
+// Delete sends a DELETE request. It treats the status and the body as [Do]
+// does but decodes nothing: resp.Body replays what the server sent.
+// [WithAcceptedStatus] accepts a 404 for a resource that may already be gone.
+// [WithProblemErrors] adds the Accept header Do sends; without it Delete sends
+// none.
+func Delete(ctx context.Context, client *http.Client, url string, opts ...DecodeOption) (*http.Response, error) {
+	cfg, err := newDecodeConfig(opts)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	response, err := client.Do(req)
-	return response, err
+	if cfg.problemErrors {
+		req = withAccept(req, &cfg)
+	}
+	resp, _, err := cfg.exchange(client, req)
+	return resp, err
 }
 
 // Do executes a request and decodes the response body into T.
@@ -76,24 +85,26 @@ func Delete(ctx context.Context, client *http.Client, url string) (*http.Respons
 //
 // If the request has no Accept header, Do sends a copy of it that lists the
 // media types it can decode (see WithResponseCodecs), so req itself is left
-// unchanged for reuse. Only 2xx responses are decoded, by the codec for the
-// response's media type, matched case-insensitively and ignoring parameters.
-// Without a codec of its own, a +json type or text/json decodes with the codec
-// for application/json, and a +xml type or text/xml with the one for
-// application/xml. Any other type, or a malformed Content-Type, is
-// ErrNoCodec. Non-2xx responses return zero T with the response body intact
-// and nil error, unless WithProblemErrors is enabled. That option returns
-// *Problem for accepted problem media types.
-// The body is read up to WithMaxResponseBytes: a larger one fails with
-// ErrResponseTooLarge and the returned response still reads the whole body,
-// which the caller must close.
-// After decoding (or a decode error) resp.Body holds the bytes read. A body
-// read failure returns the response with that error: its status and headers
-// arrived, the helper has closed the body, and resp.Body replays the bytes
-// received and then fails with the same error. T is decoded through a *T, as
+// unchanged for reuse.
+//
+// A status outside 2xx is a [*StatusError], returned with the response,
+// unless [WithAcceptedStatus] names it: then T is zero and the error nil.
+// [WithProblemErrors] also decodes the problem details such a response holds.
+//
+// A 2xx is decoded by the codec for the response's media type, matched
+// case-insensitively and ignoring parameters. Without a codec of its own, a
+// +json type or text/json decodes with the codec for application/json, and a
+// +xml type or text/xml with the one for application/xml. Any other type, or
+// a malformed Content-Type, is ErrNoCodec. T is decoded through a *T, as
 // DecodeResponse would: a JSON null leaves a pointer T nil. HEAD, 204 and 205
 // responses return zero T without decoding, even when their headers include
 // a Content-Type.
+//
+// Whatever the outcome, Do has read the body, up to WithMaxResponseBytes, and
+// closed it, so a caller may drop the response. resp.Body replays what was
+// read, and closing it is a no-op. After a larger body or a failed read the
+// replay ends in the same error Do returned: ErrResponseTooLarge or the read's
+// own. To stream a body, or to read one of any size, use client.Do.
 //
 //	req, _ := http.NewRequest("POST", url, nil)
 //	httpx.EncodeRequest(req, msgpack.Codec, body)
@@ -105,27 +116,13 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 		closeRequestBody(req)
 		return zero, nil, err
 	}
-
-	if req.Method == MethodQuery && client.CheckRedirect == nil {
-		// Keep a caller-owned client safe for concurrent reuse.
-		client = &http.Client{Transport: client.Transport, Jar: client.Jar, Timeout: client.Timeout, CheckRedirect: CheckQueryRedirect}
-	}
-	resp, err := client.Do(withAccept(req, &cfg))
+	sent := withAccept(req, &cfg)
+	resp, body, err := cfg.exchange(client, sent)
 	if err != nil {
-		return zero, nil, err
+		return zero, resp, err
 	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if cfg.problemErrors && req.Method != http.MethodHead {
-			problem, problemErr := decodeProblem(resp, cfg)
-			if problemErr == nil {
-				return zero, resp, problem
-			}
-			if !errors.Is(problemErr, ErrNotProblem) {
-				return zero, resp, problemErr
-			}
-		}
-		return zero, resp, nil
+	if !isSuccess(resp.StatusCode) {
+		return zero, resp, nil // Accepted: the caller interprets it.
 	}
 	// These successful responses carry no representation. Content-Type
 	// can still describe the corresponding resource, especially for HEAD.
@@ -147,16 +144,34 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 		err = fmt.Errorf("%w: %s", ErrNoCodec, mediaType)
 		return zero, resp, err
 	}
-
-	data, err := readBody(resp, cfg.maxBytes)
-	if err != nil {
-		return zero, resp, err
+	if body.err != nil {
+		return zero, resp, body.err
 	}
-	result, err := decodeInto[T](codec, data)
+	result, err := decodeInto[T](codec, body.data)
 	if err != nil {
 		return zero, resp, err
 	}
 	return result, resp, nil
+}
+
+// exchange sends req and receives the whole response, so the caller of a
+// helper has no body to close. A status the call does not accept is a
+// *StatusError, returned with the response.
+func (c *decodeConfig) exchange(client *http.Client, req *http.Request) (*http.Response, receivedBody, error) {
+	if req.Method == MethodQuery && client.CheckRedirect == nil {
+		// Keep a caller-owned client safe for concurrent reuse.
+		client = &http.Client{Transport: client.Transport, Jar: client.Jar, Timeout: client.Timeout, CheckRedirect: CheckQueryRedirect}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, receivedBody{}, err
+	}
+	body := receiveBody(resp, c.maxBytes)
+	if !c.accepts(resp.StatusCode) {
+		statusErr := c.statusError(req, resp, body)
+		return resp, body, statusErr
+	}
+	return resp, body, nil
 }
 
 // Body is a request body that [Post], [Put] and [Patch] send unencoded, with

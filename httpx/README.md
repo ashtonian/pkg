@@ -376,26 +376,26 @@ See [egress policy](docs/egress.md).
 
 `Get`, `Post`, `Put`, `Patch` and `Do` decode a 2xx response with the codec
 its media type names, within `DefaultMaxResponseBytes` (10 MiB) unless
-`WithMaxResponseBytes` sets another bound. The HTTP status stays yours to
-check. `NewBody` sends a body as it is, with its media type.
+`WithMaxResponseBytes` sets another bound. Any other status is a
+`*StatusError`, unless `WithAcceptedStatus` names it. The helper has read and
+closed the body when it returns, and `resp.Body` replays it, so there is
+nothing to close. `NewBody` sends a body as it is, with its media type.
 
 ```go
 upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
-result, resp, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
-if resp != nil {
-	defer func() { _ = resp.Body.Close() }()
+result, _, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
+if err != nil {
+	err = fmt.Errorf("importing rows: %w", err)
+	return err
 }
 ```
 
-`WithProblemErrors` returns a non-2xx RFC 9457 problem response as a
-`*Problem` error, with its extension members readable by name.
+`WithProblemErrors` decodes a failed response's RFC 9457 problem details into
+a `*Problem` the error wraps, with its extension members readable by name.
 
 ```go
-item, resp, err := httpx.Get[Item](ctx, client, endpoint,
+item, _, err := httpx.Get[Item](ctx, client, endpoint,
 	httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
-if resp != nil {
-	defer func() { _ = resp.Body.Close() }()
-}
 problem, isProblem := errors.AsType[*httpx.Problem](err)
 if isProblem {
 	var code string
@@ -403,7 +403,7 @@ if isProblem {
 	if decodeErr != nil {
 		return decodeErr
 	}
-	err = fmt.Errorf("getting item (code %s, HTTP %d): %w", code, resp.StatusCode, err)
+	err = fmt.Errorf("getting item: %s (code %s): %w", problem.Title, code, err)
 	return err
 }
 ```
@@ -417,7 +417,7 @@ See [requests and responses](docs/requests.md).
 origin, and `WithQueryCache` lets the cache store the answers.
 
 ```go
-items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
+items, _, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
 ```
 
 See [HTTP QUERY](docs/requests.md#http-query) and

@@ -150,17 +150,9 @@ func ExampleGet() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	user, resp, err := httpx.Get[User](ctx, srv.Client(), srv.URL)
-	if resp != nil {
-		defer func() { _ = resp.Body.Close() }()
-	}
+	user, _, err := httpx.Get[User](ctx, srv.Client(), srv.URL)
 	if err != nil {
 		fmt.Println(err)
-		return
-	}
-	// A non-2xx response has nil err and a zero User; check the status.
-	if resp.StatusCode != http.StatusOK {
-		fmt.Println("unexpected status:", resp.Status)
 		return
 	}
 	fmt.Printf("name: %s\n", user.Name)
@@ -184,17 +176,9 @@ func ExamplePost() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	user, resp, err := httpx.Post[User](ctx, srv.Client(), srv.URL, CreateReq{Name: "Bob"})
-	if resp != nil {
-		defer func() { _ = resp.Body.Close() }()
-	}
+	user, _, err := httpx.Post[User](ctx, srv.Client(), srv.URL, CreateReq{Name: "Bob"})
 	if err != nil {
 		fmt.Println(err)
-		return
-	}
-	// A non-2xx response has nil err and a zero User; check the status.
-	if resp.StatusCode != http.StatusOK {
-		fmt.Println("unexpected status:", resp.Status)
 		return
 	}
 	fmt.Printf("created: %s\n", user.Name)
@@ -220,16 +204,9 @@ func ExampleDo() {
 		fmt.Println(err)
 		return
 	}
-	user, resp, err := httpx.Do[User](srv.Client(), req)
-	if resp != nil {
-		defer func() { _ = resp.Body.Close() }()
-	}
+	user, _, err := httpx.Do[User](srv.Client(), req)
 	if err != nil {
 		fmt.Println(err)
-		return
-	}
-	if resp.StatusCode != http.StatusOK {
-		fmt.Println("unexpected status:", resp.Status)
 		return
 	}
 	fmt.Printf("name: %s\n", user.Name)

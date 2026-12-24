@@ -50,7 +50,7 @@ cookie jar, redirect policy, timeout and custom transport.
 | SSE or long polling | Raw `client.Do`; per-request context; possibly `WithTimeout(0)` | Also tune the response-header timeout; leave cache/hedging off for streams and manage reconnection explicitly |
 | Large upload | Reader body with a deadline | A non-replayable stream is sent once unless retry records the entire first attempt within its bound |
 | Ranged download | Raw `client.Do` with `Range` | Partial encoded representations stay encoded; the caller interprets `Content-Range` and coding |
-| Bounded JSON/XML response | Optional typed helpers on the same client | Set a response-size limit and handle non-2xx explicitly |
+| Bounded JSON/XML response | Optional typed helpers on the same client | Set a response-size limit, and name the statuses you handle yourself with `WithAcceptedStatus`; any other non-2xx is a `*StatusError` |
 | Alternate representation format | An optional codec module | `EncodeRequest` chooses request encoding; the response's content type chooses decoding |
 
 ## Retry, hedge and circuit breaker are different
