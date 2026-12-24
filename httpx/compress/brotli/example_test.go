@@ -39,8 +39,9 @@ func Example() {
 	endpoint := server.URL
 
 	run := func(ctx context.Context) error {
-		// import _ "github.com/ashtonian/pkg/httpx/compress/brotli"
-		client, err := httpx.NewClient(httpx.WithCompression(), httpx.WithTimeout(10*time.Second))
+		client, err := httpx.NewClient(
+			httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())),
+			httpx.WithTimeout(10*time.Second))
 		if err != nil {
 			return err
 		}
@@ -73,7 +74,7 @@ func Example() {
 	// Output: hello over brotli (decoded: true)
 }
 
-// WithBrotliLevel sets the level this transport's Compress uses for request
+// NewWithLevel sets the level this transport's Compress uses for request
 // bodies; decoding responses does not depend on it.
 func Example_compressRequestBody() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +101,7 @@ func Example_compressRequestBody() {
 
 	run := func(ctx context.Context) error {
 		transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-			httpx.WithBrotliLevel(11),
+			httpx.WithCompressor(httpx.EncodingBrotli, brotli.NewWithLevel(11)),
 		)
 		if err != nil {
 			return err

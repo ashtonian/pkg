@@ -6,16 +6,7 @@ import (
 	"bytes"
 	"io"
 	"testing"
-
-	"github.com/ashtonian/pkg/httpx"
 )
-
-func TestBrotliRegistered(t *testing.T) {
-	// The init() function should have registered brotli
-	if !httpx.HasCompressor(httpx.EncodingBrotli) {
-		t.Error("expected brotli to be registered")
-	}
-}
 
 func TestBrotliCompressor(t *testing.T) {
 	c := New()
@@ -62,16 +53,4 @@ func TestBrotliWithLevel(t *testing.T) {
 	if len(compressed) == 0 {
 		t.Error("expected non-empty compressed data")
 	}
-}
-
-func TestWithLevelMethod(t *testing.T) {
-	c := New()
-	c2 := c.WithLevel(6)
-
-	if c2 == nil {
-		t.Error("expected non-nil compressor from WithLevel")
-	}
-
-	// Ensure it implements httpx.Compressor
-	var _ httpx.Compressor = c2
 }
