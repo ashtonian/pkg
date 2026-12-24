@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/httpx/codec/proto/v0.2.2...httpx/codec/proto/v0.3.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx:** importing httpx/codec/proto no longer registers Codec with httpx. Pass httpx.WithResponseCodecs(proto.Codec) to each typed helper call that decodes protobuf; build the option once and reuse it for a client's calls.
+
+### Features
+
+* **httpx:** codecs and compressors are passed where they are used; the registries are removed ([#737](https://github.com/ashtonian/pkg/issues/737)) ([2db536c](https://github.com/ashtonian/pkg/commit/2db536cdde75e3f39939528712115144f12b4423)), refs [#691](https://github.com/ashtonian/pkg/issues/691)
+
 ## [0.2.2](https://github.com/ashtonian/pkg/compare/httpx/codec/proto/v0.2.1...httpx/codec/proto/v0.2.2) (2026-12-21)
 
 
