@@ -80,6 +80,10 @@ func usageBoundText(target string, bound json.Number) string {
 }
 
 func omissionSchema(t reflect.Type) (map[string]any, bool) {
+	if t == schema.FileModeType {
+		zero := map[string]any{"const": uint64(0)} // the number its bounds compare with, not its text
+		return zero, true
+	}
 	w := &valueTree{raw: true, structural: true, visiting: map[schema.Visit]bool{}}
 	n := w.value(reflect.Zero(t), schema.Site{})
 	if w.err != nil {

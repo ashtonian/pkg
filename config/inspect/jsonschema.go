@@ -53,9 +53,10 @@ const JSONSchemaDraft = "https://json-schema.org/draft/2020-12/schema"
 //     earlier rules still apply. dive and keys stop translation.
 //   - A duration is a string such as "30s". Its x-config-duration-bounds
 //     annotation describes runtime bounds in integer nanoseconds; JSON Schema
-//     validators do not enforce that annotation. A type that decodes itself is
-//     described by its Go type in x-config-type, unconstrained, or as a
-//     string when it decodes from text.
+//     validators do not enforce that annotation. An fs.FileMode is its octal
+//     text ("0644") or a number; a rule on it bounds the number only. A type
+//     that decodes itself is described by its Go type in x-config-type,
+//     unconstrained, or as a string when it decodes from text.
 //   - A struct, map or list a type holds within itself is a $defs entry,
 //     referenced by a name made of its Go type's: letters, digits, '.', '_'
 //     and '-'. Every path holding it with the same inherited reload class
@@ -95,6 +96,7 @@ func JSONSchema[T any](envPrefixes ...string) (json.RawMessage, error) {
 	if len(g.defs) > 0 {
 		doc["$defs"] = g.defs
 	}
+	acceptModeText(doc)
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		err = fmt.Errorf("%w: %w", config.ErrSchema, err)
@@ -370,6 +372,43 @@ func elementDefaultValue(n *schema.Node) reflect.Value {
 	return v
 }
 
+// acceptModeText lets every fs.FileMode in s, a schema or a list of them, be
+// its octal text, as a config's own output writes it, besides a number. The
+// rules were stated of the number (see translateRule), so each value one names
+// gains its text.
+func acceptModeText(s any) {
+	switch x := s.(type) {
+	case []any:
+		for _, e := range x {
+			acceptModeText(e)
+		}
+	case map[string]any:
+		for _, e := range x {
+			acceptModeText(e)
+		}
+		modeType := gowalker.TypeText(schema.FileModeType)
+		if x["type"] != "integer" || x["x-config-type"] != modeType {
+			return
+		}
+		x["type"] = []any{"string", "integer"}
+		only, constOK := x["const"]
+		if constOK {
+			delete(x, "const")
+			x["enum"] = []any{only}
+		}
+		named, _ := x["enum"].([]any)
+		for _, v := range named {
+			mode, err := strconv.ParseUint(fmt.Sprint(v), 10, 64)
+			if err == nil {
+				named = append(named, schema.FileModeText(mode))
+			}
+		}
+		if len(named) > 0 {
+			x["enum"] = named
+		}
+	}
+}
+
 // leafSchema describes a value decoded whole.
 func leafSchema(t reflect.Type) map[string]any {
 	if t == schema.DurationType {
@@ -377,6 +416,9 @@ func leafSchema(t reflect.Type) map[string]any {
 		return doc
 	}
 	switch {
+	case t == schema.FileModeType:
+		doc := map[string]any{"type": "integer", "minimum": 0, "x-config-type": gowalker.TypeText(t)}
+		return doc
 	case t == schema.URLType:
 		doc := map[string]any{"type": "string", "format": "uri", "x-config-type": gowalker.TypeText(t)}
 		return doc

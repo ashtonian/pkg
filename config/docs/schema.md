@@ -145,7 +145,7 @@ The error names the key, the field's type and the reason. For a sensitive field 
 'password' does not decode into string: it is a number, not a string; quote it (the value is sensitive and not shown)
 ```
 
-- **Strings.** Quote digits, `true` and `false` meant for a `string` field, a `[]string` element or a `map[string]string` value: unquoted, `1.10` is the number 1.1 before config sees it. A map's keys need no quotes: `80: web` sets the entry `"80"`. A `json.Number` is its text, so it loads into a `string` as the source wrote it, and a `json.Number` field takes a number.
+- **Strings.** Quote digits, `true` and `false` meant for a `string` field, a `[]string` element or a `map[string]string` value: unquoted, `1.10` is the number 1.1 before config sees it. A map's keys need no quotes: a key is the text the file writes, so `80: web` sets the entry `"80"` and `1.10: web` the entry `"1.10"`. A `json.Number` is its text, so it loads into a `string` as the source wrote it, and a `json.Number` field takes a number.
 - **Text.** A quoted value or an environment variable is parsed as its field's type (see [numbers as text](#numbers-as-text)), which checks its range too: `APP_SMALL=300` fails as `small: 300` does.
 - **Go values.** A value already of its field's type is set as it is, so a `time.Duration` from `WithDefaults`, `SetDefaults` or a provider loads.
 - **Nested values.** List elements, map entries and pointers follow the same rules, and so does `CheckKey`.
@@ -153,7 +153,7 @@ The error names the key, the field's type and the reason. For a sensitive field 
 
 ### Numbers as text
 
-An environment variable, a `default` tag, a quoted value in a file, a provider's string and a map key are all text. The field's type decides how a number is read from it, the same way from each:
+An environment variable, a `default` tag, a quoted value in a file, an unquoted integer in a YAML file, a provider's string and a map key are all text. The field's type decides how a number is read from it, the same way from each:
 
 | Field | Text | Value |
 |---|---|---|
@@ -167,9 +167,12 @@ An environment variable, a `default` tag, a quoted value in a file, a provider's
 - **Empty text** is no number, bool or duration, and fails the load the same way: `port: ""` in a file is an error, not 0. An empty environment variable never gets this far: [it is not set](sources.md#environment-variables).
 - **Floats are finite.** `NaN` and the infinities fail the load from any source, `WithDefaults` included, as text and as YAML's `.nan` and `.inf`. An infinity your own code sets in `SetDefaults` or a post-load hook stays.
 
+An integer in a YAML file needs no quotes: `port: 010` is 10, `mode: 644` and `mode: 0644` are both mode `0644`, and `mode: 800`, which is no octal number, fails the load. Only the integer, float or `fs.FileMode` a field holds, itself or in a list or map, reads the text. Elsewhere the number is the one YAML makes of it: `010` is 8 in an `any`, a `map[string]any` or a `,remain` field, in a type that decodes itself, and in an error about a `string` or `time.Duration` field.
+
 A number a source holds as a number is not text, so these rules don't reach it:
 
-- **An unquoted integer in a YAML file** is read by YAML's rules, not the field's type: `port: 010` is 8, and `mode: 644` is mode `01204`. Write `mode: 0644` or `mode: "644"`. [#709](https://github.com/ashtonian/pkg/issues/709) covers reading it as the field does.
+- **A number in a JSON file** is its value: `{"mode": 420}` is mode `0644`. JSON has no octal, and refuses a leading zero.
+- **A number from a parser of your own**, given to `WithFileParser` or to a provider, is whatever the parser made of it: a koanf YAML parser reads `010` as 8.
 - **A command-line flag** from `config/kongprovider` is read by Kong, in any base Go spells: `--port=010` is 8. Write `--mode=0644`.
 
 ### Unknown keys

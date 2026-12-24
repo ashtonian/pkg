@@ -36,9 +36,11 @@ type AliasedKey struct {
 // decoding cannot read. A key an alias tag names is rewritten to its field's
 // key, a string set for a field with a sep tag is split into the list its
 // separator makes, and one set for a format:"json" field is parsed and
-// walked as the value it holds. It records a source that spells one field
-// or entry two ways, every alias it rewrote, every string that is not JSON,
-// and every float that is not finite.
+// walked as the value it holds. An integer a YAML file holds with its text (see
+// schema.WrittenInteger) becomes the number its field reads, or YAML's where no
+// typed field reads it, so the rewritten tree holds none. It records a source
+// that spells one field or entry two ways, every alias it rewrote, every string
+// that is not JSON, and every float that is not finite.
 type KeyWalk struct {
 	Schema  *schema.Node
 	Twice   []string
@@ -89,8 +91,14 @@ func (w *KeyWalk) Value(t reflect.Type, data any, path keypath.Path) any {
 		return nil
 	}
 	t = schema.DerefType(t)
+	integer, written := data.(schema.WrittenInteger)
+	if written {
+		value := integer.In(t)
+		return value
+	}
 	if schema.Opaque(t) {
-		return data
+		value := schema.YAMLNumbers(data)
+		return value
 	}
 	v := reflect.ValueOf(data)
 	switch {
@@ -115,7 +123,8 @@ func (w *KeyWalk) Value(t reflect.Type, data any, path keypath.Path) any {
 	case schema.NonFinite(t, v):
 		w.NotFinite = append(w.NotFinite, schema.DiagnosticPath(w.Schema, path).OrRoot())
 	}
-	return data
+	value := schema.YAMLNumbers(data)
+	return value
 }
 
 // Section is v, a typed value of section t, as the merge carries it: its
@@ -181,6 +190,7 @@ func (w *KeyWalk) StructMap(t reflect.Type, v reflect.Value, path keypath.Path) 
 					}
 				}
 				w.Unknown = append(w.Unknown, u)
+				value = w.elem(out.Type().Elem(), schema.AnyType, value, at)
 			}
 			out.SetMapIndex(reflect.ValueOf(k).Convert(out.Type().Key()), value)
 			continue

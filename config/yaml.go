@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // yamlParser parses YAML config files: one mapping, or an empty document,
-// which sets nothing. A key with nothing after it sets nothing either.
+// which sets nothing. A key with nothing after it sets nothing either. A key is
+// the text the file writes, and an integer is a schema.WrittenInteger, so that
+// the types reading them, a map's key type or a field's, decide what they are.
 type yamlParser struct{}
 
 // errManyDocuments is a YAML file with more than one document. Its text
@@ -21,16 +26,17 @@ var errManyDocuments = errors.New("it holds more than one YAML document, and a c
 func (yamlParser) Unmarshal(b []byte) (map[string]any, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	var doc yaml.Node
-	var written map[string]any
 	err := dec.Decode(&doc)
 	if errors.Is(err, io.EOF) {
-		return written, nil // no document: an empty file, or comments alone
+		return nil, nil // no document: an empty file, or comments alone
 	}
 	if err != nil {
 		return nil, err
 	}
-	// Decoded as written first: the decoder refuses a key set twice, which
-	// dropping an empty one of the two would hide.
+	// Decoded as written first: the decoder refuses a root that is no mapping,
+	// aliases that expand without end, and a key set twice, which dropping an
+	// empty one of the two would hide.
+	var written map[string]any
 	err = doc.Decode(&written)
 	if err != nil {
 		return nil, err
@@ -39,39 +45,112 @@ func (yamlParser) Unmarshal(b []byte) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	dropped := dropEmptyValues(&doc)
-	if !dropped {
-		return written, nil
-	}
-	var set map[string]any
-	err = doc.Decode(&set)
+	settleEntries(&doc)
+	var root yamlValue
+	err = doc.Decode(&root)
 	if err != nil {
 		return nil, err
 	}
-	return set, nil
+	tree, _ := root.value.(map[string]any) // nil for a document that is null
+	return tree, nil
 }
 
-// dropEmptyValues removes from n every mapping entry with an empty value (see
-// emptyValue), and reports whether it held one. An empty list item stays a
-// null, since removing it would renumber the items after it.
-func dropEmptyValues(n *yaml.Node) bool {
-	dropped := false
+// settleEntries drops from the mappings in n every entry with an empty value
+// (see emptyValue) and makes the key of every other its text (see textKey). An
+// empty list item stays a null, since removing it would renumber the items
+// after it.
+func settleEntries(n *yaml.Node) {
 	if n.Kind == yaml.MappingNode {
 		kept := make([]*yaml.Node, 0, len(n.Content))
 		for entry := range slices.Chunk(n.Content, 2) {
 			if emptyValue(entry[1]) {
-				dropped = true
 				continue
 			}
-			kept = append(kept, entry...)
+			kept = append(kept, textKey(entry[0]), entry[1])
 		}
 		n.Content = kept
 	}
 	for _, child := range n.Content {
-		inChild := dropEmptyValues(child)
-		dropped = dropped || inChild
+		settleEntries(child)
 	}
-	return dropped
+}
+
+// textKey is mapping key n as the text the file writes. YAML reads an unquoted
+// one as a value of its own: 010 as 8, 1.10 as 1.1 and a date as a time. n is
+// left as it is, since an alias elsewhere can use it as a value.
+func textKey(n *yaml.Node) *yaml.Node {
+	key := n
+	if key.Kind == yaml.AliasNode {
+		key = key.Alias
+	}
+	if key.Kind != yaml.ScalarNode {
+		return n
+	}
+	tag := key.ShortTag()
+	switch tag {
+	case "!!int", "!!float", "!!bool", "!!timestamp", "!!null":
+		text := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key.Value, Line: n.Line, Column: n.Column}
+		return text
+	}
+	return n
+}
+
+// yamlValue decodes a YAML value as the parser returns it: a map[string]any, a
+// []any, a schema.WrittenInteger, or the scalar YAML makes of any other.
+type yamlValue struct {
+	value any
+}
+
+// UnmarshalYAML leaves a mapping to the decoder, which knows merge keys. The
+// decoder never calls it for a null, whose value stays nil.
+func (y *yamlValue) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.MappingNode:
+		var entries map[string]yamlValue
+		err := n.Decode(&entries)
+		if err != nil {
+			return err
+		}
+		m := make(map[string]any, len(entries))
+		for k, e := range entries {
+			m[k] = e.value
+		}
+		y.value = m
+	case yaml.SequenceNode:
+		// Item by item: decoded into a slice, a null item would be left out.
+		list := make([]any, len(n.Content))
+		for i, item := range n.Content {
+			var e yamlValue
+			err := item.Decode(&e)
+			if err != nil {
+				return err
+			}
+			list[i] = e.value
+		}
+		y.value = list
+	default:
+		var scalar any
+		err := n.Decode(&scalar)
+		if err != nil {
+			return err
+		}
+		y.value = scalar
+		if writesInteger(n) {
+			y.value = schema.WrittenInteger{Text: n.Value, Value: scalar}
+		}
+	}
+	return nil
+}
+
+// decimalDigits matches digits YAML reads as a float when they can't be octal,
+// as 0080 can't, or are too many for an integer.
+var decimalDigits = regexp.MustCompile(`^[+-]?[0-9][0-9_]*$`)
+
+// writesInteger reports a scalar that is an integer as the file writes it.
+func writesInteger(n *yaml.Node) bool {
+	tag := n.ShortTag()
+	ok := tag == "!!int" || tag == "!!float" && decimalDigits.MatchString(n.Value)
+	return ok
 }
 
 // emptyValue reports a value the file leaves out, as "port:" does, or an
