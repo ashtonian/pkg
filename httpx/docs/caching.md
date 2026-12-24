@@ -323,7 +323,7 @@ persistent store holds under such keys are never read or invalidated again;
 they expire at the TTL they were written with, at most `WithMaxRetention`.
 Keys of fragment-free URLs are unchanged.
 
-httpx v0.10.0 and earlier keyed only on `Authorization`, `Cookie` and the
+httpx v0.9.0 and earlier keyed only on `Authorization`, `Cookie` and the
 configured headers. Requests with another credential header start cold once, and
 the entries a persistent store holds for them expire the same way. Keys of other
 requests are unchanged.
