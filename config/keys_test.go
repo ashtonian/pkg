@@ -602,7 +602,7 @@ func TestUnknownKeys_HandlerDecides(t *testing.T) {
 
 // Without a handler, unknown keys fail and variables that name no key are
 // ignored: they never fail a load and are not reported with its keys.
-func TestUnknownKeys_DefaultIgnoresVariables(t *testing.T) {
+func TestUnknownKeys_DefaultRefusesVariables(t *testing.T) {
 	type cfg struct {
 		Port int `koanf:"port"`
 	}
@@ -610,18 +610,67 @@ func TestUnknownKeys_DefaultIgnoresVariables(t *testing.T) {
 		values := []string{"APP_PROT=1"}
 		return values
 	})
+	misspelled := []UnknownKey{{Key: "APP_PROT", Suggestion: "APP_PORT"}}
 	_, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), environ)
-	require.NoError(t, err)
-
-	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"prot": 1}, nil), WithEnvPrefix("APP"), environ)
+	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorContains(t, err, "environment variables no field of config.cfg reads: APP_PROT (did you mean APP_PORT?)")
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
+	assert.Empty(t, unknown.Keys)
+	assert.Equal(t, misspelled, unknown.Variables)
+
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"prot": 1}, nil), WithEnvPrefix("APP"), environ)
+	require.ErrorAs(t, err, &unknown)
 	assert.Equal(t, []UnknownKey{{Key: "prot", Suggestion: "port"}}, unknown.Keys)
-	assert.Empty(t, unknown.Variables)
+	assert.Equal(t, misspelled, unknown.Variables)
+
+	snap, err := LoadSnapshot[cfg](t.Context(), WithEnvPrefix("APP"), environ, WithAllowUnknownKeys())
+	require.NoError(t, err)
+	assert.Equal(t, misspelled, snap.UnknownKeys.Variables, "an accepted variable is on the snapshot")
+
+	_, err = Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string {
+		values := []string{"APP_PROT=", "APPLE=1", "PROT=1"}
+		return values
+	}))
+	require.NoError(t, err, "an empty variable is not set, and one outside the prefix is not looked at")
 
 	called := false
 	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"port": 1}, nil),
 		WithUnknownKeys(func(context.Context, *UnknownKeysError) error { called = true; return nil }))
 	require.NoError(t, err)
 	assert.False(t, called, "a load with nothing unknown does not call the handler")
+}
+
+// No variable addresses an element of a list of structs, and none is close
+// to what one was meant to be, so the report says how the list is set.
+func TestUnknownKeys_VariableIndexingAList(t *testing.T) {
+	type item struct {
+		Port int `koanf:"port"`
+	}
+	type cfg struct {
+		Items  []item   `koanf:"items"`
+		Routes []*item  `koanf:"routes" format:"json"`
+		Hosts  []string `koanf:"hosts"`
+	}
+	const hint = `a list of structs takes one JSON value from a field tagged format:"json"; set `
+	for name, want := range map[string]UnknownKey{
+		"APP_ITEMS_0_PORT":      {Key: "APP_ITEMS_0_PORT", Hint: hint + "APP_ITEMS"},
+		"APP_ITEMS_12":          {Key: "APP_ITEMS_12", Hint: hint + "APP_ITEMS"},
+		"APP_ROUTES_0_PORT":     {Key: "APP_ROUTES_0_PORT", Hint: hint + "APP_ROUTES"},
+		"APP_WEB_ITEMS_0_PORT":  {Key: "APP_WEB_ITEMS_0_PORT", Hint: hint + "APP_WEB_ITEMS"},
+		"APP_ITEMS_0PORT":       {Key: "APP_ITEMS_0PORT"},
+		"APP_HOSTS_0":           {Key: "APP_HOSTS_0", Suggestion: "APP_HOSTS"},
+		"APP_ITEMS_PORT_NUMBER": {Key: "APP_ITEMS_PORT_NUMBER"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vars := []string{name + "=1"}
+			_, err := Load[cfg](t.Context(), WithEnvPrefixes("APP_WEB", "APP"), WithEnviron(func() []string { return vars }))
+			var unknown *UnknownKeysError
+			require.ErrorAs(t, err, &unknown)
+			assert.Equal(t, []UnknownKey{want}, unknown.Variables)
+			if want.Hint != "" {
+				assert.ErrorContains(t, err, name+" ("+want.Hint+")")
+			}
+		})
+	}
 }

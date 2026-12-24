@@ -848,7 +848,7 @@ A server that is named and unreachable fails its tests rather than skipping them
 | `vault/`, `awssecrets/`, `database/`, `kubernetes/`, `service/`, `settingsstore/` | One recipe each: a `main` package and its tests |
 | `internal/dbtest` | The databases the database recipes' tests run on: SQLite, and PostgreSQL through `internal/pgtest` |
 | `internal/pgtest` | The PostgreSQL fixture: a schema per test on the server `COOKBOOK_POSTGRES_DSN` names |
-| `internal/runtest` | Runs a recipe's `run` until it logs a message, then stops it |
+| `internal/runtest` | Runs a recipe's `run` until it logs a message, then stops it, and clears the machine's own variables under a recipe's prefix |
 | `internal/servicetest` | The variables that name the tests' servers |
 | `koanf_test.go` | Holds `config.Provider` and `config.Parser` to koanf's interfaces, loads koanf's `confmap` and `file` providers and YAML parser, and keeps an existing koanf loader under a reloader. Here because `config`'s own tests would put koanf in every consumer's module graph |
 | `readme_test.go` | Holds this README's tables to the Makefile's cookbook variables |

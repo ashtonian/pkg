@@ -463,9 +463,6 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 			del := references[name] || o.knownVariables[name] || o.variableFilter != nil && o.variableFilter(name) || o.claimsVariable(name)
 			return del
 		})
-		if len(unmatchedEnv) > 0 {
-			o.log().DebugContext(ctx, "environment variables under the prefix name no config key", "names", unmatchedEnv)
-		}
 	}
 	err = abandoned(ctx)
 	if err != nil {
@@ -477,6 +474,9 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
 		return none, err
+	}
+	if len(unmatchedEnv) > 0 {
+		o.log().DebugContext(ctx, "environment variables under the prefix name no config key", slog.Any("names", unmatchedEnv))
 	}
 	accepted, err := reportUnknown(ctx, layers, claimed)
 	if err != nil {

@@ -111,7 +111,7 @@ See [sources and precedence](docs/sources.md), including [layered prefixes](docs
 
 ### Refuse what no field reads
 
-A key no field reads fails the load, naming the key it most likely misspells; a [top-level `x-` key](docs/schema.md#top-level-x--keys), such as one holding a YAML anchor, does not. A `WithUnknownKeys` handler gets those keys and the variables under the prefix that name no key, and can warn instead, or accept what it expects:
+A key in a file, or a variable under the prefix, that no field reads fails the load, naming what it most likely misspells; a [top-level `x-` key](docs/schema.md#top-level-x--keys), such as one holding a YAML anchor, does not. Claim the variables other programs read under the prefix with [`WithVariablesOf` or `WithKnownVariables`](docs/sources.md#unknown-variables). A `WithUnknownKeys` handler gets the rest, and can warn instead, or accept what it expects:
 
 ```go
 warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
@@ -121,7 +121,7 @@ warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.
 ```
 
 ```txt
-keys no field of main.AppConfig decodes: server.prot (did you mean server.port?)
+keys no field of main.AppConfig decodes: server.prot (did you mean server.port?); environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
 ```
 
 Former names stay readable through an `alias` tag, with a warning to rename them. See [decoding and unknown keys](docs/schema.md#decoding-and-unknown-keys).

@@ -61,7 +61,6 @@ func TestLoad_EnvDestinations(t *testing.T) {
 	t.Setenv("DEST_POOLS_READ_REPLICA_MAX_CONNS", "8")
 	t.Setenv("DEST_LABELS_TEAM_NAME", "core")
 	t.Setenv("DEST_EXTRA_A_B", "c")
-	t.Setenv("DEST_UNKNOWN_SETTING", "ignored")
 	got, err := Load[cfg](t.Context(), WithEnvPrefix("DEST"), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 5, got.MaxConns)

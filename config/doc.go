@@ -102,8 +102,8 @@
 // share APP_* and override it under their own prefix. A variable that fits
 // two keys across prefixes fails the load as within one.
 // [WithKnownVariables], [WithVariableFilter], [WithVariablesOf] and decoded
-// envref fields claim otherwise unmatched names for unknown-input reports and
-// debug diagnostics.
+// envref fields claim names under a prefix that no key reads, which fail the
+// load otherwise.
 //
 // Keys match fields regardless of letter case, as decoding does; each
 // source's keys are rewritten into the fields' spelling before the sources
@@ -133,12 +133,13 @@
 // time.Duration, 1 for a bool, an unquoted 1.10 for a string.
 // [WithDecodeHook] hooks precede the built-in hooks, and a sep field is split
 // before any hook.
-// A key no field decodes fails the load — a misspelled key cannot leave a
-// service on the default it meant to override — unless a [WithUnknownKeys]
-// handler accepts it, say after logging a warning; [WithAllowUnknownKeys]
-// accepts every one, and [WithKeysOf] claims those another program's config
-// type reads from a file the two share. A top-level key beginning with x-,
-// such as one holding a YAML anchor, is the file's own and not unknown.
+// A key no field decodes, or a variable under the prefix that names no key,
+// fails the load — a misspelling cannot leave a service on the default it
+// meant to override — unless a [WithUnknownKeys] handler accepts it, say after
+// logging a warning; [WithAllowUnknownKeys] accepts every one, and
+// [WithKeysOf] claims those another program's config type reads from a file
+// the two share. A top-level key beginning with x-, such as one holding a
+// YAML anchor, is the file's own and not unknown.
 // [Snapshot.UnknownKeys] retains the accepted report with the config; it is
 // nil when there is nothing to report. The handler gets a copy of its own.
 // Put derivation and normalization in a post-load hook, not after Load

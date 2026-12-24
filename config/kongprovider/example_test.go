@@ -284,7 +284,12 @@ func ExampleWithConfigOptions() {
 		Mailer    MailerCmd    `cmd:""`
 		Publisher PublisherCmd `cmd:""`
 	}
-	parser, err := kong.New(&cli, kongprovider.Commands(context.Background(), nil))
+	opts := func(*kong.Context) ([]config.Option, error) {
+		environ := func() []string { return nil } // the example's own: nothing set
+		opts := []config.Option{config.WithEnviron(environ)}
+		return opts, nil
+	}
+	parser, err := kong.New(&cli, kongprovider.Commands(context.Background(), opts))
 	if err != nil {
 		fmt.Println(err)
 		return

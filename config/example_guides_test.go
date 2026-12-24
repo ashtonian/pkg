@@ -579,7 +579,7 @@ func ExampleLoad_jsonVariable() {
 }
 
 // ExampleWithVariablesOf claims another service's variables in a shared
-// environment, so a strict worker does not report them as unknown.
+// environment, which would otherwise fail the worker's load as unknown.
 func ExampleWithVariablesOf() {
 	type APIConfig struct {
 		Port int `koanf:"port" default:"8080"`
@@ -587,23 +587,19 @@ func ExampleWithVariablesOf() {
 	type WorkerConfig struct {
 		Concurrency int `koanf:"concurrency" default:"4"`
 	}
-	failUnknown := config.WithUnknownKeys(func(_ context.Context, unknown *config.UnknownKeysError) error {
-		return unknown
-	})
 	environ := func() []string {
 		environ := []string{"APP_WORKER_CONCURRENCY=8", "APP_API_PORT=9090", "APP_PORT=7070"}
 		return environ
 	}
 	ctx := context.Background()
 
-	_, err := config.Load[WorkerConfig](ctx, config.WithEnvPrefixes("APP_WORKER", "APP"), config.WithEnviron(environ), failUnknown)
+	_, err := config.Load[WorkerConfig](ctx, config.WithEnvPrefixes("APP_WORKER", "APP"), config.WithEnviron(environ))
 	fmt.Println(err)
 
 	cfg, err := config.Load[WorkerConfig](ctx,
 		config.WithEnvPrefixes("APP_WORKER", "APP"),
 		config.WithEnviron(environ),
 		config.WithVariablesOf[APIConfig]("APP_API", "APP"), // the api service's
-		failUnknown,
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -616,8 +612,8 @@ func ExampleWithVariablesOf() {
 	// 8
 }
 
-// ExampleLoad_envref claims the variables a field names, so a strict load
-// does not report the application's own variables as unknown.
+// ExampleLoad_envref claims the variables a field names, so the load does not
+// refuse the application's own variables as unknown.
 func ExampleLoad_envref() {
 	type DBConfig struct {
 		PasswordEnv string   `koanf:"password_env" envref:"true"`
@@ -626,9 +622,6 @@ func ExampleLoad_envref() {
 	type AppConfig struct {
 		DB DBConfig `koanf:"db"`
 	}
-	failUnknown := config.WithUnknownKeys(func(_ context.Context, unknown *config.UnknownKeysError) error {
-		return unknown
-	})
 	ctx := context.Background()
 	cfg, err := config.Load[AppConfig](ctx,
 		config.WithEnvPrefix("APP"),
@@ -641,7 +634,6 @@ func ExampleLoad_envref() {
 			}
 			return environ
 		}),
-		failUnknown,
 	)
 	if err != nil {
 		fmt.Println(err)

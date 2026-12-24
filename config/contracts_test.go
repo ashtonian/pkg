@@ -103,7 +103,9 @@ func TestUnknownInput_InvalidReferencesAreSchemaErrors(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestUnknownInput_ClaimsFilterDebugDiagnostics(t *testing.T) {
+// A claimed variable is in no diagnostic: neither the error a load without a
+// handler fails with nor the log of one whose handler accepts the rest.
+func TestUnknownInput_ClaimsFilterDiagnostics(t *testing.T) {
 	type cfg struct {
 		Reference string `koanf:"reference" envref:"true" default:"APP_SECRET"`
 	}
@@ -126,10 +128,17 @@ func TestUnknownInput_ClaimsFilterDebugDiagnostics(t *testing.T) {
 			opts = append(opts, WithAllowUnknownKeys())
 		}
 		_, err := Load[cfg](t.Context(), opts...)
-		require.NoError(t, err)
-		assert.Contains(t, out.String(), "APP_TYPO")
+		diagnostics := out.String()
+		if handler {
+			require.NoError(t, err)
+		} else {
+			assert.NotContains(t, diagnostics, "APP_TYPO", "the error names it, so the log does not")
+			require.ErrorIs(t, err, ErrValidation)
+			diagnostics += err.Error()
+		}
+		assert.Contains(t, diagnostics, "APP_TYPO")
 		for _, name := range []string{"APP_SECRET", "APP_KNOWN", "APP_EXTERNAL", "hidden"} {
-			assert.NotContains(t, out.String(), name, "handler=%v", handler)
+			assert.NotContains(t, diagnostics, name, "handler=%v", handler)
 		}
 	}
 }

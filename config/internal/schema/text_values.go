@@ -274,9 +274,11 @@ func JSONHint(n *Node) string {
 	default:
 		return ""
 	}
-	hint := value + ` takes one JSON value from a field tagged format:"json"`
+	hint := value + takesJSON
 	return hint
 }
+
+const takesJSON = ` takes one JSON value from a field tagged format:"json"`
 
 // textMap reports a map one string can fill: string keys, values that are
 // not structs, and no decoding of its own.

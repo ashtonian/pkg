@@ -74,7 +74,7 @@ type Validatable interface {
 
 // UnknownKeysError reports the input a load's sources gave that no field
 // reads (see [WithUnknownKeys]). A load fails with it, wrapped together with
-// [ErrValidation], when sources set unknown keys and no handler accepts them;
+// [ErrValidation], when no handler accepts the unknown keys and variables;
 // errors.As reaches it, so a caller can report the keys in its own words.
 type UnknownKeysError struct {
 	// Type is the config type that was loaded.
@@ -83,8 +83,7 @@ type UnknownKeysError struct {
 	Keys []UnknownKey `json:"keys,omitempty"`
 	// Variables are the environment variables under a WithEnvPrefixes prefix
 	// that name no key under any of them, sorted by Key, which holds the
-	// variable's name.
-	// Filled only for a WithUnknownKeys handler: by default they are ignored.
+	// variable's name. An empty variable is not set, and never one of them.
 	Variables []UnknownKey `json:"variables,omitempty"`
 }
 
@@ -101,6 +100,10 @@ type UnknownKey struct {
 	// close: the field of the same struct fewest edits away (server.port), or
 	// the variable of a field (APP_SERVER_PORT).
 	Suggestion string `json:"suggestion,omitempty"`
+	// Hint is how to set what Key was meant to, when Key misspells nothing:
+	// for APP_ITEMS_0_PORT, which no field could read, that the list of
+	// structs items takes one JSON value from APP_ITEMS. It is "" otherwise.
+	Hint string `json:"hint,omitempty"`
 }
 
 // unknownKeys is found, as a source's keys are walked, in the public type.
@@ -146,6 +149,9 @@ func writeUnknown(b *strings.Builder, keys []UnknownKey) {
 		b.WriteString(k.Key)
 		if k.Suggestion != "" {
 			fmt.Fprintf(b, " (did you mean %s?)", k.Suggestion)
+		}
+		if k.Hint != "" {
+			fmt.Fprintf(b, " (%s)", k.Hint)
 		}
 	}
 }

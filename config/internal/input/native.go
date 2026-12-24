@@ -72,6 +72,7 @@ func TreeKey(root *schema.Node, tree any, name string) (p keypath.Path, at any, 
 type UnknownKey struct {
 	Key        string
 	Suggestion string
+	Hint       string
 }
 
 // UnusedKey names a key mapstructure reports as unused in the key grammar:
