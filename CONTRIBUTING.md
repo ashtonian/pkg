@@ -207,6 +207,30 @@ Read a fixer's rewrite before keeping it: `make fix` applies them as `go fix` wr
 | A fixer's rewrite is wrong for the code | The fixer does not know a constraint the code has | Restructure the code so it states the constraint (in place of a loop `slices.Contains` would replace, `slices.ContainsFunc` compares a `[]byte` without copying it), or turn the fixer off in `GOFIX` and add it to the table above |
 
 
+### Tool configuration in the root
+
+Five of the files tracked in the repository root configure a tool. They stay there, and
+this is what fixes each one's place:
+
+- **`.lint-toolchain.lock.json` and `.lint-overlay.json`.** The lint toolchain reads both
+  from the top of the checkout, writes the configuration it composes from them beside
+  them as `.lint-toolchain.generated.json`, which `.gitignore` names, and refuses to run
+  golangci-lint with any other file. They can move only once a toolchain release takes a
+  directory.
+- **`release-please-config.json` and `.release-please-manifest.json`.** The release-please
+  action and the release checks take both paths as arguments, so the names are this
+  repository's to choose. The release tooling finds where each module's changes start
+  from the two files' history, which it reads by path without following a rename. After a
+  move it would see neither file before the commit that moved them, and what that does
+  to a release pull request has not been tried.
+- **`.doccheck.json`.** `make docs-check` passes its path, so nothing outside the
+  repository holds it in the root. It stays so that tool configuration is in one place
+  and not split between the root and a directory.
+
+A directory for them would be a new one, such as `.config/`. Under `.github/` every
+change to them would run every CI job, since `ci.yml` lists `.github/**` as shared, and
+the manifest changes in every release pull request.
+
 ## Versioning
 
 Every module is tagged with its directory as the prefix, as Go expects for a module below a repository's root: `config/vX.Y.Z`, `config/kongprovider/vX.Y.Z`, `httpx/codec/msgpack/vX.Y.Z`. `release-please-config.json` lists every released module under `packages`, keyed by its directory. Versions follow [semantic versioning](https://semver.org); while a module is at `v0`, a minor version may change its API. Each module's `CHANGELOG.md` lists what changed.
