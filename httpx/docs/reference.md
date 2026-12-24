@@ -166,10 +166,11 @@ the affected coordination stripe. See [storage failures](caching.md#storage-fail
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `WithMaxAttempts(n)` | `int` | 3 | Attempts including the first |
-| `WithBackoff(initial, max, mult)` | `time.Duration`, `time.Duration`, `float64` | 100 ms, 10 s, 2.0 | Exponential backoff; `max` also bounds `Retry-After` |
-| `WithJitter(j)` | `float64` | 0.1 | Fractional variation above/below exponential backoff, within [0, 1], capped by max wait; not applied to `Retry-After` |
+| `WithBackoff(initial, max, mult)` | `time.Duration`, `time.Duration`, `float64` | 100 ms, 10 s, 2.0 | Exponential backoff. A server's `Retry-After` is a floor under it; one above `max` is not retried |
+| `WithJitter(j)` | `float64` | 0.1 | Fractional variation above/below exponential backoff, within [0, 1], capped by max wait; only added on top of a `Retry-After` that sets the wait, where the cap does not apply |
+| `WithAttemptTimeout(d)` | `time.Duration` | 0 (no bound but the base transport's) | Most time an attempt may take to return response headers, waits in the layers inside the retry included; the body is not bounded. Applies to requests sent only once too. [Attempt timeouts](resilience.md#attempt-timeouts) |
 | `WithRetryOn(codes...)` | `...int` | 429, 502, 503, 504 | Statuses that retry, replacing the default set; transient network errors still retry. An alternative to `WithRetryIf`: the last of the two applies |
-| `WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and network timeouts | Full retry predicate. An alternative to `WithRetryOn`: the last of the two applies |
+| `WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and timeouts (dial, TLS handshake, response header, attempt) | Full retry predicate. An alternative to `WithRetryOn`: the last of the two applies |
 | `WithRetryNonIdempotent()` | — | off | Also replay POST / PATCH without `Idempotency-Key` |
 | `WithMaxReplayBytes(n)` | `int64` | `DefaultMaxReplayBytes` (1 MiB) | Most of a body without `GetBody` recorded, as the first attempt sends it, for replay; a larger body is sent once |
 | `WithRetryHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRetry` (and `OnRetryCause`) |
@@ -319,6 +320,7 @@ httpx defines sentinels, not E-codes; match them with `errors.Is`.
 | `ErrInvalidConfig` | constructors and helpers that validate options | Fix the configuration |
 | `ErrCircuitOpen` | `CircuitTransport` | Allow recovery time; later requests may be admitted as probes |
 | `ErrRateLimited` | `RateLimitTransport` | Respect the rate budget; consider `WithWait` |
+| `ErrAttemptTimeout` | `RetryTransport` with `WithAttemptTimeout` | Check the origin's latency; raise the bound for an endpoint that legitimately takes longer to send its headers |
 | `ErrLimiterTimeout` | `LimiterTransport` | Release open bodies, reduce concurrency or revise the acquisition budget |
 | `ErrResponseTooLarge` | `Get`, `Post`, `Put`, `Patch`, `Do`, `DecodeResponse`, `DecodeProblem`, `ReadAtMost` | Use a deliberate larger bound or stream the body |
 | `ErrNoCodec` | typed request helpers | Register or select the response media type's codec, or decode explicitly; a malformed `Content-Type` also returns it |

@@ -44,6 +44,17 @@ func TestNumericBoundsSaturate(t *testing.T) {
 			t.Errorf("retryAfter = (%s, %v), want the longest Duration", d, retryAfterOK)
 		}
 	})
+	t.Run("jitter on the longest Retry-After", func(t *testing.T) {
+		longest := time.Duration(math.MaxInt64)
+		for _, asked := range []time.Duration{longest, longest - 1, longest / 2, longest/2 + 1} {
+			for range 100 {
+				d := addJitter(asked, 1)
+				if d < asked {
+					t.Fatalf("addJitter(%d) = %d, want no less than was asked", asked, d)
+				}
+			}
+		}
+	})
 	t.Run("largest decode budget", func(t *testing.T) {
 		resp := &http.Response{Body: io.NopCloser(strings.NewReader(`"payload"`))}
 		var out string

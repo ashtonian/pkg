@@ -82,7 +82,7 @@ func getThrough(t *testing.T, rt http.RoundTripper) *http.Response {
 
 // Each retry waits exactly its backoff: the initial wait, multiplied per
 // attempt and capped at the max wait, or what the server's Retry-After asks
-// for, as delay-seconds or an HTTP-date.
+// for, as delay-seconds or an HTTP-date, when that is longer.
 func TestRetryWaitsItsBackoff(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -125,12 +125,44 @@ func TestRetryWaitsItsBackoff(t *testing.T) {
 			want: []time.Duration{0, 5 * time.Second}, status: 200,
 		},
 		{
-			name: "Retry-After zero", backoff: [2]time.Duration{time.Second, 10 * time.Second}, attempts: 3,
+			name: "Retry-After zero", backoff: [2]time.Duration{200 * time.Millisecond, 10 * time.Second}, attempts: 3,
 			replies: func() []retryReply {
-				replies := []retryReply{retryAfterReply(503, "0"), status(200)}
+				replies := []retryReply{retryAfterReply(429, "0")}
 				return replies
 			},
-			want: []time.Duration{0, 0}, status: 200,
+			want: []time.Duration{0, 200 * time.Millisecond, 600 * time.Millisecond}, status: 429,
+		},
+		{
+			name: "Retry-After negative", backoff: [2]time.Duration{200 * time.Millisecond, 10 * time.Second}, attempts: 3,
+			replies: func() []retryReply {
+				replies := []retryReply{retryAfterReply(429, "-5")}
+				return replies
+			},
+			want: []time.Duration{0, 200 * time.Millisecond, 600 * time.Millisecond}, status: 429,
+		},
+		{
+			name: "Retry-After date in the past", backoff: [2]time.Duration{200 * time.Millisecond, 10 * time.Second}, attempts: 3,
+			replies: func() []retryReply {
+				replies := []retryReply{retryAfterReply(503, time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat))}
+				return replies
+			},
+			want: []time.Duration{0, 200 * time.Millisecond, 600 * time.Millisecond}, status: 503,
+		},
+		{
+			name: "Retry-After shorter than the backoff", backoff: [2]time.Duration{3 * time.Second, 10 * time.Second}, attempts: 3,
+			replies: func() []retryReply {
+				replies := []retryReply{retryAfterReply(503, "1"), status(200)}
+				return replies
+			},
+			want: []time.Duration{0, 3 * time.Second}, status: 200,
+		},
+		{
+			name: "Retry-After unreadable", backoff: [2]time.Duration{time.Second, 10 * time.Second}, attempts: 3,
+			replies: func() []retryReply {
+				replies := []retryReply{retryAfterReply(503, "soon"), status(200)}
+				return replies
+			},
+			want: []time.Duration{0, time.Second}, status: 200,
 		},
 	}
 	for _, tt := range tests {
@@ -178,6 +210,36 @@ func TestRetryJitterStaysWithinItsRange(t *testing.T) {
 		}
 		if !moved {
 			t.Error("every wait was its nominal backoff: jitter had no effect")
+		}
+	})
+}
+
+// Jitter only lengthens the wait a server asks for: clients it answered
+// together come back spread out, and none before the time it named. The max wait
+// bounds what the server asks, not the jitter on top.
+func TestRetryJitterOnlyAddsToRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const asked = 2 * time.Second
+		waits := map[time.Duration]bool{}
+		for range 50 {
+			up := newTimedUpstream(retryAfterReply(503, "2"), status(200))
+			rt := must(NewRetryTransport(up, WithJitter(0.5), WithBackoff(time.Millisecond, asked, 2)))
+			_, _, err := getBody(t.Context(), &http.Client{Transport: rt}, exampleURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := up.attemptTimes()
+			if len(at) != 2 {
+				t.Fatalf("%d attempts, want 2: the jitter pushed the wait past the max", len(at))
+			}
+			wait := at[1]
+			if wait < asked || wait > asked+asked/2 {
+				t.Errorf("waited %v, want within [2s, 3s]", wait)
+			}
+			waits[wait] = true
+		}
+		if len(waits) < 2 {
+			t.Error("every client waited the same time: jitter had no effect")
 		}
 	})
 }

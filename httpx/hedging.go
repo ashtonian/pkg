@@ -119,10 +119,10 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 		resp    *http.Response
 		err     error
 	}
-	results := make(chan result, t.max) // one slot per attempt: senders never block
-	var cancels []context.CancelFunc    // indexed by attempt; only this goroutine touches it
+	results := make(chan result, t.max)   // one slot per attempt: senders never block
+	var cancels []context.CancelCauseFunc // indexed by attempt; only this goroutine touches it
 	launch := func(attemptReq *http.Request) {
-		ctx, cancel := context.WithCancel(req.Context())
+		ctx, cancel := context.WithCancelCause(req.Context())
 		attempt := len(cancels)
 		cancels = append(cancels, cancel)
 		go func() {
@@ -133,9 +133,13 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 	// abandon cancels every attempt except keep and cleans up the responses
 	// still in flight, so no loser's body or context outlives the call.
 	abandon := func(keep, pending int) {
+		// When the request's context has ended, this can overtake its own
+		// cancellation of the attempts, so pass on its cause: a breaker below
+		// tells WithAttemptTimeout from the caller by it. Nil until then.
+		cause := context.Cause(req.Context())
 		for i, cancel := range cancels {
 			if i != keep {
-				cancel()
+				cancel(cause)
 			}
 		}
 		go func() {
@@ -159,10 +163,11 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 			pending--
 			if r.err == nil {
 				abandon(r.attempt, pending)
-				hedge := releaseWhenBodyDone(r.resp, cancels[r.attempt])
+				release := func() { cancels[r.attempt](nil) }
+				hedge := releaseWhenBodyDone(r.resp, release)
 				return hedge, nil
 			}
-			cancels[r.attempt]()
+			cancels[r.attempt](nil)
 			if pending == 0 {
 				return nil, r.err
 			}

@@ -92,8 +92,9 @@ includes connection setup, redirects, attempts and response-body reads.
 
 The optional `NewClient` and `NewStandard` builders default to a 30-second
 overall timeout. `NewBaseTransport` separately bounds dialing, TLS
-handshakes and response headers. `WithTimeout(0)` disables the builder's
-client-wide timeout, not those transport bounds. A long poll may also need
+handshakes and response headers, and `WithRetry(WithAttemptTimeout(d))` bounds
+[each attempt](resilience.md#attempt-timeouts). `WithTimeout(0)` disables the
+builder's client-wide timeout, not those bounds. A long poll may also need
 `WithBaseTransport(WithResponseHeaderTimeout(...))`. When wrapping your own
 base transport, its connection settings remain in effect.
 

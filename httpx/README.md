@@ -195,7 +195,8 @@ defer func() { err = errors.Join(err, cache.Close()) }()
 errors, three attempts in all by default, with exponential backoff, jitter and
 `Retry-After`. It replays GET, HEAD, OPTIONS, TRACE, QUERY, PUT and DELETE. A
 POST or PATCH is replayed only with an `Idempotency-Key` header, a context
-from `WithReplaySafe`, or `WithRetryNonIdempotent`.
+from `WithReplaySafe`, or `WithRetryNonIdempotent`. The caller's cancellation,
+its deadline and the client's timeout are never retried.
 
 ```go
 transport, err := httpx.NewRetryTransport(http.DefaultTransport,
@@ -208,7 +209,21 @@ transport, err := httpx.NewRetryTransport(http.DefaultTransport,
 req, err := http.NewRequestWithContext(httpx.WithReplaySafe(ctx), http.MethodPost, searchURL, body)
 ```
 
-See [retries](docs/resilience.md#retries) for the replay and body rules.
+Dial, TLS handshake and response header timeouts are retried when the client
+timeout leaves room. `NewStandard`'s leaves none for a server that accepts a
+request and never answers: its client timeout and its response header timeout
+are both 30 seconds, so the first attempt uses it all. `WithAttemptTimeout`
+bounds the wait for each attempt's response headers, so that the next one has
+time to run:
+
+```go
+client, err := httpx.NewStandard(
+	httpx.WithRetry(httpx.WithAttemptTimeout(9 * time.Second)),
+)
+```
+
+See [retries](docs/resilience.md#retries) for the replay and body rules and
+[attempt timeouts](docs/resilience.md#attempt-timeouts) for what the bound covers.
 
 ### Fail fast and hedge
 
@@ -506,6 +521,7 @@ defaults are:
 | Client timeout | 30 s (`DefaultTimeout`) |
 | Retry attempts | 3 in all |
 | Retry backoff | 100 ms to 10 s, ×2, jitter 0.1 |
+| Attempt timeout | none; the base transport's timeouts |
 | Replayable body | 1 MiB (`DefaultMaxReplayBytes`) |
 | Breaker opens after | 5 consecutive failures |
 | Breaker stays open | 30 s |

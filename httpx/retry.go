@@ -61,6 +61,7 @@ func withoutReplaySafe(ctx context.Context) context.Context {
 // Replay requires a replayable body and an idempotent method (including QUERY),
 // Idempotency-Key, [WithReplaySafe] or [WithRetryNonIdempotent]. The server
 // must deduplicate writes. Attempts clone metadata and close their bodies.
+// [WithAttemptTimeout] bounds each attempt.
 type RetryTransport struct {
 	base           http.RoundTripper
 	maxAttempts    int
@@ -68,6 +69,7 @@ type RetryTransport struct {
 	maxWait        time.Duration
 	multiplier     float64
 	jitter         float64
+	attemptTimeout time.Duration
 	retryIf        func(*http.Response, error) bool
 	hook           MetricsHook
 	nonIdempotent  bool
@@ -81,9 +83,18 @@ type RetryOption func(*RetryTransport)
 // NewRetryTransport creates a new retry transport.
 //
 // Defaults: 3 attempts, 100ms initial wait, 10s max wait, 2x multiplier, 10% jitter,
-// 1 MiB recording bound for bodies without GetBody. Retries on 502, 503, 504,
-// 429, connection reset/refused/aborted, broken pipe, EOF and network timeouts;
-// caller cancellation and deadline errors are excluded.
+// 1 MiB recording bound for bodies without GetBody, no attempt timeout. Retries
+// on 502, 503, 504, 429, connection reset/refused/aborted, broken pipe, EOF and
+// timeouts: dial, TLS handshake, response header and [WithAttemptTimeout]. The
+// end of the request's own context, by cancellation, deadline or
+// http.Client.Timeout, is never retried.
+//
+// A server's Retry-After is the least the next attempt waits: the backoff
+// applies when it is longer, and the jitter only adds to it.
+//
+// Without WithAttemptTimeout only the base transport's timeouts bound an
+// attempt. Where they are as long as the overall timeout, as in [NewStandard],
+// a server that never answers uses it all on the first attempt.
 func NewRetryTransport(base http.RoundTripper, opts ...RetryOption) (*RetryTransport, error) {
 	if base == nil {
 		err := invalidConfig("retry: base transport is nil")
@@ -130,6 +141,9 @@ func (t *RetryTransport) validate() error {
 	if !(t.jitter >= 0 && t.jitter <= 1) {
 		errs = append(errs, invalidConfig("retry: WithJitter must be within [0, 1], got %v", t.jitter))
 	}
+	if t.attemptTimeout < 0 {
+		errs = append(errs, invalidConfig("retry: WithAttemptTimeout must be >= 0, got %s", t.attemptTimeout))
+	}
 	if t.retryIf == nil {
 		errs = append(errs, invalidConfig("retry: WithRetryIf requires a non-nil function"))
 	}
@@ -159,9 +173,22 @@ func WithBackoff(initial, max time.Duration, multiplier float64) RetryOption {
 	return retryOption
 }
 
-// WithJitter sets the jitter factor (0.0-1.0).
+// WithJitter sets the jitter factor (0.0-1.0): how far a wait may move from
+// its computed backoff, either way, or beyond a server's Retry-After, only up.
 func WithJitter(jitter float64) RetryOption {
 	retryOption := func(t *RetryTransport) { t.jitter = jitter }
+	return retryOption
+}
+
+// WithAttemptTimeout bounds each attempt, the only one of a request that may
+// not be replayed included, from when it is sent until its response headers
+// arrive; reading the body is not bounded. Time an attempt spends waiting in a
+// layer inside the retry, such as WithLimiter's for a slot, counts. An attempt
+// that runs out is retried like any other timeout, and the last one fails with
+// ErrAttemptTimeout. Leave room for every attempt and its backoff within the
+// overall timeout. The default, 0, sets no bound.
+func WithAttemptTimeout(d time.Duration) RetryOption {
+	retryOption := func(t *RetryTransport) { t.attemptTimeout = d }
 	return retryOption
 }
 
@@ -225,8 +252,8 @@ func WithRetryHook(hook MetricsHook) RetryOption {
 // RoundTrip implements http.RoundTripper.
 func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.maxAttempts == 1 || len(req.Trailer) != 0 || !t.replaySafe(req) {
-		roundTrip, err := t.base.RoundTrip(req)
-		return roundTrip, err
+		resp, err := t.sendAttempt(req, 1)
+		return resp, err
 	}
 
 	first := req.Clone(req.Context())
@@ -243,14 +270,18 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 		}
 
-		resp, err := t.base.RoundTrip(attemptReq)
+		resp, err := t.sendAttempt(attemptReq, attempt)
 		if errors.Is(err, ErrDestinationRefused) || !t.retryIf(resp, err) {
 			return resp, err
 		}
 		ctxErr := req.Context().Err()
 		if ctxErr != nil {
+			if err != nil {
+				// The attempt's own error says where the time went.
+				return resp, err
+			}
 			if resp != nil {
-				drainAndClose(resp)
+				DrainAndClose(req.Context(), resp.Body, maxDiscardBytes)
 			}
 			return nil, ctxErr
 		}
@@ -285,6 +316,66 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
+// sendAttempt sends req as the attempt-th attempt, within the attempt timeout
+// when there is one. The timeout ends with the response headers, but the
+// attempt's context lives until the caller is done with the body, which could
+// not be read once it is cancelled.
+func (t *RetryTransport) sendAttempt(req *http.Request, attempt int) (*http.Response, error) {
+	if t.attemptTimeout == 0 {
+		resp, err := t.base.RoundTrip(req)
+		return resp, err
+	}
+
+	timeoutErr := &attemptTimeoutError{attempt: attempt, timeout: t.attemptTimeout}
+	ctx, cancel := context.WithCancelCause(req.Context())
+	timer := time.AfterFunc(t.attemptTimeout, func() { cancel(timeoutErr) })
+	resp, err := t.base.RoundTrip(req.WithContext(ctx))
+	stopped := timer.Stop()
+	if !stopped {
+		// The timer's own cancel may still be on its way; this one settles the cause.
+		cancel(timeoutErr)
+	}
+
+	timedOut := errors.Is(context.Cause(ctx), timeoutErr)
+	if timedOut {
+		if resp != nil {
+			DrainAndClose(ctx, resp.Body, maxDiscardBytes)
+		}
+		callerErr := req.Context().Err()
+		if callerErr != nil {
+			return nil, callerErr
+		}
+		return nil, timeoutErr
+	}
+	if err != nil {
+		cancel(nil)
+		return resp, err
+	}
+	resp = releaseWhenBodyDone(resp, func() { cancel(nil) })
+	return resp, nil
+}
+
+// attemptTimeoutError is the failure of an attempt that WithAttemptTimeout
+// ended. Like net/http's own timeouts it is a net.Error that matches
+// context.DeadlineExceeded.
+type attemptTimeoutError struct {
+	attempt int
+	timeout time.Duration
+}
+
+func (e *attemptTimeoutError) Error() string {
+	msg := fmt.Sprintf("%s: attempt %d had no response headers after %s", ErrAttemptTimeout, e.attempt, e.timeout)
+	return msg
+}
+
+func (e *attemptTimeoutError) Is(target error) bool {
+	ok := target == ErrAttemptTimeout || target == context.DeadlineExceeded
+	return ok
+}
+
+func (e *attemptTimeoutError) Timeout() bool   { return true }
+func (e *attemptTimeoutError) Temporary() bool { return true }
+
 // replaySafe reports whether req may be sent more than once.
 func (t *RetryTransport) replaySafe(req *http.Request) bool {
 	replaySafe := t.nonIdempotent || isIdempotent(req.Method) || req.Header.Get(IdempotencyKeyHeader) != "" || declaredReplaySafe(req.Context())
@@ -304,11 +395,14 @@ func (t *RetryTransport) defaultRetryIf(resp *http.Response, err error) bool {
 	return false
 }
 
+// isRetryableError reports whether err is a transient network failure. It
+// cannot tell the caller's deadline from the transport's timeouts, which match
+// context.DeadlineExceeded too; RoundTrip does, by the request's context.
 func (t *RetryTransport) isRetryableError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return false
 	}
 
@@ -332,17 +426,19 @@ func (t *RetryTransport) isRetryableError(err error) bool {
 	return false
 }
 
-// backoff returns how long to wait before the next attempt. It reports
-// false when the server's Retry-After exceeds the configured max wait, or
-// when the wait would outlast the request's deadline.
+// backoff returns how long to wait before the next attempt: the exponential
+// backoff, or the server's Retry-After when that is longer, with jitter on top
+// so that the clients it was sent to do not all come back at once. It reports
+// false when the Retry-After itself exceeds the configured max wait, or when
+// the wait would outlast the request's deadline.
 func (t *RetryTransport) backoff(ctx context.Context, attempt int, resp *http.Response) (time.Duration, bool) {
 	wait := t.exponential(attempt)
-	d, ok := retryAfter(resp)
-	if ok {
-		if d > t.maxWait {
-			return 0, false
-		}
-		wait = d
+	least, ok := retryAfter(resp)
+	if ok && least > t.maxWait {
+		return 0, false
+	}
+	if ok && least > wait {
+		wait = addJitter(least, t.jitter)
 	}
 	deadline, ok := ctx.Deadline()
 	matched := ok && time.Until(deadline) < wait
@@ -374,8 +470,20 @@ func (t *RetryTransport) exponential(attempt int) time.Duration {
 	return exponential
 }
 
+// addJitter returns d plus a random part of d × jitter, at most the longest
+// Duration.
+func addJitter(d time.Duration, jitter float64) time.Duration {
+	extra := float64(d) * jitter * rand.Float64()
+	room := math.MaxInt64 - d
+	if extra >= float64(room) {
+		return math.MaxInt64
+	}
+	jittered := d + time.Duration(extra)
+	return jittered
+}
+
 // retryAfter parses a Retry-After header (delay-seconds or HTTP-date). A
-// date in the past means no wait; a delay too large for a time.Duration
+// date in the past asks for no wait; a delay too large for a time.Duration
 // saturates rather than overflowing.
 func retryAfter(resp *http.Response) (time.Duration, bool) {
 	if resp == nil {

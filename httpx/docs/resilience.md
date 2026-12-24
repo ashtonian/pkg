@@ -19,8 +19,10 @@ defer client.CloseIdleConnections()
 ```
 
 `NewRetryTransport` defaults to three total attempts. The default statuses are
-429, 502, 503 and 504; transient network errors can also retry. Cancellation
-and caller deadlines stop retries. `WithRetryOn(codes...)` and
+429, 502, 503 and 504. Transient network errors retry too: a refused, reset or
+aborted connection, a broken pipe, EOF, and a dial, TLS handshake, response
+header or [attempt](#attempt-timeouts) timeout. The caller's cancellation, its
+deadline and `http.Client.Timeout` stop retries. `WithRetryOn(codes...)` and
 `WithRetryIf(fn)` are alternatives that set the same predicate, so the last
 one given applies: `WithRetryOn` replaces the default statuses and keeps
 retrying transient network errors, and `WithRetryIf` replaces the whole
@@ -61,11 +63,46 @@ a match for any positive `Content-Length`. A wrapped EOF counts as a read
 error. `WithMaxReplayBytes` (1 MiB) limits only the recording.
 
 Backoff is exponential with jitter above or below the computed delay, capped
-by the maximum wait. A valid `Retry-After` supplies the wait instead;
-when that wait exceeds the configured maximum or the remaining deadline,
-httpx returns the last response without another attempt. Numeric bounds
-saturate instead of wrapping. Tune the attempt count and backoff together
-with the overall timeout, not independently.
+by the maximum wait. A valid `Retry-After` is the least the next attempt
+waits. When it is longer than the backoff it sets the wait, with jitter only on
+top: at the default 0.1, `Retry-After: 10` waits 10 to 11 seconds, so the
+clients a server turned away together do not return together. When it is
+shorter, zero, negative or a date in the past, the backoff applies. When the
+`Retry-After` itself exceeds the configured maximum, or the wait would outlast
+the remaining deadline, httpx returns the last response without another
+attempt. Numeric bounds saturate instead of wrapping. Tune the attempt count,
+the attempt timeout and backoff together with the overall timeout, not
+independently.
+
+### Attempt timeouts
+
+A retry needs time left to run in. By default only the base transport bounds an
+attempt: `NewBaseTransport` allows 30 seconds to dial, 10 for the TLS handshake
+and 30 for the response headers. The builders' client timeout is 30 seconds as
+well, so with their defaults a server that accepts a request and never answers
+uses the whole budget on the first attempt, and only failures that come back
+quickly are retried. `WithAttemptTimeout` gives each attempt a share of it:
+
+```go
+client, err := httpx.NewStandard(
+	httpx.WithRetry(httpx.WithAttemptTimeout(9 * time.Second)),
+)
+```
+
+Three attempts of 9 seconds and their backoff fit in `NewStandard`'s 30. An
+endpoint that takes longer than the bound to send its headers then fails, so
+choose it from the slowest answer you accept.
+
+- **What it covers.** Everything from sending the attempt until its response
+  headers arrive: the connection, and waits in the layers inside the retry for a
+  limiter slot or a rate token under `WithWait`. Reading the body is not bounded.
+- **Which requests.** Every attempt, including the only one of a request that
+  may not be replayed.
+- **When it runs out.** The attempt is cancelled and retried like any other
+  timeout, reported as `RetryCauseTimeout`, and counted by a circuit breaker
+  inside the retry as the origin's failure. If it was the last, the error
+  matches `ErrAttemptTimeout`, names the attempt, and is a `net.Error` whose
+  `Timeout()` is true.
 
 ## Failure handling and failover
 
@@ -75,13 +112,14 @@ attempt; they do not turn every unsuccessful HTTP status into an error.
 
 | Situation | Layer behavior and caller responsibility |
 |---|---|
-| Transient connection failure | Retry when the method/key and body permit replay. After the attempt budget, the last transport error remains available through `errors.Is` / `errors.As`. |
+| Transient connection failure, or a dial, TLS handshake or response header timeout | Retry when the method/key and body permit replay. After the attempt budget, the last transport error remains available through `errors.Is` / `errors.As`. |
+| Attempt outlasts `WithAttemptTimeout` | Retry the same way. After the attempt budget, return `ErrAttemptTimeout`. Check the origin's latency, and that the bound is longer than its slowest acceptable answer. |
 | HTTP 429, 502, 503 or 504 | Retry within the attempt, backoff and deadline budgets. If the budget is exhausted or `Retry-After` is too long, return the last response; inspect its status and close its body. |
 | HTTP 400, 401, 403, 404, 500 or another status outside the retry set | Return the response without retry by default. Configure `WithRetryOn` / `WithRetryIf` when the API's contract calls for different behavior; automatic 401 repair is available through the separate `TokenTransport`; business errors stay with the application. |
 | Egress refusal | Return `ErrDestinationRefused` without retry or circuit failure accounting, including with custom classifiers. Review the destination and operator-owned trust prefixes. |
 | Open circuit | Reject before calling the origin with `ErrCircuitOpen`; admit recovery probes after the configured interval. A cache outside the breaker can still serve usable entries. |
 | Local rate or concurrency refusal | Return `ErrRateLimited` or `ErrLimiterTimeout`. These are not retried by default and do not count as origin failures in the recommended order. An outer cache may serve a permitted stale-if-error response instead. |
-| Cancellation or expired request budget | Stop retry waits and admission waits. Context errors retain `context.Canceled` / `context.DeadlineExceeded` for `errors.Is`. |
+| Cancellation or expired request budget | Stop retry waits and admission waits, and return the error of the attempt it ended. Context errors retain `context.Canceled` / `context.DeadlineExceeded` for `errors.Is`. |
 | Inner transport error or 5xx with a previously cached response | `stale-if-error` may serve that representation when its cache policy permits, including after an open-circuit/local admission error. Caller cancellation and expired deadlines remain errors. `Cache-Status` identifies fallback; `no-cache` and `must-revalidate` prohibit stale use, and the request's `max-age` / `min-fresh` still apply ([precedence](caching.md#request-freshness-and-stale-permissions)). |
 | Failure while reading/decompressing/decoding the body | Surface it to the body reader or typed helper. Retry operates on the round trip and does not restart a response after body consumption begins. |
 

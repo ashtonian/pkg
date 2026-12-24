@@ -338,6 +338,50 @@ func ExampleNewRetryTransport() {
 	// attempts: 3
 }
 
+// Bounding each attempt leaves time to retry a server that accepts a request
+// and never answers.
+func ExampleWithAttemptTimeout() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) error {
+		client, err := httpx.NewStandard(
+			httpx.WithRetry(httpx.WithAttemptTimeout(9 * time.Second)),
+		)
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if errors.Is(err, httpx.ErrAttemptTimeout) {
+			fmt.Println("three attempts went unanswered for 9s each")
+		}
+		if err != nil {
+			return err
+		}
+		body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
+		err = errors.Join(readErr, resp.Body.Close())
+		if err != nil {
+			return err
+		}
+		fmt.Printf("HTTP %d: %s\n", resp.StatusCode, body)
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: HTTP 200: ok
+}
+
 // Wrapping an existing client's transport keeps the client's timeout,
 // redirect policy and cookie jar.
 func ExampleNewRetryTransport_existingClient() {
