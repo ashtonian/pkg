@@ -8,44 +8,57 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/ashtonian/pkg/httpx"
 )
 
-type trackedBody struct {
-	io.Reader
-	closed bool
-}
-
-func (b *trackedBody) Close() error { b.closed = true; return nil }
-
-func TestCheckResponseClosesAndChecksStatus(t *testing.T) {
-	decodeErr := errors.New("decode failure")
+func TestCheckResponse(t *testing.T) {
+	statusErr := &httpx.StatusError{Method: http.MethodGet, StatusCode: http.StatusUnauthorized}
 	for _, tc := range []struct {
 		name       string
 		status     int
 		requestErr error
-		wantErr    bool
+		wantText   string
 	}{
-		{"success", 200, nil, false}, {"status error", 401, nil, true}, {"decode error with response", 200, decodeErr, true},
+		{"the wanted status", http.StatusOK, nil, ""},
+		{"a failed status", http.StatusUnauthorized, statusErr, `unexpected HTTP 401 (want 200): {"message":"denied"}`},
+		{"another success", http.StatusAccepted, nil, "unexpected HTTP 202 (want 200)"},
+		{"a decoding error", http.StatusOK, errors.New("decode failure"), "decode failure"},
+		{"no response", 0, errors.New("connection refused"), "connection refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := &trackedBody{Reader: strings.NewReader(`{"message":"denied"}`)}
-			err := checkResponse(&http.Response{StatusCode: tc.status, Body: body}, tc.requestErr, http.StatusOK)
-			if (err != nil) != tc.wantErr || !body.closed {
-				t.Fatalf("error=%v, closed=%v", err, body.closed)
+			var resp *http.Response
+			if tc.status != 0 {
+				resp = &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(`{"message":"denied"}`))}
+			}
+			err := checkResponse(resp, tc.requestErr, http.StatusOK)
+			if tc.wantText == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("error = %v, want %q in it", err, tc.wantText)
 			}
 			if tc.requestErr != nil && !errors.Is(err, tc.requestErr) {
-				t.Fatal("lost original request error")
+				t.Fatal("lost the request's error")
 			}
 		})
 	}
 }
 
 func TestReadAPIError(t *testing.T) {
-	for _, requestErr := range []error{nil, errors.New("HTTP 404")} {
-		body := &trackedBody{Reader: strings.NewReader(`{"code":"NOT_FOUND","message":"user not found"}`)}
-		apiErr, err := readAPIError(&http.Response{StatusCode: 404, Body: body}, requestErr, http.StatusNotFound)
-		if err != nil || apiErr.Code != "NOT_FOUND" || !body.closed {
-			t.Fatalf("helper error %v: error body=%+v err=%v closed=%v", requestErr, apiErr, err, body.closed)
-		}
+	body := `{"code":"NOT_FOUND","message":"user not found"}`
+	resp := &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(body))}
+	apiErr, err := readAPIError(resp, nil, http.StatusNotFound)
+	if err != nil || apiErr.Code != "NOT_FOUND" {
+		t.Fatalf("accepted 404: %+v, %v", apiErr, err)
+	}
+
+	resp = &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader("bad gateway"))}
+	_, err = readAPIError(resp, nil, http.StatusNotFound)
+	if err == nil || !strings.Contains(err.Error(), "unexpected HTTP 502 (want 404): bad gateway") {
+		t.Fatalf("a 502 where a 404 was wanted: %v", err)
 	}
 }

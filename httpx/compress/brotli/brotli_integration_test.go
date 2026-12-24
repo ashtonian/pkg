@@ -110,10 +110,7 @@ func TestBrotliDecodedBodyLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
-	_, resp, err := httpx.Get[map[string]string](context.Background(), client, srv.URL, httpx.WithMaxResponseBytes(100))
-	if resp != nil {
-		defer resp.Body.Close()
-	}
+	_, _, err = httpx.Get[map[string]string](context.Background(), client, srv.URL, httpx.WithMaxResponseBytes(100))
 	if !errors.Is(err, httpx.ErrResponseTooLarge) {
 		t.Fatalf("decompressed limit: %v", err)
 	}

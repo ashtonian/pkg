@@ -65,15 +65,8 @@ func Example() {
 		if err != nil {
 			return err
 		}
-		user, resp, err := httpx.Do[User](client, req, httpx.WithResponseCodecs(msgpack.Codec))
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
-		}
+		user, _, err := httpx.Do[User](client, req, httpx.WithResponseCodecs(msgpack.Codec))
 		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("saving user: HTTP %d", resp.StatusCode)
 			return err
 		}
 		fmt.Println(user.Name)
@@ -107,16 +100,9 @@ func Example_nativeCodec() {
 	endpoint := server.URL
 
 	run := func(ctx context.Context) error {
-		attachment, resp, err := httpx.Get[Attachment](ctx, client, endpoint,
+		attachment, _, err := httpx.Get[Attachment](ctx, client, endpoint,
 			httpx.WithResponseCodecs(msgpack.NativeCodec))
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }()
-		}
 		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("getting attachment: HTTP %d", resp.StatusCode)
 			return err
 		}
 		fmt.Printf("%s: %d bytes, secret %q\n", attachment.Name, len(attachment.Data), attachment.Secret)

@@ -66,9 +66,6 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, resp, err := httpx.Do[*wrapperspb.StringValue](srv.Client(), req, httpx.WithResponseCodecs(proto.Codec))
-	if resp != nil {
-		defer resp.Body.Close()
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +101,7 @@ func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 		Name string `json:"name"`
 	}
 
-	plain, resp, err := httpx.Get[item](ctx, srv.Client(), srv.URL)
-	closeErr := closeBody(resp)
-	if closeErr != nil {
-		t.Fatal(closeErr)
-	}
+	plain, _, err := httpx.Get[item](ctx, srv.Client(), srv.URL)
 	if err != nil || plain.Name != "item" {
 		t.Fatalf("a call that selects no codec was sent protobuf: %+v, %v", plain, err)
 	}
@@ -119,19 +112,19 @@ func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 	errs := make(chan error, 40)
 	for range 20 {
 		wg.Go(func() {
-			v, resp, err := httpx.Get[item](ctx, srv.Client(), srv.URL, jsonOnly)
+			v, _, err := httpx.Get[item](ctx, srv.Client(), srv.URL, jsonOnly)
 			if err == nil && v.Name != "item" {
 				err = fmt.Errorf("DTO %+v", v)
 			}
-			errs <- errors.Join(err, closeBody(resp))
+			errs <- err
 		})
 		wg.Go(func() {
-			msg, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL, protobufOnly)
+			msg, _, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL, protobufOnly)
 			matched := err == nil && msg.GetValue() != "item"
 			if matched {
 				err = fmt.Errorf("message %v", msg)
 			}
-			errs <- errors.Join(err, closeBody(resp))
+			errs <- err
 		})
 	}
 	wg.Wait()
@@ -141,16 +134,6 @@ func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-}
-
-// closeBody closes the body of a response a typed helper returned, which it
-// returns alongside a decode error too.
-func closeBody(resp *http.Response) error {
-	if resp == nil {
-		return nil
-	}
-	err := resp.Body.Close()
-	return err
 }
 
 // A protobuf endpoint that selects proto.Codec refuses an answer in another
@@ -175,22 +158,14 @@ func TestProtobufEndpointsSelectTheCodec(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	msg, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL+"/json")
-	closeErr := closeBody(resp)
-	if closeErr != nil {
-		t.Fatal(closeErr)
-	}
+	msg, _, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL+"/json")
 	value := msg.GetValue()
 	if err != nil || value != "" {
 		t.Fatalf("without a selection a JSON answer decodes silently: %v, %v", msg, err)
 	}
 
 	protobufOnly := httpx.WithResponseCodecs(proto.Codec)
-	_, resp, err = httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL+"/json", protobufOnly)
-	closeErr = closeBody(resp)
-	if closeErr != nil {
-		t.Fatal(closeErr)
-	}
+	_, _, err = httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL+"/json", protobufOnly)
 	if !errors.Is(err, httpx.ErrNoCodec) {
 		t.Fatalf("selected protobuf, JSON answer: %v", err)
 	}
@@ -198,11 +173,7 @@ func TestProtobufEndpointsSelectTheCodec(t *testing.T) {
 	type item struct {
 		Name string `json:"name"`
 	}
-	_, resp, err = httpx.Get[item](ctx, srv.Client(), srv.URL+"/protobuf", protobufOnly)
-	closeErr = closeBody(resp)
-	if closeErr != nil {
-		t.Fatal(closeErr)
-	}
+	_, _, err = httpx.Get[item](ctx, srv.Client(), srv.URL+"/protobuf", protobufOnly)
 	if err == nil {
 		t.Fatal("plain type, protobuf answer: no error")
 	}

@@ -10,7 +10,7 @@
 //	if err != nil {
 //		return err
 //	}
-//	reply, resp, err := httpx.Do[*pb.Reply](client, req, httpx.WithResponseCodecs(proto.Codec))
+//	reply, _, err := httpx.Do[*pb.Reply](client, req, httpx.WithResponseCodecs(proto.Codec))
 package proto
 
 import (

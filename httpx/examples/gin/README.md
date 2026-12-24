@@ -34,12 +34,12 @@ The client prints the demonstration to standard output. Both programs log JSON t
 | Compression | The server honors gzip quality values and varies by `Accept-Encoding`. The client's compression layer decodes the body and removes `Content-Encoding`, so the client prints `resp.Uncompressed` to show the decoding. Weak ETags identify the same representation across gzip and identity encoding. |
 | Conditional requests | The server compares `If-None-Match` weakly, as RFC 9110 requires: `W/"a"` and `"a"` match, a list may name several tags, and `*` matches any representation. |
 | CRUD and 204 | The typed helpers decode any 2xx answer; the client uses the decoded POST and PUT values only after checking for the exact status. DELETE checks 204. |
-| Structured errors | The client checks the status before `err`, bounds error bodies, and decodes 401/404 responses into `APIError`. |
+| Structured errors | The client accepts the 401 and the 404 it provokes with `WithAcceptedStatus` and decodes their bodies into `APIError`. Any other failed status is an error, which the client reports with up to 16 KiB of the body. |
 | Safe retries | The flaky GET fails every third attempt. Retry recovers it; POST is not automatically replayed without a server-supported idempotency contract. |
 | Concurrent work | Twenty requests share a limiter, per-origin rate limit, and circuit breaker. All errors are collected and reported. |
 | Hooks | Logging, cache, retry, and metrics hooks show the request path through an injected JSON `slog` logger. Logging hooks receive redacted snapshots; other hooks receive live requests. |
 
-The client closes every returned body, including a response returned together with a decode error, and closes idle connections on completion. The server stores copied snapshots so JSON rendering can run concurrently with updates without races. Collection ordering and ETags stay stable until the data changes.
+The typed helpers return with each body read and closed, so the client closes only its idle connections on completion. The server stores copied snapshots so JSON rendering can run concurrently with updates without races. Collection ordering and ETags stay stable until the data changes.
 
 ## Configuration
 

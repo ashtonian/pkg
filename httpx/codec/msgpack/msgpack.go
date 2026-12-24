@@ -9,7 +9,7 @@
 //	if err != nil {
 //		return err
 //	}
-//	reply, resp, err := httpx.Do[Reply](client, req, httpx.WithResponseCodecs(msgpack.Codec))
+//	reply, _, err := httpx.Do[Reply](client, req, httpx.WithResponseCodecs(msgpack.Codec))
 package msgpack
 
 import (

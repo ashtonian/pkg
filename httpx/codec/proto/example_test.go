@@ -58,15 +58,8 @@ func Example() {
 		if err != nil {
 			return err
 		}
-		reply, resp, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(proto.Codec))
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
-		}
+		reply, _, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(proto.Codec))
 		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("greeting: HTTP %d", resp.StatusCode)
 			return err
 		}
 		fmt.Println(reply.GetValue())
@@ -95,9 +88,6 @@ func Example_rejectOtherMediaTypes() {
 	run := func(ctx context.Context) error {
 		reply, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, client, endpoint,
 			httpx.WithResponseCodecs(proto.Codec))
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }()
-		}
 		if errors.Is(err, httpx.ErrNoCodec) {
 			err = fmt.Errorf("getting greeting: %s is not protobuf: %w", resp.Header.Get("Content-Type"), err)
 			return err

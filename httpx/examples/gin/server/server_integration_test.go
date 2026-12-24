@@ -118,16 +118,10 @@ func TestGinHTTPXCacheRetryAndConcurrentCRUD(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	user, resp, err := httpx.Get[User](ctx, client, srv.URL+"/api/users/1")
-	if resp != nil {
-		defer resp.Body.Close()
-	}
 	if err != nil || resp.StatusCode != http.StatusOK || user.Name != "Alice" {
 		t.Fatalf("initial get: %+v %v", user, err)
 	}
 	_, resp, err = httpx.Get[User](ctx, client, srv.URL+"/api/users/1")
-	if resp != nil {
-		defer resp.Body.Close()
-	}
 	if err != nil || !strings.Contains(resp.Header.Get("Cache-Status"), "; hit") {
 		t.Fatalf("cache hit: %v %v", resp, err)
 	}
