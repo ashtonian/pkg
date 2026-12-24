@@ -56,24 +56,24 @@ func (s *Schema) WalkValue(root any, fn ValueVisitor, options ...WalkOption) err
 func (s *Schema) WalkValueReflect(root reflect.Value, fn ValueVisitor, options ...WalkOption) error {
 	matched := !root.IsValid() || root.Type() != s.Type()
 	if matched {
-		err := failure("walkvalue", ErrType, s.Type(), emptyPath, -1, nil)
+		err := failure("walkvalue", ErrType, s.Type(), emptyPath, -1, refusedValueRoot(root, s.Type()))
 		return err
 	}
-	settings, err := walkOptions(options)
-	if err != nil {
-		err = failure("walkvalue", err, s.Type(), emptyPath, -1, nil)
+	settings, kind, cause := walkOptions(options)
+	if kind != nil {
+		err := failure("walkvalue", kind, s.Type(), emptyPath, -1, cause)
 		return err
 	}
 	if settings.declared {
-		err = failure("walkvalue", ErrType, s.Type(), emptyPath, -1, errDeclaredValueWalk)
+		err := failure("walkvalue", ErrType, s.Type(), emptyPath, -1, errDeclaredValueWalk)
 		return err
 	}
 	if fn == nil {
-		err = failure("walkvalue", ErrType, s.Type(), emptyPath, -1, nil)
+		err := failure("walkvalue", ErrType, s.Type(), emptyPath, -1, errNilVisitor)
 		return err
 	}
 	w := valueWalk{schema: s, settings: settings, fn: fn, active: make(map[valueID]bool)}
-	err = w.visit(root, s.root, nil, emptyPath, 0)
+	err := w.visit(root, s.root, nil, emptyPath, 0)
 	if err == errWalkStopped {
 		return nil
 	}
@@ -125,7 +125,7 @@ func (w *valueWalk) emit(v reflect.Value, shape *Shape, field *Field, p path.Pat
 		if err == errWalkStopped {
 			return control, err
 		}
-		err = failure("walkvalue", err, shape.typ, p, p.Len()-1, nil)
+		err = failure("walkvalue", ErrType, shape.typ, p, p.Len()-1, err)
 		return control, err
 	}
 	return control, nil

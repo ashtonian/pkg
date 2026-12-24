@@ -10,6 +10,8 @@ import (
 // The causes New gives for an option it refuses. Each names the option, since
 // the error it is wrapped in cannot.
 var (
+	errNoEngine           = errors.New("the Engine is nil or was not made by New")
+	errNoType             = errors.New("the type is nil; an untyped nil root has none")
 	errNilOption          = errors.New("a nil Option")
 	errNilResolver        = errors.New("WithFieldResolver: the resolver is nil")
 	errNilClassifier      = errors.New("WithAtomicType: the function is nil")
@@ -356,8 +358,12 @@ func (e *Engine) Compile[T any]() (*Schema, error) {
 // only once complete, the first one kept, and a lookup of a kept type takes
 // no lock. Recursive construction never waits on an unfinished cache entry.
 func (e *Engine) CompileType(t reflect.Type) (*Schema, error) {
-	if e == nil || e.schemas == nil || t == nil {
-		err := failure("compile", ErrType, t, emptyPath, -1, nil)
+	if e == nil || e.schemas == nil {
+		err := failure("compile", ErrType, t, emptyPath, -1, errNoEngine)
+		return nil, err
+	}
+	if t == nil {
+		err := failure("compile", ErrType, nil, emptyPath, -1, errNoType)
 		return nil, err
 	}
 	cached, ok := e.schemas.load(t)

@@ -77,6 +77,8 @@ func (s *Schema) At(shape *Shape) (*Schema, error) {
 	return scoped, nil
 }
 
+var errNoFields = errors.New("the root is not a struct, so it has no fields to name")
+
 // AccessName returns a cached accessor for one visible root field by its name
 // or alias, following non-atomic root pointers. The name is literal: "a.b"
 // selects a field named "a.b", not a nested path. Use [Schema.ResolveText] for
@@ -94,7 +96,7 @@ func (s *Schema) AccessName(name string) (*Accessor, error) {
 	}
 	kind := owner.Kind()
 	if kind != reflect.Struct {
-		err = failure("resolve", ErrType, s.Type(), emptyPath, -1, nil)
+		err = failure("resolve", ErrType, s.Type(), emptyPath, -1, errNoFields)
 		return nil, err
 	}
 	field, ok := owner.Lookup(name)
