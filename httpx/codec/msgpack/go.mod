@@ -3,7 +3,7 @@ module github.com/ashtonian/pkg/httpx/codec/msgpack
 go 1.26.0
 
 require (
-	github.com/ashtonian/pkg/httpx v0.7.1
+	github.com/ashtonian/pkg/httpx v0.8.0
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 )
 
