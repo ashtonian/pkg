@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.10.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.9.0...config/kongprovider/v0.10.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** the struct tag koanf:"..." is now config:"...", and a field tagged koanf alone fails with ErrSchema. Rename it in every config struct, then run the tests. The command is safe to run twice; leave out structs that koanf itself decodes, or give those both tags. `grep -rl 'koanf:"' --include='*.go' . | xargs perl -pi -e 's/\bkoanf:"/config:"/g'`
+* **config:** reload.New and reload.NewFunc take a *slog.Logger after the loader or load function, and a nil one fails with ErrOption. reload.WithLogger is gone: pass its logger there. A load without config.WithLogger logs nothing instead of writing to slog.Default(). With kongprovider, a command that uses LoadReloader or BindReloader needs config.WithLogger among its options. For silence, pass slog.New(slog.DiscardHandler).
+* **config:** a variable under the WithEnvPrefix prefix that names no key fails the load with ErrValidation. Claim the variables other programs read under the prefix with WithVariablesOf, WithKnownVariables or WithVariableFilter, or accept every one with WithAllowUnknownKeys. In Kubernetes, a Service named like the prefix sets such variables in its namespace's pods unless they set enableServiceLinks to false.
+
+### Features
+
+* **config:** name the struct tag config ([#719](https://github.com/ashtonian/pkg/issues/719)) ([2a0dc78](https://github.com/ashtonian/pkg/commit/2a0dc78c50deac263e22523b665e3750e3dbf09d))
+
+
+### Bug Fixes
+
+* **config:** an unknown environment variable fails the load ([#716](https://github.com/ashtonian/pkg/issues/716)) ([92468b6](https://github.com/ashtonian/pkg/commit/92468b6eb40892f6ec1cad697fb2507336680f44))
+* **config:** log only to a logger that was given ([#718](https://github.com/ashtonian/pkg/issues/718)) ([1617455](https://github.com/ashtonian/pkg/commit/1617455f5a4eeba7eae2b325198cbd7b29bbe034))
+
 ## [0.9.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.8.0...config/kongprovider/v0.9.0) (2026-12-23)
 
 

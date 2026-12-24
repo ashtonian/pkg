@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/onepassword/v0.2.0...onepassword/v0.3.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** the struct tag koanf:"..." is now config:"...", and a field tagged koanf alone fails with ErrSchema. Rename it in every config struct, then run the tests. The command is safe to run twice; leave out structs that koanf itself decodes, or give those both tags. `grep -rl 'koanf:"' --include='*.go' . | xargs perl -pi -e 's/\bkoanf:"/config:"/g'`
+
+### Features
+
+* **config:** name the struct tag config ([#719](https://github.com/ashtonian/pkg/issues/719)) ([2a0dc78](https://github.com/ashtonian/pkg/commit/2a0dc78c50deac263e22523b665e3750e3dbf09d))
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/onepassword/v0.1.0...onepassword/v0.2.0) (2026-12-21)
 
 

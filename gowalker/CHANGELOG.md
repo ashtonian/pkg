@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.0](https://github.com/ashtonian/pkg/compare/gowalker/v0.10.2...gowalker/v0.11.0) (2026-12-24)
+
+
+### Features
+
+* **gowalker:** read what an interface holds with GetAs ([#725](https://github.com/ashtonian/pkg/issues/725)) ([aa22710](https://github.com/ashtonian/pkg/commit/aa22710d83ddeab0cbd0aac0e2a83e767fdffb30))
+
+
+### Bug Fixes
+
+* **gowalker:** name the option New refuses and the type Set refuses ([#720](https://github.com/ashtonian/pkg/issues/720)) ([b3f0f27](https://github.com/ashtonian/pkg/commit/b3f0f2704c3d2de64e056df619599f818b9a6fa5)), refs [#687](https://github.com/ashtonian/pkg/issues/687)
+* **gowalker:** name the root, option or visitor a call refuses ([#731](https://github.com/ashtonian/pkg/issues/731)) ([643d6a7](https://github.com/ashtonian/pkg/commit/643d6a7a20197d0597ca42c6f51cededafecc99b))
+
 ## [0.10.2](https://github.com/ashtonian/pkg/compare/gowalker/v0.10.1...gowalker/v0.10.2) (2026-12-21)
 
 

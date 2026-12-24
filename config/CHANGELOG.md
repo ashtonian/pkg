@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.19.0](https://github.com/ashtonian/pkg/compare/config/v0.18.0...config/v0.19.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** an unquoted integer in a YAML file is read by its field's type, as a quoted one is. port: 010 is 10, no longer 8; mode: 420 is mode 0420, no longer 0644; mode: 800 fails the load. Write a file mode in octal, as 0644 or 644. A nested key keeps its text: 010, 0x10, 1.10, True or a date is no longer the key YAML makes of it. JSON files load as before. inspect.Tree, TreeFunc and RedactedTree give an fs.FileMode as "0644", no longer as a number.
+* **config:** the struct tag koanf:"..." is now config:"...", and a field tagged koanf alone fails with ErrSchema. Rename it in every config struct, then run the tests. The command is safe to run twice; leave out structs that koanf itself decodes, or give those both tags. `grep -rl 'koanf:"' --include='*.go' . | xargs perl -pi -e 's/\bkoanf:"/config:"/g'`
+* **config:** reload.New and reload.NewFunc take a *slog.Logger after the loader or load function, and a nil one fails with ErrOption. reload.WithLogger is gone: pass its logger there. A load without config.WithLogger logs nothing instead of writing to slog.Default(). With kongprovider, a command that uses LoadReloader or BindReloader needs config.WithLogger among its options. For silence, pass slog.New(slog.DiscardHandler).
+* **config:** a load whose config type has a secret tag that isn't ,optional fails with ErrSecretProvider when it has no WithSecretPopulator, Decode included. Add a populator, which a test can back with a map, or mark the tag ,optional to take the value from the sources. SecretsFrom fails on a secret tag inside a ,remain field.
+* **config:** a variable under the WithEnvPrefix prefix that names no key fails the load with ErrValidation. Claim the variables other programs read under the prefix with WithVariablesOf, WithKnownVariables or WithVariableFilter, or accept every one with WithAllowUnknownKeys. In Kubernetes, a Service named like the prefix sets such variables in its namespace's pods unless they set enableServiceLinks to false.
+* **config:** a key with nothing after it in a YAML config file no longer sets the zero value, and no longer makes a map entry. Write null to clear a value, or {} for a map entry that takes its defaults.
+* **config:** a file, provider map or Decode input that loaded a changed value now fails with ErrValidation. Write a duration with its unit (`30s`), a bool as `true` or `false`, and quote digits, `true` and `false` meant for a string, a list of strings or a map's string values. A number out of its field's range, or with a fraction where the field is an integer, is refused. A json.Number no longer sets a time.Duration as nanoseconds. A WithDecodeHook hook still sees the value first and can keep a conversion.
+* **config:** the keys and variables beneath a url.URL, such as api.host and APP_API_HOST, no longer exist, and a map set for one fails the load. Set the URL as text: api: https://example.com/v1, or APP_API.
+* **config:** integer text with a leading zero is decimal, not octal, in values and in map keys; text for an fs.FileMode is octal without the zero; empty text for a number or a bool, and a float that is NaN or an infinity, fail the load.
+* **config:** an environment variable set to nothing no longer sets zero, false, an empty string or an empty list; the default or a lower source's value stays. To empty a string or a list that has a default, set it in a file.
+* **config:** a load refuses a config type with a config tag on an unexported field: export the field, drop the tag, or tag it koanf:"-". Functions that take the config type as a type parameter refuse a pointer to it, and Fields and DefaultsFromTags return nothing for one: pass the struct type.
+* **config:** a YAML config file holding more than one document fails the load with ErrFileParse, an empty document after a trailing --- included. Give each document a file of its own and list them in WithFiles.
+
+### Features
+
+* **config:** export the YAML parser for providers of YAML bytes ([#732](https://github.com/ashtonian/pkg/issues/732)) ([d6eacce](https://github.com/ashtonian/pkg/commit/d6eacce2b67b93ce983a710ae3044e67d0af3800))
+* **config:** name the struct tag config ([#719](https://github.com/ashtonian/pkg/issues/719)) ([2a0dc78](https://github.com/ashtonian/pkg/commit/2a0dc78c50deac263e22523b665e3750e3dbf09d))
+
+
+### Bug Fixes
+
+* **config:** a secret tag with no populator fails the load ([#717](https://github.com/ashtonian/pkg/issues/717)) ([a37654f](https://github.com/ashtonian/pkg/commit/a37654f2b0d368962dbd94d56cae1388be5caac7))
+* **config:** an empty variable is not set, and a field's type reads number text ([#713](https://github.com/ashtonian/pkg/issues/713)) ([a2ad397](https://github.com/ashtonian/pkg/commit/a2ad397908322111ddbdb54bdba937fbc4883782))
+* **config:** an empty YAML value sets nothing ([#715](https://github.com/ashtonian/pkg/issues/715)) ([98a589d](https://github.com/ashtonian/pkg/commit/98a589db44508c323602ac1cf2bd32d8f466af08))
+* **config:** an unknown environment variable fails the load ([#716](https://github.com/ashtonian/pkg/issues/716)) ([92468b6](https://github.com/ashtonian/pkg/commit/92468b6eb40892f6ec1cad697fb2507336680f44))
+* **config:** drop koanf from the module's requirements ([#708](https://github.com/ashtonian/pkg/issues/708)) ([e4316c2](https://github.com/ashtonian/pkg/commit/e4316c2e89495ddd75cbff177ac4b8707cfb1ad1))
+* **config:** load url.URL and time.Location from text, and redact more credential names ([#714](https://github.com/ashtonian/pkg/issues/714)) ([733f960](https://github.com/ashtonian/pkg/commit/733f960cd0a0a64b47ab2f505f1e2a19811ffc76)), refs [#697](https://github.com/ashtonian/pkg/issues/697) [#698](https://github.com/ashtonian/pkg/issues/698)
+* **config:** log only to a logger that was given ([#718](https://github.com/ashtonian/pkg/issues/718)) ([1617455](https://github.com/ashtonian/pkg/commit/1617455f5a4eeba7eae2b325198cbd7b29bbe034))
+* **config:** name load mistakes that passed silently, and accept top-level x- keys ([#711](https://github.com/ashtonian/pkg/issues/711)) ([649f1fe](https://github.com/ashtonian/pkg/commit/649f1fe470fbf43508dba1c85e6e30d57737a69b)), refs [#699](https://github.com/ashtonian/pkg/issues/699) [#700](https://github.com/ashtonian/pkg/issues/700)
+* **config:** read a YAML file's integers and keys as the text it writes ([#728](https://github.com/ashtonian/pkg/issues/728)) ([8e08c98](https://github.com/ashtonian/pkg/commit/8e08c98563a5244ae083528adf225fe2ffca5b49))
+* **config:** redact a credential name whose acronym runs into its last word ([#722](https://github.com/ashtonian/pkg/issues/722)) ([cebb001](https://github.com/ashtonian/pkg/commit/cebb001740ed629a6cba7017c0d3edea71383b0e))
+* **config:** refuse a number or bool its field cannot hold ([#712](https://github.com/ashtonian/pkg/issues/712)) ([5f6af80](https://github.com/ashtonian/pkg/commit/5f6af8050d77efd10dff1babbbbd166b3397e2ce))
+
 ## [0.18.0](https://github.com/ashtonian/pkg/compare/config/v0.17.0...config/v0.18.0) (2026-12-23)
 
 
