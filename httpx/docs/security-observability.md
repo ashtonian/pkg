@@ -40,17 +40,56 @@ or tenant boundaries.
 
 `NewLoggingTransport` hands a `LoggingHook` detached, bodiless snapshots.
 The client-builder equivalent is `WithLogging`. Default
-redaction covers authorization, cookies, common API-key/token headers,
-credential query parameters, URL userinfo and fragments. `Referer`, `Location`
+redaction covers headers and query parameters [named like a
+credential](#credential-names), URL userinfo and fragments. `Referer`, `Location`
 and `Content-Location` receive URL redaction too, as do request URLs,
 `url.Error` URLs and HTTP(S) URLs found in error text. Request redirect objects,
-response bodies and TLS state are excluded. The caller receives the original
-transport error for programmatic inspection. Hooks receive a detached sanitized
+response bodies and TLS state are excluded. Hooks receive a detached sanitized
 error with no original cause available through `errors.Unwrap` or `errors.As`.
 
-Extend the defaults with `WithSensitiveHeaders` and
-`WithSensitiveQueryParams` for application-specific secret names. Use
-`WithURLRedactor` for private path components such as account IDs, download
+**The caller's error is not redacted.** The caller receives the original
+transport error for programmatic inspection. From an `http.Client` that is a
+`*url.Error`, whose text holds the request URL with its whole query string, so
+logging `err` after a failed request logs `?token=…`. Log the hook's record of
+the failure instead. To log the error itself, drop the URL first: take the
+`*url.Error` with `errors.AsType` or `errors.As` and log its `Err` field. That
+can still quote a redirect's `Location` when net/http could not parse it.
+
+### Credential names
+
+A header or query parameter is redacted when one of the words of its name is a
+credential word or its plural: `X-Vault-Token`, `Api-Key`, `clientSecret`,
+`?jwt=`. The credential words are `password`, `passwd`, `pwd`, `pass`,
+`passphrase`, `secret`, `token`, `key`, `apikey`, `accesskey`, `secretkey`,
+`privatekey`, `credential`, `cred`, `auth`, `authorization`, `private`, `dsn`,
+`jwt`, `bearer`, `webhook`, `signature`, `hmac`, `sas`, `salt`, `otp`, `totp`,
+`passcode`, `pin`, `license`, `assertion`, `sig`, `session`, `sessionid`, `sid`
+and `cookie`. The query parameter `code` is redacted too, as a whole name only:
+`status_code` stays readable.
+
+- **Words.** A name splits at every character that is neither a letter nor a
+  digit, where letters meet digits, and where its case changes: `AWSAccessKeyId`
+  is *aws access key id*. `monkey`, `author` and `keyspace` only contain a
+  credential word, so they stay readable.
+- **Names run together.** One that ends with a credential word of five letters
+  or more matches (`X-Csrftoken`, `JSESSIONID`). One that ends with a shorter
+  word does not. Go rewrites a header's name to `X-Authkey` however the code
+  spells it, so name such a header with `WithSensitiveHeaders("X-AuthKey")`.
+- **Shown by default.** The rule never redacts `Idempotency-Key` and
+  `Access-Control-Allow-Credentials`. The first is what traces a retry through
+  the logs.
+- **Hidden by mistake.** The rule leans towards redacting: a value wrongly
+  hidden costs a debugging session, one wrongly shown costs a credential. Show a
+  header or parameter it hides, such as `X-Cache-Key` or a `pageToken` cursor,
+  with `WithLoggedHeaders` or `WithLoggedQueryParams`.
+- **Missed.** Add an application's own names with `WithSensitiveHeaders` and
+  `WithSensitiveQueryParams`, which win over the two options above whatever
+  their order. So do the names in those options' [defaults](reference.md#metrics-and-logging),
+  `Authorization` and `Cookie` among them: no option shows one.
+
+### Private paths
+
+Use `WithURLRedactor` for private path components such as account IDs, download
 blob IDs, notification topics or webhook tokens:
 
 ```go

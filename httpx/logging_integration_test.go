@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +57,75 @@ func TestLoggingTransportThroughClient(t *testing.T) {
 	setCookie := hook.resp.Header.Get("Set-Cookie")
 	if setCookie != Redacted {
 		t.Errorf("response snapshot not redacted: %v", hook.resp.Header)
+	}
+}
+
+// No vendor's credential header or query parameter reaches the hook in clear,
+// on the request, on the response or in the error of a failed one.
+func TestLoggingRedactsCredentialNamesThroughClient(t *testing.T) {
+	headers := []string{
+		"Api-Key", "X-Goog-Api-Key", "Private-Token", "X-Vault-Token", "X-Gitlab-Token", "X-Auth-Key",
+		"X-Upstream-Authorization", "X-Session-Id", "X-Client-Secret", "X-Signature",
+	}
+	const query = "/?auth=CLEAR&jwt=CLEAR&session=CLEAR&sessionid=CLEAR&assertion=CLEAR&id=42"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range headers {
+			got := r.Header.Get(name)
+			if got != "CLEAR" {
+				t.Errorf("the origin received %s = %q, want it unchanged", name, got)
+			}
+		}
+		uri := r.URL.RequestURI()
+		if uri != query {
+			t.Errorf("the origin received %s, want %s", uri, query)
+		}
+		w.Header().Set("X-Next-Session-Token", "CLEAR")
+	}))
+	defer server.Close()
+
+	var entries []LogEntry
+	client := must(NewClient(
+		WithTimeout(5*time.Second),
+		WithLogging(&StructuredLoggingHook{LogFunc: func(e LogEntry) { entries = append(entries, e) }}),
+	))
+	defer client.CloseIdleConnections()
+
+	for _, target := range []string{server.URL, "http://127.0.0.1:1"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range headers {
+			req.Header.Set(name, "CLEAR")
+		}
+		resp, err := client.Do(req)
+		if resp != nil {
+			closeErr := resp.Body.Close()
+			if closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+		reachable := target == server.URL
+		if reachable != (err == nil) {
+			t.Fatalf("GET %s: %v", target, err)
+		}
+	}
+
+	if len(entries) != 4 {
+		t.Fatalf("got %d entries, want a request and a response entry for each target", len(entries))
+	}
+	for _, e := range entries {
+		if strings.Contains(e.URL, "CLEAR") || strings.Contains(e.Error, "CLEAR") {
+			t.Errorf("%s entry logs a credential query parameter: url=%s error=%s", e.Type, e.URL, e.Error)
+		}
+		if !strings.Contains(e.URL, "id=42") {
+			t.Errorf("%s entry hides an ordinary query parameter: %s", e.Type, e.URL)
+		}
+		for name, value := range e.Headers {
+			if strings.Contains(value, "CLEAR") {
+				t.Errorf("%s entry logs header %s in clear", e.Type, name)
+			}
+		}
 	}
 }
 

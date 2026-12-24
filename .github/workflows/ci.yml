@@ -158,6 +158,7 @@ jobs:
             !config/docs/schema.md
             gowalker/docs/**/*.md
             httpx/docs/**/*.md
+            !httpx/docs/security-observability.md
             .release-please-manifest.json
             release-please-config.json
             tools/check-*
@@ -175,6 +176,7 @@ jobs:
               "config/examples/quickstart/main.go": ["./config"],
               "config/kongprovider/examples/**": ["./config/kongprovider"],
               "httpx/codec/msgpack/native/example_test.go": ["./httpx/codec/msgpack"],
+              "httpx/docs/security-observability.md": ["./httpx"],
               "httpx/examples/quickstart/main.go": ["./httpx"]
             }
       # Release checks follow the module trees a change touches; that map is
