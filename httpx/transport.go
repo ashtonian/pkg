@@ -99,7 +99,8 @@ const (
 	// RetryCauseNetwork — network-level error (connection reset,
 	// connection refused, broken pipe, EOF).
 	RetryCauseNetwork RetryCause = "network"
-	// RetryCauseTimeout — net.Error.Timeout() was true.
+	// RetryCauseTimeout — net.Error.Timeout() was true: a dial, TLS
+	// handshake or response header timeout, or WithAttemptTimeout's.
 	RetryCauseTimeout RetryCause = "timeout"
 	// RetryCauseUnknown — retryIf returned true but the cause didn't
 	// match any of the above. Caller's custom retry condition.

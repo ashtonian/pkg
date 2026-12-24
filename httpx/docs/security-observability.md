@@ -107,6 +107,8 @@ credential values, user IDs and arbitrary origin names.
 | `ErrCircuitOpen` | Origin state, recent failure classifications and transition callbacks |
 | `ErrRateLimited` | Attempt rate including retries/hedges, burst and `WithWait` |
 | `ErrLimiterTimeout` | Whether callers close response bodies; slot acquisition deadline |
+| `ErrAttemptTimeout` | Origin latency against `WithAttemptTimeout`; time spent waiting for a limiter slot or rate token counts too |
+| A stalled origin is never retried | Whether `WithAttemptTimeout` is set and leaves room for every attempt within the client timeout |
 | POST/PATCH did not retry | Server-supported idempotency key, safe replay policy and body availability |
 | Unexpected cached value | Effective authority, all identity dimensions, `Vary`, freshness and `Cache-Status` |
 | `ErrResponseTooLarge` | Decoded response size; use a deliberate larger bound or stream it |

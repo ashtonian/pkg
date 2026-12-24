@@ -46,6 +46,10 @@ func TestConstructorsRejectInvalidConfig(t *testing.T) {
 			return err
 		}},
 		{"retry jitter above one", func() error { _, err := NewRetryTransport(base, WithJitter(2)); return err }},
+		{"retry negative attempt timeout", func() error {
+			_, err := NewRetryTransport(base, WithAttemptTimeout(-time.Second))
+			return err
+		}},
 		{"retry nil condition", func() error { _, err := NewRetryTransport(base, WithRetryIf(nil)); return err }},
 		{"retry non-status code", func() error { _, err := NewRetryTransport(base, WithRetryOn(42)); return err }},
 

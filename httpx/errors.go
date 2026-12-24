@@ -10,6 +10,10 @@ var (
 	// ErrCircuitOpen is returned when the circuit breaker is open.
 	ErrCircuitOpen = errors.New("httpx: circuit breaker is open")
 
+	// ErrAttemptTimeout is returned when the last attempt of a request outlasts
+	// WithAttemptTimeout.
+	ErrAttemptTimeout = errors.New("httpx: attempt timeout")
+
 	// ErrLimiterTimeout is returned when acquiring a slot times out.
 	ErrLimiterTimeout = errors.New("httpx: limiter acquire timeout")
 

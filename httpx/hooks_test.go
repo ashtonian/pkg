@@ -102,6 +102,13 @@ func (h *causeHook) OnRetryCause(_ *http.Request, _ int, cause RetryCause, _ err
 	h.mu.Unlock()
 }
 
+func (h *causeHook) recorded() []RetryCause {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	causes := slices.Clone(h.causes)
+	return causes
+}
+
 func TestMultiHookForwardsRetryCauses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		causes, plain := &causeHook{}, &CountingHook{}
@@ -111,10 +118,9 @@ func TestMultiHookForwardsRetryCauses(t *testing.T) {
 			WithMetrics(NewMultiHook(causes, nil, plain)),
 		))
 		getTwice(t, c)
-		causes.mu.Lock()
-		defer causes.mu.Unlock()
-		if !slices.Equal(causes.causes, []RetryCause{RetryCauseStatus}) {
-			t.Fatalf("causes = %v, want [status]", causes.causes)
+		got := causes.recorded()
+		if !slices.Equal(got, []RetryCause{RetryCauseStatus}) {
+			t.Fatalf("causes = %v, want [status]", got)
 		}
 		unexpected := causes.Retries.Load() != 1 || plain.Retries.Load() != 1
 		if unexpected {

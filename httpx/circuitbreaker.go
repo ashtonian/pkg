@@ -99,8 +99,9 @@ type CircuitOption func(*CircuitTransport)
 // Defaults: DefaultFailureThreshold, DefaultSuccessThreshold,
 // DefaultOpenTimeout, DefaultMaxOrigins breakers; any error, nil response or
 // 5xx from the wrapped transport is a failure, except caller cancellation.
-// Deadline errors count as failures. Put local admission layers outside the
-// breaker to keep their refusals out of these outcomes.
+// Deadline errors and WithAttemptTimeout's count as failures. Put local
+// admission layers outside the breaker to keep their refusals out of these
+// outcomes.
 func NewCircuitTransport(base http.RoundTripper, opts ...CircuitOption) (*CircuitTransport, error) {
 	if base == nil {
 		err := invalidConfig("circuit breaker: base transport is nil")
@@ -280,10 +281,13 @@ func (t *CircuitTransport) complete(done func(error), outcome error) {
 
 // outcome classifies a completed request for its breaker. A caller's
 // cancellation says nothing about the origin's health; a caller's deadline
-// expiring does, and counts as a failure.
+// expiring does, and counts as a failure, as does WithAttemptTimeout's, which
+// cancels the attempt's context.
 func (t *CircuitTransport) outcome(req *http.Request, resp *http.Response, err error) error {
-	matched := errors.Is(err, ErrDestinationRefused) || (err != nil && errors.Is(req.Context().Err(), context.Canceled))
-	if matched {
+	ctx := req.Context()
+	cancelled := errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), ErrAttemptTimeout)
+	excluded := errors.Is(err, ErrDestinationRefused) || (err != nil && cancelled)
+	if excluded {
 		return errBreakerExcluded
 	}
 	if t.isFailure(resp, err) {

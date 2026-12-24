@@ -44,7 +44,9 @@
 // configurable accepted encodings and lazy decoding as a reusable decorator.
 //
 // [RetryTransport] defaults to three total attempts with exponential backoff,
-// jitter and Retry-After handling, subject to the request's deadline. Retry
+// jitter and Retry-After handling, subject to the request's deadline.
+// [WithAttemptTimeout] bounds each attempt, so that one a server never answers
+// leaves time for the next. Retry
 // requires an idempotent method, an Idempotency-Key, a request context
 // declared replay-safe ([WithReplaySafe]), or explicit
 // [WithRetryNonIdempotent] permission, plus a replayable body. The server must

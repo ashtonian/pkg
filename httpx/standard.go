@@ -23,6 +23,11 @@ import (
 //     sent once unless the client opts in with WithRetryNonIdempotent
 //   - 30s overall request timeout
 //
+// The overall timeout is no longer than the base transport's response header
+// timeout, so the retries do not cover a server that accepts a request and
+// never answers: the first attempt uses it all. To cover one, bound each
+// attempt with WithRetry([WithAttemptTimeout](d)), leaving room for all three.
+//
 // No HTTP cache is wired by default. Callers that want one opt in with
 // WithCache, which partitions stored responses by Authorization, Cookie and
 // any WithCacheIdentityHeaders. Configure all additional identity headers;
