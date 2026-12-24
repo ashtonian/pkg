@@ -78,21 +78,6 @@ func (t *AuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return roundTrip, err
 }
 
-// requestAuthorityOrigin accounts for virtual-host routing: URL.Host is the
-// connection destination, while Request.Host is the authority sent to it.
-// Both must match the binding before a provider's credentials are applied.
-func requestAuthorityOrigin(req *http.Request) Origin {
-	if req.URL == nil {
-		return Origin{}
-	}
-	u := *req.URL
-	if req.Host != "" {
-		u.Host = req.Host
-	}
-	authorityOrigin := OriginOf(&u)
-	return authorityOrigin
-}
-
 // BearerTokenProvider adds a fixed Bearer token to requests. A token that
 // expires belongs in [NewTokenSource] with [WithTokenAuth], which refreshes
 // it before expiry and after a 401.
@@ -139,7 +124,8 @@ func (p *BasicAuthProvider) AddAuth(req *http.Request) error {
 }
 
 // APIKeyProvider adds an API key header. AddAuth reads the fields on every
-// request without synchronization: set them before the provider is in use.
+// request without synchronization: set them before the provider is in use, and
+// Header before NewClient, whose cache keeps callers apart by that header.
 type APIKeyProvider struct {
 	Key    string
 	Header string // Default: "X-API-Key"
@@ -165,12 +151,31 @@ func NewAPIKeyProviderWithHeader(key, header string) *APIKeyProvider {
 
 // AddAuth implements AuthProvider.
 func (p *APIKeyProvider) AddAuth(req *http.Request) error {
-	header := p.Header
-	if header == "" {
-		header = "X-API-Key"
-	}
-	req.Header.Set(header, p.Key)
+	req.Header.Set(p.headerName(), p.Key)
 	return nil
+}
+
+func (p *APIKeyProvider) headerName() string {
+	if p.Header == "" {
+		return "X-API-Key"
+	}
+	return p.Header
+}
+
+// apiKeyHeaders returns the headers in which provider sends API keys, those of
+// a chain's providers included. A FuncAuthProvider or an application's own
+// provider does not say which headers it sets.
+func apiKeyHeaders(provider AuthProvider) []string {
+	var names []string
+	switch p := provider.(type) {
+	case *APIKeyProvider:
+		names = append(names, p.headerName())
+	case *ChainAuthProvider:
+		for _, inner := range p.Providers {
+			names = append(names, apiKeyHeaders(inner)...)
+		}
+	}
+	return names
 }
 
 // QueryParamAuthProvider adds authentication as a query parameter. AddAuth

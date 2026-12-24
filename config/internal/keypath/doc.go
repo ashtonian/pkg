@@ -21,5 +21,14 @@
 // that begins with one names a source key no field reads, as a report of
 // unknown keys names it, and never an index or a wildcard.
 //
+// A key is not a path of gowalker/path, though both write a.b[0]["k"]. A
+// path there selects one existing place in one Go value: a field is a Go
+// identifier, a map key keeps its Go type, the empty path is the root, and
+// nothing spells a pattern. A key names a setting as a source or a report
+// spells it: a field is a key segment, which log-level is; a map key is
+// text; [*] is a pattern; a member names what no schema types; and the
+// empty key and a leading index are errors. Config reads a value through
+// gowalker's accessors, one per field, and needs no path text to do it.
+//
 // It imports cfgerr, and no other package of config.
 package keypath

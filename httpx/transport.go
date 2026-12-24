@@ -25,52 +25,6 @@ const (
 	ContentTypeOctetStream = "application/octet-stream"
 )
 
-// Option configures a client.
-type Option func(*clientConfig)
-
-// clientConfig holds configuration for building an http.Client.
-type clientConfig struct {
-	transport    http.RoundTripper
-	transportSet bool // true when WithTransport() was applied
-	timeout      time.Duration
-	timeoutSet   bool // true when WithTimeout() was applied; zero means "default"
-	jar          http.CookieJar
-
-	// Transport stack configuration
-	baseOpts        []BaseOption
-	compressionOpts []CompressionOption
-	cacheStore      CacheStore
-	cacheOpts       []CacheOption
-	retryOpts       []RetryOption
-	metricsHook     MetricsHook
-	loggingHook     LoggingHook
-	loggingOpts     []LoggingOption
-	limiterMax      int
-	limiterOpts     []LimiterOption
-	rateLimitRPS    float64
-	rateLimitBurst  int
-	rateLimitOpts   []RateLimitOption
-	circuitOpts     []CircuitOption
-	hedgingDelay    time.Duration
-	hedgingOpts     []HedgingOption
-	budget          *RetryBudget
-	authBindings    []AuthBinding
-	tokenBindings   []TokenBinding
-	lifecycle       *Lifecycle
-	lifecycleSet    bool // true when WithLifecycle() was applied, even with nil
-
-	// Feature flags
-	useCompression    bool
-	useCache          bool
-	useRetry          bool
-	useMetrics        bool
-	useLogging        bool
-	useLimiter        bool
-	useRateLimit      bool
-	useCircuitBreaker bool
-	useHedging        bool
-}
-
 // Codec handles encoding/decoding for a content type.
 type Codec interface {
 	ContentType() string
@@ -103,7 +57,9 @@ type MetricsHook interface {
 	// OnRetry reports that the attempt-th attempt failed and another
 	// follows. cause groups the failure; err is nil for a retried status.
 	OnRetry(req *http.Request, attempt int, cause RetryCause, err error)
-	// OnCacheHit reports a response served from the cache, fresh or stale.
+	// OnCacheHit reports a response served from the cache, fresh or stale. A
+	// request that waited for another's fetch (see CacheTransport) counts as
+	// that fetch did: here after a 304, otherwise as a miss.
 	OnCacheHit(req *http.Request, fresh bool)
 	// OnCacheMiss reports a request the cache could not answer from storage.
 	OnCacheMiss(req *http.Request)

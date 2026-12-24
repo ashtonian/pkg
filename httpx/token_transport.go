@@ -107,11 +107,3 @@ func (t *TokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func (t *TokenTransport) CloseIdleConnections()     { closeIdleConnections(t.base) }
 func (t *TokenTransport) Unwrap() http.RoundTripper { return t.base }
-
-// WithTokenAuth attaches credentials before cache lookup and replays a 401 once.
-func WithTokenAuth(originURL string, src TokenSource) Option {
-	option := func(cfg *clientConfig) {
-		cfg.tokenBindings = append(cfg.tokenBindings, TokenBinding{URL: originURL, Source: src})
-	}
-	return option
-}

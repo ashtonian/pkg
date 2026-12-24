@@ -293,9 +293,12 @@ See [rate versus concurrency](docs/resilience.md#rate-versus-concurrency).
 
 `CacheTransport` stores what the origin marks cacheable, serves it while
 fresh, revalidates it with ETag or Last-Modified, and marks its responses with
-a `Cache-Status` header. Keys include the effective URL, `Authorization`,
-`Cookie` and the headers named by `WithCacheIdentityHeaders`. A nil store
-uses a bounded `MemoryCache`, and `Close` stops background revalidation.
+a `Cache-Status` header. Keys include the effective URL, every request header
+that holds a credential by its name, such as `Authorization`, `Cookie` and
+`X-Api-Key`, and the headers named by `WithCacheIdentityHeaders`. A
+`Set-Cookie` reaches only the caller whose request went to the origin.
+Concurrent requests for one key share one origin request. A nil store uses a
+bounded `MemoryCache`, and `Close` stops background revalidation.
 
 ```go
 cache, err := httpx.NewCacheTransport(http.DefaultTransport, nil)
@@ -602,9 +605,9 @@ defaults are:
 ## Security
 
 - **Credentials** go only to the origin they are bound to.
-- **Cache partitions** follow `Authorization`, `Cookie` and the identity
-  headers you configure. An identity the transport carries, such as an mTLS
-  certificate, needs a store of its own.
+- **Cache partitions** follow the request headers whose names say they hold a
+  credential, and the identity headers you configure. An identity the transport
+  carries, such as an mTLS certificate, needs a store of its own.
 - **Untrusted URLs** belong behind an `EgressPolicy`, which checks the
   resolved address rather than the name.
 - **Logs** get redacted copies through `LoggingHook`, and

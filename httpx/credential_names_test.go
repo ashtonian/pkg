@@ -3,12 +3,14 @@
 package httpx
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -228,5 +230,55 @@ func closeBody(t *testing.T, resp *http.Response) {
 	err := resp.Body.Close()
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+func TestCredentialHeaderMemo(t *testing.T) {
+	memo := &credentialHeaderMemo{}
+	long := "X-" + strings.Repeat("Long", 40) + "-Token"
+	names := []string{"X-Api-Key", "Accept", IdempotencyKeyHeader, long}
+	for i := range 2 * maxRememberedHeaders {
+		names = append(names, fmt.Sprintf("X-Token-%d", i), fmt.Sprintf("X-Trace-%d", i))
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for _, name := range names {
+				got, want := memo.isCredentialHeader(name), isCredentialHeader(name)
+				if got != want {
+					t.Errorf("isCredentialHeader(%q) = %v, want %v", name, got, want)
+				}
+			}
+		})
+	}
+	wg.Wait()
+
+	known := *memo.known.Load()
+	if len(known) != maxRememberedHeaders {
+		t.Errorf("remembers %d names, want %d", len(known), maxRememberedHeaders)
+	}
+	_, remembered := known[long]
+	if remembered {
+		t.Errorf("remembers a name of %d bytes", len(long))
+	}
+	for name, got := range known {
+		want := isCredentialHeader(name)
+		if got != want {
+			t.Errorf("remembers %q as %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The cache reads every header name of a request on every hit.
+func TestCredentialHeaderMemoDoesNotAllocate(t *testing.T) {
+	memo := &credentialHeaderMemo{}
+	names := []string{"Accept-Encoding", "User-Agent", "X-Request-Id", "X-Api-Key"}
+	allocs := testing.AllocsPerRun(100, func() {
+		for _, name := range names {
+			memo.isCredentialHeader(name)
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("%v allocations for names it knows, want none", allocs)
 	}
 }

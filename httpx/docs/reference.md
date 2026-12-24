@@ -113,24 +113,27 @@ The options compose in any order. A transport's own implementation (`WithCompres
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `WithQueryCache(maxRequestBytes)` | `int64` | 0 (off) | Nonnegative [QUERY body limit](caching.md#query-responses) in bytes. Enabling requires `QueryCacheStore`. |
-| `WithCacheIdentityHeaders(names...)` | `...string` | none (`Authorization` and `Cookie` always partition) | Extra headers included in the cache key, such as `X-API-Key`; the application must configure all identity headers |
+| `WithCacheIdentityHeaders(names...)` | `...string` | none ([credential headers](caching.md#identity-and-authority) always partition) | Extra headers included in the cache key: those that identify the caller without a credential word in their name, such as `X-Tenant` |
+| `WithSetCookieReplay()` | none | off | Store a response's `Set-Cookie` and [replay it on every hit](caching.md#cookies-a-response-sets) |
 | `WithStaleIfError(d)` | `time.Duration` | 0 (off) | Serve stale after an inner transport error (including local refusal) or 5xx, within the request's `max-age` / `min-fresh`; caller cancellation/deadlines remain errors |
 | `WithStaleWhileRevalidate(d)` | `time.Duration` | 0 (off) | Serve stale for up to `d` while revalidating in the background, within the request's `max-age` / `min-fresh` |
 | `WithMaxCacheBodyBytes(n)` | `int64` | `DefaultMaxCacheBodyBytes` (1 MiB) | Largest stored body; larger responses stream through unstored |
 | `WithMaxRetention(d)` | `time.Duration` | `DefaultMaxRetention` (24 h) | Longest an entry is kept, including entries kept only to revalidate |
 | `WithRevalidation(timeout, n)` | `time.Duration`, `int` | `DefaultRevalidateTimeout` (30 s), `DefaultMaxConcurrentRevalidates` (8) | Timeout and concurrency of background revalidations; `CacheTransport.Close`, or the builder's `Lifecycle.Close`, stops them |
+| `WithMaxVaryVariants(n)` | `int` | `DefaultMaxVaryVariants` (8) | Most [`Vary` variants](caching.md#supported-http-policy) kept per key; the least recently stored makes room |
+| `WithCoalesceTimeout(d)` | `time.Duration` | `DefaultCoalesceTimeout` (2 s) | Longest a request waits for [another's fetch of the same key](caching.md#concurrent-requests) before it sends its own; 0 turns waiting off |
 | `WithCacheHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnCacheHit` / `OnCacheMiss` |
 | `WithOnCacheError(fn)` | `func(context.Context, *CacheError)` | nil | Synchronous bounded storage-failure event; must be quick, concurrent-safe and non-reentrant |
 | `WithMaxEntries(n)` (`NewMemoryCache`) | `int` | `DefaultMemoryCacheMaxEntries` (1024) | Entry cap; least recently used evicted first |
 | `WithMaxBytes(n)` (`NewMemoryCache`) | `int64` | `DefaultMemoryCacheMaxBytes` (64 MiB) | Byte cap over bodies, headers and keys |
 
 Cache keys use the effective URL without its fragment (including `Request.Host`), plus hashed
-`Authorization`, `Cookie` and configured identity headers. Other credentials
-are not detected automatically. Invalidation applies within the request's
-partition; coalescing and invalidation coordination are local to one
+credential headers, found by the [words of their names](security-observability.md#credential-names),
+and configured identity headers. Invalidation applies within the
+[caller's partitions](caching.md#invalidation); coalescing and invalidation coordination are local to one
 `CacheTransport` instance.
 
-The cache retains one `Vary` variant per key for GET and opt-in QUERY.
+The cache keeps `Vary` variants side by side for GET and opt-in QUERY.
 `only-if-cached` returns a usable entry or 504 without contacting the origin.
 See [HTTP policy](caching.md#supported-http-policy) for eligibility, freshness
 and invalidation.

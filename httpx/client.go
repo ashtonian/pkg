@@ -3,6 +3,7 @@ package httpx
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -32,6 +33,52 @@ func NewClient(opts ...Option) (*http.Client, error) {
 
 	client, err := cfg.build()
 	return client, err
+}
+
+// Option configures a client.
+type Option func(*clientConfig)
+
+// clientConfig holds configuration for building an http.Client.
+type clientConfig struct {
+	transport    http.RoundTripper
+	transportSet bool // true when WithTransport() was applied
+	timeout      time.Duration
+	timeoutSet   bool // true when WithTimeout() was applied; zero means "default"
+	jar          http.CookieJar
+
+	// Transport stack configuration
+	baseOpts        []BaseOption
+	compressionOpts []CompressionOption
+	cacheStore      CacheStore
+	cacheOpts       []CacheOption
+	retryOpts       []RetryOption
+	metricsHook     MetricsHook
+	loggingHook     LoggingHook
+	loggingOpts     []LoggingOption
+	limiterMax      int
+	limiterOpts     []LimiterOption
+	rateLimitRPS    float64
+	rateLimitBurst  int
+	rateLimitOpts   []RateLimitOption
+	circuitOpts     []CircuitOption
+	hedgingDelay    time.Duration
+	hedgingOpts     []HedgingOption
+	budget          *RetryBudget
+	authBindings    []AuthBinding
+	tokenBindings   []TokenBinding
+	lifecycle       *Lifecycle
+	lifecycleSet    bool // true when WithLifecycle() was applied, even with nil
+
+	// Feature flags
+	useCompression    bool
+	useCache          bool
+	useRetry          bool
+	useMetrics        bool
+	useLogging        bool
+	useLimiter        bool
+	useRateLimit      bool
+	useCircuitBreaker bool
+	useHedging        bool
 }
 
 // clientLayer is one optional decorator in the fixed NewClient stack.
@@ -80,7 +127,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	// and is served even while the breaker is open (stale-if-error included),
 	// while its refreshes take the protected path below it. Auth is outside
 	// the cache so the cache partitions by the credential the request
-	// actually carries.
+	// actually carries, whatever header an API key provider sends it in.
 	// A client-level metrics hook also receives every layer's own events. A
 	// hook passed to one layer (WithRetryHook, WithCacheHook, WithCircuitHook,
 	// WithLimiterHook, WithRateLimitHook, WithHedgingHook) is applied after
@@ -103,6 +150,11 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		retryOpts = append([]RetryOption{WithRetryBudget(cfg.budget)}, retryOpts...)
 		hedgingOpts = append([]HedgingOption{WithHedgingBudget(cfg.budget)}, hedgingOpts...)
 	}
+	var keyHeaders []string
+	for _, binding := range cfg.authBindings {
+		keyHeaders = append(keyHeaders, apiKeyHeaders(binding.Provider)...)
+	}
+	cacheOpts = slices.Concat(cacheOpts, []CacheOption{WithCacheIdentityHeaders(keyHeaders...)})
 	layers := []clientLayer{
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(NewCompressionTransport(rt, cfg.compressionOpts...))
@@ -339,9 +391,21 @@ func WithHedging(delay time.Duration, opts ...HedgingOption) Option {
 // originURL; any path is ignored. Credentials are added only to requests for
 // that origin — never to another host, port or scheme, including redirect
 // hops the client follows. Repeat WithAuth to bind further origins.
+//
+// WithCache keeps callers apart by the header an [APIKeyProvider] sends, alone
+// or in a [ChainAuthProvider]. A header another provider sets needs
+// [WithCacheIdentityHeaders] unless its name says credential.
 func WithAuth(originURL string, provider AuthProvider) Option {
 	option := func(cfg *clientConfig) {
 		cfg.authBindings = append(cfg.authBindings, AuthBinding{URL: originURL, Provider: provider})
+	}
+	return option
+}
+
+// WithTokenAuth attaches credentials before cache lookup and replays a 401 once.
+func WithTokenAuth(originURL string, src TokenSource) Option {
+	option := func(cfg *clientConfig) {
+		cfg.tokenBindings = append(cfg.tokenBindings, TokenBinding{URL: originURL, Source: src})
 	}
 	return option
 }
