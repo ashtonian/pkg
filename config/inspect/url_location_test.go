@@ -15,11 +15,11 @@ import (
 )
 
 type remotes struct {
-	API     *url.URL           `koanf:"api" desc:"Where requests go."`
-	Base    url.URL            `koanf:"base" default:"https://example.com/base"`
-	Mirrors []url.URL          `koanf:"mirrors"`
-	Named   map[string]url.URL `koanf:"named"`
-	Zone    *time.Location     `koanf:"zone" default:"Europe/Paris"`
+	API     *url.URL           `config:"api" desc:"Where requests go."`
+	Base    url.URL            `config:"base" default:"https://example.com/base"`
+	Mirrors []url.URL          `config:"mirrors"`
+	Named   map[string]url.URL `config:"named"`
+	Zone    *time.Location     `config:"zone" default:"Europe/Paris"`
 }
 
 // The password a URL was loaded with is in no output, and the rest of the
@@ -66,7 +66,7 @@ mirrors: [https://svc:hunter2@a.example.com, //svc:hunter2@b.example.com]
 
 func TestRedactedMap_AListsNilURLs(t *testing.T) {
 	type cfg struct {
-		Mirrors []*url.URL `koanf:"mirrors"`
+		Mirrors []*url.URL `config:"mirrors"`
 	}
 	in := cfg{Mirrors: []*url.URL{{Scheme: "https", Host: "a.example.com"}, nil}}
 	assert.Equal(t, map[string]string{"mirrors": "[https://a.example.com <nil>]"}, RedactedMap(in))
@@ -96,7 +96,7 @@ export APP_ZONE='UTC'
 // a shell reading the comment would run its second line.
 func TestPrintEnv_NeverSplitsACommentedValue(t *testing.T) {
 	type cfg struct {
-		Motd string `koanf:"motd"`
+		Motd string `config:"motd"`
 	}
 	var buf bytes.Buffer
 	err := PrintEnv(cfg{Motd: "https://svc:hunter2@api.example.com\nrm -rf /tmp/x"}, "APP", WithWriter(&buf))

@@ -17,21 +17,21 @@ import (
 )
 
 type emptyEnvConfig struct {
-	Port    int               `koanf:"port" default:"8080"`
-	Workers uint              `koanf:"workers" default:"4"`
-	Ratio   float64           `koanf:"ratio" default:"0.5"`
-	Debug   bool              `koanf:"debug" default:"true"`
-	Timeout time.Duration     `koanf:"timeout" default:"30s"`
-	Name    string            `koanf:"name" default:"svc"`
-	Tags    []string          `koanf:"tags" default:"a,b"`
-	Hosts   []string          `koanf:"hosts" default:"x;y" sep:";"`
-	Labels  map[string]string `koanf:"labels" default:"team=core"`
-	Routes  []string          `koanf:"routes" default:"[\"/\"]" format:"json"`
-	Addr    netip.Addr        `koanf:"addr" default:"192.0.2.1"`
-	Mode    fs.FileMode       `koanf:"mode" default:"0600"`
-	Limit   *int              `koanf:"limit" default:"3"`
-	Listen  int               `koanf:"listen" default:"80" env:"LISTEN"`
-	Note    string            `koanf:"note"`
+	Port    int               `config:"port" default:"8080"`
+	Workers uint              `config:"workers" default:"4"`
+	Ratio   float64           `config:"ratio" default:"0.5"`
+	Debug   bool              `config:"debug" default:"true"`
+	Timeout time.Duration     `config:"timeout" default:"30s"`
+	Name    string            `config:"name" default:"svc"`
+	Tags    []string          `config:"tags" default:"a,b"`
+	Hosts   []string          `config:"hosts" default:"x;y" sep:";"`
+	Labels  map[string]string `config:"labels" default:"team=core"`
+	Routes  []string          `config:"routes" default:"[\"/\"]" format:"json"`
+	Addr    netip.Addr        `config:"addr" default:"192.0.2.1"`
+	Mode    fs.FileMode       `config:"mode" default:"0600"`
+	Limit   *int              `config:"limit" default:"3"`
+	Listen  int               `config:"listen" default:"80" env:"LISTEN"`
+	Note    string            `config:"note"`
 }
 
 func loadEmptyEnv(t *testing.T, opts []Option, vars ...string) *emptyEnvConfig {
@@ -83,10 +83,10 @@ note: hello
 // clashes with none.
 func TestLoad_EmptyVariableHidesNoOther(t *testing.T) {
 	type cfg struct {
-		Port   int                `koanf:"port" default:"8080" env:"PORT,HTTP_PORT"`
-		DBPort int                `koanf:"db_port"`
-		DB     struct{ Port int } `koanf:"db"`
-		Labels map[string]string  `koanf:"labels"`
+		Port   int                `config:"port" default:"8080" env:"PORT,HTTP_PORT"`
+		DBPort int                `config:"db_port"`
+		DB     struct{ Port int } `config:"db"`
+		Labels map[string]string  `config:"labels"`
 	}
 	for _, tt := range []struct {
 		name string

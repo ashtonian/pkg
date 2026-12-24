@@ -13,24 +13,24 @@ import (
 )
 
 type unknownSection struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
+	Host string `config:"host"`
+	Port int    `config:"port"`
 }
 
 type openSection struct {
-	Name string         `koanf:"name"`
-	Rest map[string]any `koanf:",remain"`
+	Name string         `config:"name"`
+	Rest map[string]any `config:",remain"`
 }
 
 type unknownEntriesConfig struct {
-	Port    int            `koanf:"port" default:"1"`
-	Section unknownSection `koanf:"section"`
-	Extra   any            `koanf:"extra"`
-	Open    openSection    `koanf:"open"`
-	Item    customDecoded  `koanf:"item"`
+	Port    int            `config:"port" default:"1"`
+	Section unknownSection `config:"section"`
+	Extra   any            `config:"extra"`
+	Open    openSection    `config:"open"`
+	Item    customDecoded  `config:"item"`
 	Items   []struct {
-		Port int `koanf:"port"`
-	} `koanf:"items"`
+		Port int `config:"port"`
+	} `config:"items"`
 }
 
 // unknownReport is a WithUnknownEntries report recording what it receives

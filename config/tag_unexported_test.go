@@ -14,43 +14,43 @@ import (
 //lint:file-ignore U1000 the unexported fields are what these configs declare
 
 type unexportedKey struct {
-	port int    `koanf:"port"`
-	Name string `koanf:"name"`
+	port int    `config:"port"`
+	Name string `config:"name"`
 }
 
 type unexportedDefault struct {
 	port int    `default:"8080"`
-	Name string `koanf:"name"`
+	Name string `config:"name"`
 }
 
 type unexportedRule struct {
 	port int    `validate:"required"`
-	Name string `koanf:"name"`
+	Name string `config:"name"`
 }
 
 type unexportedInSection struct {
-	Name string        `koanf:"name"`
-	Main unexportedKey `koanf:"main"`
+	Name string        `config:"name"`
+	Main unexportedKey `config:"main"`
 }
 
 type unexportedInElement struct {
-	Name  string          `koanf:"name"`
-	Items []unexportedKey `koanf:"items"`
+	Name  string          `config:"name"`
+	Items []unexportedKey `config:"items"`
 }
 
 type unexportedBase struct {
-	Region string `koanf:"region" default:"us"`
-	zone   string `koanf:"zone"`
+	Region string `config:"region" default:"us"`
+	zone   string `config:"zone"`
 }
 
 type unexportedInSquashed struct {
-	unexportedBase `koanf:",squash"`
-	Name           string `koanf:"name"`
+	unexportedBase `config:",squash"`
+	Name           string `config:"name"`
 }
 
 type unexportedSection struct {
-	promotedBase `koanf:"base"`
-	Name         string `koanf:"name"`
+	promotedBase `config:"base"`
+	Name         string `config:"name"`
 }
 
 // A tag config reads on a field decoding cannot set would be ignored, so a
@@ -63,7 +63,7 @@ func TestUnexportedField_TagIsRefused(t *testing.T) {
 	}{
 		"its key": {
 			func() error { _, err := config.Decode[unexportedKey](t.Context(), data); return err },
-			"field port of config_test.unexportedKey is tagged koanf",
+			"field port of config_test.unexportedKey is tagged config",
 		},
 		"a default": {
 			func() error { _, err := config.Decode[unexportedDefault](t.Context(), data); return err },
@@ -75,23 +75,23 @@ func TestUnexportedField_TagIsRefused(t *testing.T) {
 		},
 		"in a section": {
 			func() error { _, err := config.Decode[unexportedInSection](t.Context(), data); return err },
-			"field port of config_test.unexportedKey is tagged koanf",
+			"field port of config_test.unexportedKey is tagged config",
 		},
 		"in a list element": {
 			func() error { _, err := config.Decode[unexportedInElement](t.Context(), data); return err },
-			"field port of config_test.unexportedKey is tagged koanf",
+			"field port of config_test.unexportedKey is tagged config",
 		},
 		"in a squashed struct": {
 			func() error { _, err := config.Decode[unexportedInSquashed](t.Context(), data); return err },
-			"field zone of config_test.unexportedBase is tagged koanf",
+			"field zone of config_test.unexportedBase is tagged config",
 		},
 		"an embedded struct with a key": {
 			func() error { _, err := config.Decode[unexportedSection](t.Context(), data); return err },
-			"field promotedBase of config_test.unexportedSection is tagged koanf",
+			"field promotedBase of config_test.unexportedSection is tagged config",
 		},
 		"by a generator": {
 			func() error { _, err := inspect.Usage[unexportedKey](); return err },
-			"field port of config_test.unexportedKey is tagged koanf",
+			"field port of config_test.unexportedKey is tagged config",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -104,17 +104,17 @@ func TestUnexportedField_TagIsRefused(t *testing.T) {
 }
 
 type promotedBase struct {
-	Region string `koanf:"region" default:"us"`
+	Region string `config:"region" default:"us"`
 }
 
 type unexportedState struct {
-	promotedBase `koanf:",squash"`
-	Name         string `koanf:"name"`
+	promotedBase `config:",squash"`
+	Name         string `config:"name"`
 
 	mu     sync.Mutex
 	cached string `db:"cached"`
-	state  string `koanf:"-"`
-	checks string `koanf:"-" validate:"required"`
+	state  string `config:"-"`
+	checks string `config:"-" validate:"required"`
 }
 
 // An unexported field with no tag of config's, or one that says it is no

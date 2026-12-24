@@ -19,11 +19,11 @@ import (
 
 func TestMapDefault_ElementEntriesMerge(t *testing.T) {
 	type entry struct {
-		Labels map[string]string `koanf:"labels" default:"team=core,tier=backend"`
+		Labels map[string]string `config:"labels" default:"team=core,tier=backend"`
 	}
 	type cfg struct {
-		Items []entry           `koanf:"items"`
-		Named map[string]*entry `koanf:"named"`
+		Items []entry           `config:"items"`
+		Named map[string]*entry `config:"named"`
 	}
 	snap, err := LoadSnapshot[cfg](t.Context(), WithDefaults(map[string]any{
 		"items": []any{map[string]any{"labels": map[string]any{"tier": "web"}}, map[string]any{"labels": nil}},
@@ -40,14 +40,14 @@ func TestMapDefault_ElementEntriesMerge(t *testing.T) {
 
 func TestSep_TypedProviderContainers(t *testing.T) {
 	type entry struct {
-		Hosts []string `koanf:"hosts" alias:"old" sep:";"`
+		Hosts []string `config:"hosts" alias:"old" sep:";"`
 	}
 	type cfg struct {
-		Items  []entry          `koanf:"items"`
-		Named  map[string]entry `koanf:"named"`
+		Items  []entry          `config:"items"`
+		Named  map[string]entry `config:"named"`
 		Nested struct {
-			Entry entry `koanf:"entry"`
-		} `koanf:"nested"`
+			Entry entry `config:"entry"`
+		} `config:"nested"`
 	}
 	for _, data := range []configtest.MapSource{
 		{"items": []map[string]string{{"old": "a;b"}}, "named": map[string]map[string]string{"x": {"old": "c;d"}}, "nested": map[string]map[string]string{"entry": {"old": "e;f"}}},
@@ -65,23 +65,23 @@ func TestSep_TypedProviderContainers(t *testing.T) {
 func TestAlias_RefusesCaseFoldCollisions(t *testing.T) {
 	types := []reflect.Type{
 		reflect.TypeFor[struct {
-			A int `koanf:"a" alias:"NAME"`
-			B int `koanf:"name"`
+			A int `config:"a" alias:"NAME"`
+			B int `config:"name"`
 		}](),
 		reflect.TypeFor[struct {
-			B int `koanf:"name"`
-			A int `koanf:"a" alias:"NAME"`
+			B int `config:"name"`
+			A int `config:"a" alias:"NAME"`
 		}](),
 		reflect.TypeFor[struct {
-			A int `koanf:"a" alias:"old"`
-			B int `koanf:"b" alias:"OLD"`
+			A int `config:"a" alias:"old"`
+			B int `config:"b" alias:"OLD"`
 		}](),
 		reflect.TypeFor[struct {
-			A int `koanf:"a" alias:"A"`
+			A int `config:"a" alias:"A"`
 		}](),
 		reflect.TypeFor[struct {
-			A int `koanf:"a" alias:"K"`
-			B int `koanf:"b" alias:"K"`
+			A int `config:"a" alias:"K"`
+			B int `config:"b" alias:"K"`
 		}](),
 	}
 	for _, typ := range types {
@@ -94,14 +94,14 @@ func TestEnvTag_RecursiveSchemasTerminateAndValidate(t *testing.T) {
 	type tree map[string]tree
 	type list []list
 	type cfg struct {
-		Tree tree `koanf:"tree"`
-		List list `koanf:"list"`
+		Tree tree `config:"tree"`
+		List list `config:"list"`
 	}
 	_, err := Load[cfg](t.Context())
 	require.NoError(t, err)
 	type node struct {
-		Port     int    `koanf:"port" env:"PORT"`
-		Children []node `koanf:"children"`
+		Port     int    `config:"port" env:"PORT"`
+		Children []node `config:"children"`
 	}
 	_, err = Load[node](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
@@ -110,16 +110,16 @@ func TestEnvTag_RecursiveSchemasTerminateAndValidate(t *testing.T) {
 
 func TestDiagnostics_WithholdSensitiveMapContents(t *testing.T) {
 	type badDefault struct {
-		Secrets map[string]string `koanf:"secrets" default:"FAKE_CREDENTIAL=1,FAKE_CREDENTIAL=2"`
+		Secrets map[string]string `config:"secrets" default:"FAKE_CREDENTIAL=1,FAKE_CREDENTIAL=2"`
 	}
 	_, err := Load[badDefault](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
 	assert.NotContains(t, err.Error(), "FAKE_CREDENTIAL")
 	type entry struct {
-		Port int `koanf:"port" alias:"old"`
+		Port int `config:"port" alias:"old"`
 	}
 	type cfg struct {
-		Entries map[string]entry `koanf:"entries" sensitive:"true"`
+		Entries map[string]entry `config:"entries" sensitive:"true"`
 	}
 	for _, values := range []map[string]any{
 		{"old": 1, "typo": 2}, {"old": 1, "port": 2}, {"port": "bad-value"},
@@ -140,8 +140,8 @@ func TestDiagnostics_WithholdSensitiveMapContents(t *testing.T) {
 
 func TestValidation_WithholdsSensitiveOperands(t *testing.T) {
 	type cfg struct {
-		Password string `koanf:"password" validate:"eq=FAKE_CREDENTIAL"`
-		Count    int    `koanf:"count" validate:"min=1"`
+		Password string `config:"password" validate:"eq=FAKE_CREDENTIAL"`
+		Count    int    `config:"count" validate:"min=1"`
 	}
 	_, err := Load[cfg](t.Context())
 	require.ErrorIs(t, err, ErrValidation)
@@ -152,7 +152,7 @@ func TestValidation_WithholdsSensitiveOperands(t *testing.T) {
 
 func TestAlias_ProviderAnnotationsFollowRewrite(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port" alias:"old"`
+		Port int `config:"port" alias:"old"`
 	}
 	p := &originProvider{data: map[string]any{"OLD": 80}, annotations: map[string]Source{"old": {Kind: SourceFlag, Name: "--old"}}}
 	snap, err := LoadSnapshot[cfg](t.Context(), WithBaseProvider(p, nil))
@@ -173,7 +173,7 @@ func TestJSONParser_RejectsInexactIntegers(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.json")
 	configtest.WriteFile(t, file, `{"password":1e400}`)
 	_, err := Load[struct {
-		Password float64 `koanf:"password"`
+		Password float64 `config:"password"`
 	}](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrFileParse)
 	var pe *ParseError
@@ -183,8 +183,8 @@ func TestJSONParser_RejectsInexactIntegers(t *testing.T) {
 
 func TestSep_CustomHookSeesSplitInput(t *testing.T) {
 	type cfg struct {
-		Tagged []string `koanf:"tagged" sep:";"`
-		Plain  []string `koanf:"plain"`
+		Tagged []string `config:"tagged" sep:";"`
+		Plain  []string `config:"plain"`
 	}
 	var sawSplit bool
 	hook := mapstructure.DecodeHookFuncType(func(from, to reflect.Type, data any) (any, error) {
@@ -211,7 +211,7 @@ func TestSep_CustomHookSeesSplitInput(t *testing.T) {
 
 func TestEnv_RefusesWholeMapAndEntryTogether(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels" env:"LABELS"`
+		Labels map[string]string `config:"labels" env:"LABELS"`
 	}
 	for _, whole := range []string{"APP_LABELS", "LABELS"} {
 		for _, environ := range [][]string{{whole + "=a=FAKE_CREDENTIAL", "APP_LABELS_B=entry"}, {"APP_LABELS_B=entry", whole + "=a=FAKE_CREDENTIAL"}} {
@@ -227,7 +227,7 @@ func TestEnv_RefusesWholeMapAndEntryTogether(t *testing.T) {
 
 func TestFileParser_SingleParserMigration(t *testing.T) {
 	type cfg struct {
-		Host string `koanf:"host"`
+		Host string `config:"host"`
 	}
 	for _, suffix := range []string{".yaml", ".yml", ".json", ".custom"} {
 		file := filepath.Join(t.TempDir(), "config"+suffix)
@@ -240,7 +240,7 @@ func TestFileParser_SingleParserMigration(t *testing.T) {
 
 func TestProvenance_DiagnosticsWithholdSensitiveEntryNames(t *testing.T) {
 	type cfg struct {
-		Entries map[string]int `koanf:"entries" sensitive:"true"`
+		Entries map[string]int `config:"entries" sensitive:"true"`
 	}
 	p := &originProvider{data: map[string]any{"entries": map[string]any{}}, annotations: map[string]Source{`entries["FAKE_CREDENTIAL"]`: {Kind: SourceFlag, Name: "--entry"}}}
 	_, err := LoadSnapshot[cfg](t.Context(), WithBaseProvider(p, nil))
@@ -252,33 +252,33 @@ func TestTags_ValidateElementsOfNonStringMaps(t *testing.T) {
 	types := []reflect.Type{
 		reflect.TypeFor[struct {
 			Entries map[int]struct {
-				Port int `koanf:"port" sensitive:"yes"`
+				Port int `config:"port" sensitive:"yes"`
 			}
 		}](),
 		reflect.TypeFor[struct {
 			Entries map[int]struct {
-				Port int `koanf:"port" env:"PORT"`
+				Port int `config:"port" env:"PORT"`
 			}
 		}](),
 		reflect.TypeFor[struct {
 			Entries map[int]struct {
-				Port int `koanf:"port" sep:";"`
+				Port int `config:"port" sep:";"`
 			}
 		}](),
 		reflect.TypeFor[struct {
 			Entries map[int]struct {
-				Port int `koanf:"port" example:"FAKE_EXAMPLE"`
+				Port int `config:"port" example:"FAKE_EXAMPLE"`
 			}
 		}](),
 		reflect.TypeFor[struct {
 			Entries map[int]struct {
-				A int `koanf:"a" alias:"b"`
-				B int `koanf:"b"`
+				A int `config:"a" alias:"b"`
+				B int `config:"b"`
 			}
 		}](),
 		reflect.TypeFor[struct {
 			Entries map[int]struct {
-				Labels map[string]string `koanf:"labels" default:"invalid"`
+				Labels map[string]string `config:"labels" default:"invalid"`
 			}
 		}](),
 	}

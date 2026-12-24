@@ -11,17 +11,17 @@ import (
 )
 
 type emptyYAMLServer struct {
-	Host string `koanf:"host" default:"localhost"`
-	Port int    `koanf:"port" default:"8080" validate:"min=1"`
+	Host string `config:"host" default:"localhost"`
+	Port int    `config:"port" default:"8080" validate:"min=1"`
 }
 
 type emptyYAMLConfig struct {
-	Name    string                      `koanf:"name" default:"svc"`
-	Tags    []string                    `koanf:"tags" default:"a,b"`
-	Labels  map[string]string           `koanf:"labels" default:"team=core"`
-	Server  emptyYAMLServer             `koanf:"server"`
-	Servers []emptyYAMLServer           `koanf:"servers"`
-	Named   map[string]*emptyYAMLServer `koanf:"named"`
+	Name    string                      `config:"name" default:"svc"`
+	Tags    []string                    `config:"tags" default:"a,b"`
+	Labels  map[string]string           `config:"labels" default:"team=core"`
+	Server  emptyYAMLServer             `config:"server"`
+	Servers []emptyYAMLServer           `config:"servers"`
+	Named   map[string]*emptyYAMLServer `config:"named"`
 }
 
 // loadYAMLFiles loads T from files holding bodies, each above the one before.
@@ -108,7 +108,7 @@ func TestLoad_WrittenYAMLNullClears(t *testing.T) {
 	}
 
 	type list struct {
-		Items []*int `koanf:"items"`
+		Items []*int `config:"items"`
 	}
 	snap, err := loadYAMLFiles[list](t, "items:\n  -\n  - 2\n")
 	require.NoError(t, err)

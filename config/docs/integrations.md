@@ -42,7 +42,7 @@ plugin, err := config.Decode[PluginConfig](ctx, block)
 
 ## Keeping an existing koanf loader
 
-A service that already loads with koanf can take the reload lifecycle alone: hand its loader to `reload.NewFunc` and name the files it reads.
+A service that already loads with koanf can take the reload lifecycle alone: hand its loader to `reload.NewFunc` and name the files it reads. Its struct carries both libraries' tags, `koanf:"rate" config:"rate"`: koanf decodes by the first, and the reloader names what changed by the second.
 
 <!-- excerpt: ../examples/cookbook/koanf_test.go -->
 

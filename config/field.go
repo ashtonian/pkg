@@ -17,7 +17,7 @@ const (
 // Field is one leaf key of a configuration struct: the unit a default tag, an
 // environment variable or a CLI flag sets.
 type Field struct {
-	// Path is the koanf dot-path, e.g. "db.max_conns".
+	// Path is the key's dot-path, e.g. "db.max_conns".
 	Path string
 	// Tag is the leaf's struct tag; read default, flag, desc and the rest from it.
 	Tag reflect.StructTag
@@ -81,11 +81,11 @@ func (f Field) PrintableDefault() (string, bool) {
 // defaults, environment-variable mapping, redacted printing and the
 // kongprovider flag bridge:
 //
-//   - A key segment is the koanf tag's name, or the lowercased field name when
+//   - A key segment is the config tag's name, or the lowercased field name when
 //     the tag has none. Options after a comma are not part of the name.
-//   - Unexported fields, koanf:"-" and koanf:",remain" are skipped. A load
+//   - Unexported fields, config:"-" and config:",remain" are skipped. A load
 //     refuses an unexported field with a tag config reads.
-//     koanf:",squash" merges a struct's keys into its parent, as mapstructure
+//     config:",squash" merges a struct's keys into its parent, as mapstructure
 //     decodes it — an unexported embedded struct's exported fields too, as
 //     encoding/json promotes them. An embedded pointer to an unexported
 //     struct cannot be allocated, and a schema squashing one is refused with
@@ -123,7 +123,7 @@ func FieldsChecked[T any]() ([]Field, error) {
 // element or entry: Path is the pattern (items[*].port), Tag and Type the
 // element's, Sensitive inherited from what holds it, and Index nil. A key
 // beneath an interface returns the interface's field, which owns whatever
-// the value holds. A key a koanf:",remain" field collects — one no other
+// the value holds. A key a config:",remain" field collects — one no other
 // field of its struct reads, by any spelling — returns the remain field,
 // which owns it the same way: Path is the pattern of every key it collects
 // (plugins[*]), Tag, Type, Reload and Index the field's own, and Sensitive
@@ -143,17 +143,17 @@ func FieldFor[T any](key string) (Field, error) {
 }
 
 // FieldName returns the config key segment struct field f is known by: its
-// koanf tag name, or its lower-cased Go name when the tag names none — the
+// config tag name, or its lower-cased Go name when the tag names none — the
 // rule [Fields] applies. Register it on a go-playground validator
 // (RegisterTagNameFunc) so validation errors read db.max_conns, the key the
-// operator wrote, rather than DB.MaxConns. A field tagged koanf:"-" keeps its
+// operator wrote, rather than DB.MaxConns. A field tagged config:"-" keeps its
 // Go name, because "-" tells the validator to skip the field.
 func FieldName(f reflect.StructField) string {
 	name := schema.FieldName(f)
 	return name
 }
 
-// DefaultsFromTags returns T's `default:"value"` struct tags keyed by koanf
+// DefaultsFromTags returns T's `default:"value"` struct tags keyed by
 // dot-path, ready for [WithDefaults] or a confmap provider: each the tag's
 // text (split into a list when sep is set), but a map field's key=value
 // entries as a map, so a source that sets one entry merges with the others.
@@ -162,12 +162,12 @@ func FieldName(f reflect.StructField) string {
 // mapstructure do not read the tag themselves.
 //
 //	type ServerConfig struct {
-//	    Host string `koanf:"host" default:"localhost"`
-//	    Port int    `koanf:"port" default:"8080"`
+//	    Host string `config:"host" default:"localhost"`
+//	    Port int    `config:"port" default:"8080"`
 //	}
 //	type AppConfig struct {
-//	    Server ServerConfig `koanf:"server"`
-//	    Debug  bool         `koanf:"debug" default:"false"`
+//	    Server ServerConfig `config:"server"`
+//	    Debug  bool         `config:"debug" default:"false"`
 //	}
 //	config.DefaultsFromTags[AppConfig]()
 //	// {"server.host": "localhost", "server.port": "8080", "debug": "false"}

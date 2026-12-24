@@ -9,7 +9,7 @@ import (
 
 func ExampleMatchFields() {
 	type Settings struct {
-		Port int `koanf:"port" desc:"HTTP port"`
+		Port int `config:"port" desc:"HTTP port"`
 	}
 	cfg := Settings{Port: 8080}
 	verbose := false

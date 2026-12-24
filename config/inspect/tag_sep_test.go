@@ -13,8 +13,8 @@ import (
 // field's separator too.
 func TestSep_Outputs(t *testing.T) {
 	type cfg struct {
-		Greetings []string `koanf:"greetings" sep:";" default:"hello, world;hi"`
-		Hosts     []string `koanf:"hosts" sep:";" example:"a.internal, b;c"`
+		Greetings []string `config:"greetings" sep:";" default:"hello, world;hi"`
+		Hosts     []string `config:"hosts" sep:";" example:"a.internal, b;c"`
 	}
 	var tmpl bytes.Buffer
 	require.NoError(t, PrintTemplate[cfg]("", WithWriter(&tmpl)))

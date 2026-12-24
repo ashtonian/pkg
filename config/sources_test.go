@@ -52,11 +52,11 @@ func (kvParser) Marshal(map[string]any) ([]byte, error) {
 }
 
 type layered struct {
-	A string `koanf:"a" default:"tag"`
-	B string `koanf:"b" default:"tag"`
-	C string `koanf:"c" default:"tag"`
-	D string `koanf:"d" default:"tag"`
-	E string `koanf:"e" default:"tag"`
+	A string `config:"a" default:"tag"`
+	B string `config:"b" default:"tag"`
+	C string `config:"c" default:"tag"`
+	D string `config:"d" default:"tag"`
+	E string `config:"e" default:"tag"`
 }
 
 // Every source sits at its documented layer: tag defaults < WithDefaults <
@@ -134,7 +134,7 @@ func TestLoad_ContextProviderGetsTheLoadContext(t *testing.T) {
 // conversion: here a ";"-separated list the comma split would leave whole.
 func TestLoad_DecodeHookRunsFirst(t *testing.T) {
 	type cfg struct {
-		Hosts []string `koanf:"hosts"`
+		Hosts []string `config:"hosts"`
 	}
 	semicolons := func(from, to reflect.Type, data any) (any, error) {
 		matched := from.Kind() == reflect.String && to == reflect.TypeFor[[]string]()
@@ -157,10 +157,10 @@ func TestLoad_DecodeHookRunsFirst(t *testing.T) {
 // files of different formats load together, later files winning.
 func TestLoad_FileParserBySuffix(t *testing.T) {
 	type cfg struct {
-		Host  string `koanf:"host"`
-		Port  int    `koanf:"port"`
-		Debug string `koanf:"debug"`
-		Name  string `koanf:"name"`
+		Host  string `config:"host"`
+		Port  int    `config:"port"`
+		Debug string `config:"debug"`
+		Name  string `config:"name"`
 	}
 	dir := t.TempDir()
 	yamlFile := filepath.Join(dir, "config.yaml")
@@ -183,7 +183,7 @@ func TestLoad_FileParserBySuffix(t *testing.T) {
 // one.
 func TestLoad_FileParserSuffixes(t *testing.T) {
 	type cfg struct {
-		Host string `koanf:"host"`
+		Host string `config:"host"`
 	}
 	dir := t.TempDir()
 	kvJSON := filepath.Join(dir, "app.kv.json")
@@ -219,8 +219,8 @@ func TestLoad_FileParserSuffixes(t *testing.T) {
 // for JSON, the line.
 func TestLoad_FileParserRejects(t *testing.T) {
 	type cfg struct {
-		Host     string `koanf:"host"`
-		Password string `koanf:"password"`
+		Host     string `config:"host"`
+		Password string `config:"password"`
 	}
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.env")
@@ -241,14 +241,14 @@ func TestLoad_FileParserRejects(t *testing.T) {
 
 type strictCfg struct {
 	Server struct {
-		Port int `koanf:"port"`
-	} `koanf:"server"`
-	Labels  map[string]string `koanf:"labels"`
-	Any     any               `koanf:"any"`
+		Port int `config:"port"`
+	} `config:"server"`
+	Labels  map[string]string `config:"labels"`
+	Any     any               `config:"any"`
 	Plugins struct {
-		Name  string         `koanf:"name"`
-		Extra map[string]any `koanf:",remain"`
-	} `koanf:"plugins"`
+		Name  string         `config:"name"`
+		Extra map[string]any `config:",remain"`
+	} `config:"plugins"`
 }
 
 // A load refuses a key no field decodes, naming it;
@@ -321,13 +321,13 @@ func TestLoad_RequiredFiles(t *testing.T) {
 // weakly typed map-for-slice and input a decode hook consumes are not keys.
 func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 	type item struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Items   []item            `koanf:"items"`
-		Named   map[string]item   `koanf:"named"`
-		Labels  map[string]string `koanf:"labels"`
-		Address string            `koanf:"address"`
+		Items   []item            `config:"items"`
+		Named   map[string]item   `config:"named"`
+		Labels  map[string]string `config:"labels"`
+		Address string            `config:"address"`
 	}
 	strict := func(t *testing.T, source string, opts ...Option) (*cfg, error) {
 		t.Helper()
@@ -371,7 +371,7 @@ func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 // used; one source spelling one field two ways is refused.
 func TestLoad_KeySpellingFollowsTheField(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port" default:"8080"`
+		Port int `config:"port" default:"8080"`
 	}
 	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("Port: 9000\n"), yamlParser{}))
 	require.NoError(t, err)
@@ -386,7 +386,7 @@ func TestLoad_KeySpellingFollowsTheField(t *testing.T) {
 // names the source and line only; the parser's error stays reachable.
 func TestLoad_ParseErrorQuotesNothing(t *testing.T) {
 	type cfg struct {
-		Token string `koanf:"token" sensitive:"true"`
+		Token string `config:"token" sensitive:"true"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "host: a\ntoken: !!int "+configtest.LeakedSecret+"\n")
@@ -421,16 +421,16 @@ func TestLoad_ParseErrorQuotesNothing(t *testing.T) {
 // element a source creates, below what the sources set.
 func TestLoad_ElementDefaults(t *testing.T) {
 	type limits struct {
-		Name  string `koanf:"name"`
-		Limit int    `koanf:"limit" default:"50"`
+		Name  string `config:"name"`
+		Limit int    `config:"limit" default:"50"`
 		TLS   struct {
-			Enabled bool `koanf:"enabled" default:"true"`
-		} `koanf:"tls"`
+			Enabled bool `config:"enabled" default:"true"`
+		} `config:"tls"`
 	}
 	type cfg struct {
-		Features map[string]limits  `koanf:"features"`
-		Pools    []limits           `koanf:"pools"`
-		Optional map[string]*limits `koanf:"optional"`
+		Features map[string]limits  `config:"features"`
+		Pools    []limits           `config:"pools"`
+		Optional map[string]*limits `config:"optional"`
 	}
 	got, err := Load[cfg](t.Context(),
 		WithBaseProvider(configtest.RawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off: null\n"), yamlParser{}),
@@ -465,13 +465,13 @@ func (c *csv) UnmarshalText(b []byte) error {
 // itself take it whole.
 func TestLoad_CommaSeparatedSlices(t *testing.T) {
 	type cfg struct {
-		Hosts   []string        `koanf:"hosts" default:"a,b"`
-		Ports   []int           `koanf:"ports" default:"80,443"`
-		Waits   []time.Duration `koanf:"waits" default:"1s,2m"`
-		Ratios  []float64       `koanf:"ratios"`
-		Empty   []int           `koanf:"empty" default:""`
-		Raw     []byte          `koanf:"raw" default:"a,b"`
-		Decoded csv             `koanf:"decoded" default:"a,b"`
+		Hosts   []string        `config:"hosts" default:"a,b"`
+		Ports   []int           `config:"ports" default:"80,443"`
+		Waits   []time.Duration `config:"waits" default:"1s,2m"`
+		Ratios  []float64       `config:"ratios"`
+		Empty   []int           `config:"empty" default:""`
+		Raw     []byte          `config:"raw" default:"a,b"`
+		Decoded csv             `config:"decoded" default:"a,b"`
 	}
 	got, err := Load[cfg](t.Context(),
 		WithEnvPrefix("APP"),
@@ -499,14 +499,14 @@ func TestLoad_CommaSeparatedSlices(t *testing.T) {
 // field of interface type too.
 func TestSources_ValuesWithUnexportedState(t *testing.T) {
 	type cfg struct {
-		Prefix   netip.Prefix            `koanf:"prefix"`
-		Prefixes []netip.Prefix          `koanf:"prefixes"`
-		Addr     *netip.Addr             `koanf:"addr"`
-		Named    map[string]netip.Prefix `koanf:"named" default:"wan=10.0.0.0/8"`
-		Labels   map[string]string       `koanf:"labels" default:"tier=1"`
-		Lists    map[string][]netip.Addr `koanf:"lists"`
-		At       time.Time               `koanf:"at"`
-		Extra    any                     `koanf:"extra"`
+		Prefix   netip.Prefix            `config:"prefix"`
+		Prefixes []netip.Prefix          `config:"prefixes"`
+		Addr     *netip.Addr             `config:"addr"`
+		Named    map[string]netip.Prefix `config:"named" default:"wan=10.0.0.0/8"`
+		Labels   map[string]string       `config:"labels" default:"tier=1"`
+		Lists    map[string][]netip.Addr `config:"lists"`
+		At       time.Time               `config:"at"`
+		Extra    any                     `config:"extra"`
 	}
 	addr := netip.MustParseAddr("10.0.0.5")
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, testZone)
@@ -545,16 +545,16 @@ func TestSources_ValuesWithUnexportedState(t *testing.T) {
 
 // endpoint is a section holding a struct that has no keys: its User.
 type endpoint struct {
-	Host string        `koanf:"host"`
-	User *url.Userinfo `koanf:"user"`
-	Path string        `koanf:"path"`
+	Host string        `config:"host"`
+	User *url.Userinfo `config:"user"`
+	Path string        `config:"path"`
 }
 
 type endpoints struct {
-	Main   *endpoint            `koanf:"main"`
-	Backup endpoint             `koanf:"backup"`
-	Named  map[string]*endpoint `koanf:"named"`
-	List   []endpoint           `koanf:"list"`
+	Main   *endpoint            `config:"main"`
+	Backup endpoint             `config:"backup"`
+	Named  map[string]*endpoint `config:"named"`
+	List   []endpoint           `config:"list"`
 }
 
 type defaultedEndpoints endpoints
@@ -611,12 +611,12 @@ type (
 // neither type's exported fields hold its state.
 func TestSources_StructsCrossTypesThroughText(t *testing.T) {
 	type cfg struct {
-		Office  officePrefix            `koanf:"office"`
-		Offices []officePrefix          `koanf:"offices"`
-		Named   map[string]officePrefix `koanf:"named"`
-		Pointer *officePrefix           `koanf:"pointer"`
-		Prefix  netip.Prefix            `koanf:"prefix"`
-		Opens   officeHours             `koanf:"opens"`
+		Office  officePrefix            `config:"office"`
+		Offices []officePrefix          `config:"offices"`
+		Named   map[string]officePrefix `config:"named"`
+		Pointer *officePrefix           `config:"pointer"`
+		Prefix  netip.Prefix            `config:"prefix"`
+		Opens   officeHours             `config:"opens"`
 	}
 	lan := netip.MustParsePrefix("10.0.0.0/8")
 	opens := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -643,7 +643,7 @@ func TestSources_StructsCrossTypesThroughText(t *testing.T) {
 // key it was bound for.
 func TestSources_StructWhoseTextFailsNamesItsKey(t *testing.T) {
 	type cfg struct {
-		Prefix netip.Prefix `koanf:"prefix"`
+		Prefix netip.Prefix `config:"prefix"`
 	}
 	_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"prefix": failingText{n: -1}}, nil))
 	require.ErrorIs(t, err, ErrValidation)
@@ -651,8 +651,8 @@ func TestSources_StructWhoseTextFailsNamesItsKey(t *testing.T) {
 }
 
 type addrServer struct {
-	Name string     `koanf:"name" default:"unnamed"`
-	Addr netip.Addr `koanf:"addr"`
+	Name string     `config:"name" default:"unnamed"`
+	Addr netip.Addr `config:"addr"`
 }
 
 // A typed section from a source keeps the structs inside it whole, alone, in
@@ -660,11 +660,11 @@ type addrServer struct {
 // does. A field of interface type receives such a struct as it is.
 func TestSources_TypedSectionsAndInterfaces(t *testing.T) {
 	type cfg struct {
-		Server  addrServer            `koanf:"server"`
-		Servers []addrServer          `koanf:"servers"`
-		ByName  map[string]addrServer `koanf:"by_name"`
-		Any     any                   `koanf:"any"`
-		Anys    []any                 `koanf:"anys"`
+		Server  addrServer            `config:"server"`
+		Servers []addrServer          `config:"servers"`
+		ByName  map[string]addrServer `config:"by_name"`
+		Any     any                   `config:"any"`
+		Anys    []any                 `config:"anys"`
 	}
 	addr := netip.MustParseAddr("10.0.0.9")
 	values := map[string]any{
@@ -694,7 +694,7 @@ func TestSources_TypedSectionsAndInterfaces(t *testing.T) {
 }
 
 type serverDefaults struct {
-	Servers map[string]addrServer `koanf:"servers"`
+	Servers map[string]addrServer `config:"servers"`
 }
 
 func (d *serverDefaults) SetDefaults() {
@@ -717,7 +717,7 @@ func TestSources_TypedMapReplacesWhateverItHolds(t *testing.T) {
 }
 
 type editDefaulted struct {
-	configtest.EditConfig `koanf:",squash"`
+	configtest.EditConfig `config:",squash"`
 }
 
 func (c *editDefaulted) SetDefaults() {
@@ -768,18 +768,18 @@ func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 }
 
 type sectionBase struct {
-	Host string `koanf:"host"`
+	Host string `config:"host"`
 }
 
 type privatelySquashed struct {
-	sectionBase `koanf:",squash"`
-	Port        int `koanf:"port"`
+	sectionBase `config:",squash"`
+	Port        int `config:"port"`
 }
 
 // A typed section carries the fields a private squashed struct promotes.
 func TestSources_TypedSectionKeepsPrivatelySquashedFields(t *testing.T) {
 	type cfg struct {
-		Section privatelySquashed `koanf:"section"`
+		Section privatelySquashed `config:"section"`
 	}
 	got, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"section": privatelySquashed{sectionBase{"h"}, 1}}))
 	require.NoError(t, err)
@@ -787,11 +787,11 @@ func TestSources_TypedSectionKeepsPrivatelySquashedFields(t *testing.T) {
 }
 
 type portServers struct {
-	Ports map[int]configtest.EditServer `koanf:"ports"`
+	Ports map[int]configtest.EditServer `config:"ports"`
 }
 
 type portServersDefaulted struct {
-	Ports map[int]configtest.EditServer `koanf:"ports"`
+	Ports map[int]configtest.EditServer `config:"ports"`
 }
 
 func (c *portServersDefaulted) SetDefaults() {
@@ -845,8 +845,8 @@ func TestSources_IntegerKeyedMapMergesFromEveryDefaultLayer(t *testing.T) {
 }
 
 type ownTextKeys struct {
-	Timeouts map[time.Duration]string `koanf:"timeouts"`
-	Levels   map[slog.Level]string    `koanf:"levels"`
+	Timeouts map[time.Duration]string `config:"timeouts"`
+	Levels   map[slog.Level]string    `config:"levels"`
 }
 
 // A map keyed by a named type — one with text methods, such as slog.Level,
@@ -886,8 +886,8 @@ const paintRed paintColor = 1
 type region string
 
 type namedKeys struct {
-	Names   map[paintColor]string `koanf:"names"`
-	Regions map[region]int        `koanf:"regions"`
+	Names   map[paintColor]string `config:"names"`
+	Regions map[region]int        `config:"regions"`
 }
 
 // A map keyed by a named type keeps its own keys too, as a decode hook may
@@ -937,7 +937,7 @@ func (k *readOnlyKey) UnmarshalText(b []byte) error {
 }
 
 type readOnlyKeys struct {
-	Readers map[readOnlyKey]string `koanf:"readers"`
+	Readers map[readOnlyKey]string `config:"readers"`
 }
 
 // An entry whose key does not decode is named by the key as written where
@@ -961,23 +961,23 @@ func TestSources_AnEntryThatDoesNotDecodeIsNamedWhereItCanBe(t *testing.T) {
 type unkeyedTarget struct{ Name string }
 
 type unkeyedBase struct {
-	Note string `koanf:"-"`
+	Note string `config:"-"`
 }
 
 type unkeyedSection struct {
-	unkeyedBase `koanf:",squash"`
-	Host        string         `koanf:"host"`
-	Hook        string         `koanf:"-"`
-	Target      *unkeyedTarget `koanf:"-"`
-	Call        func() string  `koanf:"-"`
+	unkeyedBase `config:",squash"`
+	Host        string         `config:"host"`
+	Hook        string         `config:"-"`
+	Target      *unkeyedTarget `config:"-"`
+	Call        func() string  `config:"-"`
 }
 
 type unkeyedConfig struct {
-	Section unkeyedSection            `koanf:"section"`
-	Ptr     *unkeyedSection           `koanf:"ptr"`
-	ByName  map[string]unkeyedSection `koanf:"by_name"`
-	ByPort  map[int]unkeyedSection    `koanf:"by_port"`
-	List    []unkeyedSection          `koanf:"list"`
+	Section unkeyedSection            `config:"section"`
+	Ptr     *unkeyedSection           `config:"ptr"`
+	ByName  map[string]unkeyedSection `config:"by_name"`
+	ByPort  map[int]unkeyedSection    `config:"by_port"`
+	List    []unkeyedSection          `config:"list"`
 }
 
 // unkeyedOf is a section whose every field, keyed or not, names host.
@@ -992,7 +992,7 @@ func unkeyedOf(host string) unkeyedSection {
 	return section
 }
 
-// assertUnkeyedKept asserts got holds want's koanf:"-" fields and host.
+// assertUnkeyedKept asserts got holds want's config:"-" fields and host.
 func assertUnkeyedKept(t *testing.T, want, got unkeyedSection, host string) {
 	t.Helper()
 	assert.Equal(t, host, got.Host)
@@ -1003,7 +1003,7 @@ func assertUnkeyedKept(t *testing.T, want, got unkeyedSection, host string) {
 	assert.Equal(t, want.Call(), got.Call())
 }
 
-// A typed section's exported koanf:"-" fields, which no key reaches, keep
+// A typed section's exported config:"-" fields, which no key reaches, keep
 // what the source that set the section holds, copied: alone, behind a
 // pointer, in a map or a list, and through a squashed struct. A higher
 // source that sets keys inside the section keeps them; one that replaces
@@ -1052,21 +1052,21 @@ func TestSources_TypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 }
 
 type checkedSection struct {
-	Host string `koanf:"host" validate:"hostname"`
-	Hook string `koanf:"-"`
+	Host string `config:"host" validate:"hostname"`
+	Hook string `config:"-"`
 }
 
 type checkedOuter struct {
-	Inner checkedSection `koanf:"inner"`
-	Port  int            `koanf:"port" validate:"max=100"`
+	Inner checkedSection `config:"inner"`
+	Port  int            `config:"port" validate:"max=100"`
 }
 
 type checkedUnkeyedConfig struct {
-	Section checkedSection `koanf:"section"`
-	Outer   checkedOuter   `koanf:"outer"`
+	Section checkedSection `config:"section"`
+	Outer   checkedOuter   `config:"outer"`
 }
 
-// A provider's typed section keeps its koanf:"-" fields as a default's does:
+// A provider's typed section keeps its config:"-" fields as a default's does:
 // a higher file setting one key inside it keeps them, and a higher
 // provider's typed section replaces them with its own.
 func TestSources_ProviderTypedSectionKeepsItsUnkeyedFields(t *testing.T) {
@@ -1087,7 +1087,7 @@ func TestSources_ProviderTypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 }
 
 // Under WithInvalidEntries a provider's tree is rebuilt from the entries the
-// filter keeps, and a typed section is one entry: kept, its koanf:"-"
+// filter keeps, and a typed section is one entry: kept, its config:"-"
 // fields apply, also beneath a key of a higher file and beside an entry the
 // filter withholds; withheld, they do not, and the section beneath it stays
 // in force with its own.
@@ -1132,8 +1132,8 @@ func TestSources_WithheldEntriesKeepUnkeyedFieldsOfTheSectionsKept(t *testing.T)
 // removes none; the documented ways to narrow one hold.
 func TestSources_NarrowingATypedDefaultMap(t *testing.T) {
 	type cfg struct {
-		Origins map[string]bool `koanf:"origins"`
-		List    []string        `koanf:"list"`
+		Origins map[string]bool `config:"origins"`
+		List    []string        `config:"list"`
 	}
 	defaults := WithDefaults(map[string]any{"origins": map[string]bool{"*": true}, "list": []string{"*"}})
 	load := func(t *testing.T, bodies ...string) *cfg {
@@ -1164,7 +1164,7 @@ func TestSources_NarrowingATypedDefaultMap(t *testing.T) {
 }
 
 // A stored entry whose value is a typed section keeps the section's
-// koanf:"-" fields as a provider's does, under a higher file's key too.
+// config:"-" fields as a provider's does, under a higher file's key too.
 func TestSources_EntryTypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "section: {host: f}\n")
@@ -1187,7 +1187,7 @@ func (startsOnRead) ReadBytes() ([]byte, error) {
 	return nil, err
 }
 
-// A typed section's koanf:"-" fields are copied as its source is read: a
+// A typed section's config:"-" fields are copied as its source is read: a
 // provider whose data changes once its read returns changes nothing in the
 // config, and the load does not race with the change.
 func TestSources_UnkeyedFieldsAreCopiedAsTheSourceIsRead(t *testing.T) {
@@ -1247,24 +1247,24 @@ func TestSources_EverySourceIsReadBeforeAnyMerges(t *testing.T) {
 }
 
 type mergeServer struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
+	Host string `config:"host"`
+	Port int    `config:"port"`
 }
 
 type mergeCfg struct {
-	Labels  map[string]int `koanf:"labels"`
-	Section mergeServer    `koanf:"section"`
+	Labels  map[string]int `config:"labels"`
+	Section mergeServer    `config:"section"`
 }
 
 type droppedTagEntry struct {
-	Labels map[string]int `koanf:"labels" default:"a=1,b=2"`
+	Labels map[string]int `config:"labels" default:"a=1,b=2"`
 }
 
 func (c *droppedTagEntry) SetDefaults() { c.Labels = map[string]int{"c": 3} }
 
 type namedDroppedTagEntry struct {
-	Added   map[region]int `koanf:"added" default:"us=1"`
-	Dropped map[region]int `koanf:"dropped" default:"us=1,eu=2"`
+	Added   map[region]int `config:"added" default:"us=1"`
+	Dropped map[region]int `config:"dropped" default:"us=1,eu=2"`
 }
 
 func (c *namedDroppedTagEntry) SetDefaults() {

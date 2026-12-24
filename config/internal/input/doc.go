@@ -5,7 +5,7 @@
 //   - [KeyWalk] rewrites a source's tree so that every key is spelled as the
 //     schema spells it, and [Merge] is the one rule by which a source's tree
 //     goes over another.
-//   - [UnkeyedSections] carries the koanf:"-" fields of typed sections beside
+//   - [UnkeyedSections] carries the config:"-" fields of typed sections beside
 //     the merge, which no key reaches.
 //   - [Decode] fills a config from a tree, and places each failure, and each
 //     key left over ([UnusedKey]), at a key.

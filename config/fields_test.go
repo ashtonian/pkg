@@ -13,27 +13,27 @@ import (
 )
 
 type fieldsInner struct {
-	Host string `koanf:"host" default:"localhost"`
+	Host string `config:"host" default:"localhost"`
 }
 
 type fieldsEmbedded struct {
-	Region string `koanf:"region" default:"us"`
+	Region string `config:"region" default:"us"`
 }
 
 type fieldsCfg struct {
-	Name       string            `koanf:"name,omitempty" default:"svc"`
-	Ignored    string            `koanf:"-" default:"must-not-load"`
-	Rest       map[string]any    `koanf:",remain"`
+	Name       string            `config:"name,omitempty" default:"svc"`
+	Ignored    string            `config:"-" default:"must-not-load"`
+	Rest       map[string]any    `config:",remain"`
 	Untagged   int               `default:"3"`
-	Inner      fieldsInner       `koanf:"inner"`
-	InnerPtr   *fieldsInner      `koanf:"inner_ptr"`
-	Squashed   fieldsEmbedded    `koanf:",squash"`
-	Started    time.Time         `koanf:"started"`
-	ListenAddr netip.Addr        `koanf:"listen_addr"`
-	Timeout    time.Duration     `koanf:"timeout" default:"5s"`
-	Tags       []string          `koanf:"tags"`
-	Labels     map[string]string `koanf:"labels"`
-	Any        any               `koanf:"any"`
+	Inner      fieldsInner       `config:"inner"`
+	InnerPtr   *fieldsInner      `config:"inner_ptr"`
+	Squashed   fieldsEmbedded    `config:",squash"`
+	Started    time.Time         `config:"started"`
+	ListenAddr netip.Addr        `config:"listen_addr"`
+	Timeout    time.Duration     `config:"timeout" default:"5s"`
+	Tags       []string          `config:"tags"`
+	Labels     map[string]string `config:"labels"`
+	Any        any               `config:"any"`
 }
 
 func fieldPaths(fields []Field) []string {
@@ -64,7 +64,7 @@ func TestFields_KeyRules(t *testing.T) {
 	}
 }
 
-// DefaultsFromTags turned koanf:"-" into
+// DefaultsFromTags turned config:"-" into
 // an "ignored" key and loaded the field's default.
 func TestDefaultsFromTags_SkipsIgnoredField(t *testing.T) {
 	defaults := DefaultsFromTags[fieldsCfg]()
@@ -97,8 +97,8 @@ func TestGetConfig_TextUnmarshalerLeafFromEnv(t *testing.T) {
 }
 
 type fieldsNode struct {
-	Name string      `koanf:"name" default:"root"`
-	Next *fieldsNode `koanf:"next"`
+	Name string      `config:"name" default:"root"`
+	Next *fieldsNode `config:"next"`
 }
 
 // A recursive type overflowed the stack.
@@ -138,14 +138,14 @@ func TestFields_NonStructHasNoFields(t *testing.T) {
 }
 
 type envLimits struct {
-	MaxPageSize     *int `koanf:"max_page_size"`
-	DefaultPageSize int  `koanf:"default_page_size"`
-	Enabled         bool `koanf:"enabled"`
+	MaxPageSize     *int `config:"max_page_size"`
+	DefaultPageSize int  `config:"default_page_size"`
+	Enabled         bool `config:"enabled"`
 }
 
 type envMapCfg struct {
-	Features map[string]envLimits `koanf:"features"`
-	Labels   map[string]string    `koanf:"labels"`
+	Features map[string]envLimits `config:"features"`
+	Labels   map[string]string    `config:"labels"`
 }
 
 // A map of structs has keys no schema names; its variables resolve by
@@ -179,11 +179,11 @@ func TestGetConfig_EnvIntoMapOfStructs(t *testing.T) {
 // instead of setting the one a suffix rule happens to prefer.
 func TestGetConfig_AmbiguousMapEnvIsRefused(t *testing.T) {
 	type entry struct {
-		Size        int `koanf:"size"`
-		MaxPageSize int `koanf:"max_page_size"`
+		Size        int `config:"size"`
+		MaxPageSize int `config:"max_page_size"`
 	}
 	type cfg struct {
-		Features map[string]entry `koanf:"features"`
+		Features map[string]entry `config:"features"`
 	}
 	t.Setenv("AMBIG_FEATURES_AUDIT_MAX_PAGE_SIZE", "7")
 	t.Setenv("AMBIG_FEATURES_DEVICES_SIZE", "3") // one reading only

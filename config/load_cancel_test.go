@@ -18,20 +18,20 @@ type stageCounts struct {
 }
 
 type cancelCfg struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 // cancelDefaultedCfg records in the config it loads that its Defaulter ran.
 type cancelDefaultedCfg struct {
-	Port      int  `koanf:"port"`
-	Defaulted bool `koanf:"defaulted"`
+	Port      int  `config:"port"`
+	Defaulted bool `config:"defaulted"`
 }
 
 func (c *cancelDefaultedCfg) SetDefaults() { c.Defaulted = true }
 
 // cancelUncalledDefaulterCfg has a Defaulter a load must not call.
 type cancelUncalledDefaulterCfg struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 func (c *cancelUncalledDefaulterCfg) SetDefaults() { panic("SetDefaults ran on an ended context") }

@@ -46,7 +46,7 @@ func TestGetConfig_UnreadableOptionalFileFails(t *testing.T) {
 }
 
 type secretValidatedCfg struct {
-	Password string `koanf:"password" sensitive:"true" validate:"min=20"`
+	Password string `config:"password" sensitive:"true" validate:"min=20"`
 }
 
 // A validation failure logs no field values: they can be credentials.
@@ -87,8 +87,8 @@ func TestGetConfig_UsesInjectedLogger(t *testing.T) {
 
 func TestWithDefaults_Merges(t *testing.T) {
 	type cfg struct {
-		Host string `koanf:"host"`
-		Port int    `koanf:"port"`
+		Host string `config:"host"`
+		Port int    `config:"port"`
 	}
 	first := map[string]any{"host": "a", "port": 1}
 	got, err := Load[cfg](t.Context(),
@@ -148,8 +148,8 @@ func TestGetConfig_UndecodableValueIsAValidationError(t *testing.T) {
 
 type namedCfg struct {
 	DB struct {
-		MaxConns int `koanf:"max_conns" validate:"min=1"`
-	} `koanf:"db"`
+		MaxConns int `config:"max_conns" validate:"min=1"`
+	} `config:"db"`
 	Region string `validate:"required"`
 }
 
@@ -170,10 +170,10 @@ func TestGetConfig_ValidationNamesFieldsByKey(t *testing.T) {
 
 func TestFieldName(t *testing.T) {
 	type s struct {
-		Tagged   int `koanf:"max_conns"`
-		Options  int `koanf:"opts,omitempty"`
+		Tagged   int `config:"max_conns"`
+		Options  int `config:"opts,omitempty"`
 		Untagged int
-		Skipped  int `koanf:"-"`
+		Skipped  int `config:"-"`
 	}
 	typ := reflect.TypeFor[s]()
 	for field, want := range map[string]string{

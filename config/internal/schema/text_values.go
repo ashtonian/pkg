@@ -301,7 +301,7 @@ func DecodeTag(t reflect.Type, tag reflect.StructTag, s string) (reflect.Value, 
 		DecodeHook:       BuiltinDecodeHook(),
 		WeaklyTypedInput: true,
 		ErrorUnused:      true,
-		TagName:          "koanf",
+		TagName:          TagKey,
 		Result:           out.Interface(),
 	})
 	if err != nil {

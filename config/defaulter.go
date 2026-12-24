@@ -9,8 +9,8 @@ import (
 // differently, or one type at several paths with different defaults.
 //
 //	type Brokers struct {
-//	    Primary   Broker `koanf:"primary"`
-//	    Secondary Broker `koanf:"secondary"`
+//	    Primary   Broker `config:"primary"`
+//	    Secondary Broker `config:"secondary"`
 //	}
 //
 //	// Only the primary broker has a default host.

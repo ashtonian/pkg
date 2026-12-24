@@ -11,7 +11,7 @@ import (
 // anything loads, without quoting it.
 func TestExample_Refused(t *testing.T) {
 	type badType struct {
-		Port int `koanf:"port" example:"not-a-port"`
+		Port int `config:"port" example:"not-a-port"`
 	}
 	_, err := Load[badType](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
@@ -20,8 +20,8 @@ func TestExample_Refused(t *testing.T) {
 
 	type section struct {
 		DB struct {
-			Host string `koanf:"host"`
-		} `koanf:"db" example:"x"`
+			Host string `config:"host"`
+		} `config:"db" example:"x"`
 	}
 	_, err = Load[section](t.Context())
 	require.ErrorIs(t, err, ErrSchema)

@@ -37,7 +37,7 @@ type edit struct {
 	safe    string             // path as diagnostics may show it
 	aliased []input.AliasedKey // each field the key names by a former name, as a load reports it
 	unknown []UnknownKey       // keys inside value that no field reads, found as it is rewritten
-	// unkeyed is the koanf:"-" fields of the typed sections value sets,
+	// unkeyed is the config:"-" fields of the typed sections value sets,
 	// found as it is rewritten (see input.UnkeyedSections).
 	unkeyed []input.UnkeyedFields
 }
@@ -377,7 +377,7 @@ func (e *edit) rewrite(root *schema.Node) error {
 	return nil
 }
 
-// editsUnkeyed is the koanf:"-" fields of the typed sections edits set.
+// editsUnkeyed is the config:"-" fields of the typed sections edits set.
 func editsUnkeyed(edits []edit) []input.UnkeyedFields {
 	var out []input.UnkeyedFields
 	for _, e := range edits {

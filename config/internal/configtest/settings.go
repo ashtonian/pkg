@@ -13,13 +13,13 @@ const LeakedSecret = "FAKE_SECRET_VALUE" //nolint:gosec // a marker, not a crede
 
 // PortConfig is the smallest config with a default.
 type PortConfig struct {
-	Port int `koanf:"port" default:"8080"`
+	Port int `config:"port" default:"8080"`
 }
 
 // ListenConfig is a config whose default is already valid.
 type ListenConfig struct {
-	Host string `koanf:"host" default:"localhost"`
-	Port int    `koanf:"port" default:"8080"`
+	Host string `config:"host" default:"localhost"`
+	Port int    `config:"port" default:"8080"`
 }
 
 // ErrMinMax is what [RangeConfig]'s Validate returns.
@@ -27,9 +27,9 @@ var ErrMinMax = errors.New("min must not exceed max")
 
 // RangeConfig has a rule over two keys, which no tag states.
 type RangeConfig struct {
-	Min  int    `koanf:"min" validate:"min=0"`
-	Max  int    `koanf:"max"`
-	Mode string `koanf:"mode"`
+	Min  int    `config:"min" validate:"min=0"`
+	Max  int    `config:"max"`
+	Mode string `config:"mode"`
 }
 
 func (c *RangeConfig) Validate() error {
@@ -43,49 +43,49 @@ func (c *RangeConfig) Validate() error {
 // is what only a post-load hook can compute, and Derived carries a validate tag
 // so a test can prove the validator runs after the hook.
 type PostLoadConfig struct {
-	Raw     string `koanf:"raw"`
-	Derived string `koanf:"derived" validate:"required"`
-	Secret  string `koanf:"secret"`
+	Raw     string `config:"raw"`
+	Derived string `config:"derived" validate:"required"`
+	Secret  string `config:"secret"`
 }
 
 // ShadowConfig has a key of each kind two sources can set.
 type ShadowConfig struct {
-	LogLevel string            `koanf:"log_level" default:"info"`
-	Workers  int               `koanf:"workers" default:"4"`
-	Password string            `koanf:"password" sensitive:"true"`
-	Tokens   map[string]string `koanf:"tokens" sensitive:"true"`
+	LogLevel string            `config:"log_level" default:"info"`
+	Workers  int               `config:"workers" default:"4"`
+	Password string            `config:"password" sensitive:"true"`
+	Tokens   map[string]string `config:"tokens" sensitive:"true"`
 	DB       struct {
-		Host string `koanf:"host"`
-		Port int    `koanf:"port"`
-	} `koanf:"db"`
+		Host string `config:"host"`
+		Port int    `config:"port"`
+	} `config:"db"`
 }
 
 // MisspeltRuleConfig has a validate tag the default validator cannot read.
 type MisspeltRuleConfig struct {
-	Name  string             `koanf:"name"`
-	Count int                `koanf:"count" validate:"requird"`
-	Items []MisspeltRuleItem `koanf:"items" validate:"dive"`
+	Name  string             `config:"name"`
+	Count int                `config:"count" validate:"requird"`
+	Items []MisspeltRuleItem `config:"items" validate:"dive"`
 }
 
 // MisspeltRuleItem is an element of [MisspeltRuleConfig], with a rule that
 // reads.
 type MisspeltRuleItem struct {
-	Port int `koanf:"port" validate:"min=1"`
+	Port int `config:"port" validate:"min=1"`
 }
 
 // EditServer is a section [EditConfig] holds in a map, a list and alone.
 type EditServer struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
+	Host string `config:"host"`
+	Port int    `config:"port"`
 }
 
 // EditConfig is a config whose stored settings a test edits.
 type EditConfig struct {
-	Addresses map[string]EditServer `koanf:"addresses"`
-	Primary   EditServer            `koanf:"primary" alias:"main"`
-	Pool      []EditServer          `koanf:"pool"`
-	Route     netip.Prefix          `koanf:"route"`
-	Extra     any                   `koanf:"extra"`
+	Addresses map[string]EditServer `config:"addresses"`
+	Primary   EditServer            `config:"primary" alias:"main"`
+	Pool      []EditServer          `config:"pool"`
+	Route     netip.Prefix          `config:"route"`
+	Extra     any                   `config:"extra"`
 }
 
 // Validate refuses two addresses on one port, so a check judges the

@@ -12,12 +12,12 @@ import (
 )
 
 type queueSection struct {
-	Channel string `koanf:"channel" default:"default"`
-	Topic   string `koanf:"topic"`
+	Channel string `config:"channel" default:"default"`
+	Topic   string `config:"topic"`
 }
 
 type workerConfig struct {
-	Queue queueSection `koanf:"queue"`
+	Queue queueSection `config:"queue"`
 }
 
 func (w *workerConfig) SetDefaults() { w.Queue.Channel, w.Queue.Topic = "worker", "events" }

@@ -17,7 +17,7 @@ func TestTagKeys_Misspellings(t *testing.T) {
 	}{
 		{"defualt", "default"},
 		{"vaildate", "validate"},
-		{"konaf", "koanf"},
+		{"cofnig", "config"},
 		{"sensitve", "sensitive"},
 		{"env_ref", "envref"},
 		{"DESC", "desc"},

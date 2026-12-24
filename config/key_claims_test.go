@@ -14,34 +14,34 @@ import (
 )
 
 type claimServeCfg struct {
-	ListenAddr string `koanf:"listen_addr"`
+	ListenAddr string `config:"listen_addr"`
 	DB         struct {
-		Host string `koanf:"host"`
-	} `koanf:"db"`
+		Host string `config:"host"`
+	} `config:"db"`
 	Pools map[string]struct {
-		Size int `koanf:"size"`
-	} `koanf:"pools"`
+		Size int `config:"size"`
+	} `config:"pools"`
 }
 
 type claimWorkerCfg struct {
-	QueueURL string `koanf:"queue_url"`
+	QueueURL string `config:"queue_url"`
 	DB       struct {
-		Host string `koanf:"host"`
-		Pool int    `koanf:"pool"`
-	} `koanf:"db"`
+		Host string `config:"host"`
+		Pool int    `config:"pool"`
+	} `config:"db"`
 	Brokers map[string]struct {
-		URL string `koanf:"url"`
-	} `koanf:"brokers"`
+		URL string `config:"url"`
+	} `config:"brokers"`
 	Pools struct {
 		Primary struct {
-			Size    int    `koanf:"size"`
-			Timeout string `koanf:"timeout"`
-		} `koanf:"primary"`
-	} `koanf:"pools"`
+			Size    int    `config:"size"`
+			Timeout string `config:"timeout"`
+		} `config:"primary"`
+	} `config:"pools"`
 }
 
 type claimAuditCfg struct {
-	Sink string `koanf:"sink"`
+	Sink string `config:"sink"`
 }
 
 // A load claims the keys a sibling's config reads from a file they share:
@@ -157,7 +157,7 @@ func TestWithKeysOf_ClaimsEntries(t *testing.T) {
 // any source is read.
 func TestWithKeysOf_RefusedType(t *testing.T) {
 	type misspelt struct {
-		Port int `koanf:"port" defualt:"8080"`
+		Port int `config:"port" defualt:"8080"`
 	}
 	_, err := Load[claimServeCfg](t.Context(), WithKeysOf[misspelt]())
 	require.ErrorIs(t, err, ErrSchema)

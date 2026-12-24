@@ -33,6 +33,8 @@ go get github.com/ashtonian/pkg/config/kongprovider
 
 ## Quick start
 
+The structs on this page carry each key in two tags. This module is built against `config` v0.18.0, which reads `koanf`, as well as v0.19.0, which reads `config`. With `config` v0.19.0 or later, write `config` alone.
+
 ```go
 package main
 
@@ -48,8 +50,8 @@ import (
 
 // AppConfig is the schema: Kong makes --port and --log-level of it.
 type AppConfig struct {
-	Port     int    `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-	LogLevel string `koanf:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Port     int    `koanf:"port" config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+	LogLevel string `koanf:"log_level" config:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
 }
 
 type CLI struct {
@@ -107,21 +109,21 @@ const envPrefix = "APP"
 
 // DBConfig becomes the --db-* flags through the prefix on its field below.
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-	MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
-	Password string `koanf:"password" validate:"required" kong:"-"` // file or APP_DB_PASSWORD only
+	Host     string `koanf:"host" config:"host" default:"localhost" desc:"Database host"`
+	MaxConns int    `koanf:"max_conns" config:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
+	Password string `koanf:"password" config:"password" validate:"required" kong:"-"` // file or APP_DB_PASSWORD only
 }
 
 // AppConfig is the whole schema: keys, defaults, descriptions, validation and
 // the flags Kong makes of it.
 type AppConfig struct {
-	Port     int               `koanf:"port" default:"8080" validate:"min=1,max=65535" short:"p" desc:"HTTP listen port"`
-	LogLevel string            `koanf:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
-	Timeout  time.Duration     `koanf:"timeout" default:"30s" desc:"Request timeout"`
-	Metrics  bool              `koanf:"metrics" default:"true" negatable:"" desc:"Serve /metrics"`
-	DB       DBConfig          `koanf:"db" embed:"" prefix:"db-"`
-	Limits   map[string]int    `koanf:"limits" kong:"-"` // per-route limits, from the file
-	Labels   map[string]string `koanf:"labels" kong:"-"`
+	Port     int               `koanf:"port" config:"port" default:"8080" validate:"min=1,max=65535" short:"p" desc:"HTTP listen port"`
+	LogLevel string            `koanf:"log_level" config:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Timeout  time.Duration     `koanf:"timeout" config:"timeout" default:"30s" desc:"Request timeout"`
+	Metrics  bool              `koanf:"metrics" config:"metrics" default:"true" negatable:"" desc:"Serve /metrics"`
+	DB       DBConfig          `koanf:"db" config:"db" embed:"" prefix:"db-"`
+	Limits   map[string]int    `koanf:"limits" config:"limits" kong:"-"` // per-route limits, from the file
+	Labels   map[string]string `koanf:"labels" config:"labels" kong:"-"`
 }
 
 // Validate holds the rule no tag states. It sees the loaded config: the
@@ -257,9 +259,9 @@ import (
 // AppConfig: the listener's settings take effect at start, the greeting on
 // every request.
 type AppConfig struct {
-	Addr            string        `koanf:"addr" default:":8080" desc:"Listen address"`
-	ShutdownTimeout time.Duration `koanf:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
-	Greeting        string        `koanf:"greeting" default:"hello" validate:"required" desc:"What GET / answers"`
+	Addr            string        `koanf:"addr" config:"addr" default:":8080" desc:"Listen address"`
+	ShutdownTimeout time.Duration `koanf:"shutdown_timeout" config:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
+	Greeting        string        `koanf:"greeting" config:"greeting" default:"hello" validate:"required" desc:"What GET / answers"`
 }
 
 type ServeCmd struct {
@@ -364,8 +366,8 @@ import (
 
 // WorkerConfig is the worker's schema. Kong makes a flag of each field.
 type WorkerConfig struct {
-	DBHost  string `koanf:"db_host" default:"localhost" desc:"Database host."`
-	Workers int    `koanf:"workers" default:"4" validate:"min=1" desc:"Concurrent jobs."`
+	DBHost  string `koanf:"db_host" config:"db_host" default:"localhost" desc:"Database host."`
+	Workers int    `koanf:"workers" config:"workers" default:"4" validate:"min=1" desc:"Concurrent jobs."`
 }
 
 type WorkerCmd struct {
@@ -394,7 +396,7 @@ func (c *WorkerCmd) Run(cfg *WorkerConfig) error {
 
 // PublisherConfig is the publisher's schema, a type of its own.
 type PublisherConfig struct {
-	QueueURL string `koanf:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
+	QueueURL string `koanf:"queue_url" config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
 }
 
 type PublisherCmd struct {
@@ -578,8 +580,8 @@ That is `ExampleUsageFlags`, whose output the tests check. Flags are matched to 
 ## Rules for the config struct
 
 - **Put the config in the command that uses it.** `Load` runs for a command whose path holds one of the config's flags. A config embedded in the CLI root is on every path, so every command — `template` and `usage` included — would load and validate it.
-- **Flag names come from Go field names.** Kong names a flag after its field in kebab case, under the `prefix` of each embedding field and as a `name` tag says; the `koanf` key plays no part. A field `Addr` tagged `koanf:"listen_addr"` is `--addr`, and `DB DBConfig \`embed:"" prefix:"db-"\`` makes `--db-host` of `DB.Host`. The help names the key each flag sets.
-- **Kong reads some of its tags.** `default` gives Kong the value it shows, and `sep` splits a list flag; `short`, `negatable`, `name`, `aliases`, `placeholder`, `embed` and `prefix` shape the flag, and an `enum` is checked by Kong against the loaded value. `koanf`, `desc`, `validate`, `sensitive` and `secret` are this package's and the config package's.
+- **Flag names come from Go field names.** Kong names a flag after its field in kebab case, under the `prefix` of each embedding field and as a `name` tag says; the `config` key plays no part. A field `Addr` tagged `config:"listen_addr"` is `--addr`, and `DB DBConfig \`embed:"" prefix:"db-"\`` makes `--db-host` of `DB.Host`. The help names the key each flag sets.
+- **Kong reads some of its tags.** `default` gives Kong the value it shows, and `sep` splits a list flag; `short`, `negatable`, `name`, `aliases`, `placeholder`, `embed` and `prefix` shape the flag, and an `enum` is checked by Kong against the loaded value. `config`, `desc`, `validate`, `sensitive` and `secret` are this package's and the config package's.
 - **`desc` is shown as written.** Help built from a `desc` or a default shows them literally, `$` included, as `inspect.PrintUsage` does. A `help` tag of your own is Kong's text, and Kong interpolates its `${…}` variables.
 - **Separators differ.** Kong uses one rune and recognizes backslash-escaped separators; config splits literally on the whole separator string. Use one rune (or `none`) and no escaped separators when sharing textual defaults or environment values. Typed flags are already decoded by Kong and are forwarded as lists, their string elements kept as config keeps those of a list split from a string (`config.ListElements`): trimmed, the empty ones dropped, so `--hosts "a, b,"` sets the list `APP_HOSTS="a, b,"` does. A flag with `sep:"none"` is forwarded as Kong parsed it.
 - **No Kong `required`.** Kong checks it against the command line alone, so a Kong `required` could not be satisfied by a file, the environment or a secret; use `validate:"required"`, which runs after every source.
@@ -624,7 +626,7 @@ Kong records every flag it parses from argv as an element of `kong.Context.Path`
 
 The help comes from the config struct. Every flag that sets a key takes the field's `desc` when it has no help of its own, and its help gains the key and the environment variables that set the same value, in the order the load reads them: with `envPrefixes` `["APP_WORKER", "APP"]`, `--db-host` reads `(config: db.host; env: APP_WORKER_DB_HOST, APP_DB_HOST)`. A flag's default is the key's effective one, as `inspect.Usage` shows it: its `default` tag, or what a `config.Defaulter`'s `SetDefaults` sets at that path. Kong prints a tag's default itself; the help adds the default for a flag Kong shows none for, and replaces Kong's placeholder where `SetDefaults` sets another default than the tag. A sensitive default, or one that could hold a sensitive value, is kept out of the help and Kong's placeholder, which shows `VALUE` instead.
 
-Every operation validates the complete config field catalog, including fields with no matching CLI flag. Conflicting keys, such as `koanf:"port"` and `koanf:"PORT"` on different fields, return an error matching `config.ErrSchema`. `Load`, `LoadReloader` and `HelpFromConfig` report it when Kong builds the parser; `WithOverridesFromStruct` retains it in the returned option and reports it during config loading. Ambiguous field addresses are reported with `config.ErrKey` rather than choosing a key.
+Every operation validates the complete config field catalog, including fields with no matching CLI flag. Conflicting keys, such as `config:"port"` and `config:"PORT"` on different fields, return an error matching `config.ErrSchema`. `Load`, `LoadReloader` and `HelpFromConfig` report it when Kong builds the parser; `WithOverridesFromStruct` retains it in the returned option and reports it during config loading. Ambiguous field addresses are reported with `config.ErrKey` rather than choosing a key.
 
 ## Configuration
 

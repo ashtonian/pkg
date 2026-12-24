@@ -16,15 +16,15 @@ import (
 // told apart is reported by its proven prefix.
 func TestTreeKey(t *testing.T) {
 	type inner struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Pools  []inner          `koanf:"pools"`
-		Byname map[string]inner `koanf:"byname"`
-		Value  any              `koanf:"value"`
-		Server inner            `koanf:"server"`
-		Other  inner            `koanf:"other"`
-		Both   inner            `koanf:"both"`
+		Pools  []inner          `config:"pools"`
+		Byname map[string]inner `config:"byname"`
+		Value  any              `config:"value"`
+		Server inner            `config:"server"`
+		Other  inner            `config:"other"`
+		Both   inner            `config:"both"`
 	}
 	root, err := schema.Root(reflect.TypeFor[cfg]())
 	require.NoError(t, err)

@@ -13,14 +13,14 @@ import (
 )
 
 type reloadSection struct {
-	Port int    `koanf:"port" reload:"restart"`
-	Mode string `koanf:"mode" reload:"rebuild"`
-	Rate int    `koanf:"rate"`
+	Port int    `config:"port" reload:"restart"`
+	Mode string `config:"mode" reload:"rebuild"`
+	Rate int    `config:"rate"`
 }
 
 type reloadConfig struct {
-	Section reloadSection `koanf:"section" reload:"live"`
-	Name    string        `koanf:"name"`
+	Section reloadSection `config:"section" reload:"live"`
+	Name    string        `config:"name"`
 }
 
 func stopReloader[T any](t *testing.T, r *Reloader[T]) {
@@ -82,7 +82,7 @@ func TestReloadTags_MetadataAndRouting(t *testing.T) {
 
 func TestReloadTags_UntaggedSchemaKeepsPrefixRouting(t *testing.T) {
 	type cfg struct {
-		Count int `koanf:"count"`
+		Count int `config:"count"`
 	}
 	value, calls := 1, 0
 	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) {
@@ -101,7 +101,7 @@ func TestReloadTags_UntaggedSchemaKeepsPrefixRouting(t *testing.T) {
 
 func TestReloadTags_RestartWithoutAppliers(t *testing.T) {
 	type cfg struct {
-		Count int `koanf:"count" reload:"restart"`
+		Count int `config:"count" reload:"restart"`
 	}
 	value := 1
 	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) {
@@ -118,11 +118,11 @@ func TestReloadTags_RestartWithoutAppliers(t *testing.T) {
 
 func TestReloadTags_OwnershipChecks(t *testing.T) {
 	type item struct {
-		Rate int `koanf:"rate"`
+		Rate int `config:"rate"`
 	}
 	type cfg struct {
-		Items map[string]item `koanf:"items" reload:"live"`
-		Boot  int             `koanf:"boot" reload:"restart"`
+		Items map[string]item `config:"items" reload:"live"`
+		Boot  int             `config:"boot" reload:"restart"`
 	}
 	for _, tt := range []struct {
 		name     string
@@ -162,7 +162,7 @@ func TestReloadTags_OwnershipChecks(t *testing.T) {
 
 func TestReloadTags_MixedStructuralChangeWaitsForRestart(t *testing.T) {
 	type cfg struct {
-		Section *reloadSection `koanf:"section" reload:"live"`
+		Section *reloadSection `config:"section" reload:"live"`
 	}
 	value := cfg{}
 	calls := 0
@@ -187,7 +187,7 @@ func TestReloadTags_MixedStructuralChangeWaitsForRestart(t *testing.T) {
 
 func TestReloadTags_FixedArrayOwnership(t *testing.T) {
 	type cfg struct {
-		Values [2]int `koanf:"values" reload:"live"`
+		Values [2]int `config:"values" reload:"live"`
 	}
 	opts := []Option{WithTagChecks()}
 	for _, key := range []string{"values[0]", "values[1]"} {
@@ -203,7 +203,7 @@ func TestReloadTags_FixedArrayOwnership(t *testing.T) {
 
 func TestReloadTags_EmptyObjectHasLivePresence(t *testing.T) {
 	type cfg struct {
-		Switch *struct{} `koanf:"switch" reload:"live"`
+		Switch *struct{} `config:"switch" reload:"live"`
 	}
 	value := cfg{}
 	var keys []string
@@ -226,10 +226,10 @@ func TestReloadTags_EmptyObjectHasLivePresence(t *testing.T) {
 
 func TestReloadTags_RecursiveObjectHasLivePresence(t *testing.T) {
 	type node struct {
-		Next *node `koanf:"next"`
+		Next *node `config:"next"`
 	}
 	type cfg struct {
-		Root *node `koanf:"root" reload:"live"`
+		Root *node `config:"root" reload:"live"`
 	}
 	value := cfg{Root: &node{}}
 	var keys []string

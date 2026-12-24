@@ -12,16 +12,16 @@ import (
 )
 
 type remainVault struct {
-	Addr  string            `koanf:"addr"`
-	Paths map[string]string `koanf:",remain" sensitive:"true" validate:"dive,min=3"`
+	Addr  string            `config:"addr"`
+	Paths map[string]string `config:",remain" sensitive:"true" validate:"dive,min=3"`
 }
 
 type remainCfg struct {
-	Plugins configtest.RemainPlugins `koanf:"plugins"`
-	Vault   remainVault              `koanf:"vault"`
-	Typed   configtest.RemainTyped   `koanf:"typed"`
-	Labels  configtest.RemainLabels  `koanf:"labels"`
-	Rest    map[string]any           `koanf:",remain"`
+	Plugins configtest.RemainPlugins `config:"plugins"`
+	Vault   remainVault              `config:"vault"`
+	Typed   configtest.RemainTyped   `config:"typed"`
+	Labels  configtest.RemainLabels  `config:"labels"`
+	Rest    map[string]any           `config:",remain"`
 }
 
 // A key a remain field collects is owned by the field, as a key beneath an
@@ -143,7 +143,7 @@ func TestLoad_ARemainFieldsValuesSurviveTheMerge(t *testing.T) {
 // collects into the merge one by one, as any remain field's.
 func TestLoad_ATypedSectionCarriesASensitiveRemainFieldsKeys(t *testing.T) {
 	type cfg struct {
-		Vault configtest.RemainSecrets `koanf:"vault"`
+		Vault configtest.RemainSecrets `config:"vault"`
 	}
 	got, err := Load[cfg](t.Context(),
 		WithDefaults(map[string]any{"vault": configtest.RemainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s1"}}}),
@@ -164,17 +164,17 @@ func TestProvenance_AnnotatesAKeyARemainFieldCollects(t *testing.T) {
 // they are checked as any field's are.
 func TestSchema_ChecksARemainFieldsTags(t *testing.T) {
 	type sensitiveTypo struct {
-		Rest map[string]any `koanf:",remain" sensitive:"yes"`
+		Rest map[string]any `config:",remain" sensitive:"yes"`
 	}
 	type reloadTypo struct {
-		Rest map[string]any `koanf:",remain" reload:"live now"`
+		Rest map[string]any `config:",remain" reload:"live now"`
 	}
 	type shared struct {
-		Rest map[string]any `koanf:",remain" reload:"live"`
+		Rest map[string]any `config:",remain" reload:"live"`
 	}
 	type sharedTwice struct {
-		A shared `koanf:"a"`
-		B shared `koanf:"b"`
+		A shared `config:"a"`
+		B shared `config:"b"`
 	}
 	_, err := Decode[sensitiveTypo](t.Context(), nil)
 	require.ErrorIs(t, err, ErrSchema)

@@ -16,12 +16,12 @@ import (
 
 func TestPrintEnv_UsesFieldSeparator(t *testing.T) {
 	type inner struct {
-		Hosts []string `koanf:"hosts" sep:";"`
+		Hosts []string `config:"hosts" sep:";"`
 	}
 	type cfg struct {
-		Inner inner            `koanf:"inner"`
-		Whole []string         `koanf:"whole" sep:"none"`
-		Named map[string]inner `koanf:"named"`
+		Inner inner            `config:"inner"`
+		Whole []string         `config:"whole" sep:"none"`
+		Named map[string]inner `config:"named"`
 	}
 	want := cfg{Inner: inner{Hosts: []string{"a,b", "c"}}, Whole: []string{"a,b;c"}, Named: map[string]inner{"x": {Hosts: []string{"d", "e"}}}}
 	var out bytes.Buffer
@@ -47,8 +47,8 @@ func TestPrintEnv_UsesFieldSeparator(t *testing.T) {
 
 func TestUsage_ListsWholeCollectionsAndCommentsExamples(t *testing.T) {
 	type cfg struct {
-		Labels map[string]string `koanf:"labels" env:"LABELS"`
-		Note   string            `koanf:"note" example:"one\ntwo"`
+		Labels map[string]string `config:"labels" env:"LABELS"`
+		Note   string            `config:"note" example:"one\ntwo"`
 	}
 	var out bytes.Buffer
 	require.NoError(t, PrintUsage[cfg]("APP", WithWriter(&out), WithFormat(FormatJSON)))
@@ -69,10 +69,10 @@ func TestUsage_ListsWholeCollectionsAndCommentsExamples(t *testing.T) {
 
 func TestPrintExplain_ScalarElements(t *testing.T) {
 	type cfg struct {
-		Hosts     []string `koanf:"hosts" default:"a,b"`
-		Ports     [2]int   `koanf:"ports"`
-		Passwords []string `koanf:"passwords" default:"FAKE_CREDENTIAL"`
-		Port      int      `koanf:"port" default:"80"`
+		Hosts     []string `config:"hosts" default:"a,b"`
+		Ports     [2]int   `config:"ports"`
+		Passwords []string `config:"passwords" default:"FAKE_CREDENTIAL"`
+		Port      int      `config:"port" default:"80"`
 	}
 	snap, err := config.LoadSnapshot[cfg](t.Context())
 	require.NoError(t, err)
@@ -92,17 +92,17 @@ func TestPrintExplain_ScalarElements(t *testing.T) {
 func TestDiagnostics_DoNotPrintStructTags(t *testing.T) {
 	type cfg struct {
 		Items []struct {
-			Password string `koanf:"password" default:"FAKE_CREDENTIAL" example:"FAKE_EXAMPLE"`
-		} `koanf:"items"`
+			Password string `config:"password" default:"FAKE_CREDENTIAL" example:"FAKE_EXAMPLE"`
+		} `config:"items"`
 	}
 	anonymous := struct {
-		Password string `koanf:"password" default:"FAKE_CREDENTIAL" example:"FAKE_EXAMPLE"`
+		Password string `config:"password" default:"FAKE_CREDENTIAL" example:"FAKE_EXAMPLE"`
 	}{}
 	unknown := &config.UnknownKeysError{Type: reflect.TypeOf(anonymous), Keys: []config.UnknownKey{{Key: "typo"}}}
 	assert.NotContains(t, unknown.Error(), "FAKE_CREDENTIAL")
 	assert.NotContains(t, unknown.Error(), "FAKE_EXAMPLE")
 	_, err := config.Load[struct {
-		Password int `koanf:"password" example:"FAKE_EXAMPLE"`
+		Password int `config:"password" example:"FAKE_EXAMPLE"`
 	}](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.NotContains(t, err.Error(), "FAKE_EXAMPLE")
@@ -122,7 +122,7 @@ func TestDiagnostics_DoNotPrintStructTags(t *testing.T) {
 		func(b *bytes.Buffer) error { raw, err := JSONSchema[cfg](); b.Write(raw); return err },
 		func(b *bytes.Buffer) error {
 			changes, err := config.Diff(&cfg{}, &cfg{Items: []struct {
-				Password string `koanf:"password" default:"FAKE_CREDENTIAL" example:"FAKE_EXAMPLE"`
+				Password string `config:"password" default:"FAKE_CREDENTIAL" example:"FAKE_EXAMPLE"`
 			}{{}}})
 			if err == nil {
 				err = json.NewEncoder(b).Encode(changes)

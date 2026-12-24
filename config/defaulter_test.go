@@ -25,56 +25,56 @@ import (
 // paths with different defaults.
 
 type queueSection struct {
-	Channel string        `koanf:"channel" default:"default"`
-	Topic   string        `koanf:"topic"`
-	Timeout time.Duration `koanf:"timeout" default:"30s"`
+	Channel string        `config:"channel" default:"default"`
+	Topic   string        `config:"topic"`
+	Timeout time.Duration `config:"timeout" default:"30s"`
 }
 
 // SetDefaults is the section's own: overridden by an enclosing struct's.
 func (q *queueSection) SetDefaults() { q.Topic = "events" }
 
 type broker struct {
-	Host string `koanf:"host"`
-	User string `koanf:"user" default:"guest"`
+	Host string `config:"host"`
+	User string `config:"user" default:"guest"`
 }
 
 type brokers struct {
-	Primary   broker `koanf:"primary"`
-	Secondary broker `koanf:"secondary"`
+	Primary   broker `config:"primary"`
+	Secondary broker `config:"secondary"`
 }
 
 func (b *brokers) SetDefaults() { b.Primary.Host = "tcp://localhost:1883" }
 
 type codeRoute struct {
-	Timeout time.Duration `koanf:"timeout" default:"5s"`
-	Retries int           `koanf:"retries"`
-	Mode    string        `koanf:"mode" default:"tag"`
+	Timeout time.Duration `config:"timeout" default:"5s"`
+	Retries int           `config:"retries"`
+	Mode    string        `config:"mode" default:"tag"`
 }
 
 func (r *codeRoute) SetDefaults() { r.Retries, r.Mode = 3, "code" }
 
 type tlsSection struct {
-	MinVersion string `koanf:"min_version"`
+	MinVersion string `config:"min_version"`
 }
 
 func (t *tlsSection) SetDefaults() { t.MinVersion = "1.2" }
 
 type unusedSection struct {
-	Note string `koanf:"note"`
+	Note string `config:"note"`
 }
 
 func (*unusedSection) SetDefaults() {}
 
 type workerConfig struct {
-	Queue    queueSection         `koanf:"queue"`
-	Brokers  brokers              `koanf:"brokers"`
-	Routes   map[string]codeRoute `koanf:"routes"`
-	Steps    []codeRoute          `koanf:"steps"`
-	TLS      *tlsSection          `koanf:"tls"`
-	Unused   *unusedSection       `koanf:"unused"`
-	Listen   netip.AddrPort       `koanf:"listen"`
-	Password string               `koanf:"password"`
-	Labels   map[string]string    `koanf:"labels" default:"team=core"`
+	Queue    queueSection         `config:"queue"`
+	Brokers  brokers              `config:"brokers"`
+	Routes   map[string]codeRoute `config:"routes"`
+	Steps    []codeRoute          `config:"steps"`
+	TLS      *tlsSection          `config:"tls"`
+	Unused   *unusedSection       `config:"unused"`
+	Listen   netip.AddrPort       `config:"listen"`
+	Password string               `config:"password"`
+	Labels   map[string]string    `config:"labels" default:"team=core"`
 }
 
 // The worker's own channel; every other queue field keeps its tag or the
@@ -208,8 +208,8 @@ func TestSetDefaults_KeyChecks(t *testing.T) {
 type hookedLevel int
 
 type hookedConfig struct {
-	Level hookedLevel `koanf:"level" default:"loud"`
-	Name  string      `koanf:"name"`
+	Level hookedLevel `config:"level" default:"loud"`
+	Name  string      `config:"name"`
 }
 
 func (h *hookedConfig) SetDefaults() { h.Name = "hooked" }
@@ -230,19 +230,19 @@ func TestSetDefaults_DecodesTagsWithTheLoadsHooks(t *testing.T) {
 // Embedded structs promote their SetDefaults as Go promotes methods.
 
 type commonSection struct {
-	Region string `koanf:"region"`
-	Zone   string `koanf:"zone"`
+	Region string `config:"region"`
+	Zone   string `config:"zone"`
 }
 
 func (c *commonSection) SetDefaults() { c.Region, c.Zone = "us-east-1", "a" }
 
 type promotes struct {
-	commonSection `koanf:",squash"`
-	Name          string `koanf:"name"`
+	commonSection `config:",squash"`
+	Name          string `config:"name"`
 }
 
 type overridesSection struct {
-	commonSection `koanf:",squash"`
+	commonSection `config:",squash"`
 }
 
 // SetDefaults shadows the promoted one, so it calls it, as Go requires.
@@ -252,25 +252,25 @@ func (o *overridesSection) SetDefaults() {
 }
 
 type otherDefaulter struct {
-	Extra string `koanf:"extra"`
+	Extra string `config:"extra"`
 }
 
 func (o *otherDefaulter) SetDefaults() { o.Extra = "x" }
 
 type collides struct {
-	commonSection  `koanf:",squash"`
-	otherDefaulter `koanf:",squash"`
+	commonSection  `config:",squash"`
+	otherDefaulter `config:",squash"`
 }
 
 type valueReceiver struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 //lint:ignore SA4005 a value receiver is the mistake under test
 func (v valueReceiver) SetDefaults() { v.Port = 80 } //nolint:staticcheck // as the line above
 
 type holdsValueReceiver struct {
-	Inner valueReceiver `koanf:"inner"`
+	Inner valueReceiver `config:"inner"`
 }
 
 func TestSetDefaults_Embedding(t *testing.T) {
@@ -306,8 +306,8 @@ type portNumber int
 func (p *portNumber) SetDefaults() { *p = 8080 }
 
 type withPorts struct {
-	HTTP  portNumber  `koanf:"http"`
-	Admin *portNumber `koanf:"admin"`
+	HTTP  portNumber  `config:"http"`
+	Admin *portNumber `config:"admin"`
 }
 
 func TestSetDefaults_NamedFieldTypes(t *testing.T) {
@@ -321,17 +321,17 @@ func TestSetDefaults_NamedFieldTypes(t *testing.T) {
 // A section allocated for its own SetDefaults stays allocated until every
 // SetDefaults has run, so an enclosing one can set it.
 type certSection struct {
-	Cert string `koanf:"cert"`
+	Cert string `config:"cert"`
 }
 
 func (*certSection) SetDefaults() {}
 
 type listenerSection struct {
-	TLS *certSection `koanf:"tls"`
+	TLS *certSection `config:"tls"`
 }
 
 type serverConfig struct {
-	Listener listenerSection `koanf:"listener"`
+	Listener listenerSection `config:"listener"`
 }
 
 func (s *serverConfig) SetDefaults() { s.Listener.TLS.Cert = "/etc/server.pem" }
@@ -348,24 +348,24 @@ func TestSetDefaults_EnclosingSetsAnAllocatedSection(t *testing.T) {
 // or one removed — or a section inside a map — and a nil list stays nil. A
 // time.Time keeps its location's name.
 type addrSection struct {
-	Gateway netip.Addr `koanf:"gateway"`
+	Gateway netip.Addr `config:"gateway"`
 }
 
 type textDefaults struct {
-	Prefix   netip.Prefix            `koanf:"prefix"`
-	Prefixes []netip.Prefix          `koanf:"prefixes"`
-	Addrs    []netip.Addr            `koanf:"addrs"`
-	Pair     [2]netip.Addr           `koanf:"pair"`
-	Pointers []*netip.Addr           `koanf:"pointers"`
-	Changed  map[string]netip.Prefix `koanf:"changed" default:"a=10.0.0.0/8,b=10.1.0.0/16"`
-	Removed  map[string]netip.Prefix `koanf:"removed" default:"a=10.0.0.0/8,b=10.1.0.0/16"`
-	ByIndex  map[int]netip.Addr      `koanf:"by_index"`
-	Lists    map[string][]netip.Addr `koanf:"lists"`
-	Sections map[string]addrSection  `koanf:"sections"`
-	Hosts    map[int]addrSection     `koanf:"hosts"`
-	Unset    map[int][]netip.Addr    `koanf:"unset"`
-	Start    time.Time               `koanf:"start"`
-	Windows  []time.Time             `koanf:"windows"`
+	Prefix   netip.Prefix            `config:"prefix"`
+	Prefixes []netip.Prefix          `config:"prefixes"`
+	Addrs    []netip.Addr            `config:"addrs"`
+	Pair     [2]netip.Addr           `config:"pair"`
+	Pointers []*netip.Addr           `config:"pointers"`
+	Changed  map[string]netip.Prefix `config:"changed" default:"a=10.0.0.0/8,b=10.1.0.0/16"`
+	Removed  map[string]netip.Prefix `config:"removed" default:"a=10.0.0.0/8,b=10.1.0.0/16"`
+	ByIndex  map[int]netip.Addr      `config:"by_index"`
+	Lists    map[string][]netip.Addr `config:"lists"`
+	Sections map[string]addrSection  `config:"sections"`
+	Hosts    map[int]addrSection     `config:"hosts"`
+	Unset    map[int][]netip.Addr    `config:"unset"`
+	Start    time.Time               `config:"start"`
+	Windows  []time.Time             `config:"windows"`
 }
 
 // testZone is a named zone a text round trip would lose the name of.
@@ -410,8 +410,8 @@ func TestSetDefaults_ValuesWithUnexportedState(t *testing.T) {
 }
 
 type dynamicDefaults struct {
-	Any     any `koanf:"any"`
-	Options any `koanf:"options"`
+	Any     any `config:"any"`
+	Options any `config:"options"`
 }
 
 func (d *dynamicDefaults) SetDefaults() {
@@ -454,8 +454,8 @@ func (m *selfDecodingMap) UnmarshalMapstructure(v any) error {
 }
 
 type selfDecodingMapCfg struct {
-	Labels selfDecodingMap `koanf:"labels"`
-	Name   string          `koanf:"name"`
+	Labels selfDecodingMap `config:"labels"`
+	Name   string          `config:"name"`
 }
 
 func (c *selfDecodingMapCfg) SetDefaults() { c.Labels = selfDecodingMap{"a": "1"} }

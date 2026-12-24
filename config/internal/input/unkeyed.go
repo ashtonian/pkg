@@ -11,7 +11,7 @@ import (
 
 // A typed section a source sets — a Server from WithDefaults or a provider —
 // enters the merge as the map of its keys (see KeyWalk.Section), so its
-// exported fields tagged koanf:"-", which no key reaches, have no place in
+// exported fields tagged config:"-", which no key reaches, have no place in
 // any tree. The load carries them beside the merge instead: each source's
 // walk records the sections it sets whole, the load keeps for each section
 // the record of the highest source that set it whole, and the decoded
@@ -19,7 +19,7 @@ import (
 // section, or anything holding it, drops the record beneath it, as it drops
 // the section's keys; one that sets keys inside the section keeps it.
 
-// UnkeyedFields is the koanf:"-" fields of one typed section a source set,
+// UnkeyedFields is the config:"-" fields of one typed section a source set,
 // copied as the source is read: the load reads a source's data only while
 // it reads the source, so data the source changes afterwards, or shares
 // with another goroutine, never reaches the config.
@@ -33,7 +33,7 @@ type UnkeyedFields struct {
 	whole int
 }
 
-// unkeyedField is one koanf:"-" field of a section: its index and a copy of
+// unkeyedField is one config:"-" field of a section: its index and a copy of
 // the value the source's section holds there, the zero value where a nil
 // embedded pointer stands in the way.
 type unkeyedField struct {

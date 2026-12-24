@@ -15,23 +15,23 @@ import (
 )
 
 type withheldItem struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 type withheldVault struct {
-	Addr string                    `koanf:"addr"`
-	Rest map[string]map[int]string `koanf:",remain" sensitive:"true"`
+	Addr string                    `config:"addr"`
+	Rest map[string]map[int]string `config:",remain" sensitive:"true"`
 }
 
 type withheldCfg struct {
-	Port    int                       `koanf:"port"`
-	Secrets map[int]string            `koanf:"secrets" sensitive:"true"`
-	Nested  map[string]map[int]string `koanf:"nested" sensitive:"true"`
-	Secret  any                       `koanf:"secret" sensitive:"true" validate:"omitempty,dive,min=3"`
-	Opaque  any                       `koanf:"opaque" sensitive:"true"`
-	Items   map[string]withheldItem   `koanf:"items" sensitive:"true"`
-	Plain   map[string]withheldItem   `koanf:"plain"`
-	Vault   withheldVault             `koanf:"vault"`
+	Port    int                       `config:"port"`
+	Secrets map[int]string            `config:"secrets" sensitive:"true"`
+	Nested  map[string]map[int]string `config:"nested" sensitive:"true"`
+	Secret  any                       `config:"secret" sensitive:"true" validate:"omitempty,dive,min=3"`
+	Opaque  any                       `config:"opaque" sensitive:"true"`
+	Items   map[string]withheldItem   `config:"items" sensitive:"true"`
+	Plain   map[string]withheldItem   `config:"plain"`
+	Vault   withheldVault             `config:"vault"`
 }
 
 // ownTexts is the text of err and of every error beneath it that this

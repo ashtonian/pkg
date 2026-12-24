@@ -11,11 +11,11 @@ import (
 )
 
 type exampleCfg struct {
-	Host     string        `koanf:"host" validate:"required" example:"db.internal" desc:"Database host"`
-	Port     int           `koanf:"port" default:"5432" example:"6432"`
-	Timeout  time.Duration `koanf:"timeout" example:"5s"`
-	Replicas []string      `koanf:"replicas" example:"db-1,db-2"`
-	Password string        `koanf:"password" example:"hunter2"`
+	Host     string        `config:"host" validate:"required" example:"db.internal" desc:"Database host"`
+	Port     int           `config:"port" default:"5432" example:"6432"`
+	Timeout  time.Duration `config:"timeout" example:"5s"`
+	Replicas []string      `config:"replicas" example:"db-1,db-2"`
+	Password string        `config:"password" example:"hunter2"`
 }
 
 // A starter file writes a key with no default as its example, commented

@@ -33,18 +33,18 @@ func rejectedKeys(into *[]string) SourceOption {
 }
 
 type secretDB struct {
-	Host     string `koanf:"host" default:"localhost"`
-	Password string `koanf:"password" validate:"required"`
+	Host     string `config:"host" default:"localhost"`
+	Password string `config:"password" validate:"required"`
 }
 
 type secretFilledConfig struct {
-	DB        secretDB                    `koanf:"db"`
-	Upstreams map[string]secretedUpstream `koanf:"upstreams" validate:"dive"`
+	DB        secretDB                    `config:"db"`
+	Upstreams map[string]secretedUpstream `config:"upstreams" validate:"dive"`
 }
 
 type secretedUpstream struct {
-	URL   string `koanf:"url" validate:"required"`
-	Token string `koanf:"token" validate:"required"`
+	URL   string `config:"url" validate:"required"`
+	Token string `config:"token" validate:"required"`
 }
 
 // A field the secret populator fills fails every judgement, which runs
@@ -71,27 +71,27 @@ func TestJudge_SecretFilledFieldBlamesNoEntry(t *testing.T) {
 }
 
 type tlsPairSection struct {
-	CertFile   string `koanf:"cert_file" validate:"required_with=KeyFile"`
-	KeyFile    string `koanf:"key_file" validate:"required_with=CertFile"`
-	MinVersion int    `koanf:"min_version" default:"12" validate:"ltefield=MaxVersion"`
-	MaxVersion int    `koanf:"max_version" default:"13"`
+	CertFile   string `config:"cert_file" validate:"required_with=KeyFile"`
+	KeyFile    string `config:"key_file" validate:"required_with=CertFile"`
+	MinVersion int    `config:"min_version" default:"12" validate:"ltefield=MaxVersion"`
+	MaxVersion int    `config:"max_version" default:"13"`
 }
 
 type tlsPairConfig struct {
-	TLS tlsPairSection `koanf:"tls"`
+	TLS tlsPairSection `config:"tls"`
 }
 
 type pairSection struct {
-	A  int `koanf:"a"`
-	B  int `koanf:"b"`
-	Lo int `koanf:"lo" validate:"ltefield=Hi"`
-	Hi int `koanf:"hi" default:"10"`
+	A  int `config:"a"`
+	B  int `config:"b"`
+	Lo int `config:"lo" validate:"ltefield=Hi"`
+	Hi int `config:"hi" default:"10"`
 }
 
 // pairConfig's a and b are valid only equal, which only its Validate
 // method says.
 type pairConfig struct {
-	Pair pairSection `koanf:"pair"`
+	Pair pairSection `config:"pair"`
 }
 
 func (c *pairConfig) Validate() error {
@@ -103,13 +103,13 @@ func (c *pairConfig) Validate() error {
 }
 
 type crossStructInner struct {
-	Limit int `koanf:"limit" default:"10"`
+	Limit int `config:"limit" default:"10"`
 }
 
 type crossStructConfig struct {
-	Inner crossStructInner `koanf:"inner"`
-	Value int              `koanf:"value" validate:"ltecsfield=Inner.Limit"`
-	Name  string           `koanf:"name"`
+	Inner crossStructInner `config:"inner"`
+	Value int              `config:"value" validate:"ltecsfield=Inner.Limit"`
+	Name  string           `config:"name"`
 }
 
 // A rule comparing fields blames the entries setting the fields it names,
@@ -135,8 +135,8 @@ func TestJudge_CrossFieldRuleBlamesTheFieldsItNames(t *testing.T) {
 }
 
 type shadowedPortConfig struct {
-	Port int    `koanf:"port" default:"1" validate:"min=1"`
-	Name string `koanf:"name"`
+	Port int    `config:"port" default:"1" validate:"min=1"`
+	Name string `config:"name"`
 }
 
 // A failure at a key a source not judged sets above the entries blames no
@@ -153,10 +153,10 @@ func TestJudge_AFailureAHigherSourceSetsBlamesNoEntry(t *testing.T) {
 }
 
 type trioConfig struct {
-	A int `koanf:"a"`
-	B int `koanf:"b"`
-	C int `koanf:"c"`
-	D int `koanf:"d"`
+	A int `config:"a"`
+	B int `config:"b"`
+	C int `config:"c"`
+	D int `config:"d"`
 }
 
 func (c *trioConfig) Validate() error {
@@ -206,9 +206,9 @@ func TestJudge_TwoJudgedSourcesBlameTheHigher(t *testing.T) {
 func TestJudge_AWithheldEntryExposesTheNext(t *testing.T) {
 	type cfg struct {
 		Pool []struct {
-			Host string `koanf:"host" validate:"required"`
-			Port int    `koanf:"port" validate:"max=100"`
-		} `koanf:"pool" validate:"dive"`
+			Host string `config:"host" validate:"required"`
+			Port int    `config:"port" validate:"max=100"`
+		} `config:"pool" validate:"dive"`
 	}
 	got, rejected, err := judged[cfg](t, map[string]any{"pool[0].host": "a", "pool[1]": map[string]any{"host": "b", "port": 500}, "pool[2].host": "c"}, nil)
 	require.NoError(t, err)
@@ -228,9 +228,9 @@ func (c countingRules) Struct(v any) error {
 }
 
 type labelsConfig struct {
-	Labels map[string]string `koanf:"labels"`
-	Limit  int               `koanf:"limit" validate:"max=5"`
-	Floor  int               `koanf:"floor" validate:"max=5"`
+	Labels map[string]string `config:"labels"`
+	Limit  int               `config:"limit" validate:"max=5"`
+	Floor  int               `config:"floor" validate:"max=5"`
 }
 
 // Judging costs at most 2k+1 judgements for k entries ever blamed, however
@@ -293,14 +293,14 @@ func TestJudge_EntriesThatConflictAreKeptAndTheLoadFails(t *testing.T) {
 }
 
 type grownServer struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
+	Host string `config:"host"`
+	Port int    `config:"port"`
 }
 
 type grownConfig struct {
-	Pool      []grownServer          `koanf:"pool" validate:"max=3"`
-	Upstreams map[string]grownServer `koanf:"upstreams" validate:"max=2"`
-	Name      string                 `koanf:"name"`
+	Pool      []grownServer          `config:"pool" validate:"max=3"`
+	Upstreams map[string]grownServer `config:"upstreams" validate:"max=2"`
+	Name      string                 `config:"name"`
 }
 
 func grownDefaults() Option {
@@ -392,16 +392,16 @@ func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 }
 
 type provSection struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
+	Host string `config:"host"`
+	Port int    `config:"port"`
 }
 
 type provConfig struct {
-	Name    string                 `koanf:"name"`
-	DB      provSection            `koanf:"db"`
-	Servers map[string]provSection `koanf:"servers"`
-	Pool    []provSection          `koanf:"pool"`
-	Tags    map[string]string      `koanf:"tags"`
+	Name    string                 `config:"name"`
+	DB      provSection            `config:"db"`
+	Servers map[string]provSection `config:"servers"`
+	Pool    []provSection          `config:"pool"`
+	Tags    map[string]string      `config:"tags"`
 }
 
 // The judge's setter names, for every key of a load, the source its

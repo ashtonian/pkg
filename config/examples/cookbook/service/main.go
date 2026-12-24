@@ -36,21 +36,21 @@ import (
 )
 
 type HTTPConfig struct {
-	Addr              string        `koanf:"addr" default:":8080" desc:"Listen address"`
-	ReadHeaderTimeout time.Duration `koanf:"read_header_timeout" default:"5s" validate:"min=1ms" desc:"Time to read request headers"`
-	ShutdownTimeout   time.Duration `koanf:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
+	Addr              string        `config:"addr" default:":8080" desc:"Listen address"`
+	ReadHeaderTimeout time.Duration `config:"read_header_timeout" default:"5s" validate:"min=1ms" desc:"Time to read request headers"`
+	ShutdownTimeout   time.Duration `config:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
 }
 
 type LogConfig struct {
-	Level string `koanf:"level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Level string `config:"level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
 }
 
 // AppConfig is the whole schema: keys, defaults, validation, help and flags.
 type AppConfig struct {
-	HTTP       HTTPConfig `koanf:"http" embed:"" prefix:"http-"`
-	Log        LogConfig  `koanf:"log" embed:"" prefix:"log-"`
-	Greeting   string     `koanf:"greeting" default:"hello" desc:"What GET / answers"`
-	AdminToken string     `koanf:"admin_token" validate:"required" kong:"-"` // file or APP_ADMIN_TOKEN only
+	HTTP       HTTPConfig `config:"http" embed:"" prefix:"http-"`
+	Log        LogConfig  `config:"log" embed:"" prefix:"log-"`
+	Greeting   string     `config:"greeting" default:"hello" desc:"What GET / answers"`
+	AdminToken string     `config:"admin_token" validate:"required" kong:"-"` // file or APP_ADMIN_TOKEN only
 }
 
 // Validate holds the rule no tag states. It runs on the loaded config, on

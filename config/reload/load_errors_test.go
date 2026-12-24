@@ -109,8 +109,8 @@ var (
 )
 
 type causeCfg struct {
-	Port     int    `koanf:"port" default:"8080" validate:"min=1"`
-	Password string `koanf:"password"`
+	Port     int    `config:"port" default:"8080" validate:"min=1"`
+	Password string `config:"password"`
 }
 
 // Every stage exposes both its category sentinel and the underlying cause
@@ -272,7 +272,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 // never built on an empty credential.
 func TestNew_SecretTagWithoutPopulator(t *testing.T) {
 	type cfg struct {
-		Password string `koanf:"password" secret:"prod/db#password"`
+		Password string `config:"password" secret:"prod/db#password"`
 	}
 	r, err := New(t.Context(), config.NewLoader[cfg](), configtest.DiscardLogger())
 	require.ErrorIs(t, err, config.ErrSecretProvider)

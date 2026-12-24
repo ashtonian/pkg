@@ -14,15 +14,15 @@ import (
 )
 
 type ambiguousSensitivity struct {
-	Note string `koanf:"note" sensitve:"true"`
+	Note string `config:"note" sensitve:"true"`
 }
 
 type misspeltDefault struct {
-	Port int `koanf:"port" defualt:"80"`
+	Port int `config:"port" defualt:"80"`
 }
 
 type foreignDefault struct {
-	Port int `koanf:"port" defualt:"80"`
+	Port int `config:"port" defualt:"80"`
 }
 
 func (foreignDefault) ForeignTagKeys() []string {
@@ -31,8 +31,8 @@ func (foreignDefault) ForeignTagKeys() []string {
 }
 
 type plainSensitivity struct {
-	Note string `koanf:"note" sensitive:"true"`
-	Port int    `koanf:"port" default:"80"`
+	Note string `config:"note" sensitive:"true"`
+	Port int    `config:"port" default:"80"`
 }
 
 const harmlessMarker = "HARMLESS-MARKER"
@@ -67,7 +67,7 @@ func TestDeclarationPolicy_AmbiguousSensitivityNeverPrints(t *testing.T) {
 	assert.Empty(t, out.String())
 
 	type holder struct {
-		Plugin any `koanf:"plugin"`
+		Plugin any `config:"plugin"`
 	}
 	m, err = RedactedMapChecked(holder{Plugin: live})
 	require.ErrorIs(t, err, config.ErrSchema, "a struct held in an interface is checked as it is reached")
@@ -153,7 +153,7 @@ func TestDeclarationPolicy_ValidSchemasUnchanged(t *testing.T) {
 	assert.Equal(t, 80, got.Port)
 
 	type badDefault struct {
-		Labels map[string]string `koanf:"labels" default:"not-entries"`
+		Labels map[string]string `config:"labels" default:"not-entries"`
 	}
 	m, err = RedactedMapChecked(badDefault{Labels: map[string]string{"k": "v"}})
 	require.NoError(t, err, "printing a live value does not decode its defaults")
@@ -181,10 +181,10 @@ func TestTreeFunc_CallbackRefusesMisspeltTagKeys(t *testing.T) {
 		return v
 	}
 	type sensitiveHolder struct {
-		Notes map[string]ambiguousSensitivity `koanf:"notes" sensitive:"true"`
+		Notes map[string]ambiguousSensitivity `config:"notes" sensitive:"true"`
 	}
 	type dynamicHolder struct {
-		Plugin any `koanf:"plugin"`
+		Plugin any `config:"plugin"`
 	}
 	for name, cfg := range map[string]any{
 		"root":              live,

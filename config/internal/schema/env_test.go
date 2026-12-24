@@ -12,8 +12,8 @@ import (
 // neither the prefix nor an env tag is none of them.
 func TestEnvSchema_ReadSortsVariables(t *testing.T) {
 	type cfg struct {
-		Host string `koanf:"host"`
-		Port int    `koanf:"port" env:"PORT"`
+		Host string `config:"host"`
+		Port int    `config:"port" env:"PORT"`
 	}
 	s := NewEnv(FieldsOf(reflect.TypeFor[cfg]()), []string{"APP"})
 	in, err := s.Read([]string{"APP_HOST=h", "APP_HOTS=typo", "OTHER_HOST=x", "APP_NOEQUALS", "APP_PORT=", "PORT=", "APP_PROT=", "OTHER_PORT="})

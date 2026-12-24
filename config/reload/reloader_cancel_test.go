@@ -77,7 +77,7 @@ type stageCounts struct {
 }
 
 type cancelCfg struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 type countingValidator struct{ calls *int }
@@ -176,8 +176,8 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 	require.ErrorContains(t, err, "after appliers first applied it")
 
 	type twoKeys struct {
-		Port int    `koanf:"port"`
-		Host string `koanf:"host"`
+		Port int    `config:"port"`
+		Host string `config:"host"`
 	}
 	midway, cancel = context.WithCancelCause(context.Background())
 	later := 0
@@ -216,8 +216,8 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 // failures. Nothing was published, and neither part says otherwise.
 func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 	type keys struct {
-		Port int    `koanf:"port"`
-		Host string `koanf:"host"`
+		Port int    `config:"port"`
+		Host string `config:"host"`
 	}
 	loader := func(context.Context) (*keys, error) {
 		cfg := &keys{Port: 1, Host: "h"}

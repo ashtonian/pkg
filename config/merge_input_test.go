@@ -10,9 +10,9 @@ import (
 )
 
 type looseConfig struct {
-	A any            `koanf:"a"`
-	B any            `koanf:"b"`
-	M map[string]int `koanf:"m"`
+	A any            `config:"a"`
+	B any            `config:"b"`
+	M map[string]int `config:"m"`
 }
 
 // A map a source holds under two keys merges as two maps: a higher source, or

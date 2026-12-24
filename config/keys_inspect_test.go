@@ -15,16 +15,16 @@ import (
 // squashedRest holds a remain map inside an unexported squashed struct,
 // which decoding fills as it fills any squashed struct.
 type squashedRest struct {
-	Rest map[string]any `koanf:",remain"`
+	Rest map[string]any `config:",remain"`
 }
 
 type squashedRestItem struct {
-	squashedRest `koanf:",squash"`
-	Port         int `koanf:"port"`
+	squashedRest `config:",squash"`
+	Port         int `config:"port"`
 }
 
 type squashedRestCfg struct {
-	Items []squashedRestItem `koanf:"items"`
+	Items []squashedRestItem `config:"items"`
 }
 
 // The keys a remain map inside an unexported squashed struct collects are
@@ -47,18 +47,18 @@ func TestStrictKeys_RemainInUnexportedSquashedStruct(t *testing.T) {
 }
 
 type privateRemainCfg struct {
-	Name string `koanf:"name"`
+	Name string `config:"name"`
 	//lint:ignore U1000 an unexported remain field is what a load refuses
-	extra map[string]any `koanf:",remain"`
+	extra map[string]any `config:",remain"`
 }
 
 type promotedRemain struct {
-	Extra map[string]string `koanf:",remain"`
+	Extra map[string]string `config:",remain"`
 }
 
 type promotedRemainCfg struct {
-	promotedRemain `koanf:",squash"`
-	Name           string `koanf:"name"`
+	promotedRemain `config:",squash"`
+	Name           string `config:"name"`
 }
 
 // A remain field decoding cannot fill is refused before any source is read,
@@ -74,7 +74,7 @@ func TestRemain_DestinationDecodingCannotFillIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	_, err = config.Load[privateRemainCfg](t.Context(), config.WithBaseProvider(src, nil))
 	require.ErrorIs(t, err, config.ErrSchema)
-	assert.Contains(t, err.Error(), `field extra of config_test.privateRemainCfg is tagged koanf:",remain", but decoding cannot set an unexported field`)
+	assert.Contains(t, err.Error(), `field extra of config_test.privateRemainCfg is tagged config:",remain", but decoding cannot set an unexported field`)
 	assert.Zero(t, read)
 	_, err = config.Decode[privateRemainCfg](t.Context(), map[string]any{"name": "x", "other": 1})
 	require.ErrorIs(t, err, config.ErrSchema)
@@ -83,20 +83,20 @@ func TestRemain_DestinationDecodingCannotFillIsRefused(t *testing.T) {
 	assert.Equal(t, err.Error(), "loading config: "+schemaErr.Error())
 
 	type twice struct {
-		promotedRemain `koanf:",squash"`
-		More           map[string]any `koanf:",remain"`
+		promotedRemain `config:",squash"`
+		More           map[string]any `config:",remain"`
 	}
 	type notMap struct {
-		Rest string `koanf:",remain"`
+		Rest string `config:",remain"`
 	}
 	type intKeys struct {
-		Rest map[int]any `koanf:",remain"`
+		Rest map[int]any `config:",remain"`
 	}
 	type pointer struct {
-		Rest *map[string]any `koanf:",remain"`
+		Rest *map[string]any `config:",remain"`
 	}
 	type squashed struct {
-		promotedRemain `koanf:",squash,remain"`
+		promotedRemain `config:",squash,remain"`
 	}
 	for name, load := range map[string]func() error{
 		"two remain fields": func() error { _, err := config.Decode[twice](t.Context(), nil); return err },
@@ -122,7 +122,7 @@ func TestRemain_ExportedDestinationKeepsUnknownKeys(t *testing.T) {
 	assert.Equal(t, true, jsonSchemaOf[promotedRemainCfg](t)["additionalProperties"])
 
 	type strict struct {
-		Name string `koanf:"name"`
+		Name string `config:"name"`
 	}
 	_, err = config.Decode[strict](t.Context(), map[string]any{"name": "x", "other": 1})
 	var unknown *config.UnknownKeysError

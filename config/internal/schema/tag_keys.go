@@ -12,7 +12,7 @@ import (
 )
 
 // tagKeys are the struct tag keys config reads.
-var tagKeys = []string{"alias", "default", "desc", "env", "envref", "example", "format", "koanf", "reload", "secret", "sensitive", "sep", "validate"} //nolint:gochecknoglobals // immutable table
+var tagKeys = []string{"alias", TagKey, "default", "desc", "env", "envref", "example", "format", "reload", "secret", "sensitive", "sep", "validate"} //nolint:gochecknoglobals // immutable table
 
 // ForeignTagDeclarer is config.ForeignTagDeclarer.
 type ForeignTagDeclarer interface {

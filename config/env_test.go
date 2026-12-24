@@ -12,18 +12,18 @@ import (
 // maps whose names prefix one another.
 func TestLoad_EnvAmbiguityAcrossDestinations(t *testing.T) {
 	type entry struct {
-		Limit int `koanf:"limit"`
+		Limit int `config:"limit"`
 	}
 	type db struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		DB        db               `koanf:"db"`
-		DBPort    int              `koanf:"db_port"`
-		Limits    map[string]entry `koanf:"limits"`
-		LimitsPer map[string]entry `koanf:"limits_per"`
-		Features  map[string]entry `koanf:"features"`
-		Flags     map[string]bool  `koanf:"features_flags"`
+		DB        db               `config:"db"`
+		DBPort    int              `config:"db_port"`
+		Limits    map[string]entry `config:"limits"`
+		LimitsPer map[string]entry `config:"limits_per"`
+		Features  map[string]entry `config:"features"`
+		Flags     map[string]bool  `config:"features_flags"`
 	}
 	for _, tt := range []struct {
 		name, env string
@@ -49,13 +49,13 @@ func TestLoad_EnvAmbiguityAcrossDestinations(t *testing.T) {
 // variable that fits no key is not loaded.
 func TestLoad_EnvDestinations(t *testing.T) {
 	type entry struct {
-		MaxConns int `koanf:"max_conns"`
+		MaxConns int `config:"max_conns"`
 	}
 	type cfg struct {
-		MaxConns int               `koanf:"max_conns"`
-		Pools    map[string]entry  `koanf:"pools"`
-		Labels   map[string]string `koanf:"labels"`
-		Extra    map[string]any    `koanf:"extra"`
+		MaxConns int               `config:"max_conns"`
+		Pools    map[string]entry  `config:"pools"`
+		Labels   map[string]string `config:"labels"`
+		Extra    map[string]any    `config:"extra"`
 	}
 	t.Setenv("DEST_MAX_CONNS", "5")
 	t.Setenv("DEST_POOLS_READ_REPLICA_MAX_CONNS", "8")

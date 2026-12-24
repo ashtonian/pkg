@@ -14,11 +14,11 @@ import (
 )
 
 type loggedConfig struct {
-	Port    int    `koanf:"port" default:"8080" alias:"listen"`
-	Name    string `koanf:"name"`
+	Port    int    `config:"port" default:"8080" alias:"listen"`
+	Name    string `config:"name"`
 	Tenants map[string]struct {
-		Token string `koanf:"token" alias:"api_token"`
-	} `koanf:"tenants" sensitive:"true" alias:"customers"`
+		Token string `config:"token" alias:"api_token"`
+	} `config:"tenants" sensitive:"true" alias:"customers"`
 }
 
 func loggedOptions(t *testing.T) []Option {

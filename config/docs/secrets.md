@@ -6,13 +6,13 @@ Tag a field with where its value lives and give the load a fetch function for yo
 
 ```go
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost"`
-	User     string `koanf:"user" secret:"prod/db#username"`
-	Password string `koanf:"password" secret:"prod/db#password"`
-	APIKey   string `koanf:"api_key" secret:"prod/api-key,optional"`
+	Host     string `config:"host" default:"localhost"`
+	User     string `config:"user" secret:"prod/db#username"`
+	Password string `config:"password" secret:"prod/db#password"`
+	APIKey   string `config:"api_key" secret:"prod/api-key,optional"`
 }
 type AppConfig struct {
-	DB DBConfig `koanf:"db"`
+	DB DBConfig `config:"db"`
 }
 
 // store stands in for a secret manager. It holds the database login as

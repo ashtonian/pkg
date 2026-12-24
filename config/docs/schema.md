@@ -11,7 +11,7 @@ A config is a plain struct, and its tags are the whole schema: they say how each
 
 | Tag | Meaning | Read by | Example |
 |---|---|---|---|
-| `koanf` | The key. `-` skips the field, `,squash` merges a struct into its parent — an unexported embedded struct too, its exported fields promoted as `encoding/json` promotes them — `,remain` collects unknown keys in a map. Without a tag the key is the lowercased field name. | Every source and output; environment variable names derive from it. | `koanf:"max_conns"` |
+| `config` | The key. `-` skips the field, `,squash` merges a struct into its parent — an unexported embedded struct too, its exported fields promoted as `encoding/json` promotes them — `,remain` collects unknown keys in a map. Without a tag the key is the lowercased field name. | Every source and output; environment variable names derive from it. | `config:"max_conns"` |
 | `default` | The lowest-precedence value; comma-separated for a slice, `key=value` entries for a map with string keys and non-struct values, which a source's entries merge with. Malformed entries in such a map default fail with `ErrSchema`. | The load; usage tables, starter files, the JSON Schema and flag help show it unless the field is sensitive. | `default:"localhost"` |
 | `alias` | Former keys of the field, which sources may still set: a renamed setting keeps reading deployed files, and `Snapshot.FormerKeys` and a warning say which to rename. | Every source; the JSON Schema lists them as deprecated. | `alias:"maxconns"` |
 | `sep` | The separator that splits a string set for a list — a default, a variable, a file's string — into elements, so an element may hold a comma: `sep:";"`. Elements are trimmed and empty ones dropped. `none` keeps the string as one element, as written. Without it, commas split, after any `WithDecodeHook` hook. | Every source and tag default, element defaults, starter files, the JSON Schema, examples. | `sep:";"` |
@@ -27,16 +27,17 @@ A config is a plain struct, and its tags are the whole schema: they say how each
 
 - Pointers are followed. A struct that decodes itself — an `encoding.TextUnmarshaler` such as `time.Time` or `netip.Addr`, or a mapstructure `Unmarshaler` — is one value, not a section, and so are a `url.URL` and a `time.Location`, which config reads from text itself. A value already of an `Unmarshaler` type, or a pointer to one, that a provider, `WithDefaults` or a `DecodeEdits` baseline hands over is set as a copy of itself: `UnmarshalMapstructure` reads only what a source writes, such as a map.
 - Maps, slices and interfaces are values whose entries are keys of their own. An element struct's `default` tags apply to every map entry and list element a source creates, below what the source set; map defaults merge missing entries there too. A written `null` stays null; write `{}` for an entry that should take its defaults. In a YAML file, an entry with nothing after its key [is not set](sources.md#empty-yaml-values) and does not exist.
-- An unexported field is no key, and a load ignores one with no config tag. One with a tag from the table above is refused with `ErrSchema`, naming the field, since decoding cannot set it and the tag would be ignored: export the field or drop the tag. `koanf:"-"` on it says it is no key, and its other tags are then left to whoever reads them. An unexported embedded struct tagged `koanf:",squash"` is promoted, as the table says.
+- An unexported field is no key, and a load ignores one with no tag from the table above. One with such a tag is refused with `ErrSchema`, naming the field, since decoding cannot set it and the tag would be ignored: export the field or drop the tag. `config:"-"` on it says it is no key, and its other tags are then left to whoever reads them. An unexported embedded struct tagged `config:",squash"` is promoted, as the table says.
 - An embedded pointer to an unexported struct cannot be squashed: decoding cannot allocate it, so the type is refused with `ErrSchema`; embed the struct itself, or export its type.
 - A `,remain` field collects the keys no other field of its struct, or of a struct it squashes, reads. Decoding fills one map keyed by strings that it can set, so the field must be exported (promoted through an unexported embedded struct is fine), a map keyed by strings, not also squashed, and the only one so tagged: anything else is refused with `ErrSchema` before any source is read. Each key it collects is a key of its struct (`plugins.foo`), owned by the remain field: its `sensitive` and `reload` tags are those keys', checked as any field's are, and a key beneath one is spelled, merged and checked by the map's element type, so `plugins.foo.PORT` from one source and `plugins.foo.port` from another are one key of a `map[string]Plugin`. A sensitive remain field's keys are withheld from diagnostics with its values. Its element type's declarations are checked as any field's type's are, at every entry point: a misspelt tag key or an example it cannot hold there is `ErrSchema` before any source is read. `Diff`, provenance and the reload machinery built on it compare each key a remain field collects as a key of its struct, routed to appliers by the remain field's `reload` tag; a sensitive remain field is compared whole, as a sensitive map is: one change at `section[*]`, redacted on both sides, whose `Field` is the remain field.
 - Two fields of one struct may not share a key, and a key may not be `$`, the root's name in every message, or contain `.`, `[`, `]`, `*`, a quote, a backslash or a control character: such a type is refused with `ErrSchema` before anything loads.
 - A tag `reflect` cannot read whole (an unquoted value, a stray character, a key written twice) is refused with `ErrSchema`, since `reflect` would read only part of it.
+- A field with a `koanf` tag and no `config` tag is refused with `ErrSchema`: its key would be the lowercased field name, whatever the `koanf` tag says. Rename the tag. A struct that koanf itself also decodes carries both, `koanf:"rate" config:"rate"`.
 - A tag key config does not read is refused when it most likely misspells one it does: one character inserted, deleted, replaced or swapped with its neighbour away from one of the keys above, or equal to one ignoring case, `-` and `_` (`defualt`, `vaildate`, `envRef`). A load, a reload, `CheckKey`, every generator (`inspect.Usage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `inspect.PrintEnv`, …) and checked redaction refuse it alike; raw inspection (`Fields`, `FieldFor`, `inspect.Tree`) does not, so it can diagnose the type ([declaration checks](inspection.md#declaration-checks)). The `ErrSchema` names the field, the key written and the key meant. A key another library reads that sits that close to one of config's is listed by the struct declaring the field:
 
   ```go
   type Column struct {
-  	Name string `koanf:"name" defaults:"id"` // read by another library
+  	Name string `config:"name" defaults:"id"` // read by another library
   }
 
   func (Column) ForeignTagKeys() []string {
@@ -47,7 +48,7 @@ A config is a plain struct, and its tags are the whole schema: they say how each
 
   The list covers the fields of the struct that declares the method, wherever they are reached, embedded ones included. A struct that embeds `Column` is promoted the method but not the allowance: a key on its own fields is still refused unless it declares a `ForeignTagKeys` of its own, so a misspelt `defaults:"80"` beside the embedded struct does not load as zero. The method must be pure and return the same keys each time; it may run more than once for one type. A type another package owns is covered by a defined type over it (`type Column lib.Column`) that lists its keys.
 - The default validator's `validate` tags are checked before any source is read. A load, a reload and `CheckKey` refuse a tag the validator cannot parse — an undefined rule (`requird`), `keys` without `dive`, an empty rule — with `ErrSchema`, naming the field and the validator's complaint.
-  - **Checked up front:** every tag the validator reads on every validation, whatever the config holds. That is the root's fields and the fields of every struct held by value beneath them: a squashed or embedded struct, a section, a `koanf:"-"` struct, a struct that decodes itself from text, and each element of an array of one or more elements that a `dive` reaches. It stops inside `time.Time`, past `nostructlevel`, and below a struct a `structonly` rule reaches, whose own tags it still reads.
+  - **Checked up front:** every tag the validator reads on every validation, whatever the config holds. That is the root's fields and the fields of every struct held by value beneath them: a squashed or embedded struct, a section, a `config:"-"` struct, a struct that decodes itself from text, and each element of an array of one or more elements that a `dive` reaches. It stops inside `time.Time`, past `nostructlevel`, and below a struct a `structonly` rule reaches, whose own tags it still reads.
   - **Not checked up front:** a struct the validator reads only when a value puts it there — behind a pointer, a map, a slice or an interface, beneath an `omitempty` or `omitzero` rule, or replaced by its `ValidatorValue`. An array of no elements (`[0]T`) is never walked, so nothing beneath its `dive` is checked. Such a struct may carry rules registered on another validator while the config leaves it nil or empty: a tag the validator never reads is never refused.
   - **A `dive` the type cannot take:** on every field the validator walks there, except those of a struct a `structonly` rule reaches, a `dive` the field's type cannot take, through pointers as the validator follows them, is refused the same way, naming the field and the rule: `dive` on an int, `keys` after a `dive` on a slice, a third `dive` on a `[][]int`. The validator would panic only once the field held something to walk, but the tag is wrong whatever the field holds.
   - **Reached during validation:** a tag the validator cannot parse, or a rule that parses but cannot apply to its field's type — `min=abc`, `len` or `oneof` on a kind they do not measure, `required_if` with an odd number of params, a misapplied `dive` in a struct not checked up front — fails the load with `ErrSchema` instead of a panic midway through it. The error names, by key, the field the validator was validating (`at items[0].list`), then the validator's message. The field's value is never shown; a tag's params are the source's own text.
@@ -87,13 +88,13 @@ A `default` tag is the right place for a default that holds wherever the field's
 
 ```go
 type RedisConfig struct {
-	PoolSize int           `koanf:"pool_size" default:"10"`
-	TTL      time.Duration `koanf:"ttl" default:"5m"`
+	PoolSize int           `config:"pool_size" default:"10"`
+	TTL      time.Duration `config:"ttl" default:"5m"`
 }
 
 type Caches struct {
-	Sessions RedisConfig `koanf:"sessions"`
-	Queries  RedisConfig `koanf:"queries"`
+	Sessions RedisConfig `config:"sessions"`
+	Queries  RedisConfig `config:"queries"`
 }
 
 // Query results churn: a bigger pool and a shorter TTL than sessions.
@@ -259,7 +260,7 @@ Because an unknown key fails the load, renaming a setting would break every file
 
 ```go
 type DBConfig struct {
-	MaxConns int `koanf:"max_conns" alias:"maxconns,max_connections"`
+	MaxConns int `config:"max_conns" alias:"maxconns,max_connections"`
 }
 ```
 
@@ -286,7 +287,7 @@ Do this work in a hook rather than after `Load` returns: inside the pipeline, a 
 
 ```go
 type ServerConfig struct {
-	TLS TLSConfig `koanf:"tls"`
+	TLS TLSConfig `config:"tls"`
 }
 
 func (c *ServerConfig) Validate() error {

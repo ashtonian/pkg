@@ -14,12 +14,12 @@ import (
 )
 
 type shared struct {
-	Order int `koanf:"order" default:"5"`
+	Order int `config:"order" default:"5"`
 }
 
 type withShared struct {
-	shared `koanf:",squash"`
-	Port   int `koanf:"port"`
+	shared `config:",squash"`
+	Port   int `config:"port"`
 }
 
 // A reloader publishes and applies changes to the promoted keys.

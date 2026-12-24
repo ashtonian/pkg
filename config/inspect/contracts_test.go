@@ -14,11 +14,11 @@ import (
 
 func TestSensitivity_NumericCredentialNames(t *testing.T) {
 	type cfg struct {
-		AllowCredentials bool          `koanf:"allow_credentials"`
-		TokenCount       int           `koanf:"token_count"`
-		KeyRotation      time.Duration `koanf:"key_rotation"`
-		Password         string        `koanf:"password"`
-		SecretCount      int           `koanf:"secret_count" sensitive:"true"`
+		AllowCredentials bool          `config:"allow_credentials"`
+		TokenCount       int           `config:"token_count"`
+		KeyRotation      time.Duration `config:"key_rotation"`
+		Password         string        `config:"password"`
+		SecretCount      int           `config:"secret_count" sensitive:"true"`
 	}
 	for _, key := range []string{"allow_credentials", "token_count", "key_rotation"} {
 		f, err := config.FieldFor[cfg](key)
@@ -44,7 +44,7 @@ func TestSensitivity_NumericCredentialNames(t *testing.T) {
 
 func TestUsage_MarkdownEscapesCells(t *testing.T) {
 	type cfg struct {
-		Text string "koanf:\"text\" default:\"a|b\" desc:\"a `quote` and pipe| and newline\\nnext\""
+		Text string "config:\"text\" default:\"a|b\" desc:\"a `quote` and pipe| and newline\\nnext\""
 	}
 	var out bytes.Buffer
 	err := PrintUsage[cfg]("APP", WithFormat("markdown"), WithWriter(&out))
@@ -59,14 +59,14 @@ func (v *numericCredential) UnmarshalText([]byte) error { *v = 1; return nil }
 
 func TestSensitivity_ContainersAndExplicitTags(t *testing.T) {
 	type child struct {
-		Count int `koanf:"count" sensitive:"false"`
+		Count int `config:"count" sensitive:"false"`
 	}
 	type cfg struct {
-		TokenCounts []int             `koanf:"token_counts"`
-		Values      map[string]bool   `koanf:"values"`
-		AuthCode    numericCredential `koanf:"auth_code"`
-		Inherited   child             `koanf:"inherited" sensitive:"true"`
-		Password    string            `koanf:"password" sensitive:"false"`
+		TokenCounts []int             `config:"token_counts"`
+		Values      map[string]bool   `config:"values"`
+		AuthCode    numericCredential `config:"auth_code"`
+		Inherited   child             `config:"inherited" sensitive:"true"`
+		Password    string            `config:"password" sensitive:"false"`
 	}
 	for key, want := range map[string]bool{"token_counts": false, `values["password"]`: false, "auth_code": true, "inherited.count": true, "password": false} {
 		f, err := config.FieldFor[cfg](key)

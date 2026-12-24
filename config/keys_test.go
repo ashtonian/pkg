@@ -20,7 +20,7 @@ import (
 
 // customDecoded decodes itself from {raw: n}, a key no field of it has.
 type customDecoded struct {
-	Value int `koanf:"value"`
+	Value int `config:"value"`
 }
 
 func (v *customDecoded) UnmarshalMapstructure(in any) error {
@@ -42,7 +42,7 @@ func (v *customDecoded) UnmarshalMapstructure(in any) error {
 // decode hook consumes is not reported as unknown.
 func TestStrictKeys_InputACustomDecoderConsumes(t *testing.T) {
 	type cfg struct {
-		Item customDecoded `koanf:"item"`
+		Item customDecoded `config:"item"`
 	}
 	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"raw": 42}}, nil), WithSkipValidation())
 	require.NoError(t, err)
@@ -54,9 +54,9 @@ func TestStrictKeys_InputACustomDecoderConsumes(t *testing.T) {
 // UnmarshalMapstructure reads what a source writes, never the value.
 func TestSources_ATypedSelfDecodingValueIsSetAsItIs(t *testing.T) {
 	type cfg struct {
-		Item customDecoded  `koanf:"item"`
-		Ptr  *customDecoded `koanf:"ptr"`
-		Name string         `koanf:"name"`
+		Item customDecoded  `config:"item"`
+		Ptr  *customDecoded `config:"ptr"`
+		Name string         `config:"name"`
 	}
 	typed := map[string]any{"item": customDecoded{Value: 42}, "ptr": &customDecoded{Value: 7}}
 	want := cfg{Item: customDecoded{Value: 42}, Ptr: &customDecoded{Value: 7}}
@@ -82,7 +82,7 @@ func TestSources_ATypedSelfDecodingValueIsSetAsItIs(t *testing.T) {
 func TestStrictKeys_InputAHookConsumes(t *testing.T) {
 	type item struct{ Value int }
 	type cfg struct {
-		Item *item `koanf:"item"`
+		Item *item `config:"item"`
 	}
 	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
 		typeFor := reflect.TypeFor[*item]()
@@ -100,10 +100,10 @@ func TestStrictKeys_InputAHookConsumes(t *testing.T) {
 
 func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 	type item struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Item item `koanf:"item"`
+		Item item `config:"item"`
 	}
 	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
 		m, ok := v.(map[string]any)
@@ -124,12 +124,12 @@ func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 }
 
 type squashedPort struct {
-	Port int `koanf:"port"`
+	Port int `config:"port"`
 }
 
 func TestStrictKeys_SquashedEmbeddedStruct(t *testing.T) {
 	type cfg struct {
-		squashedPort `koanf:",squash"`
+		squashedPort `config:",squash"`
 	}
 	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"port": 80}, nil), WithSkipValidation())
 	require.NoError(t, err)
@@ -140,10 +140,10 @@ func TestStrictKeys_SquashedEmbeddedStruct(t *testing.T) {
 // type the source holds it in.
 func TestStrictKeys_TypoInsideSliceElements(t *testing.T) {
 	type item struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Items []item `koanf:"items"`
+		Items []item `config:"items"`
 	}
 	for _, items := range []any{
 		[]map[string]any{{"prot": 80}},
@@ -161,14 +161,14 @@ func TestStrictKeys_TypoInsideSliceElements(t *testing.T) {
 // an interface and a squashed pointer, keyed in any letter case.
 func TestStrictKeys_AcceptsEveryDecodableShape(t *testing.T) {
 	type item struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Named map[string][]item  `koanf:"named"`
-		Rows  []map[string]*item `koanf:"rows"`
-		Extra map[string]any     `koanf:",remain"`
-		Any   any                `koanf:"any"`
-		Embed *item              `koanf:",squash"`
+		Named map[string][]item  `config:"named"`
+		Rows  []map[string]*item `config:"rows"`
+		Extra map[string]any     `config:",remain"`
+		Any   any                `config:"any"`
+		Embed *item              `config:",squash"`
 	}
 	src := configtest.MapSource{
 		"Named":   map[any]any{"x": []any{map[any]any{"Port": 80}}},
@@ -189,11 +189,11 @@ func TestStrictKeys_AcceptsEveryDecodableShape(t *testing.T) {
 // stay as written: "x" and "X" are two entries.
 func TestLoad_KeyCaseMergesAcrossSources(t *testing.T) {
 	type item struct {
-		Port int    `koanf:"port"`
-		Name string `koanf:"name"`
+		Port int    `config:"port"`
+		Name string `config:"name"`
 	}
 	type cfg struct {
-		Named map[string]item `koanf:"named"`
+		Named map[string]item `config:"named"`
 	}
 	got, err := Load[cfg](t.Context(),
 		WithBaseProvider(configtest.MapSource{"NAMED": map[string]any{
@@ -212,7 +212,7 @@ func TestLoad_KeyCaseMergesAcrossSources(t *testing.T) {
 func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 	t.Run("one conversion per value", func(t *testing.T) {
 		type cfg struct {
-			Port int `koanf:"port"`
+			Port int `config:"port"`
 		}
 		calls := 0
 		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
@@ -231,11 +231,11 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 	})
 	t.Run("override wins over a hook default", func(t *testing.T) {
 		type block struct {
-			Port int    `koanf:"port"`
-			Name string `koanf:"name"`
+			Port int    `config:"port"`
+			Name string `config:"name"`
 		}
 		type cfg struct {
-			Block block `koanf:"block"`
+			Block block `config:"block"`
 		}
 		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
 			m, ok := v.(map[string]any)
@@ -259,19 +259,19 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 }
 
 type elementEntry struct {
-	Port    int  `koanf:"port" default:"50"`
-	Enabled bool `koanf:"enabled" default:"true"`
+	Port    int  `config:"port" default:"50"`
+	Enabled bool `config:"enabled" default:"true"`
 	Child   *struct {
-		Port int `koanf:"port" default:"51"`
-	} `koanf:"child"`
+		Port int `config:"port" default:"51"`
+	} `config:"child"`
 }
 
 // An explicit null stays null — an entry, or a field on the way to a
 // default — and an explicit zero or false is not replaced by a default.
 func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 	type cfg struct {
-		Items []*elementEntry          `koanf:"items"`
-		Named map[string]*elementEntry `koanf:"named"`
+		Items []*elementEntry          `config:"items"`
+		Named map[string]*elementEntry `config:"named"`
 	}
 	got, err := Load[cfg](t.Context(),
 		WithBaseProvider(configtest.RawBytes("items: [null, {port: 0, enabled: false, child: null}]\nnamed: {off: null}\n"), yamlParser{}),
@@ -289,8 +289,8 @@ func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 // for one map — take element defaults too.
 func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 	type cfg struct {
-		Items []elementEntry          `koanf:"items"`
-		Named map[string]elementEntry `koanf:"named"`
+		Items []elementEntry          `config:"items"`
+		Named map[string]elementEntry `config:"named"`
 	}
 	tests := []struct {
 		source string
@@ -322,7 +322,7 @@ func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 // is read.
 func TestLoad_RejectsAnUnaddressableSchema(t *testing.T) {
 	type cfg struct {
-		A int `koanf:"a[0]"`
+		A int `config:"a[0]"`
 	}
 	_, err := Load[cfg](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
@@ -332,11 +332,11 @@ func TestLoad_RejectsAnUnaddressableSchema(t *testing.T) {
 // that cannot read as a field is named as a map key.
 func TestStrictKeys_NamesUnknownKeys(t *testing.T) {
 	type entry struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Server entry            `koanf:"server"`
-		Named  map[string]entry `koanf:"named"`
+		Server entry            `config:"server"`
+		Named  map[string]entry `config:"named"`
 	}
 	src := configtest.MapSource{
 		"server": map[string]any{"a.b": 1, "prot": 2},
@@ -353,12 +353,12 @@ func TestStrictKeys_NamesUnknownKeys(t *testing.T) {
 // after a field's key is the source's own key, not one beneath the field.
 func TestUnknownKeys_NamesParseBackToTheirPlace(t *testing.T) {
 	type entry struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Server entry            `koanf:"server"`
-		Named  map[string]entry `koanf:"named"`
-		Items  []entry          `koanf:"items"`
+		Server entry            `config:"server"`
+		Named  map[string]entry `config:"named"`
+		Items  []entry          `config:"items"`
 	}
 	names := []string{"a.b", "a[0]", "a]b", `a"b`, `a\b`, "a*b", "a\tb", "a b", "größe", "", "prot", "port.x", "port[0]", "port]", "$", "$x"}
 	for _, at := range []struct {
@@ -416,12 +416,12 @@ func TestUnknownKeys_NamesParseBackToTheirPlace(t *testing.T) {
 // key spelled so is named as a map key, ["$"], apart from the root.
 func TestKey_DollarNamesTheRootAndNoField(t *testing.T) {
 	type dollarField struct {
-		Dollar int `koanf:"$"`
+		Dollar int `config:"$"`
 	}
 	type cfg struct {
 		Server struct {
-			Port int `koanf:"port"`
-		} `koanf:"server"`
+			Port int `config:"port"`
+		} `config:"server"`
 	}
 	for _, key := range []string{"$", "server.$", "$.port"} {
 		_, err := ParseKey(key)
@@ -448,15 +448,15 @@ func TestKey_DollarNamesTheRootAndNoField(t *testing.T) {
 // nearest key that holds it, and at the root by the root, $.
 func TestUnknownKeys_AnAmbiguousNameIsNamedByItsNearestKey(t *testing.T) {
 	type port struct {
-		N int `koanf:"n"`
+		N int `config:"n"`
 	}
 	type nested struct {
 		Server struct {
-			Port port `koanf:"port"`
-		} `koanf:"server"`
+			Port port `config:"port"`
+		} `config:"server"`
 	}
 	type root struct {
-		Port port `koanf:"port"`
+		Port port `config:"port"`
 	}
 	ambiguous := map[string]any{"port": map[string]any{"n": 1, "x": 2}, "port.x": 3}
 	for _, tc := range []struct {
@@ -486,15 +486,15 @@ func TestUnknownKeys_AnAmbiguousNameIsNamedByItsNearestKey(t *testing.T) {
 // misspells, in an *UnknownKeysError; a key no field is close to has none.
 func TestStrictKeys_SuggestsTheClosestField(t *testing.T) {
 	type entry struct {
-		TimeoutPerRepo int    `koanf:"timeout_per_repo"`
-		SSHKey         string `koanf:"ssh_key"`
-		DB             string `koanf:"db"`
+		TimeoutPerRepo int    `config:"timeout_per_repo"`
+		SSHKey         string `config:"ssh_key"`
+		DB             string `config:"db"`
 	}
 	type cfg struct {
-		Sync  entry            `koanf:"sync"`
-		Items []entry          `koanf:"items"`
-		Named map[string]entry `koanf:"named"`
-		Port  int              `koanf:"port"`
+		Sync  entry            `config:"sync"`
+		Items []entry          `config:"items"`
+		Named map[string]entry `config:"named"`
+		Port  int              `config:"port"`
 	}
 	src := configtest.MapSource{
 		"sync":  map[string]any{"timout_per_repo": 1, "remote_name": "x", "x": 1, "dv": 1},
@@ -522,10 +522,10 @@ func TestStrictKeys_SuggestsTheClosestField(t *testing.T) {
 // holds.
 func TestValidation_NamesMapEntriesByKey(t *testing.T) {
 	type entry struct {
-		Limit int `koanf:"limit" validate:"min=1"`
+		Limit int `config:"limit" validate:"min=1"`
 	}
 	type cfg struct {
-		Limits map[string]entry `koanf:"limits" validate:"dive"`
+		Limits map[string]entry `config:"limits" validate:"dive"`
 	}
 	src := configtest.MapSource{"limits": map[string]any{"a.b": map[string]any{"limit": 0}, "ok": map[string]any{"limit": 5}}}
 	_, err := Load[cfg](t.Context(), WithBaseProvider(src, nil))
@@ -539,9 +539,9 @@ func TestValidation_NamesMapEntriesByKey(t *testing.T) {
 func TestUnknownKeys_HandlerSeesKeysAndVariables(t *testing.T) {
 	type cfg struct {
 		Server struct {
-			Port int `koanf:"port"`
-		} `koanf:"server"`
-		Debug bool `koanf:"debug"`
+			Port int `config:"port"`
+		} `config:"server"`
+		Debug bool `config:"debug"`
 	}
 	var seen []*UnknownKeysError
 	got, err := Load[cfg](t.Context(),
@@ -575,7 +575,7 @@ func TestUnknownKeys_HandlerSeesKeysAndVariables(t *testing.T) {
 // holds is one key, not one per key beneath it.
 func TestUnknownKeys_HandlerDecides(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	ignoreLegacy := WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
 		rest := *unknown
@@ -604,7 +604,7 @@ func TestUnknownKeys_HandlerDecides(t *testing.T) {
 // ignored: they never fail a load and are not reported with its keys.
 func TestUnknownKeys_DefaultRefusesVariables(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	environ := WithEnviron(func() []string {
 		values := []string{"APP_PROT=1"}
@@ -645,12 +645,12 @@ func TestUnknownKeys_DefaultRefusesVariables(t *testing.T) {
 // to what one was meant to be, so the report says how the list is set.
 func TestUnknownKeys_VariableIndexingAList(t *testing.T) {
 	type item struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	type cfg struct {
-		Items  []item   `koanf:"items"`
-		Routes []*item  `koanf:"routes" format:"json"`
-		Hosts  []string `koanf:"hosts"`
+		Items  []item   `config:"items"`
+		Routes []*item  `config:"routes" format:"json"`
+		Hosts  []string `config:"hosts"`
 	}
 	const hint = `a list of structs takes one JSON value from a field tagged format:"json"; set `
 	for name, want := range map[string]UnknownKey{

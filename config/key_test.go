@@ -69,7 +69,7 @@ func TestKey_StringRoundTrips(t *testing.T) {
 
 func TestKey_DiffPaths(t *testing.T) {
 	type cfg struct {
-		Values map[string][]int `koanf:"values"`
+		Values map[string][]int `config:"values"`
 	}
 	changes, err := Diff(&cfg{Values: map[string][]int{`a.b["c"]`: {1}}}, &cfg{Values: map[string][]int{`a.b["c"]`: {2}}})
 	require.NoError(t, err)

@@ -305,7 +305,7 @@ func WithEnviron(environ func() []string) Option {
 	return option
 }
 
-// WithDefaults adds programmatic default values keyed by koanf dot-path
+// WithDefaults adds programmatic default values keyed by dot-path
 // (e.g. "server.port"); they override the code defaults ([Defaulter]) and tags. Repeated calls merge,
 // a later call winning on a shared key. The values are deep-copied when
 // WithDefaults is called — every map key and value, slice, array and pointer
@@ -404,7 +404,7 @@ func WithDecodeHook(hook mapstructure.DecodeHookFunc) Option {
 // sources, so the check follows decoding exactly: into slice elements and map
 // entries of structs, through squashed structs, and past input a decode hook
 // or a self-decoding type consumes. A map's own keys, anything beneath an
-// interface, and keys a koanf:",remain" field collects are accepted. A
+// interface, and keys a config:",remain" field collects are accepted. A
 // section no field holds is one key (legacy, not legacy.old). The merged tree
 // does not record which source set a key, so keys are named, not their
 // sources; values are never reported. Keys a source under

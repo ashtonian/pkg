@@ -20,24 +20,24 @@ import (
 type narrow int8
 
 type scalarFields struct {
-	Small   int8            `koanf:"small"`
-	Wide    int64           `koanf:"wide"`
-	U16     uint16          `koanf:"u16"`
-	U64     uint64          `koanf:"u64"`
-	Port    int             `koanf:"port" default:"8080"`
-	Ratio   float64         `koanf:"ratio"`
-	Ratio32 float32         `koanf:"ratio32"`
-	Timeout time.Duration   `koanf:"timeout" default:"30s"`
-	Debug   bool            `koanf:"debug"`
-	Name    string          `koanf:"name"`
-	Named   narrow          `koanf:"named"`
-	Maybe   *int8           `koanf:"maybe"`
-	Ports   []uint16        `koanf:"ports"`
-	Limits  map[string]int8 `koanf:"limits"`
+	Small   int8            `config:"small"`
+	Wide    int64           `config:"wide"`
+	U16     uint16          `config:"u16"`
+	U64     uint64          `config:"u64"`
+	Port    int             `config:"port" default:"8080"`
+	Ratio   float64         `config:"ratio"`
+	Ratio32 float32         `config:"ratio32"`
+	Timeout time.Duration   `config:"timeout" default:"30s"`
+	Debug   bool            `config:"debug"`
+	Name    string          `config:"name"`
+	Named   narrow          `config:"named"`
+	Maybe   *int8           `config:"maybe"`
+	Ports   []uint16        `config:"ports"`
+	Limits  map[string]int8 `config:"limits"`
 
-	Labels map[string]string `koanf:"labels"`
-	Tags   []string          `koanf:"tags"`
-	Raw    json.Number       `koanf:"raw"`
+	Labels map[string]string `config:"labels"`
+	Tags   []string          `config:"tags"`
+	Raw    json.Number       `config:"raw"`
 }
 
 // loadsOf loads {key: value} from every kind of source that holds typed
@@ -246,7 +246,7 @@ func TestDecode_JSONNumbersAreChecked(t *testing.T) {
 // typed values, so it is held to the same rules.
 func TestLoad_JSONTextIsChecked(t *testing.T) {
 	type fromVariable struct {
-		Limits []int8 `koanf:"limits" format:"json"`
+		Limits []int8 `config:"limits" format:"json"`
 	}
 	env := configtest.NewEnvironment("APP_LIMITS=[1, 300]")
 	_, err := Load[fromVariable](t.Context(), WithEnvPrefix("APP"), WithEnviron(env.Environ))
@@ -254,7 +254,7 @@ func TestLoad_JSONTextIsChecked(t *testing.T) {
 	assert.Contains(t, err.Error(), `'limits[1]' does not decode into int8: 300 is out of range`)
 
 	type fromTag struct {
-		Waits []time.Duration `koanf:"waits" format:"json" default:"[30]"`
+		Waits []time.Duration `config:"waits" format:"json" default:"[30]"`
 	}
 	_, err = Load[fromTag](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
@@ -266,15 +266,15 @@ func TestLoad_JSONTextIsChecked(t *testing.T) {
 // takes neither.
 func TestLoad_ScalarErrorWithholdsSensitiveValues(t *testing.T) {
 	type vault struct {
-		Slot int8 `koanf:"slot"`
+		Slot int8 `config:"slot"`
 	}
 	type cfg struct {
-		Pin   int8            `koanf:"pin" sensitive:"true"`
-		Vault vault           `koanf:"vault" sensitive:"true"`
-		Codes map[string]int8 `koanf:"codes" sensitive:"true"`
-		Hold  time.Duration   `koanf:"hold" sensitive:"true"`
+		Pin   int8            `config:"pin" sensitive:"true"`
+		Vault vault           `config:"vault" sensitive:"true"`
+		Codes map[string]int8 `config:"codes" sensitive:"true"`
+		Hold  time.Duration   `config:"hold" sensitive:"true"`
 
-		Password string `koanf:"password"`
+		Password string `config:"password"`
 	}
 	for _, tt := range []struct {
 		name, want string
@@ -365,7 +365,7 @@ func TestLoad_CallersReadScalarsBeforeTheCheck(t *testing.T) {
 	assert.True(t, math.IsInf(float64(got.Ratio32), 1), "an infinity is not a number too large for a float32")
 
 	type cfg struct {
-		Pause millis `koanf:"pause"`
+		Pause millis `config:"pause"`
 	}
 	own, err := Decode[cfg](t.Context(), map[string]any{"pause": 1.5})
 	require.NoError(t, err)

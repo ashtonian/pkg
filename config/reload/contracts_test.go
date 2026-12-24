@@ -16,7 +16,7 @@ import (
 
 func TestSnapshot_UnknownInputFollowsPublication(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	data := map[string]any{"port": 1, "first": true}
 	p, err := config.NewMapProvider(func(context.Context) (map[string]any, error) { return data, nil }, "")
@@ -84,7 +84,7 @@ func TestSnapshot_UnknownInputFollowsPublication(t *testing.T) {
 
 func TestSnapshot_UnknownInputCopiesAndApplyFailure(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port"`
+		Port int `config:"port"`
 	}
 	value := 1
 	var handled *config.UnknownKeysError

@@ -15,8 +15,8 @@ import (
 // cancelJudgedCfg has a rule an entry can break, so WithInvalidEntries
 // judges a source's entries, and a key a higher source can shadow.
 type cancelJudgedCfg struct {
-	Port int    `koanf:"port" default:"5" validate:"min=1"`
-	Name string `koanf:"name"`
+	Port int    `config:"port" default:"5" validate:"min=1"`
+	Name string `config:"name"`
 }
 
 // A load whose context ends while a WithInvalidEntries source is read

@@ -32,7 +32,7 @@ type Value struct {
 type Change struct {
 	// Key is the runtime key (db.host, items[0].port, named["primary"].port).
 	// One kind of change holds a pattern: section[*], the keys a sensitive
-	// koanf:",remain" field collects, compared whole. It is the remain
+	// config:",remain" field collects, compared whole. It is the remain
 	// field's own Field.Path; ParseKey reads it, and it is Within section,
 	// but CanonicalKey refuses it as not concrete, since it names no one
 	// key. A remain field that is not sensitive has a change per key it
@@ -75,7 +75,7 @@ type Change struct {
 //     holds, which may themselves be secrets, are never listed.
 //   - A pointer, map or slice that leads back to one it lies within, on
 //     either side, is compared whole there, so a cycle ends.
-//   - A key a koanf:",remain" field collects is a key of its struct
+//   - A key a config:",remain" field collects is a key of its struct
 //     (plugins.foo), after the struct's fields and by name, whose Field is
 //     the remain field. A sensitive remain field is compared whole, as a
 //     sensitive map is: one change at section[*], redacted, there while the
@@ -129,8 +129,8 @@ func asChange(c diff.Change) Change {
 // and never creates pointer targets: a field behind a nil pointer has no address in
 // cfg and is an error. A struct, map or list field has a key of its own; an
 // element of a map or list does not. A pointer to cfg itself, to memory
-// outside it, to a field that is not a key (unexported, koanf:"-",
-// koanf:",remain", a squashed struct) or to an address two fields of one type
+// outside it, to a field that is not a key (unexported, config:"-",
+// config:",remain", a squashed struct) or to an address two fields of one type
 // share (zero-sized fields) is an ErrKey error. Field must point into cfg —
 // not into a copy of it.
 func KeyOf[T, F any](cfg *T, field *F) (string, error) {

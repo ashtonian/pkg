@@ -51,12 +51,12 @@ func TestApplier_OwnsExactlyASensitiveRemainField(t *testing.T) {
 }
 
 type liveSecrets struct {
-	Addr  string            `koanf:"addr"`
-	Paths map[string]string `koanf:",remain" sensitive:"true" reload:"live"`
+	Addr  string            `config:"addr"`
+	Paths map[string]string `config:",remain" sensitive:"true" reload:"live"`
 }
 
 type liveVaultCfg struct {
-	Vault liveSecrets `koanf:"vault"`
+	Vault liveSecrets `config:"vault"`
 }
 
 // Under reload tag checks a live sensitive remain field is one live key,

@@ -44,7 +44,7 @@ type Applier[T any] struct {
 	Name string
 	// Prefixes are the keys the applier owns, in the package's key grammar:
 	// a section (db), one value (logging.level), an entry
-	// (features["audit"]), a key a koanf:",remain" field collects
+	// (features["audit"]), a key a config:",remain" field collects
 	// (plugins.foo), the keys a sensitive remain field collects, which Diff
 	// compares whole (vault[*]), or a pattern (features[*].gate). Each is
 	// spelled as CanonicalKey spells a key, so it names what Diff names:
@@ -157,7 +157,7 @@ func (e *ApplyError) Unwrap() []error {
 // WithApplier registers a; appliers run in registration order. An applier
 // with no name or a repeated one, no Apply, or no prefix fails construction,
 // as does a prefix that names no key of the config, reaches beneath an
-// interface or a value compared whole — a key a sensitive koanf:",remain"
+// interface or a value compared whole — a key a sensitive config:",remain"
 // field collects included, which [config.Diff] compares whole at section[*] —
 // names a struct's keys by [*], or is as specific as another applier's and
 // could name the same key. section[*] itself, for a sensitive remain field,

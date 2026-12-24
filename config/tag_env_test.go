@@ -12,10 +12,10 @@ import (
 )
 
 type envTagCfg struct {
-	Port   int               `koanf:"port" env:"PORT,HTTP_PORT" desc:"Listen port"`
-	DSN    string            `koanf:"dsn" env:"DATABASE_URL"`
-	Labels map[string]string `koanf:"labels" env:"LABELS"`
-	Debug  bool              `koanf:"debug"`
+	Port   int               `config:"port" env:"PORT,HTTP_PORT" desc:"Listen port"`
+	DSN    string            `config:"dsn" env:"DATABASE_URL"`
+	Labels map[string]string `config:"labels" env:"LABELS"`
+	Debug  bool              `config:"debug"`
 }
 
 func loadEnvTag(t *testing.T, environ ...string) (*envTagCfg, error) {
@@ -56,8 +56,8 @@ func TestEnvTag_NotReadWithoutAPrefix(t *testing.T) {
 // load fails naming both, as for any ambiguous variable.
 func TestEnvTag_AmbiguousWithAnotherKey(t *testing.T) {
 	type cfg struct {
-		Port  int  `koanf:"port" env:"APP_DEBUG"`
-		Debug bool `koanf:"debug"`
+		Port  int  `config:"port" env:"APP_DEBUG"`
+		Debug bool `config:"debug"`
 	}
 	_, err := config.Load[cfg](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string {
 		values := []string{"APP_DEBUG=1"}
@@ -71,40 +71,40 @@ func TestEnvTag_AmbiguousWithAnotherKey(t *testing.T) {
 func TestEnvTag_Refused(t *testing.T) {
 	type section struct {
 		DB struct {
-			Host string `koanf:"host"`
-		} `koanf:"db" env:"DB"`
+			Host string `config:"host"`
+		} `config:"db" env:"DB"`
 	}
 	_, err := config.Load[section](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "no variable can set a struct")
 
 	type item struct {
-		Port int `koanf:"port" env:"ITEM_PORT"`
+		Port int `config:"port" env:"ITEM_PORT"`
 	}
 	type inList struct {
-		Items []item `koanf:"items"`
+		Items []item `config:"items"`
 	}
 	_, err = config.Load[inList](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "items[*].port is a key of every list element or map entry")
 
 	type listOfSections struct {
-		Items []item `koanf:"items" env:"ITEMS"`
+		Items []item `config:"items" env:"ITEMS"`
 	}
 	_, err = config.Load[listOfSections](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "no variable can set a []config_test.item")
 
 	type twice struct {
-		A string `koanf:"a" env:"SHARED"`
-		B string `koanf:"b" env:"SHARED"`
+		A string `config:"a" env:"SHARED"`
+		B string `config:"b" env:"SHARED"`
 	}
 	_, err = config.Load[twice](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "a and b both name the environment variable SHARED")
 
 	type badName struct {
-		A string `koanf:"a" env:"PORT,2FAST"`
+		A string `config:"a" env:"PORT,2FAST"`
 	}
 	_, err = config.Load[badName](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)

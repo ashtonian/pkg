@@ -165,7 +165,7 @@ The runner must allow at least the policy: a deadline of at least the longer
 of `ListTimeout` and `ItemTimeout`, and a per-stream cap of at least
 `MaxNativeBytes`. Otherwise its own values win. `NewRunner` sizes it so.
 
-`Policy` carries `koanf`, `default`, `validate` and `desc` tags, so
+`Policy` carries `config`, `default`, `validate` and `desc` tags, so
 [pkg/config](../config/README.md) and Kong can load it as a section with the
 same defaults and limits.
 

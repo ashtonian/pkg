@@ -216,7 +216,7 @@ func ValidatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 				hop := v.Type().Field(i)
 				key, skip := schema.FieldKey(hop)
 				switch {
-				case skip && schema.KoanfTag(hop).Has("remain"):
+				case skip && schema.ConfigTag(hop).Has("remain"):
 					n, err := schema.MetadataOf(holder)
 					if err != nil || n.Remain == nil {
 						return p, false

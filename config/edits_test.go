@@ -20,8 +20,8 @@ import (
 )
 
 type rangeConfig struct {
-	Min int `koanf:"min" default:"0" validate:"min=0"`
-	Max int `koanf:"max" default:"10" alias:"maximum"`
+	Min int `config:"min" default:"0" validate:"min=0"`
+	Max int `config:"max" default:"10" alias:"maximum"`
 }
 
 func (c *rangeConfig) Validate() error {
@@ -166,8 +166,8 @@ func TestDecodeEdits_NilSetsTheZeroValue(t *testing.T) {
 // marshal to text included.
 func TestDecodeEdits_BaselineValueIsKeptWhole(t *testing.T) {
 	type cfg struct {
-		Value failingText `koanf:"value"`
-		Port  int         `koanf:"port"`
+		Value failingText `config:"value"`
+		Port  int         `config:"port"`
 	}
 	got, err := DecodeEdits(t.Context(), &cfg{Value: failingText{n: -1}}, map[string]any{"port": 1})
 	require.NoError(t, err)
@@ -421,15 +421,15 @@ func TestDecodeEdits_CandidateIsDetached(t *testing.T) {
 }
 
 type remainSection struct {
-	Name string         `koanf:"name"`
-	Rest map[string]any `koanf:",remain"`
+	Name string         `config:"name"`
+	Rest map[string]any `config:",remain"`
 }
 
 // A key a section's remain field collects is a key: an edit sets it, and
 // what lies beneath it, as a source would.
 func TestDecodeEdits_KeysARemainFieldCollects(t *testing.T) {
 	type cfg struct {
-		Section remainSection `koanf:"section"`
+		Section remainSection `config:"section"`
 	}
 	got, err := DecodeEdits[cfg](t.Context(), nil, map[string]any{"section.extra": 1, `section["a.b"].c`: 2, "section.name": "n"})
 	require.NoError(t, err)
@@ -449,13 +449,13 @@ type embeddedHook struct {
 
 type embeddedHookConfig struct {
 	Sec struct {
-		Host string       `koanf:"host"`
-		Hook embeddedHook `koanf:"-"`
-	} `koanf:"sec"`
-	Other int `koanf:"other"`
+		Host string       `config:"host"`
+		Hook embeddedHook `config:"-"`
+	} `config:"sec"`
+	Other int `config:"other"`
 }
 
-// A candidate's koanf:"-" field shares nothing settable with the baseline,
+// A candidate's config:"-" field shares nothing settable with the baseline,
 // what an unexported embedded pointer promotes included.
 func TestDecodeEdits_CandidateSharesNothingSettableWithTheBaseline(t *testing.T) {
 	var base embeddedHookConfig
@@ -472,7 +472,7 @@ func TestDecodeEdits_CandidateSharesNothingSettableWithTheBaseline(t *testing.T)
 // no key was edited.
 func TestDecodeEdits_AnEmptyBatchOverAnInvalidBaseline(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port" validate:"max=10"`
+		Port int `config:"port" validate:"max=10"`
 	}
 	_, err := DecodeEdits(t.Context(), &cfg{Port: 50}, nil)
 	require.ErrorIs(t, err, ErrValidation)

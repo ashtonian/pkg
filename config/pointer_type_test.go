@@ -16,7 +16,7 @@ import (
 )
 
 type pointedCfg struct {
-	Port int `koanf:"port" default:"8080" validate:"min=1"`
+	Port int `config:"port" default:"8080" validate:"min=1"`
 }
 
 // Every function whose type parameter is the config type refuses a pointer

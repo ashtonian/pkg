@@ -17,11 +17,11 @@ import (
 
 type aliasCfg struct {
 	DB struct {
-		MaxConns int `koanf:"max_conns" alias:"maxconns,max_connections"`
-	} `koanf:"db" alias:"database"`
+		MaxConns int `config:"max_conns" alias:"maxconns,max_connections"`
+	} `config:"db" alias:"database"`
 	Items []struct {
-		Port int `koanf:"port" alias:"listen"`
-	} `koanf:"items"`
+		Port int `config:"port" alias:"listen"`
+	} `config:"items"`
 }
 
 // A key an alias names sets its field, in any section and in list
@@ -64,33 +64,33 @@ func TestAlias_PrecedenceAndConflicts(t *testing.T) {
 // another alias, is refused before anything loads.
 func TestAlias_Refused(t *testing.T) {
 	type collides struct {
-		A int `koanf:"a" alias:"b"`
-		B int `koanf:"b"`
+		A int `config:"a" alias:"b"`
+		B int `config:"b"`
 	}
 	_, err := config.Load[collides](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), `field B of config_test.collides uses the name "b", which is an alias of field A`)
 
 	type shared struct {
-		A int `koanf:"a" alias:"old"`
-		B int `koanf:"b" alias:"old"`
+		A int `config:"a" alias:"old"`
+		B int `config:"b" alias:"old"`
 	}
 	_, err = config.Load[shared](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), `fields A and B of config_test.shared both have the alias "old"`)
 
 	type Inner struct {
-		X int `koanf:"x"`
+		X int `config:"x"`
 	}
 	type squashed struct {
-		Inner `koanf:",squash" alias:"old"`
+		Inner `config:",squash" alias:"old"`
 	}
 	_, err = config.Load[squashed](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "is squashed")
 
 	type bad struct {
-		A int `koanf:"a" alias:"x.y"`
+		A int `config:"a" alias:"x.y"`
 	}
 	_, err = config.Load[bad](t.Context())
 	require.ErrorIs(t, err, config.ErrSchema)

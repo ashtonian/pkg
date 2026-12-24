@@ -158,7 +158,7 @@ func TestLogger_FileWatchEvents(t *testing.T) {
 // name, in a copy of its own, and a failed reload keeps them.
 func TestSnapshot_FormerKeys(t *testing.T) {
 	type renamed struct {
-		Port int `koanf:"port" alias:"listen" validate:"min=1"`
+		Port int `config:"port" alias:"listen" validate:"min=1"`
 	}
 	data := map[string]any{"listen": 81}
 	source, err := config.NewMapProvider(func(context.Context) (map[string]any, error) { return data, nil }, "")

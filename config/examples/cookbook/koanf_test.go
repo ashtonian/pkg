@@ -30,11 +30,11 @@ var (
 )
 
 type koanfConfig struct {
-	Name string `koanf:"name" default:"app"`
+	Name string `config:"name" default:"app"`
 	DB   struct {
-		Host string `koanf:"host" default:"localhost"`
-		Port int    `koanf:"port" default:"5432"`
-	} `koanf:"db"`
+		Host string `config:"host" default:"localhost"`
+		Port int    `config:"port" default:"5432"`
+	} `config:"db"`
 }
 
 func writeConfig(t *testing.T, name, content string) string {
@@ -114,7 +114,7 @@ func exampleFile(content string) (string, func()) {
 // reload lifecycle alone.
 func Example_existingKoanfLoader() {
 	type AppConfig struct {
-		Rate int `koanf:"rate"`
+		Rate int `koanf:"rate" config:"rate"`
 	}
 	path, cleanup := exampleFile("rate: 10\n")
 	defer cleanup()

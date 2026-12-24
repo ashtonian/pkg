@@ -20,46 +20,46 @@ import (
 )
 
 type tmplDB struct {
-	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-	MaxConns int    `koanf:"max_conns" default:"25"`
-	Password string `koanf:"password" default:"dev-pass"`
+	Host     string `config:"host" default:"localhost" desc:"Database host"`
+	MaxConns int    `config:"max_conns" default:"25"`
+	Password string `config:"password" default:"dev-pass"`
 }
 
 type tmplLimits struct {
-	Rate  int           `koanf:"rate" default:"100" desc:"Requests per second"`
-	Burst time.Duration `koanf:"burst" default:"1s"`
+	Rate  int           `config:"rate" default:"100" desc:"Requests per second"`
+	Burst time.Duration `config:"burst" default:"1s"`
 }
 
 type tmplItem struct {
-	Name string `koanf:"name"`
-	Port int    `koanf:"port" default:"80"`
+	Name string `config:"name"`
+	Port int    `config:"port" default:"80"`
 }
 
 type TmplBase struct {
-	Region string `koanf:"region" default:"us-east-1"`
+	Region string `config:"region" default:"us-east-1"`
 }
 
 type tmplEmpty struct {
-	X string `koanf:"x"`
+	X string `config:"x"`
 }
 
 type tmplCfg struct {
-	TmplBase `koanf:",squash"`
-	Name     string                `koanf:"name" validate:"required" desc:"Service name"`
-	Port     int                   `koanf:"port" default:"8080" desc:"HTTP listen port"`
-	Timeout  time.Duration         `koanf:"timeout" default:"30s"`
-	Tags     []string              `koanf:"tags" default:"web,api"`
-	Debug    bool                  `koanf:"debug" default:"false"`
-	Ratio    float64               `koanf:"ratio" default:"0.5"`
-	Started  time.Time             `koanf:"started" default:"2026-01-02T03:04:05Z"`
-	DB       tmplDB                `koanf:"db" desc:"Primary database"`
-	Opt      *tmplLimits           `koanf:"opt"`
-	Empty    tmplEmpty             `koanf:"empty"`
-	Features map[string]tmplLimits `koanf:"features"`
-	Labels   map[string]string     `koanf:"labels"`
-	Items    []tmplItem            `koanf:"items"`
-	Value    any                   `koanf:"value"`
-	Secret   string                `koanf:"secret" sensitive:"true" default:"s3"`
+	TmplBase `config:",squash"`
+	Name     string                `config:"name" validate:"required" desc:"Service name"`
+	Port     int                   `config:"port" default:"8080" desc:"HTTP listen port"`
+	Timeout  time.Duration         `config:"timeout" default:"30s"`
+	Tags     []string              `config:"tags" default:"web,api"`
+	Debug    bool                  `config:"debug" default:"false"`
+	Ratio    float64               `config:"ratio" default:"0.5"`
+	Started  time.Time             `config:"started" default:"2026-01-02T03:04:05Z"`
+	DB       tmplDB                `config:"db" desc:"Primary database"`
+	Opt      *tmplLimits           `config:"opt"`
+	Empty    tmplEmpty             `config:"empty"`
+	Features map[string]tmplLimits `config:"features"`
+	Labels   map[string]string     `config:"labels"`
+	Items    []tmplItem            `config:"items"`
+	Value    any                   `config:"value"`
+	Secret   string                `config:"secret" sensitive:"true" default:"s3"`
 }
 
 // A template loads as the defaults: the file a struct generates, loaded with
@@ -113,7 +113,7 @@ func TestPrintTemplate_WritesEveryKey(t *testing.T) {
 
 func TestPrintTemplate_RefusesADefaultThatDoesNotDecode(t *testing.T) {
 	type cfg struct {
-		Port int `koanf:"port" default:"eighty"`
+		Port int `config:"port" default:"eighty"`
 	}
 	err := PrintTemplate[cfg]("", WithWriter(&bytes.Buffer{}))
 	require.ErrorIs(t, err, config.ErrValidation)
@@ -218,15 +218,15 @@ func TestPrintEnv(t *testing.T) {
 }
 
 type envoutConfig struct {
-	Name   string            `koanf:"name" default:"svc"`
-	Tags   []string          `koanf:"tags" default:"a,b"`
-	Labels map[string]string `koanf:"labels" default:"team=core"`
-	Routes []string          `koanf:"routes" default:"[\"/\"]" format:"json"`
-	Addr   netip.Addr        `koanf:"addr" default:"192.0.2.1"`
-	Mode   fs.FileMode       `koanf:"mode" default:"0600"`
-	Modes  []fs.FileMode     `koanf:"modes"`
-	Ratio  float64           `koanf:"ratio" default:"0.5"`
-	Ratios []float64         `koanf:"ratios"`
+	Name   string            `config:"name" default:"svc"`
+	Tags   []string          `config:"tags" default:"a,b"`
+	Labels map[string]string `config:"labels" default:"team=core"`
+	Routes []string          `config:"routes" default:"[\"/\"]" format:"json"`
+	Addr   netip.Addr        `config:"addr" default:"192.0.2.1"`
+	Mode   fs.FileMode       `config:"mode" default:"0600"`
+	Modes  []fs.FileMode     `config:"modes"`
+	Ratio  float64           `config:"ratio" default:"0.5"`
+	Ratios []float64         `config:"ratios"`
 }
 
 // PrintEnv exports only what a variable sets as it is: an empty variable is
@@ -264,7 +264,7 @@ export APP_MODE='0'
 }
 
 type modeDefault struct {
-	Mode fs.FileMode `koanf:"mode"`
+	Mode fs.FileMode `config:"mode"`
 }
 
 func (c *modeDefault) SetDefaults() { c.Mode = 0o640 }

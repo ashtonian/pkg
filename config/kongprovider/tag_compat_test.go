@@ -13,7 +13,7 @@ import (
 // sep tag: the config package splits only strings.
 func TestTags_ListFlagsForwardAsParsed(t *testing.T) {
 	type cfg struct {
-		Hosts []string `koanf:"hosts" sep:";"`
+		Hosts []string `koanf:"hosts" config:"hosts" sep:";"`
 	}
 	var cli cfg
 	parser, err := kong.New(&cli, HelpFromConfig(&cli, "APP"))
@@ -31,8 +31,8 @@ func TestTags_ListFlagsForwardAsParsed(t *testing.T) {
 // precedence, and the help still names it.
 func TestHelpFromConfig_LeavesEnvTagsToTheConfigPackage(t *testing.T) {
 	type cfg struct {
-		RedisPort int `koanf:"redis_port" env:"REDIS_PORT"`
-		Port      int `koanf:"port" env:"PORT" default:"8080"`
+		RedisPort int `koanf:"redis_port" config:"redis_port" env:"REDIS_PORT"`
+		Port      int `koanf:"port" config:"port" env:"PORT" default:"8080"`
 	}
 	t.Setenv("REDIS_PORT", "tcp://10.0.0.1:6379")
 	t.Setenv("PORT", "80")
@@ -67,7 +67,7 @@ func TestOverrides_UnrelatedAnonymousConfigDoesNotQuoteTags(t *testing.T) {
 	kctx, err := parser.Parse(nil)
 	require.NoError(t, err)
 	cfg := struct {
-		Password string `koanf:"password" default:"FAKE_CREDENTIAL"`
+		Password string `koanf:"password" config:"password" default:"FAKE_CREDENTIAL"`
 	}{}
 	_, err = config.Load[struct{ Port int }](t.Context(), WithOverridesFromStruct(kctx, &cfg))
 	require.Error(t, err)
@@ -81,11 +81,11 @@ func TestOverrides_UnrelatedAnonymousConfigDoesNotQuoteTags(t *testing.T) {
 func TestTags_ListFlagElementsAsConfigKeepsThem(t *testing.T) {
 	type names []string
 	type cfg struct {
-		Hosts []string `koanf:"hosts"`
-		Paths []string `koanf:"paths" sep:";"`
-		Whole []string `koanf:"whole" sep:"none"`
-		Names names    `koanf:"names"`
-		Ports []int    `koanf:"ports"`
+		Hosts []string `koanf:"hosts" config:"hosts"`
+		Paths []string `koanf:"paths" config:"paths" sep:";"`
+		Whole []string `koanf:"whole" config:"whole" sep:"none"`
+		Names names    `koanf:"names" config:"names"`
+		Ports []int    `koanf:"ports" config:"ports"`
 	}
 	args := []string{"--hosts", "a, b,", "--hosts", " c", "--paths", "/x ; /y;", "--whole", " p, q ", "--names", "n1 , n2", "--ports", "80,443"}
 	want := cfg{Hosts: []string{"a", "b", "c"}, Paths: []string{"/x", "/y"}, Whole: []string{" p, q "}, Names: names{"n1", "n2"}, Ports: []int{80, 443}}

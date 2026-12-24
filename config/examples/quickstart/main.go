@@ -11,16 +11,16 @@ import (
 )
 
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-	MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
-	Password string `koanf:"password" validate:"required" desc:"Database password"`
+	Host     string `config:"host" default:"localhost" desc:"Database host"`
+	MaxConns int    `config:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
+	Password string `config:"password" validate:"required" desc:"Database password"`
 }
 
 type AppConfig struct {
-	Port     int           `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-	Timeout  time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
-	LogLevel slog.Level    `koanf:"log_level" default:"info" desc:"Lowest level logged"`
-	DB       DBConfig      `koanf:"db"`
+	Port     int           `config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+	Timeout  time.Duration `config:"timeout" default:"30s" desc:"Request timeout"`
+	LogLevel slog.Level    `config:"log_level" default:"info" desc:"Lowest level logged"`
+	DB       DBConfig      `config:"db"`
 }
 
 func main() {

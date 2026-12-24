@@ -12,26 +12,26 @@ import (
 type selfPointer *selfPointer
 
 type cycNode struct {
-	Name     string              `koanf:"name"`
-	Next     *cycNode            `koanf:"next"`
-	Prev     *cycNode            `koanf:"prev"`
-	Children map[string]*cycNode `koanf:"children" validate:"dive"`
+	Name     string              `config:"name"`
+	Next     *cycNode            `config:"next"`
+	Prev     *cycNode            `config:"prev"`
+	Children map[string]*cycNode `config:"children" validate:"dive"`
 }
 
 type cycSection struct {
-	Port int         `koanf:"port"`
-	Back *cycSection `koanf:"back"`
+	Port int         `config:"port"`
+	Back *cycSection `config:"back"`
 }
 
 type cycCfg struct {
-	Name    string      `koanf:"name"`
-	Section *cycSection `koanf:"section"`
-	Self    selfPointer `koanf:"-"`
-	Any     any         `koanf:"-"`
-	Chain   *cycNode    `koanf:"-"`
-	Tree    *cycNode    `koanf:"-"`
-	Parent  *cycCfg     `koanf:"-"`
-	Valued  cycValuer   `koanf:"-"`
+	Name    string      `config:"name"`
+	Section *cycSection `config:"section"`
+	Self    selfPointer `config:"-"`
+	Any     any         `config:"-"`
+	Chain   *cycNode    `config:"-"`
+	Tree    *cycNode    `config:"-"`
+	Parent  *cycCfg     `config:"-"`
+	Valued  cycValuer   `config:"-"`
 }
 
 // cycValuer is validated as the node it returns.
@@ -96,19 +96,19 @@ func TestValidation_RefusesAValueHoldingACycle(t *testing.T) {
 }
 
 type cycUnwalkedCfg struct {
-	Name     string     `koanf:"name"`
-	Skipped  *cycNode   `koanf:"-" validate:"-"`
-	NoStruct *cycNode   `koanf:"-" validate:"nostructlevel"`
-	Only     *cycNode   `koanf:"-" validate:"structonly"`
-	List     []*cycNode `koanf:"-"`
+	Name     string     `config:"name"`
+	Skipped  *cycNode   `config:"-" validate:"-"`
+	NoStruct *cycNode   `config:"-" validate:"nostructlevel"`
+	Only     *cycNode   `config:"-" validate:"structonly"`
+	List     []*cycNode `config:"-"`
 	hidden   *cycNode
 }
 
 type cycSharedCfg struct {
-	Name  string     `koanf:"name"`
-	A     *cycNode   `koanf:"-"`
-	B     *cycNode   `koanf:"-"`
-	Nodes []*cycNode `koanf:"-" validate:"dive"`
+	Name  string     `config:"name"`
+	A     *cycNode   `config:"-"`
+	B     *cycNode   `config:"-"`
+	Nodes []*cycNode `config:"-" validate:"dive"`
 }
 
 // A cycle the validator never walks into is not refused: behind
@@ -144,7 +144,7 @@ type cycPanickyValuer struct{ N int }
 func (cycPanickyValuer) ValidatorValue() any { panic("caller valuer") }
 
 type cycPanickyCfg struct {
-	Value cycPanickyValuer `koanf:"value"`
+	Value cycPanickyValuer `config:"value"`
 }
 
 // A panic raised by the caller's ValidatorValue is the caller's.
@@ -155,8 +155,8 @@ func TestValidation_ValuerPanicIsTheCallers(t *testing.T) {
 }
 
 type cycAnyCfg struct {
-	Name  string `koanf:"name"`
-	Extra any    `koanf:"-"`
+	Name  string `config:"name"`
+	Extra any    `config:"-"`
 }
 
 // A config whose only path to a cycle is an interface is walked, and a self

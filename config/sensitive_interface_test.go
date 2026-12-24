@@ -10,19 +10,19 @@ import (
 )
 
 type ifaceVault struct {
-	Plugin any `koanf:"plugin" validate:"omitempty,dive,min=3"`
+	Plugin any `config:"plugin" validate:"omitempty,dive,min=3"`
 }
 
 type ifaceItem struct {
-	Token any `koanf:"token" validate:"omitempty,dive,min=3"`
+	Token any `config:"token" validate:"omitempty,dive,min=3"`
 }
 
 type ifaceCfg struct {
-	Secret   any                  `koanf:"secret" sensitive:"true" validate:"omitempty,dive,min=3"`
-	Password any                  `koanf:"password" validate:"omitempty,dive,min=3"`
-	Vault    ifaceVault           `koanf:"vault" sensitive:"true"`
-	Items    map[string]ifaceItem `koanf:"items" validate:"dive"`
-	Ext      any                  `koanf:"ext" validate:"omitempty,dive,min=3"`
+	Secret   any                  `config:"secret" sensitive:"true" validate:"omitempty,dive,min=3"`
+	Password any                  `config:"password" validate:"omitempty,dive,min=3"`
+	Vault    ifaceVault           `config:"vault" sensitive:"true"`
+	Items    map[string]ifaceItem `config:"items" validate:"dive"`
+	Ext      any                  `config:"ext" validate:"omitempty,dive,min=3"`
 }
 
 // ifaceKey is the key beneath each interface: named like a credential, as a

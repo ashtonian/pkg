@@ -12,7 +12,7 @@ import (
 )
 
 type ViewInlineCycle struct {
-	Next *ViewInlineCycle `koanf:",squash"`
+	Next *ViewInlineCycle `config:",squash"`
 }
 
 func TestViewRejectsRecursiveSquash(t *testing.T) {
@@ -25,8 +25,8 @@ func TestViewRejectsFoldedCanonicalCollisions(t *testing.T) {
 	for _, names := range [][2]string{{"Port", "PORT"}, {"S", "ſ"}, {"K", "K"}, {"σ", "ς"}} {
 		t.Run(names[0]+"/"+names[1], func(t *testing.T) {
 			typ := reflect.StructOf([]reflect.StructField{
-				{Name: "A", Type: reflect.TypeFor[int](), Tag: reflect.StructTag(`koanf:"` + names[0] + `"`)},
-				{Name: "B", Type: reflect.TypeFor[int](), Tag: reflect.StructTag(`koanf:"` + names[1] + `"`)},
+				{Name: "A", Type: reflect.TypeFor[int](), Tag: reflect.StructTag(`config:"` + names[0] + `"`)},
+				{Name: "B", Type: reflect.TypeFor[int](), Tag: reflect.StructTag(`config:"` + names[1] + `"`)},
 			})
 			_, err := schema.Of(typ)
 			require.ErrorIs(t, err, ErrSchema)
@@ -39,7 +39,7 @@ func TestViewRejectsFoldedCanonicalCollisions(t *testing.T) {
 
 func TestViewValidatesEmptySquashOwnerTags(t *testing.T) {
 	type config struct {
-		Empty struct{} `koanf:",squash" sensitive:"yes"`
+		Empty struct{} `config:",squash" sensitive:"yes"`
 	}
 	_, err := Load[config](t.Context())
 	require.ErrorIs(t, err, ErrSchema)
@@ -48,7 +48,7 @@ func TestViewValidatesEmptySquashOwnerTags(t *testing.T) {
 
 func TestViewConcurrentPublicationAndCopiedCatalog(t *testing.T) {
 	type config struct {
-		Port int `koanf:"port" alias:"listen"`
+		Port int `config:"port" alias:"listen"`
 	}
 	var wg sync.WaitGroup
 	for range 24 {

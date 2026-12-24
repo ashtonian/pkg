@@ -19,8 +19,8 @@ import (
 // AppConfig is the whole schema: keys, defaults, descriptions and
 // validation. Kong makes a flag of each field once a command embeds it.
 type AppConfig struct {
-	Port    int  `koanf:"port" default:"8080" validate:"min=1,max=65535" short:"p" desc:"HTTP listen port"`
-	Metrics bool `koanf:"metrics" default:"true" negatable:"" desc:"Serve /metrics"`
+	Port    int  `koanf:"port" config:"port" default:"8080" validate:"min=1,max=65535" short:"p" desc:"HTTP listen port"`
+	Metrics bool `koanf:"metrics" config:"metrics" default:"true" negatable:"" desc:"Serve /metrics"`
 }
 
 type ServeCmd struct {
@@ -142,7 +142,7 @@ func ExampleUsageFlags() {
 }
 
 type WorkerConfig struct {
-	DBHost string `koanf:"db_host" default:"localhost" desc:"Database host."`
+	DBHost string `koanf:"db_host" config:"db_host" default:"localhost" desc:"Database host."`
 }
 
 type WorkerCmd struct {
@@ -168,7 +168,7 @@ func (c *WorkerCmd) Run(cfg *WorkerConfig) error {
 }
 
 type PublisherConfig struct {
-	QueueURL string `koanf:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
+	QueueURL string `koanf:"queue_url" config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
 }
 
 type PublisherCmd struct {
@@ -236,7 +236,7 @@ func ExampleCommands() {
 
 // MailerConfig is a command's schema, read from that command's own file.
 type MailerConfig struct {
-	SMTPHost string `koanf:"smtp_host" default:"localhost" desc:"SMTP relay."`
+	SMTPHost string `koanf:"smtp_host" config:"smtp_host" default:"localhost" desc:"SMTP relay."`
 }
 
 type MailerCmd struct {
@@ -311,7 +311,7 @@ func ExampleWithConfigOptions() {
 
 // GreeterConfig is a reloading command's schema.
 type GreeterConfig struct {
-	Greeting string `koanf:"greeting" default:"hello" desc:"What the greeter says."`
+	Greeting string `koanf:"greeting" config:"greeting" default:"hello" desc:"What the greeter says."`
 }
 
 type GreeterCmd struct {
@@ -409,12 +409,12 @@ func ExampleWithOverrides() {
 
 // ListenConfig has two ports: the server's and its admin interface's.
 type ListenConfig struct {
-	Server PortConfig `koanf:"server"`
-	Admin  PortConfig `koanf:"admin"`
+	Server PortConfig `koanf:"server" config:"server"`
+	Admin  PortConfig `koanf:"admin" config:"admin"`
 }
 
 type PortConfig struct {
-	Port int `koanf:"port" default:"8080"`
+	Port int `koanf:"port" config:"port" default:"8080"`
 }
 
 // ExampleWithOverrides_perCommand builds the mapping for the selected

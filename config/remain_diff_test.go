@@ -90,15 +90,15 @@ func TestDiff_ComparesASensitiveRemainFieldWhole(t *testing.T) {
 	assert.Equal(t, c.Field, f, "the change's key resolves to its field")
 }
 
-// The koanf:"-" fields of a typed section a remain field collects are kept
+// The config:"-" fields of a typed section a remain field collects are kept
 // through the merge, as any section's are.
 func TestLoad_KeepsTheUnkeyedFieldsOfASectionARemainFieldCollects(t *testing.T) {
 	type item struct {
-		Port  int    `koanf:"port"`
-		State string `koanf:"-"`
+		Port  int    `config:"port"`
+		State string `config:"-"`
 	}
 	type cfg struct {
-		Items map[string]item `koanf:",remain"`
+		Items map[string]item `config:",remain"`
 	}
 	got, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"x": item{Port: 1, State: "kept"}}))
 	require.NoError(t, err)

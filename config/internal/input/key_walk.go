@@ -49,7 +49,7 @@ type KeyWalk struct {
 	// alone: a value the program's own code set is its own.
 	NotFinite []string
 	Unknown   []UnknownKey
-	// Unkeyed is the koanf:"-" fields of each typed section the source
+	// Unkeyed is the config:"-" fields of each typed section the source
 	// sets, which its tree cannot hold (see UnkeyedSections).
 	Unkeyed []UnkeyedFields
 }
@@ -121,7 +121,7 @@ func (w *KeyWalk) Value(t reflect.Type, data any, path keypath.Path) any {
 // Section is v, a typed value of section t, as the merge carries it: its
 // fields by key, and the keys its remain field holds, in a WholeMap, so it
 // replaces the section beneath as the typed value does, and a higher source
-// sets one key of it as it sets one key of a nested map. Its koanf:"-"
+// sets one key of it as it sets one key of a nested map. Its config:"-"
 // fields are recorded in w.unkeyed.
 func (w *KeyWalk) Section(t reflect.Type, v reflect.Value, path keypath.Path) any {
 	n, err := schema.Of(t)

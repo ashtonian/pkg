@@ -119,7 +119,7 @@ func FieldFor(t reflect.Type, key string) (Field, error) {
 
 // FieldName is the key segment f is known by (see config.FieldName).
 func FieldName(f reflect.StructField) string {
-	name := KoanfTag(f).Name
+	name := ConfigTag(f).Name
 	switch name {
 	case "-":
 		return f.Name
@@ -131,9 +131,12 @@ func FieldName(f reflect.StructField) string {
 	}
 }
 
-// KoanfTag is f's koanf tag: a key segment and options such as squash and remain.
-func KoanfTag(f reflect.StructField) gowalker.Tag {
-	tag, _ := gowalker.LookupTag(f.Tag, "koanf")
+// TagKey is the struct tag that names a field's key.
+const TagKey = "config"
+
+// ConfigTag is f's config tag: a key segment and options such as squash and remain.
+func ConfigTag(f reflect.StructField) gowalker.Tag {
+	tag, _ := gowalker.LookupTag(f.Tag, TagKey)
 	return tag
 }
 
@@ -144,7 +147,7 @@ func KoanfTag(f reflect.StructField) gowalker.Tag {
 // a pointer it cannot be allocated, and schemas refuse it (see
 // unexportedSquashedPointer).
 func FieldKey(f reflect.StructField) (key string, skip bool) {
-	tag := KoanfTag(f)
+	tag := ConfigTag(f)
 	promoted := f.Anonymous && f.Type.Kind() == reflect.Struct && tag.Has("squash")
 	if !f.IsExported() && !promoted {
 		return "", true
@@ -165,7 +168,7 @@ func FieldKey(f reflect.StructField) (key string, skip bool) {
 // struct tagged to squash, which nothing can allocate: reflection cannot set
 // an unexported field.
 func unexportedSquashedPointer(f reflect.StructField) bool {
-	ok := !f.IsExported() && f.Anonymous && f.Type.Kind() == reflect.Pointer && KoanfTag(f).Has("squash")
+	ok := !f.IsExported() && f.Anonymous && f.Type.Kind() == reflect.Pointer && ConfigTag(f).Has("squash")
 	return ok
 }
 

@@ -201,8 +201,8 @@ func TestShadow_RemovedKeysAndChangesAboveThem(t *testing.T) {
 // provenance, which alone records the value's elements.
 func TestShadow_ListAndTypedMapReplaceWhole(t *testing.T) {
 	type cfg struct {
-		Limits map[string]int `koanf:"limits"`
-		Extra  any            `koanf:"extra"`
+		Limits map[string]int `config:"limits"`
+		Extra  any            `config:"extra"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "limits:\n  a: 1\n  b: 2\nextra:\n  x: 1\n  y: 2\n")
@@ -242,11 +242,11 @@ func TestShadow_ListAndTypedMapReplaceWhole(t *testing.T) {
 func TestShadow_DefaultsBeneathDoNotChangeTheAnswer(t *testing.T) {
 	type cfg struct {
 		DB struct {
-			Host string `koanf:"host" default:"localhost"`
-			Port int    `koanf:"port" default:"5432"`
-			Name string `koanf:"name" default:"app"`
-		} `koanf:"db"`
-		Extra any `koanf:"extra"`
+			Host string `config:"host" default:"localhost"`
+			Port int    `config:"port" default:"5432"`
+			Name string `config:"name" default:"app"`
+		} `config:"db"`
+		Extra any `config:"extra"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "db:\n  host: file-host\n  port: 1\nextra: text\n")
@@ -461,7 +461,7 @@ func TestShadow_FailedReloadKeepsTheComparison(t *testing.T) {
 // did not.
 func TestShadow_TypedMapRemovesWhatItLacks(t *testing.T) {
 	type cfg struct {
-		Addresses map[string]configtest.EditServer `koanf:"addresses"`
+		Addresses map[string]configtest.EditServer `config:"addresses"`
 	}
 	low := configtest.MapSource{"addresses": map[string]any{"third": map[string]any{"port": 5}, "fourth": map[string]any{"port": 4}}}
 	mid := configtest.MapSource{"addresses": map[string]configtest.EditServer{"first": {Host: "a", Port: 1}}}
@@ -489,7 +489,7 @@ func TestShadow_TypedMapRemovesWhatItLacks(t *testing.T) {
 // setting another key of the element shadows nothing.
 func TestShadow_ListElementEntryUnderAHigherEntry(t *testing.T) {
 	type cfg struct {
-		Pool []configtest.EditServer `koanf:"pool"`
+		Pool []configtest.EditServer `config:"pool"`
 	}
 	read := func(stored map[string]any) func(context.Context) (map[string]any, error) {
 		fn := func(context.Context) (map[string]any, error) { return stored, nil }

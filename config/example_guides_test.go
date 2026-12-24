@@ -38,13 +38,13 @@ func exampleLogger() *slog.Logger {
 // it, and a file setting max_conns: 0 fails naming db.max_conns.
 func Example_overview() {
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-		MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1,max=500" desc:"Connection pool size"`
-		Password string `koanf:"password" validate:"required" secret:"prod/db#password" desc:"Database password"`
+		Host     string `config:"host" default:"localhost" desc:"Database host"`
+		MaxConns int    `config:"max_conns" default:"25" validate:"min=1,max=500" desc:"Connection pool size"`
+		Password string `config:"password" validate:"required" secret:"prod/db#password" desc:"Database password"`
 	}
 
 	type AppConfig struct {
-		DB DBConfig `koanf:"db"`
+		DB DBConfig `config:"db"`
 	}
 
 	fetch := func(context.Context, string) (string, error) {
@@ -86,13 +86,13 @@ func Example_overview() {
 // JSON secret, and an optional secret the store does not hold.
 func ExampleSecretsFrom() {
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost"`
-		User     string `koanf:"user" secret:"prod/db#username"`
-		Password string `koanf:"password" secret:"prod/db#password"`
-		APIKey   string `koanf:"api_key" secret:"prod/api-key,optional"`
+		Host     string `config:"host" default:"localhost"`
+		User     string `config:"user" secret:"prod/db#username"`
+		Password string `config:"password" secret:"prod/db#password"`
+		APIKey   string `config:"api_key" secret:"prod/api-key,optional"`
 	}
 	type AppConfig struct {
-		DB DBConfig `koanf:"db"`
+		DB DBConfig `config:"db"`
 	}
 
 	// store stands in for a secret manager. It holds the database login as
@@ -132,7 +132,7 @@ func ExampleSecretsFrom() {
 // ExampleFieldsChecked describes a config's settings without loading it.
 func ExampleFieldsChecked() {
 	type Settings struct {
-		Port int `koanf:"port" default:"8080" desc:"HTTP port"`
+		Port int `config:"port" default:"8080" desc:"HTTP port"`
 	}
 	fields, err := config.FieldsChecked[Settings]()
 	if err != nil {
@@ -150,8 +150,8 @@ func ExampleFieldsChecked() {
 // defaults beneath it, strict keys and validation.
 func ExampleDecode() {
 	type PluginConfig struct {
-		Enabled bool          `koanf:"enabled" default:"true"`
-		Timeout time.Duration `koanf:"timeout" default:"5s" validate:"min=1ms"`
+		Enabled bool          `config:"enabled" default:"true"`
+		Timeout time.Duration `config:"timeout" default:"5s" validate:"min=1ms"`
 	}
 	ctx := context.Background()
 	settings := map[string]any{ // a parsed document holding every plugin's block
@@ -177,12 +177,12 @@ func ExampleDecode() {
 // environment: a file of its own and a fixed list of variables.
 func ExampleWithEnviron() {
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost"`
-		Password string `koanf:"password" validate:"required"`
+		Host     string `config:"host" default:"localhost"`
+		Password string `config:"password" validate:"required"`
 	}
 	type AppConfig struct {
-		Port int      `koanf:"port" default:"8080"`
-		DB   DBConfig `koanf:"db"`
+		Port int      `config:"port" default:"8080"`
+		DB   DBConfig `config:"db"`
 	}
 	path, cleanup := tempFile("config.yaml", "port: 9090\n")
 	defer cleanup()
@@ -209,7 +209,7 @@ func ExampleWithEnviron() {
 // Column is read by this package and by another library that reads the
 // defaults tag.
 type Column struct {
-	Name string `koanf:"name" defaults:"id"` // read by another library
+	Name string `config:"name" defaults:"id"` // read by another library
 }
 
 func (Column) ForeignTagKeys() []string {
@@ -221,7 +221,7 @@ func (Column) ForeignTagKeys() []string {
 // library reads, which the misspelt-tag check would otherwise refuse.
 func ExampleForeignTagDeclarer() {
 	type Table struct {
-		Columns []Column `koanf:"columns"`
+		Columns []Column `config:"columns"`
 	}
 	ctx := context.Background()
 	table, err := config.Decode[Table](ctx, map[string]any{"columns": []any{map[string]any{"name": "email"}}})
@@ -237,13 +237,13 @@ func ExampleForeignTagDeclarer() {
 
 // RedisConfig is one type at two paths, each with its own defaults.
 type RedisConfig struct {
-	PoolSize int           `koanf:"pool_size" default:"10"`
-	TTL      time.Duration `koanf:"ttl" default:"5m"`
+	PoolSize int           `config:"pool_size" default:"10"`
+	TTL      time.Duration `config:"ttl" default:"5m"`
 }
 
 type Caches struct {
-	Sessions RedisConfig `koanf:"sessions"`
-	Queries  RedisConfig `koanf:"queries"`
+	Sessions RedisConfig `config:"sessions"`
+	Queries  RedisConfig `config:"queries"`
 }
 
 // Query results churn: a bigger pool and a shorter TTL than sessions.
@@ -269,9 +269,9 @@ func ExampleDefaulter() {
 
 // QueueConfig is a section several programs embed; it sets its own defaults.
 type QueueConfig struct {
-	Channel string `koanf:"channel"`
-	Topic   string `koanf:"topic"`
-	Retries int    `koanf:"retries" default:"3"`
+	Channel string `config:"channel"`
+	Topic   string `config:"topic"`
+	Retries int    `config:"retries" default:"3"`
 }
 
 func (q *QueueConfig) SetDefaults() {
@@ -280,21 +280,21 @@ func (q *QueueConfig) SetDefaults() {
 }
 
 type Broker struct {
-	Host string `koanf:"host"`
-	User string `koanf:"user" default:"guest"`
+	Host string `config:"host"`
+	User string `config:"user" default:"guest"`
 }
 
 type Brokers struct {
-	Primary   Broker `koanf:"primary"`
-	Secondary Broker `koanf:"secondary"`
+	Primary   Broker `config:"primary"`
+	Secondary Broker `config:"secondary"`
 }
 
 // Only the primary broker has a default host.
 func (b *Brokers) SetDefaults() { b.Primary.Host = "tcp://localhost:1883" }
 
 type Worker struct {
-	Queue   QueueConfig `koanf:"queue"`
-	Brokers Brokers     `koanf:"brokers"`
+	Queue   QueueConfig `config:"queue"`
+	Brokers Brokers     `config:"brokers"`
 }
 
 // The worker's own channel and topic; every other queue field keeps its tag.
@@ -325,8 +325,8 @@ func ExampleDefaulter_sections() {
 func ExampleWithUnknownKeys_log() {
 	type AppConfig struct {
 		Server struct {
-			Port int `koanf:"port" default:"8080"`
-		} `koanf:"server"`
+			Port int `config:"port" default:"8080"`
+		} `config:"server"`
 	}
 	logger := exampleLogger()
 	path, cleanup := tempFile("config.yaml", "server:\n  prot: 9000\n")
@@ -353,10 +353,10 @@ func ExampleWithUnknownKeys_log() {
 // where a source still uses one.
 func ExampleLoad_alias() {
 	type DBConfig struct {
-		MaxConns int `koanf:"max_conns" alias:"maxconns,max_connections"`
+		MaxConns int `config:"max_conns" alias:"maxconns,max_connections"`
 	}
 	type AppConfig struct {
-		DB DBConfig `koanf:"db"`
+		DB DBConfig `config:"db"`
 	}
 	ctx := context.Background()
 	deployed := map[string]any{"db": map[string]any{"maxconns": 40}} // a file not yet updated
@@ -379,10 +379,10 @@ func ExampleLoad_alias() {
 // judges the normalized config.
 func ExampleWithPostLoad() {
 	type DBConfig struct {
-		MaxConns int `koanf:"max_conns" validate:"min=1"`
+		MaxConns int `config:"max_conns" validate:"min=1"`
 	}
 	type AppConfig struct {
-		DB DBConfig `koanf:"db"`
+		DB DBConfig `config:"db"`
 	}
 	normalize := config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
 		if c.DB.MaxConns == 0 {
@@ -403,13 +403,13 @@ func ExampleWithPostLoad() {
 }
 
 type TLSConfig struct {
-	Enabled  bool   `koanf:"enabled"`
-	CertFile string `koanf:"cert_file"`
+	Enabled  bool   `config:"enabled"`
+	CertFile string `config:"cert_file"`
 }
 
 // ServerConfig has a rule no tag states.
 type ServerConfig struct {
-	TLS TLSConfig `koanf:"tls"`
+	TLS TLSConfig `config:"tls"`
 }
 
 func (c *ServerConfig) Validate() error {
@@ -434,11 +434,11 @@ func ExampleValidatable() {
 // each edit alone breaks the rule that joins them, the batch does not.
 func ExampleDecodeEdits() {
 	type Limits struct {
-		Min int `koanf:"min" default:"0"`
-		Max int `koanf:"max" default:"10" validate:"gtefield=Min"`
+		Min int `config:"min" default:"0"`
+		Max int `config:"max" default:"10" validate:"gtefield=Min"`
 	}
 	type AppConfig struct {
-		Limits Limits `koanf:"limits"`
+		Limits Limits `config:"limits"`
 	}
 	ctx := context.Background()
 	baseline, err := config.Load[AppConfig](ctx)
@@ -469,8 +469,8 @@ func ExampleDecodeEdits() {
 // keeps what the sources beneath it set.
 func ExampleWithInvalidEntries() {
 	type AppConfig struct {
-		Port    int           `koanf:"port" default:"8080"`
-		Timeout time.Duration `koanf:"timeout" default:"5s"`
+		Port    int           `config:"port" default:"8080"`
+		Timeout time.Duration `config:"timeout" default:"5s"`
 	}
 	rows := map[string]any{"port": 9090, "timeout": "soon"} // stands in for a settings table
 	store, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
@@ -507,11 +507,11 @@ func ExampleWithInvalidEntries() {
 // spells them, and logs the stored keys no field reads instead of failing.
 func ExampleWithOverrideEntries() {
 	type Pool struct {
-		Host string `koanf:"host"`
+		Host string `config:"host"`
 	}
 	type AppConfig struct {
-		Names map[string]string `koanf:"names"`
-		Pool  []Pool            `koanf:"pool"`
+		Names map[string]string `config:"names"`
+		Pool  []Pool            `config:"pool"`
 	}
 	logger := exampleLogger()
 	path, cleanup := tempFile("config.yaml", "pool:\n  - host: a.internal\n")
@@ -550,12 +550,12 @@ func ExampleWithOverrideEntries() {
 // JSON, each element checked and defaulted like any other.
 func ExampleLoad_jsonVariable() {
 	type Route struct {
-		Path    string        `koanf:"path"`
-		Timeout time.Duration `koanf:"timeout" default:"30s"`
+		Path    string        `config:"path"`
+		Timeout time.Duration `config:"timeout" default:"30s"`
 	}
 
 	type AppConfig struct {
-		Routes []Route `koanf:"routes" format:"json"`
+		Routes []Route `config:"routes" format:"json"`
 	}
 	ctx := context.Background()
 	cfg, err := config.Load[AppConfig](ctx,
@@ -582,10 +582,10 @@ func ExampleLoad_jsonVariable() {
 // environment, which would otherwise fail the worker's load as unknown.
 func ExampleWithVariablesOf() {
 	type APIConfig struct {
-		Port int `koanf:"port" default:"8080"`
+		Port int `config:"port" default:"8080"`
 	}
 	type WorkerConfig struct {
-		Concurrency int `koanf:"concurrency" default:"4"`
+		Concurrency int `config:"concurrency" default:"4"`
 	}
 	environ := func() []string {
 		environ := []string{"APP_WORKER_CONCURRENCY=8", "APP_API_PORT=9090", "APP_PORT=7070"}
@@ -616,11 +616,11 @@ func ExampleWithVariablesOf() {
 // refuse the application's own variables as unknown.
 func ExampleLoad_envref() {
 	type DBConfig struct {
-		PasswordEnv string   `koanf:"password_env" envref:"true"`
-		FallbackEnv []string `koanf:"fallback_env" envref:"true"`
+		PasswordEnv string   `config:"password_env" envref:"true"`
+		FallbackEnv []string `config:"fallback_env" envref:"true"`
 	}
 	type AppConfig struct {
-		DB DBConfig `koanf:"db"`
+		DB DBConfig `config:"db"`
 	}
 	ctx := context.Background()
 	cfg, err := config.Load[AppConfig](ctx,
@@ -650,10 +650,10 @@ func ExampleLoad_envref() {
 // defaults, with no source read, and spells its key the one way for storage.
 func ExampleDecodeKey() {
 	type Limits struct {
-		Max int `koanf:"max" default:"10" validate:"min=1"`
+		Max int `config:"max" default:"10" validate:"min=1"`
 	}
 	type AppConfig struct {
-		Limits Limits `koanf:"limits"`
+		Limits Limits `config:"limits"`
 	}
 	ctx := context.Background()
 
@@ -684,18 +684,18 @@ func ExampleDecodeKey() {
 // ServeConfig and WorkerConfig are two commands' configs, read from one
 // shared file.
 type ServeConfig struct {
-	ListenAddr string `koanf:"listen_addr" default:":8080"`
+	ListenAddr string `config:"listen_addr" default:":8080"`
 	DB         struct {
-		Host string `koanf:"host" default:"localhost"`
-	} `koanf:"db"`
+		Host string `config:"host" default:"localhost"`
+	} `config:"db"`
 }
 
 type WorkerConfig struct {
-	QueueURL string `koanf:"queue_url"`
+	QueueURL string `config:"queue_url"`
 	DB       struct {
-		Host string `koanf:"host" default:"localhost"`
-		Pool int    `koanf:"pool" default:"4"`
-	} `koanf:"db"`
+		Host string `config:"host" default:"localhost"`
+		Pool int    `config:"pool" default:"4"`
+	} `config:"db"`
 }
 
 // ExampleWithKeysOf loads the serve command's config from a file it shares

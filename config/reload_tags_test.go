@@ -9,11 +9,11 @@ import (
 
 func TestReloadTags_CollectionInheritanceAndSharedType(t *testing.T) {
 	type plain struct {
-		Rate int `koanf:"rate"`
+		Rate int `config:"rate"`
 	}
 	type cfg struct {
-		Live map[string]plain `koanf:"live" reload:"live"`
-		Boot []plain          `koanf:"boot"`
+		Live map[string]plain `config:"live" reload:"live"`
+		Boot []plain          `config:"boot"`
 	}
 	for key, class := range map[string]string{`live["x"].rate`: ReloadLive, "live[*].rate": ReloadLive, "boot[2].rate": ReloadRestart} {
 		f, err := FieldFor[cfg](key)
@@ -21,11 +21,11 @@ func TestReloadTags_CollectionInheritanceAndSharedType(t *testing.T) {
 		assert.Equal(t, class, f.Reload)
 	}
 	type shared struct {
-		Rate int `koanf:"rate" reload:"live"`
+		Rate int `config:"rate" reload:"live"`
 	}
 	type invalid struct {
-		Left  shared `koanf:"left"`
-		Right shared `koanf:"right"`
+		Left  shared `config:"left"`
+		Right shared `config:"right"`
 	}
 	_, err := FieldsChecked[invalid]()
 	require.ErrorIs(t, err, ErrSchema)
@@ -35,11 +35,11 @@ func TestReloadTags_CollectionInheritanceAndSharedType(t *testing.T) {
 
 func TestReloadTags_InlineInheritanceAndValidation(t *testing.T) {
 	type inner struct {
-		Live    int `koanf:"live" reload:"live"`
-		Inherit int `koanf:"inherit"`
+		Live    int `config:"live" reload:"live"`
+		Inherit int `config:"inherit"`
 	}
 	type cfg struct {
-		Inline inner `koanf:",squash" reload:"restart"`
+		Inline inner `config:",squash" reload:"restart"`
 	}
 	f, err := FieldFor[cfg]("live")
 	require.NoError(t, err)
@@ -48,18 +48,18 @@ func TestReloadTags_InlineInheritanceAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ReloadRestart, f.Reload)
 	type wrapper struct {
-		Inline inner `koanf:",squash"`
+		Inline inner `config:",squash"`
 	}
 	type reused struct {
-		Left  wrapper `koanf:"left"`
-		Right wrapper `koanf:"right"`
+		Left  wrapper `config:"left"`
+		Right wrapper `config:"right"`
 	}
 	_, err = FieldsChecked[reused]()
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), "left")
 	assert.Contains(t, err.Error(), "right")
 	_, err = FieldsChecked[struct {
-		Value int `koanf:"value" reload:""`
+		Value int `config:"value" reload:""`
 	}]()
 	require.ErrorIs(t, err, ErrSchema)
 }
@@ -67,7 +67,7 @@ func TestReloadTags_InlineInheritanceAndValidation(t *testing.T) {
 type reloadEmptySection struct{}
 
 type ReloadClassed struct {
-	Port int `koanf:"port" reload:"live"`
+	Port int `config:"port" reload:"live"`
 }
 
 // The reload check reads every declaration on every route: an empty squashed
@@ -75,14 +75,14 @@ type ReloadClassed struct {
 // pointers, map entries and list elements, whose tags two keys would share.
 func TestReloadTags_DeclarationsOnEveryRoute(t *testing.T) {
 	_, err := FieldsChecked[struct {
-		reloadEmptySection `koanf:",squash" reload:""`
-		Port               int `koanf:"port"`
+		reloadEmptySection `config:",squash" reload:""`
+		Port               int `config:"port"`
 	}]()
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), `field reloadEmptySection has invalid reload class ""`)
 
 	_, err = FieldsChecked[struct {
-		*ReloadClassed `koanf:",squash" reload:"two words"`
+		*ReloadClassed `config:",squash" reload:"two words"`
 	}]()
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), `field ReloadClassed has invalid reload class "two words"`)
@@ -90,15 +90,15 @@ func TestReloadTags_DeclarationsOnEveryRoute(t *testing.T) {
 	for name, check := range map[string]func() error{
 		"pointers": func() error {
 			_, fieldsErr := FieldsChecked[struct {
-				A *ReloadClassed `koanf:"a"`
-				B *ReloadClassed `koanf:"b"`
+				A *ReloadClassed `config:"a"`
+				B *ReloadClassed `config:"b"`
 			}]()
 			return fieldsErr
 		},
 		"map entries and list elements": func() error {
 			_, fieldsErr := FieldsChecked[struct {
-				A map[string]ReloadClassed `koanf:"a"`
-				B []*ReloadClassed         `koanf:"b"`
+				A map[string]ReloadClassed `config:"a"`
+				B []*ReloadClassed         `config:"b"`
 			}]()
 			return fieldsErr
 		},
@@ -114,21 +114,21 @@ func TestReloadTags_DeclarationsOnEveryRoute(t *testing.T) {
 	// One route to a classed section, however deep, is not shared.
 	_, err = FieldsChecked[struct {
 		Outer struct {
-			reloadEmptySection `koanf:",squash"`
-			Items              map[string][]ReloadClassed `koanf:"items"`
-		} `koanf:"outer"`
+			reloadEmptySection `config:",squash"`
+			Items              map[string][]ReloadClassed `config:"items"`
+		} `config:"outer"`
 	}]()
 	require.NoError(t, err)
 }
 
 type reloadRecursive struct {
-	Name  string           `koanf:"name" reload:"live"`
-	Child *reloadRecursive `koanf:"child"`
+	Name  string           `config:"name" reload:"live"`
+	Child *reloadRecursive `config:"child"`
 }
 
 type reloadRecursiveList struct {
-	Name     string                 `koanf:"name" reload:"live"`
-	Children []*reloadRecursiveList `koanf:"children"`
+	Name     string                 `config:"name" reload:"live"`
+	Children []*reloadRecursiveList `config:"children"`
 }
 
 // A recursive section that declares reload tags is reached at every depth of
@@ -142,31 +142,31 @@ func TestReloadTags_RecursiveSectionsAreShared(t *testing.T) {
 		{"the root", func() error { _, err := FieldsChecked[reloadRecursive](); return err }, "$ and child"},
 		{"a section", func() error {
 			_, err := FieldsChecked[struct {
-				N reloadRecursive `koanf:"n"`
+				N reloadRecursive `config:"n"`
 			}]()
 			return err
 		}, "n and n.child"},
 		{"a pointer section", func() error {
 			_, err := FieldsChecked[struct {
-				N *reloadRecursive `koanf:"n"`
+				N *reloadRecursive `config:"n"`
 			}]()
 			return err
 		}, "n and n.child"},
 		{"list elements", func() error {
 			_, err := FieldsChecked[struct {
-				N []*reloadRecursive `koanf:"n"`
+				N []*reloadRecursive `config:"n"`
 			}]()
 			return err
 		}, "n[*] and n[*].child"},
 		{"map entries", func() error {
 			_, err := FieldsChecked[struct {
-				N map[string]*reloadRecursive `koanf:"n"`
+				N map[string]*reloadRecursive `config:"n"`
 			}]()
 			return err
 		}, "n[*] and n[*].child"},
 		{"through its own list", func() error {
 			_, err := FieldsChecked[struct {
-				N *reloadRecursiveList `koanf:"n"`
+				N *reloadRecursiveList `config:"n"`
 			}]()
 			return err
 		}, "n and n.children[*]"},

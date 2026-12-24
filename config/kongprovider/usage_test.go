@@ -13,17 +13,17 @@ import (
 )
 
 type usageDB struct {
-	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-	Password string `koanf:"password" kong:"-" desc:"Database password"`
+	Host     string `koanf:"host" config:"host" default:"localhost" desc:"Database host"`
+	Password string `koanf:"password" config:"password" kong:"-" desc:"Database password"`
 }
 
 type usageConfig struct {
-	Port    int               `koanf:"port" default:"8080" short:"p" desc:"Listen port"`
-	Metrics bool              `koanf:"metrics" default:"true" negatable:"" desc:"Serve metrics"`
-	Verbose bool              `koanf:"verbose" negatable:"quiet" desc:"Log more"`
-	Debug   bool              `koanf:"debug" hidden:"" desc:"Debug endpoints"`
-	Labels  map[string]string `koanf:"labels" kong:"-" desc:"Labels"`
-	DB      usageDB           `koanf:"db" embed:"" prefix:"db-"`
+	Port    int               `koanf:"port" config:"port" default:"8080" short:"p" desc:"Listen port"`
+	Metrics bool              `koanf:"metrics" config:"metrics" default:"true" negatable:"" desc:"Serve metrics"`
+	Verbose bool              `koanf:"verbose" config:"verbose" negatable:"quiet" desc:"Log more"`
+	Debug   bool              `koanf:"debug" config:"debug" hidden:"" desc:"Debug endpoints"`
+	Labels  map[string]string `koanf:"labels" config:"labels" kong:"-" desc:"Labels"`
+	DB      usageDB           `koanf:"db" config:"db" embed:"" prefix:"db-"`
 }
 
 type usageCLI struct {

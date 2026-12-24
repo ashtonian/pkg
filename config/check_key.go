@@ -49,7 +49,7 @@ func CheckKey[T any](ctx context.Context, key string, value any, opts ...Option)
 
 // DecodeKey returns the configuration CheckKey validates: one key set over
 // defaults, with no source reads or post-load stages. A typed section, of
-// WithDefaults or of value, holds its koanf:"-" fields as in a load. On any error it returns
+// WithDefaults or of value, holds its config:"-" fields as in a load. On any error it returns
 // nil. The returned configuration and its collections are caller-owned.
 func DecodeKey[T any](ctx context.Context, key string, value any, opts ...Option) (*T, error) {
 	err := cfgerr.Ended(ctx)
@@ -143,7 +143,7 @@ func CanonicalKey[T any](key string) (string, error) {
 //
 // baseline is only read, and the result shares nothing with it or with
 // edits. The candidate is decoded afresh from baseline's keys, so an
-// unexported field is zero in it; an exported koanf:"-" field, which no key
+// unexported field is zero in it; an exported config:"-" field, which no key
 // reaches, holds a copy of baseline's, as a typed section's does in a load,
 // unless an edit replaces what holds it. WithDefaults applies only when
 // baseline is nil; otherwise
@@ -235,7 +235,7 @@ type keyChecker struct {
 	root     reflect.Type
 	schema   *schema.Node
 	defaults map[string]any
-	// unkeyed is the koanf:"-" fields of the defaults' typed sections,
+	// unkeyed is the config:"-" fields of the defaults' typed sections,
 	// which a candidate holds as a load would.
 	unkeyed input.UnkeyedSections
 	options *options
@@ -261,7 +261,7 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 }
 
 // apply sets entries over base, which it changes, and decodes and validates
-// the result, holding the koanf:"-" fields of below, base's, and of the
+// the result, holding the config:"-" fields of below, base's, and of the
 // typed sections entries set. A refused key, or a candidate that does not
 // decode or validate, is the *EditsError; edits are the entries that
 // applied, those the candidate was decoded from. err is why ctx ended, or a
@@ -325,7 +325,7 @@ func (c *keyChecker) defaultsTree() map[string]any {
 }
 
 // baselineTree is cfg's tree, as a source carrying it whole would merge:
-// its keys, every map of them merging by key, and the koanf:"-" fields of
+// its keys, every map of them merging by key, and the config:"-" fields of
 // cfg and of each section in it.
 func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, input.UnkeyedSections) {
 	w := input.KeyWalk{Schema: c.schema}
@@ -358,7 +358,7 @@ func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed in
 
 // decodeTree decodes tree, a tree as the merge holds it, into a new *T with
 // the options' hooks, filling the element defaults and setting the
-// koanf:"-" fields unkeyed holds, as a load decodes its merge. md records
+// config:"-" fields unkeyed holds, as a load decodes its merge. md records
 // the keys of tree no field read. A failure to decode is ErrValidation.
 func (c *keyChecker) decodeTree(tree map[string]any, unkeyed input.UnkeyedSections) (out reflect.Value, md mapstructure.Metadata, err error) {
 	hook := c.options.decodeHook(nil)

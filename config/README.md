@@ -42,16 +42,16 @@ import (
 )
 
 type DBConfig struct {
-	Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-	MaxConns int    `koanf:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
-	Password string `koanf:"password" validate:"required" desc:"Database password"`
+	Host     string `config:"host" default:"localhost" desc:"Database host"`
+	MaxConns int    `config:"max_conns" default:"25" validate:"min=1" desc:"Connection pool size"`
+	Password string `config:"password" validate:"required" desc:"Database password"`
 }
 
 type AppConfig struct {
-	Port     int           `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-	Timeout  time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
-	LogLevel slog.Level    `koanf:"log_level" default:"info" desc:"Lowest level logged"`
-	DB       DBConfig      `koanf:"db"`
+	Port     int           `config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+	Timeout  time.Duration `config:"timeout" default:"30s" desc:"Request timeout"`
+	LogLevel slog.Level    `config:"log_level" default:"info" desc:"Lowest level logged"`
+	DB       DBConfig      `config:"db"`
 }
 
 func main() {
@@ -236,7 +236,7 @@ candidate, err := config.DecodeEdits(ctx, baseline, map[string]any{
 
 ```go
 type Settings struct {
-	Port int `koanf:"port" default:"8080" desc:"HTTP port"`
+	Port int `config:"port" default:"8080" desc:"HTTP port"`
 }
 fields, err := config.FieldsChecked[Settings]()
 ```
@@ -264,7 +264,7 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 
 | Concern | Options and tags | Guide |
 |---|---|---|
-| Keys, defaults, rules, help, secrecy | Tags: `koanf`, `default`, `validate`, `desc`, `example`, `secret`, `sensitive`, `env`, `alias`, `sep`, `format`, `reload`, `envref` | [Schema](docs/schema.md) |
+| Keys, defaults, rules, help, secrecy | Tags: `config`, `default`, `validate`, `desc`, `example`, `secret`, `sensitive`, `env`, `alias`, `sep`, `format`, `reload`, `envref` | [Schema](docs/schema.md) |
 | Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in) | [Sources](docs/sources.md) |
 | Environment | `WithEnvPrefix`, `WithEnvPrefixes`, `WithEnviron`; claim names read elsewhere with `WithVariablesOf`, `WithKnownVariables`, `WithVariableFilter` | [Environment variables](docs/sources.md#environment-variables) |
 | Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider) |
@@ -341,7 +341,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
 | `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch, and the digest that says whether a path changed |
 | `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; the built-in decode hooks, which refuse a number or bool its field cannot hold; a value read along the type; why a key is not one of the type's |
-| `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `koanf:"-"` fields of typed sections carried beside the merge |
+| `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `config:"-"` fields of typed sections carried beside the merge |
 | `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
 | `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
 | `internal/validate` | The default validator: the rules read once per type, its failures placed at keys, and its cycle check: whether a type can hold a cycle on go-playground's paths, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |

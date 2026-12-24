@@ -1,5 +1,5 @@
 // Package config loads typed configuration for Go services from one tagged
-// struct. The struct is the schema: its koanf, alias, env,
+// struct. The struct is the schema: its config, alias, env,
 // envref, reload, default, sep, format, example, validate, desc, sensitive and secret tags
 // give each field its key, former names, variables, default, list separator,
 // text format, example, rules, description and secrecy. Loading, validation, redaction, usage
@@ -11,12 +11,12 @@
 // # Quick Start
 //
 //	type AppConfig struct {
-//	    Port    int           `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-//	    Timeout time.Duration `koanf:"timeout" default:"30s"`
+//	    Port    int           `config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+//	    Timeout time.Duration `config:"timeout" default:"30s"`
 //	    DB      struct {
-//	        MaxConns int    `koanf:"max_conns" default:"25"`
-//	        Password string `koanf:"password" validate:"required"`
-//	    } `koanf:"db"`
+//	        MaxConns int    `config:"max_conns" default:"25"`
+//	        Password string `config:"password" validate:"required"`
+//	    } `config:"db"`
 //	}
 //
 //	cfg, err := config.Load[AppConfig](ctx,
@@ -32,7 +32,7 @@
 // for integrations such as CLI flag bridges. Unmatched targets have an empty
 // Field.Path; ambiguous addresses return ErrKey.
 //
-// The koanf tag
+// The config tag
 // names a segment (",squash" merges into the parent, "-" skips, ",remain"
 // collects the keys no other field reads in an exported map keyed by
 // strings), pointers are

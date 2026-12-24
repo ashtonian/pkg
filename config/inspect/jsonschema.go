@@ -32,7 +32,7 @@ const JSONSchemaDraft = "https://json-schema.org/draft/2020-12/schema"
 //   - It describes one file. A `validate:"required"` key is not required in
 //     it — a default, another file or the environment may supply it — and is
 //     listed in the key's x-config-validation instead.
-//   - Keys are spelled as the fields' koanf keys; a load also accepts them in
+//   - Keys are spelled as the fields' keys; a load also accepts them in
 //     any letter case, and a value of another scalar type it can decode
 //     weakly ("8080" for a number), neither of which the schema allows.
 //   - An object allows no key but its fields', unless a remain field collects

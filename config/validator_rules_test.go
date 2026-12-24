@@ -12,7 +12,7 @@ import (
 )
 
 type keysWithoutDiveCfg struct {
-	Limits map[string]int `koanf:"limits" validate:"keys,min=1,endkeys"`
+	Limits map[string]int `config:"limits" validate:"keys,min=1,endkeys"`
 }
 
 // A validate tag the default validator cannot read fails every load and
@@ -55,7 +55,7 @@ func TestDefaultValidator_RuleChecksAreDeclarationsOnly(t *testing.T) {
 	assert.Contains(t, err.Error(), "port(min=1)")
 
 	type evenCfg struct {
-		Count int `koanf:"count" validate:"even"`
+		Count int `config:"count" validate:"even"`
 	}
 	v := validator.New()
 	ran := 0
@@ -80,7 +80,7 @@ func TestDefaultValidator_RuleChecksAreDeclarationsOnly(t *testing.T) {
 // declaration problem and still panics.
 func TestDefaultValidator_CallerPanicsAreTheirs(t *testing.T) {
 	type boomCfg struct {
-		Count int `koanf:"count" validate:"boom"`
+		Count int `config:"count" validate:"boom"`
 	}
 	v := validator.New()
 	require.NoError(t, v.RegisterValidation("boom", func(validator.FieldLevel) bool { panic("caller rule") }))
@@ -94,8 +94,8 @@ type unreadInner struct {
 }
 
 type unreadSkippedCfg struct {
-	Name  string      `koanf:"name"`
-	Inner unreadInner `koanf:"-"`
+	Name  string      `config:"name"`
+	Inner unreadInner `config:"-"`
 }
 
 type unreadText struct {
@@ -105,28 +105,28 @@ type unreadText struct {
 func (u *unreadText) UnmarshalText(b []byte) error { u.Host = string(b); return nil }
 
 type unreadTextCfg struct {
-	Addr unreadText `koanf:"addr"`
+	Addr unreadText `config:"addr"`
 }
 
 type unreadEmbedded struct {
-	Port int `koanf:"port" validate:"requird"`
+	Port int `config:"port" validate:"requird"`
 }
 
 type unreadEmbeddedCfg struct {
-	unreadEmbedded `koanf:",squash"`
+	unreadEmbedded `config:",squash"`
 }
 
 type unreadSectionCfg struct {
-	Outer unreadOuter `koanf:"outer"`
+	Outer unreadOuter `config:"outer"`
 }
 
 type unreadOuter struct {
-	Inner unreadInner `koanf:"inner"`
+	Inner unreadInner `config:"inner"`
 }
 
 // The pre-check reads the tags the default validator reads on every
 // validation, as it descends, not as config's schema does: a struct config
-// skips (koanf:"-") or decodes whole from text is still validated field by
+// skips (config:"-") or decodes whole from text is still validated field by
 // field, and so are an embedded struct and a section's sections.
 func TestDefaultValidator_RefusesUnreadableRulesItDescendsTo(t *testing.T) {
 	for _, tc := range []struct {
@@ -134,7 +134,7 @@ func TestDefaultValidator_RefusesUnreadableRulesItDescendsTo(t *testing.T) {
 		load  func(ctx context.Context, opts ...Option) error
 		field string
 	}{
-		{"koanf skipped struct", loadErrOpts[unreadSkippedCfg], "field Port of config.unreadInner"},
+		{"skipped struct", loadErrOpts[unreadSkippedCfg], "field Port of config.unreadInner"},
 		{"text unmarshaler struct", loadErrOpts[unreadTextCfg], "field Host of config.unreadText"},
 		{"embedded struct", loadErrOpts[unreadEmbeddedCfg], "field Port of config.unreadEmbedded"},
 		{"nested section", loadErrOpts[unreadSectionCfg], "field Port of config.unreadInner"},
@@ -157,28 +157,28 @@ func loadErrOpts[T any](ctx context.Context, opts ...Option) error {
 }
 
 type unreadElem struct {
-	Port int `koanf:"port" validate:"maxx=9"`
+	Port int `config:"port" validate:"maxx=9"`
 }
 
 type unreadNoDiveCfg struct {
-	Items map[string]unreadElem `koanf:"items"`
-	List  []unreadElem          `koanf:"list" validate:"min=0"`
+	Items map[string]unreadElem `config:"items"`
+	List  []unreadElem          `config:"list" validate:"min=0"`
 }
 
 type unreadStructOnlyCfg struct {
-	Elem unreadOnly `koanf:"elem" validate:"structonly"`
+	Elem unreadOnly `config:"elem" validate:"structonly"`
 }
 
 type unreadOnly struct {
-	Inner unreadElem `koanf:"inner"`
+	Inner unreadElem `config:"inner"`
 }
 
 type unreadStructOnlyReadCfg struct {
-	Elem unreadElem `koanf:"elem" validate:"structonly"`
+	Elem unreadElem `config:"elem" validate:"structonly"`
 }
 
 type unreadKeyedCfg struct {
-	Keyed map[unreadKey]int `koanf:"keyed" validate:"dive,keys,endkeys"`
+	Keyed map[unreadKey]int `config:"keyed" validate:"dive,keys,endkeys"`
 }
 
 type unreadKey struct {
@@ -223,24 +223,24 @@ type libInner struct {
 }
 
 type behindPointerCfg struct {
-	Name   string    `koanf:"name"`
-	Handle *libInner `koanf:"-"`
+	Name   string    `config:"name"`
+	Handle *libInner `config:"-"`
 }
 
 type behindSliceCfg struct {
-	Items []libInner `koanf:"items" validate:"dive"`
+	Items []libInner `config:"items" validate:"dive"`
 }
 
 type behindMapCfg struct {
-	Items map[string]libInner `koanf:"items" validate:"dive,keys,min=1,endkeys"`
+	Items map[string]libInner `config:"items" validate:"dive,keys,min=1,endkeys"`
 }
 
 type behindArrayPointerCfg struct {
-	Items [1]*libInner `koanf:"-" validate:"dive"`
+	Items [1]*libInner `config:"-" validate:"dive"`
 }
 
 type behindOmitEmptyCfg struct {
-	Lib libInner `koanf:"-" validate:"omitempty"`
+	Lib libInner `config:"-" validate:"omitempty"`
 }
 
 // valuerInner is validated as the string it returns, not as its fields.
@@ -251,7 +251,7 @@ type valuerInner struct {
 func (v valuerInner) ValidatorValue() any { return v.Host }
 
 type behindValuerCfg struct {
-	Lib valuerInner `koanf:"-"`
+	Lib valuerInner `config:"-"`
 }
 
 // The validator reads a struct behind a pointer, a slice, a map or an
@@ -332,36 +332,36 @@ func TestDefaultValidator_LeavesNilableEdgesToValidation(t *testing.T) {
 }
 
 type applyDiveOnIntCfg struct {
-	Count int `koanf:"count" validate:"dive"`
+	Count int `config:"count" validate:"dive"`
 }
 
 type diveSection struct {
-	Count int `koanf:"count" validate:"dive"`
+	Count int `config:"count" validate:"dive"`
 }
 
 type keysOnSliceSection struct {
-	List []string `koanf:"list" validate:"dive,keys,min=1,endkeys"`
+	List []string `config:"list" validate:"dive,keys,min=1,endkeys"`
 }
 
 type misappliedDiveCfg struct {
-	Name      string             `koanf:"name"`
-	Count     int                `koanf:"count" validate:"dive"`
-	List      []string           `koanf:"list" validate:"omitempty,dive,keys,min=1,endkeys"`
-	Matrix    [][]int            `koanf:"matrix" validate:"dive,dive,dive"`
-	Pointer   *int               `koanf:"pointer" validate:"dive"`
-	KeyDive   map[string]int     `koanf:"key_dive" validate:"dive,keys,dive,endkeys"`
-	ValueDive map[string]int     `koanf:"value_dive" validate:"dive,keys,min=1,endkeys,dive"`
-	Section   diveSection        `koanf:"section"`
-	Skipped   keysOnSliceSection `koanf:"-"`
+	Name      string             `config:"name"`
+	Count     int                `config:"count" validate:"dive"`
+	List      []string           `config:"list" validate:"omitempty,dive,keys,min=1,endkeys"`
+	Matrix    [][]int            `config:"matrix" validate:"dive,dive,dive"`
+	Pointer   *int               `config:"pointer" validate:"dive"`
+	KeyDive   map[string]int     `config:"key_dive" validate:"dive,keys,dive,endkeys"`
+	ValueDive map[string]int     `config:"value_dive" validate:"dive,keys,min=1,endkeys,dive"`
+	Section   diveSection        `config:"section"`
+	Skipped   keysOnSliceSection `config:"-"`
 }
 
 type appliedDivesCfg struct {
-	Ints     []int            `koanf:"ints" validate:"dive,min=1"`
-	Lists    map[string][]int `koanf:"lists" validate:"dive,keys,min=1,endkeys,dive,min=0"`
-	Arrays   [][2]int         `koanf:"arrays" validate:"dive,dive"`
-	Pointers []*[]int         `koanf:"pointers" validate:"dive,dive"`
-	Dynamic  []any            `koanf:"dynamic" validate:"dive,dive"`
-	Labels   map[string]int   `koanf:"labels" validate:"dive,keys,min=1"`
+	Ints     []int            `config:"ints" validate:"dive,min=1"`
+	Lists    map[string][]int `config:"lists" validate:"dive,keys,min=1,endkeys,dive,min=0"`
+	Arrays   [][2]int         `config:"arrays" validate:"dive,dive"`
+	Pointers []*[]int         `config:"pointers" validate:"dive,dive"`
+	Dynamic  []any            `config:"dynamic" validate:"dive,dive"`
+	Labels   map[string]int   `config:"labels" validate:"dive,keys,min=1"`
 }
 
 // A dive a field's tag takes on a kind it cannot walk — a dive on an int,
@@ -403,22 +403,22 @@ func TestDefaultValidator_RefusesDivesThatCannotApply(t *testing.T) {
 }
 
 type arrayOfLibCfg struct {
-	Items [1]libInner `koanf:"-" validate:"dive"`
+	Items [1]libInner `config:"-" validate:"dive"`
 }
 
 type arrayOfDiveSectionCfg struct {
-	Sections [2]diveSection `koanf:"sections" validate:"dive"`
+	Sections [2]diveSection `config:"sections" validate:"dive"`
 }
 
 type arrayOfKeysOnSliceCfg struct {
-	Sections [1]keysOnSliceSection `koanf:"-" validate:"dive"`
+	Sections [1]keysOnSliceSection `config:"-" validate:"dive"`
 }
 
 type emptyArraysCfg struct {
-	Lib      [0]libInner    `koanf:"-" validate:"dive"`
-	Sections [0]diveSection `koanf:"-" validate:"dive"`
-	Ints     [0]int         `koanf:"-" validate:"dive,dive"`
-	Keys     [0]string      `koanf:"-" validate:"dive,keys,min=1,endkeys"`
+	Lib      [0]libInner    `config:"-" validate:"dive"`
+	Sections [0]diveSection `config:"-" validate:"dive"`
+	Ints     [0]int         `config:"-" validate:"dive,dive"`
+	Keys     [0]string      `config:"-" validate:"dive,keys,min=1,endkeys"`
 }
 
 // An array of one or more elements holds them on every validation, so a
@@ -461,11 +461,11 @@ func TestDefaultValidator_ArraysAreReachedByLength(t *testing.T) {
 }
 
 type behindDivePointerCfg struct {
-	Section *diveSection `koanf:"section"`
+	Section *diveSection `config:"section"`
 }
 
 type behindKeysSliceCfg struct {
-	Items []keysOnSliceSection `koanf:"items" validate:"dive"`
+	Items []keysOnSliceSection `config:"items" validate:"dive"`
 }
 
 // The same dive in a struct the validator reaches only through a value is
@@ -490,7 +490,7 @@ type panickyValue struct{ N int }
 func (panickyValue) Validate() error { panic("caller method") }
 
 type callerMethodCfg struct {
-	Value panickyValue `koanf:"value" validate:"validateFn"`
+	Value panickyValue `config:"value" validate:"validateFn"`
 }
 
 // A key check meets the same rule: its error is the declaration's, as it

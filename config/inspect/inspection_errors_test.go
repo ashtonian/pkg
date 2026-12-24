@@ -19,7 +19,7 @@ var inspectionRuns atomic.Int32 //nolint:gochecknoglobals // it counts across -c
 
 func TestInspectionDoesNotDecodeTags(t *testing.T) {
 	type cfg struct {
-		Value configtest.CountedText `koanf:"value" example:"example"`
+		Value configtest.CountedText `config:"value" example:"example"`
 	}
 	// The cache keeps cfg's entry for the process, and an entry validates its
 	// tags once: only the test's first run in the process sees that decode.
@@ -73,8 +73,8 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 }
 
 type conflictingInspection struct {
-	Port  int `koanf:"Port"`
-	Other int `koanf:"PORT"`
+	Port  int `config:"Port"`
+	Other int `config:"PORT"`
 }
 
 func TestInspectionReportsStructuralErrorsWithoutPartialOutput(t *testing.T) {
@@ -126,7 +126,7 @@ func TestInspectionReportsStructuralErrorsWithoutPartialOutput(t *testing.T) {
 
 func TestInspectionKeepsConservativeRedactionWithoutTagValidation(t *testing.T) {
 	type cfg struct {
-		Value string `koanf:"value" sensitive:"yes" example:"a"`
+		Value string `config:"value" sensitive:"yes" example:"a"`
 	}
 	for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
 		var out bytes.Buffer

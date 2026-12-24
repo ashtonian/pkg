@@ -15,10 +15,10 @@ import (
 // variable for each key; a sensitive default stays hidden.
 func ExamplePrintUsage() {
 	type AppConfig struct {
-		Port     int           `koanf:"port" default:"8080" desc:"HTTP listen port"`
-		Timeout  time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
-		Name     string        `koanf:"name" validate:"required" desc:"Service name"`
-		Password string        `koanf:"password" default:"hunter2"`
+		Port     int           `config:"port" default:"8080" desc:"HTTP listen port"`
+		Timeout  time.Duration `config:"timeout" default:"30s" desc:"Request timeout"`
+		Name     string        `config:"name" validate:"required" desc:"Service name"`
+		Password string        `config:"password" default:"hunter2"`
 	}
 	err := inspect.PrintUsage[AppConfig]("APP", inspect.WithWriter(os.Stdout))
 	if err != nil {
@@ -38,14 +38,14 @@ func ExamplePrintUsage() {
 // no default, and a secret, are commented out with no value.
 func ExamplePrintTemplate() {
 	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-		Password string `koanf:"password" validate:"required"`
+		Host     string `config:"host" default:"localhost" desc:"Database host"`
+		Password string `config:"password" validate:"required"`
 	}
 	type AppConfig struct {
-		Port    int           `koanf:"port" default:"8080" desc:"HTTP listen port"`
-		Timeout time.Duration `koanf:"timeout" default:"30s"`
-		Tags    []string      `koanf:"tags" default:"web,api"`
-		DB      DBConfig      `koanf:"db"`
+		Port    int           `config:"port" default:"8080" desc:"HTTP listen port"`
+		Timeout time.Duration `config:"timeout" default:"30s"`
+		Tags    []string      `config:"tags" default:"web,api"`
+		DB      DBConfig      `config:"db"`
 	}
 	err := inspect.PrintTemplate[AppConfig]("APP", inspect.WithWriter(os.Stdout))
 	if err != nil {
@@ -77,13 +77,13 @@ func ExamplePrintTemplate() {
 // after decoding. The password's value stays redacted; its source does not.
 func ExamplePrintExplain() {
 	type DB struct {
-		Host     string `koanf:"host" default:"localhost"`
-		Password string `koanf:"password"`
+		Host     string `config:"host" default:"localhost"`
+		Password string `config:"password"`
 	}
 	type AppConfig struct {
-		Port     int    `koanf:"port" default:"8080"`
-		LogLevel string `koanf:"log_level" default:"info"`
-		DB       DB     `koanf:"db"`
+		Port     int    `config:"port" default:"8080"`
+		LogLevel string `config:"log_level" default:"info"`
+		DB       DB     `config:"db"`
 	}
 	snap, err := config.LoadSnapshot[AppConfig](context.Background(),
 		config.WithEnvPrefix("APP"),
@@ -118,8 +118,8 @@ func ExamplePrintExplain() {
 // description, the password withheld.
 func ExamplePrintRedacted() {
 	type AppConfig struct {
-		Port     int    `koanf:"port" desc:"HTTP port"`
-		Password string `koanf:"password" desc:"Database password"`
+		Port     int    `config:"port" desc:"HTTP port"`
+		Password string `config:"password" desc:"Database password"`
 	}
 	cfg := &AppConfig{Port: 8080, Password: "s3cr3t"}
 	err := inspect.PrintRedacted(cfg,
@@ -150,7 +150,7 @@ func ExamplePrintRedacted() {
 // against.
 func ExampleJSONSchema() {
 	type AppConfig struct {
-		Port int `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP port"`
+		Port int `config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP port"`
 	}
 	schema, err := inspect.JSONSchema[AppConfig]()
 	if err != nil {

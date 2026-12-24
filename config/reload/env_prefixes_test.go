@@ -13,8 +13,8 @@ import (
 
 type layeredCfg struct {
 	DB struct {
-		Host string `koanf:"host"`
-	} `koanf:"db"`
+		Host string `config:"host"`
+	} `config:"db"`
 }
 
 // A reloader reads every prefix again on each reload.
