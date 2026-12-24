@@ -112,6 +112,7 @@ not an application throughput guarantee.
 | `metrics.go` | `MetricsTransport`, `CountingHook`, `LatencyHook`, `MultiHook` |
 | `logging.go` | `LoggingTransport`, redaction, `StructuredLoggingHook`, `LogEntry` |
 | `logging_slog.go` | `NewSlogLoggingHook`: the snapshots as `log/slog` entries |
+| `cache_flight.go` | Coalescing: the one origin request per key that others wait for, and the keys nobody waits for |
 | `cache_identity.go` | The cache's partition: which request headers are in the key, the keys an unsafe request invalidates, and `Set-Cookie` removal |
 | `credential_names.go` | Which header and query parameter names are a credential's: the word rule, the exact lists, and the bounded memory of header names already judged |
 | `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |

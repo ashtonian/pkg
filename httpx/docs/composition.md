@@ -112,6 +112,7 @@ that client through the same token source.
 | Breaker outside local admission | Can count local refusals as upstream failures |
 | Cache inside breaker | An open breaker can block a usable hit |
 | Cache outside auth | Identity can be captured before credentials are applied |
+| Hedging outside cache | On a miss the hedge [waits for the request](caching.md#concurrent-requests) it should race |
 
 ## Optional builders and lifecycle
 

@@ -57,7 +57,9 @@ type MetricsHook interface {
 	// OnRetry reports that the attempt-th attempt failed and another
 	// follows. cause groups the failure; err is nil for a retried status.
 	OnRetry(req *http.Request, attempt int, cause RetryCause, err error)
-	// OnCacheHit reports a response served from the cache, fresh or stale.
+	// OnCacheHit reports a response served from the cache, fresh or stale. A
+	// request that waited for another's fetch (see CacheTransport) counts as
+	// that fetch did: here after a 304, otherwise as a miss.
 	OnCacheHit(req *http.Request, fresh bool)
 	// OnCacheMiss reports a request the cache could not answer from storage.
 	OnCacheMiss(req *http.Request)

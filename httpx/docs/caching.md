@@ -228,9 +228,42 @@ local rate/concurrency refusals, or 5xx responses. Caller cancellation and
 expired caller deadlines remain errors; fallback does not cover failures while
 reading a response body.
 
+## Concurrent requests
+
+Requests for one key that arrive together share one origin request. The first
+one that the store can't answer goes to the origin; the others wait until its
+response is stored and are answered from the store, each with its own body and
+headers. That covers a cold miss, a stale entry that needs validating, and a
+strict request that arrives during a background revalidation. The key includes
+the caller's identity and, for QUERY, the body, so callers with different
+credentials never wait for each other.
+
+A request that waited goes to the origin itself when the shared response can't
+answer it: the response was not stored, it is another `Vary` variant, or an
+unsafe request invalidated it in the meantime. All the requests that waited go
+together, never one after the other.
+
+- **Bound.** A request waits at most `WithCoalesceTimeout`, 2 seconds by default,
+  then sends its own. Set it above the origin's usual response time for a slow,
+  expensive endpoint, and keep it plus the retries within the client timeout.
+  Zero turns waiting off.
+- **Cancellation.** A caller whose context ends while it waits gets that error at
+  once. When the caller that fetches gives up, one of those waiting takes over.
+- **No wait.** A request with `no-cache`, `max-age=0` or `no-store` and every
+  [request that bypasses the cache](#supported-http-policy) go straight to the
+  origin. So do requests for a key whose last response nobody else could reuse,
+  such as one with `no-store`, until a reusable one is stored; the cache
+  remembers up to 1024 such keys.
+- **Hedging outside the cache** has no effect on a miss: the hedge waits for the
+  request it should race. Keep it inside, where `NewClient` puts it.
+
+A response a request waited for carries `Cache-Status: httpx; fwd=miss; collapsed`, or
+`fwd=stale; collapsed` for a validation. `MetricsHook` counts it as it counts the
+fetch: a miss, or a hit after a 304.
+
 ## Background work and stores
 
-Background revalidations coalesce per key and are bounded by concurrency
+Background revalidations run one per key and are bounded by concurrency
 and timeout (defaults: 8, 30 seconds). A refresh that fails or returns a 5xx
 leaves the stale entry in place, a 304 updates it, and any other response
 replaces it, or removes it when that response cannot be stored (a 401, for
@@ -340,7 +373,8 @@ recovery belong to a persistent adapter.
 Read `Cache-Status`: `httpx; hit` means reuse and can include a stale response
 accepted by the request's `max-stale`; `detail=stale-while-revalidate` or
 `stale-if-error` identifies those fallback paths; `fwd-status=304` shows revalidation;
-`fwd=miss; stored` shows a fetch and store. A missing hit can be correct when
+`fwd=miss; stored` shows a fetch and store; `collapsed` shows an answer from
+[another request's fetch](#concurrent-requests). A missing hit can be correct when
 identity, `Vary`, directives, body size or method makes reuse unsafe.
 
 See the [cache and memory options](reference.md#cache) and

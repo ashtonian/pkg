@@ -50,6 +50,10 @@ var storableStatuses = map[int]bool{
 // Set-Cookie reaches only the caller whose request went to the origin
 // ([WithSetCookieReplay]).
 //
+// Requests for one key that arrive together share one origin request: the rest
+// wait for its response to be stored, at most [WithCoalesceTimeout], and send
+// their own when it can't answer them.
+//
 // The cache honors Vary, freshness and validators. HEAD, ranges, caller conditions
 // and GETs with bodies bypass storage. Only-if-cached misses return 504.
 // Unsafe requests returning status < 400 invalidate GET and QUERY for the
@@ -72,15 +76,15 @@ type CacheTransport struct {
 	maxRetention         time.Duration
 	revalidateTimeout    time.Duration
 	maxRevalidations     int
+	coalesceTimeout      time.Duration
 
 	// Background revalidation: one per key, at most maxRevalidations at a
 	// time, all stopped by Close.
-	closeCtx   context.Context
-	stop       context.CancelFunc
-	slots      chan struct{}
-	mu         sync.Mutex
-	revalidate map[string]struct{}
-	wg         sync.WaitGroup
+	closeCtx context.Context
+	stop     context.CancelFunc
+	slots    chan struct{}
+	mu       sync.Mutex // orders wg.Add before Close's wait
+	wg       sync.WaitGroup
 
 	// Serialize publication with invalidation, never with origin I/O.
 	stripes [invalidationStripes]cacheStripe
@@ -95,12 +99,15 @@ type cacheStripe struct {
 	// Keep release independent of blocking store I/O.
 	mu     sync.Mutex
 	active map[string]map[string]*cacheVersion
+	solo   soloKeys
 }
 
-// The stripe gate protects generation. The index mutex protects readers.
+// The stripe gate protects generation. The index mutex protects the rest.
 type cacheVersion struct {
 	generation uint64
 	readers    int
+	flight     *cacheFlight
+	landings   uint64 // flights that ended
 }
 
 type cacheRead struct {
@@ -108,6 +115,8 @@ type cacheRead struct {
 	stripe        *cacheStripe
 	version       *cacheVersion
 	generation    uint64
+	landings      uint64       // the version's at the last lookup
+	flight        *cacheFlight // the one this read leads
 }
 
 func (s *cacheStripe) beginRead(target, entry string) cacheRead {
@@ -156,6 +165,7 @@ func (s *cacheStripe) invalidateTarget(target string) {
 	defer s.mu.Unlock()
 	for _, version := range s.active[target] {
 		version.generation++
+		version.endFlight()
 	}
 }
 
@@ -184,7 +194,7 @@ func NewCacheTransport(base http.RoundTripper, store CacheStore, opts ...CacheOp
 		maxRetention:      DefaultMaxRetention,
 		revalidateTimeout: DefaultRevalidateTimeout,
 		maxRevalidations:  DefaultMaxConcurrentRevalidates,
-		revalidate:        make(map[string]struct{}),
+		coalesceTimeout:   DefaultCoalesceTimeout,
 	}
 	for _, opt := range opts {
 		opt(t)
@@ -230,6 +240,9 @@ func (t *CacheTransport) validate() error {
 	}
 	if t.maxRevalidations < 1 {
 		errs = append(errs, invalidConfig("cache: WithRevalidation concurrency must be >= 1, got %d", t.maxRevalidations))
+	}
+	if t.coalesceTimeout < 0 {
+		errs = append(errs, invalidConfig("cache: WithCoalesceTimeout must be >= 0, got %s", t.coalesceTimeout))
 	}
 	for _, h := range t.identityHeaders {
 		if h == "" {
@@ -317,6 +330,15 @@ func WithRevalidation(timeout time.Duration, concurrency int) CacheOption {
 	return cacheOption
 }
 
+// WithCoalesceTimeout sets how long a request waits for another request's
+// fetch of the same key before it sends its own. Zero turns waiting off, so
+// that every request the store cannot answer reaches the origin at once.
+// Default DefaultCoalesceTimeout.
+func WithCoalesceTimeout(d time.Duration) CacheOption {
+	cacheOption := func(t *CacheTransport) { t.coalesceTimeout = d }
+	return cacheOption
+}
+
 // Close stops background revalidations and waits for them to finish.
 func (t *CacheTransport) Close() error {
 	t.mu.Lock()
@@ -370,19 +392,36 @@ func (t *CacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	stripe := &t.stripes[stripeOf(target)]
 	read := stripe.beginRead(target, entryKey)
 	defer read.release()
-	entry, ok, storeErr := t.lookup(req.Context(), &read)
-	if storeErr != nil {
-		t.observeError(req.Context(), CacheRead, storeErr)
-	}
-	err := req.Context().Err()
-	if err != nil {
-		closeRequestBody(req)
-		return nil, err
-	}
-	if ok && !varyMatches(entry, req) {
-		ok = false
-	}
-	if !ok {
+	wait := t.flightWaitFor(reqCC, entryKey, stripe)
+	resp, err := t.answer(req, read, reqCC, wait)
+	return resp, err
+}
+
+// answer serves req from the store or from the origin. When another request is
+// already fetching the same key, it waits for that one's response to reach the
+// store and looks there again.
+func (t *CacheTransport) answer(req *http.Request, read cacheRead, reqCC cacheDirectives, wait flightWait) (*http.Response, error) {
+	ctx := req.Context()
+	for {
+		entry, ok, storeErr := t.lookup(ctx, &read)
+		if storeErr != nil {
+			t.observeError(ctx, CacheRead, storeErr)
+			wait.limit = 0 // nothing a flight stores can be read
+		}
+		err := ctx.Err()
+		if err != nil {
+			closeRequestBody(req)
+			return nil, err
+		}
+		policy, fwd := reusePolicy{}, "fwd=miss"
+		if ok && varyMatches(entry, req) {
+			policy, fwd = t.reusePolicy(entry, reqCC), "fwd=stale"
+			resp := t.serveStored(req, read, policy, wait)
+			if resp != nil {
+				closeRequestBody(req)
+				return resp, nil
+			}
+		}
 		if reqCC.onlyIfCached {
 			closeRequestBody(req)
 			resp := gatewayTimeout(req, "miss")
@@ -391,34 +430,75 @@ func (t *CacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			return resp, nil
 		}
-		t.hook.OnCacheMiss(req)
-		var roundTrip *http.Response
-		roundTrip, err = t.fetch(req, read, "fwd=miss")
-		return roundTrip, err
+		flight, leads := read.join()
+		if leads {
+			resp, leadErr := t.lead(req, read, policy)
+			return resp, leadErr
+		}
+		if flight == nil {
+			continue
+		}
+		if wait.limit <= 0 {
+			resp, forwardErr := t.forward(req, read, policy)
+			return resp, forwardErr
+		}
+		err = wait.until(ctx, flight, fwd)
+		if err != nil {
+			closeRequestBody(req)
+			return nil, err
+		}
 	}
+}
 
-	policy := t.reusePolicy(entry, reqCC)
+// serveStored answers req with policy's entry, or returns nil when the entry
+// needs validation first.
+func (t *CacheTransport) serveStored(req *http.Request, read cacheRead, policy reusePolicy, wait flightWait) *http.Response {
 	f := policy.freshness(time.Now())
-	if policy.allows(reuseDirect, f) {
-		closeRequestBody(req)
-		t.hook.OnCacheHit(req, f.fresh())
-		roundTrip := t.serve(req, entry, f, "hit")
-		return roundTrip, nil
-	}
-	if reqCC.onlyIfCached {
-		closeRequestBody(req)
-		roundTrip := gatewayTimeout(req, "miss")
-		return roundTrip, nil
-	}
-	if policy.allows(reuseWhileRevalidating, f) {
+	switch {
+	case policy.allows(reuseDirect, f):
+		if wait.flight == nil {
+			t.hook.OnCacheHit(req, f.fresh())
+			resp := t.serve(req, policy.entry, f, "hit")
+			return resp
+		}
+		// Count the request as the fetch that answered it was counted.
+		if wait.flight.validated.Load() {
+			t.hook.OnCacheHit(req, true)
+		} else {
+			t.hook.OnCacheMiss(req)
+		}
+		resp := t.serve(req, policy.entry, f, wait.reason+"; collapsed")
+		return resp
+	case policy.req.onlyIfCached:
+		return nil
+	case policy.allows(reuseWhileRevalidating, f):
 		t.hook.OnCacheHit(req, false)
-		t.revalidateInBackground(req, read, entry)
-		closeRequestBody(req)
-		roundTrip := t.serve(req, entry, f, "hit; detail=stale-while-revalidate")
-		return roundTrip, nil
+		t.revalidateInBackground(req, read, policy.entry)
+		resp := t.serve(req, policy.entry, f, "hit; detail=stale-while-revalidate")
+		return resp
 	}
-	roundTrip, err := t.validateSync(req, read, policy)
-	return roundTrip, err
+	return nil
+}
+
+// lead sends the origin request of the flight that read joined as its leader.
+func (t *CacheTransport) lead(req *http.Request, read cacheRead, policy reusePolicy) (*http.Response, error) {
+	abandoned := true // also when the base transport panics
+	defer func() { read.land(abandoned) }()
+	resp, err := t.forward(req, read, policy)
+	abandoned = req.Context().Err() != nil
+	return resp, err
+}
+
+// forward answers req from the origin, by validating policy's entry if it has
+// one.
+func (t *CacheTransport) forward(req *http.Request, read cacheRead, policy reusePolicy) (*http.Response, error) {
+	if policy.entry != nil {
+		resp, err := t.validateSync(req, read, policy)
+		return resp, err
+	}
+	t.hook.OnCacheMiss(req)
+	resp, err := t.fetch(req, read, "fwd=miss")
+	return resp, err
 }
 
 // reusePolicy is the request's freshness decision for entry, under this
@@ -514,6 +594,9 @@ func (t *CacheTransport) applyNotModified(req *http.Request, read cacheRead, ent
 		}
 		t.observeError(ctx, CacheWrite, err)
 	}
+	if err == nil && read.flight != nil {
+		read.flight.validated.Store(true)
+	}
 	return updated, err
 }
 
@@ -565,6 +648,9 @@ func (t *CacheTransport) storeResponse(req *http.Request, read cacheRead, resp *
 	}
 
 	if !storableResponse(resp) {
+		if resp.StatusCode < 500 { // an outage says nothing about the next response
+			read.stripe.markSolo(read.entry, true)
+		}
 		return
 	}
 
@@ -575,6 +661,7 @@ func (t *CacheTransport) storeResponse(req *http.Request, read cacheRead, resp *
 		resp.Body = prefixedBody{Reader: io.MultiReader(bytes.NewReader(body), errReader{readErr}), Closer: resp.Body}
 		return
 	case !complete:
+		read.stripe.markSolo(read.entry, true)
 		resp.Body = prefixedBody{Reader: io.MultiReader(bytes.NewReader(body), resp.Body), Closer: resp.Body}
 		return
 	}
@@ -599,6 +686,7 @@ func (t *CacheTransport) storeResponse(req *http.Request, read cacheRead, resp *
 }
 
 func (t *CacheTransport) lookup(ctx context.Context, read *cacheRead) (*CachedResponse, bool, error) {
+	read.observeLandings()
 	s := read.stripe
 	if s.disabled.Load() {
 		return nil, false, ErrCacheDisabled
@@ -668,10 +756,14 @@ func (t *CacheTransport) put(ctx context.Context, read cacheRead, entry *CachedR
 		window := max(cc.staleIfError, cc.staleWhileRevalidate, t.staleIfError, t.staleWhileRevalidate, 0)
 		ttl = min(ttl, f.lifetime-f.age+window)
 	}
+	s := read.stripe
+	policy := t.reusePolicy(entry, parseCacheControl(nil))
+	f := policy.freshness(entry.ResponseTime)
+	reusable := policy.allows(reuseDirect, f) || policy.allows(reuseWhileRevalidating, f)
+	s.markSolo(read.entry, !reusable)
 	if ttl <= 0 {
 		return false, nil
 	}
-	s := read.stripe
 	err := s.lock(ctx)
 	if err != nil {
 		return false, err
@@ -687,7 +779,9 @@ func (t *CacheTransport) put(ctx context.Context, read cacheRead, entry *CachedR
 		err = t.queryStore.SetQuery(ctx, read.target, read.entry, entry, ttl)
 	}
 	if err != nil {
-		if !storedNothing(err) {
+		if storedNothing(err) {
+			s.markSolo(read.entry, true)
+		} else {
 			s.disabled.Store(true)
 		}
 		return false, err
@@ -726,25 +820,37 @@ func (t *CacheTransport) serve(req *http.Request, entry *CachedResponse, f fresh
 	return response
 }
 
-// Clone before returning so the caller can reuse the request.
-func (t *CacheTransport) revalidateInBackground(req *http.Request, read cacheRead, entry *CachedResponse) {
+// beginRevalidation makes read the leader of a background revalidation, unless
+// a request for its key is in flight, the transport is closed or every slot is
+// taken; then a later request will revalidate.
+func (t *CacheTransport) beginRevalidation(read *cacheRead) bool {
 	t.mu.Lock()
-	_, busy := t.revalidate[read.entry]
-	matched := busy || t.closeCtx.Err() != nil
-	if matched {
-		t.mu.Unlock()
-		return
+	defer t.mu.Unlock()
+	closed := t.closeCtx.Err() != nil
+	if closed {
+		return false
 	}
 	select {
 	case t.slots <- struct{}{}:
 	default:
-		t.mu.Unlock()
-		return // at capacity: a later request will revalidate
+		return false
+	}
+	_, leads := read.join()
+	if !leads {
+		<-t.slots
+		return false
 	}
 	read.retain()
-	t.revalidate[read.entry] = struct{}{}
 	t.wg.Add(1)
-	t.mu.Unlock()
+	return true
+}
+
+// Clone before returning so the caller can reuse the request.
+func (t *CacheTransport) revalidateInBackground(req *http.Request, read cacheRead, entry *CachedResponse) {
+	started := t.beginRevalidation(&read)
+	if !started {
+		return
+	}
 
 	// Detached from the caller's cancellation (it has its response), bounded
 	// by the revalidation timeout and stopped by Close.
@@ -758,12 +864,10 @@ func (t *CacheTransport) revalidateInBackground(req *http.Request, read cacheRea
 
 	go func() {
 		defer func() {
+			read.land(ctx.Err() != nil)
 			stopOnClose()
 			cancel()
 			read.release()
-			t.mu.Lock()
-			delete(t.revalidate, read.entry)
-			t.mu.Unlock()
 			<-t.slots
 			t.wg.Done()
 		}()
