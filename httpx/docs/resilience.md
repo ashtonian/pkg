@@ -76,26 +76,35 @@ independently.
 
 ### Attempt timeouts
 
-A retry needs time left to run in. By default only the base transport bounds an
-attempt: `NewBaseTransport` allows 30 seconds to dial, 10 for the TLS handshake
-and 30 for the response headers. The builders' client timeout is 30 seconds as
-well, so with their defaults a server that accepts a request and never answers
-uses the whole budget on the first attempt, and only failures that come back
-quickly are retried. `WithAttemptTimeout` gives each attempt a share of it:
+A retry needs time left to run in. `NewStandard` gives each attempt 9 seconds to
+be answered, so three attempts and their backoff fit in its 30-second client
+timeout, and a server that accepts a request and never answers is retried.
+
+`NewClient` with `WithRetry`, `NewRetryTransport` and the preset chains set no
+such bound. There only the base transport limits an attempt: `NewBaseTransport`
+allows 30 seconds to dial, 10 for the TLS handshake and 30 for the response
+headers. With a client timeout of 30 seconds, `NewClient`'s default, a stalled
+server uses the whole budget on the first attempt, and only failures that come
+back quickly are retried. Set `WithAttemptTimeout` to give each attempt a share.
+
+An attempt that needs longer than the bound fails, so choose it from the slowest
+answer you accept. For a slow endpoint or a large upload raise both timeouts,
+since a longer `WithTimeout` alone does not lengthen the attempts:
 
 ```go
 client, err := httpx.NewStandard(
-	httpx.WithRetry(httpx.WithAttemptTimeout(9 * time.Second)),
+	httpx.WithTimeout(90*time.Second),
+	httpx.WithRetry(httpx.WithAttemptTimeout(25*time.Second)),
 )
 ```
 
-Three attempts of 9 seconds and their backoff fit in `NewStandard`'s 30. An
-endpoint that takes longer than the bound to send its headers then fails, so
-choose it from the slowest answer you accept.
+`WithRetry(WithAttemptTimeout(0))` removes `NewStandard`'s bound, for a long poll
+for instance.
 
 - **What it covers.** Everything from sending the attempt until its response
-  headers arrive: the connection, and waits in the layers inside the retry for a
-  limiter slot or a rate token under `WithWait`. Reading the body is not bounded.
+  headers arrive: the connection, uploading the request body, and waits in the
+  layers inside the retry for a limiter slot or a rate token under `WithWait`.
+  Reading the response body is not bounded.
 - **Which requests.** Every attempt, including the only one of a request that
   may not be replayed.
 - **When it runs out.** The attempt is cancelled and retried like any other

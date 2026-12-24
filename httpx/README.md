@@ -144,10 +144,11 @@ See [composition](docs/composition.md) for custom transports and layer order.
 
 ### Build a client in one call
 
-`NewStandard` returns a client with compression, safe retries and a 30-second
-timeout; options add layers in a fixed order. `NewClient` adds only the layers
-you name. A client with a cache owns background revalidation: give the build a
-`Lifecycle` and close it at shutdown.
+`NewStandard` returns a client with compression, safe retries, 9 seconds for
+each attempt to be answered and a 30-second timeout; options add layers in a
+fixed order. `NewClient` adds only the layers you name. A client with a cache
+owns background revalidation: give the build a `Lifecycle` and close it at
+shutdown.
 
 ```go
 var background httpx.Lifecycle
@@ -210,15 +211,16 @@ req, err := http.NewRequestWithContext(httpx.WithReplaySafe(ctx), http.MethodPos
 ```
 
 Dial, TLS handshake and response header timeouts are retried when the client
-timeout leaves room. `NewStandard`'s leaves none for a server that accepts a
-request and never answers: its client timeout and its response header timeout
-are both 30 seconds, so the first attempt uses it all. `WithAttemptTimeout`
-bounds the wait for each attempt's response headers, so that the next one has
-time to run:
+timeout leaves room. `WithAttemptTimeout` makes that room: it bounds each
+attempt until its response headers arrive, so that one a server never answers
+leaves time for the next. `NewStandard` sets it to 9 seconds, for three attempts
+within 30. It covers uploading the body and applies to a POST that is sent only
+once. For an endpoint that needs longer, raise both timeouts:
 
 ```go
 client, err := httpx.NewStandard(
-	httpx.WithRetry(httpx.WithAttemptTimeout(9 * time.Second)),
+	httpx.WithTimeout(90*time.Second),
+	httpx.WithRetry(httpx.WithAttemptTimeout(25*time.Second)),
 )
 ```
 
@@ -524,7 +526,7 @@ defaults are:
 | Client timeout | 30 s (`DefaultTimeout`) |
 | Retry attempts | 3 in all |
 | Retry backoff | 100 ms to 10 s, ×2, jitter 0.1 |
-| Attempt timeout | none; the base transport's timeouts |
+| Attempt timeout | none; `NewStandard`: 9 s |
 | Replayable body | 1 MiB (`DefaultMaxReplayBytes`) |
 | Breaker opens after | 5 consecutive failures |
 | Breaker stays open | 30 s |

@@ -21,12 +21,16 @@ import (
 //     idempotent requests, requests carrying Idempotency-Key and requests
 //     whose context comes from WithReplaySafe; any other POST or PATCH is
 //     sent once unless the client opts in with WithRetryNonIdempotent
-//   - 30s overall request timeout
+//   - 9s for each attempt to send the request and receive the response headers,
+//     a POST or PATCH that is sent once included
+//   - 30s overall request timeout, which all three attempts and their backoff
+//     fit in, so that a server that accepts a request and never answers is
+//     retried
 //
-// The overall timeout is no longer than the base transport's response header
-// timeout, so the retries do not cover a server that accepts a request and
-// never answers: the first attempt uses it all. To cover one, bound each
-// attempt with WithRetry([WithAttemptTimeout](d)), leaving room for all three.
+// An endpoint that needs longer to answer, or a body that takes longer to
+// upload, needs WithRetry([WithAttemptTimeout](d)) as well as a longer
+// WithTimeout, which does not lengthen the attempts. An attempt timeout of 0
+// leaves them to the base transport's timeouts.
 //
 // No HTTP cache is wired by default. Callers that want one opt in with
 // WithCache, which partitions stored responses by Authorization, Cookie and
@@ -47,7 +51,7 @@ func NewStandard(opts ...Option) (*http.Client, error) {
 	defaults := []Option{
 		WithBaseTransport(WithHTTP2()),
 		WithCompression(),
-		WithRetry(WithMaxAttempts(3)),
+		WithRetry(WithMaxAttempts(3), WithAttemptTimeout(9*time.Second)),
 		WithTimeout(30 * time.Second),
 	}
 	all := make([]Option, 0, len(defaults)+len(opts))

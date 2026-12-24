@@ -93,8 +93,8 @@ type RetryOption func(*RetryTransport)
 // applies when it is longer, and the jitter only adds to it.
 //
 // Without WithAttemptTimeout only the base transport's timeouts bound an
-// attempt. Where they are as long as the overall timeout, as in [NewStandard],
-// a server that never answers uses it all on the first attempt.
+// attempt. Where they are as long as the overall timeout, as [NewClient]'s are
+// by default, a server that never answers uses it all on the first attempt.
 func NewRetryTransport(base http.RoundTripper, opts ...RetryOption) (*RetryTransport, error) {
 	if base == nil {
 		err := invalidConfig("retry: base transport is nil")
@@ -182,11 +182,12 @@ func WithJitter(jitter float64) RetryOption {
 
 // WithAttemptTimeout bounds each attempt, the only one of a request that may
 // not be replayed included, from when it is sent until its response headers
-// arrive; reading the body is not bounded. Time an attempt spends waiting in a
-// layer inside the retry, such as WithLimiter's for a slot, counts. An attempt
-// that runs out is retried like any other timeout, and the last one fails with
-// ErrAttemptTimeout. Leave room for every attempt and its backoff within the
-// overall timeout. The default, 0, sets no bound.
+// arrive; reading the body is not bounded. Uploading the request body counts,
+// as does time an attempt spends waiting in a layer inside the retry, such as
+// WithLimiter's for a slot. An attempt that runs out is retried like any other
+// timeout, and the last one fails with ErrAttemptTimeout. Leave room for every
+// attempt and its backoff within the overall timeout. The default, 0, sets no
+// bound; [NewStandard] sets 9 seconds.
 func WithAttemptTimeout(d time.Duration) RetryOption {
 	retryOption := func(t *RetryTransport) { t.attemptTimeout = d }
 	return retryOption

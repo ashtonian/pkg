@@ -95,7 +95,9 @@ overall timeout. `NewBaseTransport` separately bounds dialing, TLS
 handshakes and response headers, and `WithRetry(WithAttemptTimeout(d))` bounds
 [each attempt](resilience.md#attempt-timeouts). `WithTimeout(0)` disables the
 builder's client-wide timeout, not those bounds. A long poll may also need
-`WithBaseTransport(WithResponseHeaderTimeout(...))`. When wrapping your own
+`WithBaseTransport(WithResponseHeaderTimeout(...))` and, with `NewStandard`,
+`WithRetry(WithAttemptTimeout(0))`: it bounds each attempt to 9 seconds, uploads
+and requests that are sent once included. When wrapping your own
 base transport, its connection settings remain in effect.
 
 ## HTTP QUERY
