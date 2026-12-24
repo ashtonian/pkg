@@ -197,7 +197,7 @@ credential values, user IDs and arbitrary origin names.
 | A failed request was not retried with attempts left | `OnRetryBudgetExhausted`, or `CountingHook.RetryBudgetExhausted`: the origin's [retry budget](resilience.md#retry-budgets) is spent. If the origin is failing, that is the budget working. If it is healthy and the client sends little, raise `minPerSecond` |
 | Unexpected cached value | Effective authority, all identity dimensions, `Vary`, freshness and `Cache-Status` |
 | `ErrResponseTooLarge` | Decoded response size; use a deliberate larger bound or stream it |
-| `ErrNoCodec` | Response content type, which may be missing or malformed, and installed optional codec |
+| `ErrNoCodec` | Response content type, which may be missing or malformed, and the codecs the call passes with `WithResponseCodecs`: without it, JSON and XML |
 | Shutdown waits | Open bodies and cache background refreshes; cancel work and close the cache, or the builder's `Lifecycle`, before idle connections |
 
 See [errors](reference.md#errors), [auth options](reference.md#auth), and
