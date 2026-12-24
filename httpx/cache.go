@@ -68,6 +68,7 @@ type CacheTransport struct {
 	hook                 MetricsHook
 	onError              func(context.Context, *CacheError)
 	identityHeaders      []string // canonical; in the key ahead of the detected credentials
+	credentialHeaders    credentialHeaderMemo
 	replaySetCookie      bool
 	staleIfError         time.Duration
 	staleWhileRevalidate time.Duration
@@ -87,10 +88,6 @@ type CacheTransport struct {
 
 	// Serialize publication with invalidation, never with origin I/O.
 	stripes [invalidationStripes]cacheStripe
-
-	// adoptable marks a cache a builder layer constructed and no build owns
-	// yet; the caller of NewCacheTransport owns its cache outright.
-	adoptable atomic.Bool
 }
 
 const invalidationStripes = 256
@@ -178,7 +175,7 @@ type CacheOption func(*CacheTransport)
 // NewCacheTransport creates a cache transport over store; a nil store uses
 // a default NewMemoryCache.
 func NewCacheTransport(base http.RoundTripper, store CacheStore, opts ...CacheOption) (*CacheTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("cache: base transport is nil")
 		return nil, err
 	}

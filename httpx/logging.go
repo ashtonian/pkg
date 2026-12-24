@@ -53,6 +53,8 @@ type LoggingTransport struct {
 	loggedParams   map[string]struct{} // lower-case names the word rule leaves alone
 	urlRedactor    func(url.URL) (url.URL, error)
 	urlRedactorSet bool
+
+	credentialHeaders credentialHeaderMemo
 }
 
 // LoggingOption configures a LoggingTransport.
@@ -61,7 +63,7 @@ type LoggingOption func(*LoggingTransport)
 // NewLoggingTransport creates a new logging transport. A nil hook logs
 // nothing.
 func NewLoggingTransport(base http.RoundTripper, hook LoggingHook, opts ...LoggingOption) (*LoggingTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("logging: base transport is nil")
 		return nil, err
 	}
@@ -240,7 +242,7 @@ func (t *LoggingTransport) redactsHeader(canonicalName string) bool {
 		return true
 	}
 	_, logged := t.loggedHeaders[canonicalName]
-	redacts := !logged && isCredentialHeader(canonicalName)
+	redacts := !logged && t.credentialHeaders.isCredentialHeader(canonicalName)
 	return redacts
 }
 

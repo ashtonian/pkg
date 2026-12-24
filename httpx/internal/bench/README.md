@@ -19,7 +19,7 @@ The benchmarks carry the `integration` build tag, like every test that starts a 
 | `BenchmarkRetry/*` | Retry transport overhead (no actual retries) | httpx, hashicorp/go-retryablehttp, resty |
 | `BenchmarkCircuitBreaker/Closed/*` | Circuit breaker pass-through overhead | httpx, sony/gobreaker |
 | `BenchmarkCircuitBreaker/Open/*` | Circuit breaker rejection speed | httpx, sony/gobreaker |
-| `BenchmarkFullClient/*` | Complete client stack (retry+timeout+more) | httpx, httpx Chain API, resty |
+| `BenchmarkFullClient/*` | Complete client stack (retry+timeout+more) | httpx, resty |
 | `BenchmarkCache/*` | HTTP caching vs no caching | httpx (RFC 9111 cache), resty (no cache) |
 | `BenchmarkAllocation/*` | Memory allocation profiling | httpx only |
 

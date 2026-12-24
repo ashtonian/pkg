@@ -19,7 +19,7 @@ outside these HTTP transports.
 | Entry point | Use it when | Included behavior |
 |---|---|---|
 | Individual `New*Transport` constructors | Add one policy to an existing client, or retain a layer's lifecycle/state handle | One decorator around your `RoundTripper` |
-| `NewChain(...).Build(base)` | Compose several policies or include your own decorator | A `RoundTripper` for an ordinary client's `Transport`; first-added innermost |
+| Several `New*Transport` constructors, nested | Compose policies in an order of your own, or include your own decorator | A `RoundTripper` for an ordinary client's `Transport`; first-built innermost |
 | `client.Do(req)` | Make requests through any of those transports | Standard response/status/body handling, including streaming and custom decoding |
 | `NewStandard(opts...)` | Create a new client with convenience defaults | Tuned HTTP/2-capable transport, gzip/deflate, three safe retry attempts of 9 s, 30 s total timeout |
 | `NewClient(opts...)` | Create a new client with a fixed layer order | Tuned transport and 30 s timeout; add policies explicitly |

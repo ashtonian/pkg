@@ -58,8 +58,7 @@ not an application throughput guarantee.
 |------|----------------|
 | `client.go` | `NewClient`, `Option`s and the fixed layer order |
 | `standard.go` | `NewStandard`, `MustNewStandard` |
-| `chain.go` | `Chain`, `TransportFunc`, `With*T` layer functions, presets |
-| `lifecycle.go` | `Lifecycle`, `WithLifecycle`, `Chain.BuildWithLifecycle` / `ClientWithLifecycle`: what a build owns and how it is released |
+| `lifecycle.go` | `Lifecycle`, `WithLifecycle`: what a build owns and how it is released |
 | `egress.go` | `EgressPolicy`, `WithEgressPolicy`, resolved-address enforcement |
 | `base.go` | `NewBaseTransport` and `BaseOption`s (timeout matrix, pooling) |
 | `transport.go` | Shared interfaces (`CacheStore`, `CachedResponse`, `MetricsHook`, `LoggingHook`, `AuthProvider`), `BaseMetricsHook`, content types, `RetryCause` |
@@ -84,7 +83,7 @@ not an application throughput guarantee.
 | `logging_slog.go` | `NewSlogLoggingHook`: the snapshots as `log/slog` entries |
 | `cache_flight.go` | Coalescing: the one origin request per key that others wait for, and the keys nobody waits for |
 | `cache_identity.go` | The cache's partition: which request headers are in the key, the keys an unsafe request invalidates, and `Set-Cookie` removal |
-| `credential_names.go` | Which header and query parameter names are a credential's: the word rule and the exact lists |
+| `credential_names.go` | Which header and query parameter names are a credential's: the word rule, the exact lists, and the bounded memory of header names already judged |
 | `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |
 | `query_cache.go` | `WithQueryCache`, `QueryCacheStore`, bounded request snapshots and query keys |
 | `accept_query.go` | `ParseAcceptQuery` and the Structured Field grammar for `QueryMediaRange` |
