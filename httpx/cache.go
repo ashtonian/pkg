@@ -829,7 +829,8 @@ func (t *CacheTransport) serve(req *http.Request, entry *CachedResponse, f fresh
 func (t *CacheTransport) beginRevalidation(read *cacheRead) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closeCtx.Err() != nil {
+	closed := t.closeCtx.Err() != nil
+	if closed {
 		return false
 	}
 	select {
