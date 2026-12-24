@@ -280,16 +280,17 @@ func (t *RetryTransport) retry(req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 
-	first := req.Clone(req.Context())
+	sends := trackResends(req.Context())
+	first := req.Clone(sends)
 	body := newReplayBody(first, t.maxReplayBytes)
 
 	attemptReq := first
 	for attempt := 1; ; attempt++ {
 		if attempt > 1 {
 			var err error
-			// A retry repeats a request, so a budget below must not count
-			// it as one.
-			resendCtx := asResend(req.Context())
+			// A retry repeats a request: a budget below must not count it
+			// as one, and a transport below can tell which resend it is.
+			resendCtx := asResend(sends)
 			resend := req.WithContext(resendCtx)
 			attemptReq, err = body.next(resend)
 			if err != nil {

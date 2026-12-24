@@ -43,7 +43,7 @@ changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/doc
 words a test compares with the code), the
 release-please manifest and configuration, the release scripts, the script that starts a
 test server's container (`tools/service-up.sh`, which `tools/test_ci_service_up.py` checks), the lint toolchain's inputs, and
-the modules outside the workspace (the cookbook, the Gin example and httpx's benchmarks),
+the modules outside the workspace (the cookbook, httpx's Gin and tracing examples and its benchmarks),
 whose own checks read them.
 Changes to the lint overlay, release pin or installer run lint over every package. A module manifest
 (`go.mod`, `go.sum`), `go.work`, `go.work.sum` or any other file no package owns reaches
@@ -211,8 +211,8 @@ a release.
 
 `httpx-release-check` builds separate archives for httpx and its four add-on modules (OAuth2,
 MessagePack, protobuf and Brotli), resolves them in fresh consumers through a local module
-proxy with their own module cache, and builds the Gin example and httpx's comparison
-benchmarks against them. An add-on requires a released httpx version: when it needs a new
+proxy with their own module cache, and builds the Gin and tracing examples and httpx's
+comparison benchmarks against them. An add-on requires a released httpx version: when it needs a new
 httpx API, release httpx first, then raise the add-on's requirement.
 
 Candidate archives include tracked files and nonignored new files, respecting Git ignore rules. Deleted files and symlinked subtrees stay out. Source exports outside Git retain directory-based archive support; unexpected Git failures fail the check. The archive builder includes each module's MIT license and excludes nested modules from its parent ZIP. It rejects internal planning documents and references in published archives; retain only public API documentation, examples, tests and normal module files. References to HTTP standards remain valid. Candidate checks use isolated checksums and never write synthetic archive checksums into tracked `go.sum` files.

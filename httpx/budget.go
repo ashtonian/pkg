@@ -165,36 +165,25 @@ func WithBudgetClock(now func() time.Time) RetryBudgetOption {
 	return retryBudgetOption
 }
 
-type budgetMarkKey struct{}
-
-// budgetMark tells a budget how to count the request whose context carries
-// it.
-type budgetMark struct {
-	counted *RetryBudget // the budget that has counted the request
-	resend  bool         // a retry or hedge, which repeats a counted request
-}
-
-// asResend marks ctx as a retry's or a hedge's, so that no budget counts it
-// as a request.
-func asResend(ctx context.Context) context.Context {
-	marked := context.WithValue(ctx, budgetMarkKey{}, budgetMark{resend: true})
-	return marked
-}
+// budgetCountedKey is the context key of the budget that has counted the
+// request.
+type budgetCountedKey struct{}
 
 // count adds req to its origin's requests and returns it marked as counted.
 // A request this budget has counted in a layer above, and a retry or hedge,
 // are returned as they are.
 func (b *RetryBudget) count(req *http.Request) *http.Request {
 	ctx := req.Context()
-	mark, _ := ctx.Value(budgetMarkKey{}).(budgetMark)
-	if mark.resend || mark.counted == b {
+	countedBy, _ := ctx.Value(budgetCountedKey{}).(*RetryBudget)
+	resend := ResendCount(ctx) > 0
+	if resend || countedBy == b {
 		return req
 	}
 	origin := OriginOf(req.URL)
 	window := b.origins.get(origin)
 	slice := b.sliceNow()
 	window.add(slice, b.deposit)
-	marked := context.WithValue(ctx, budgetMarkKey{}, budgetMark{counted: b})
+	marked := context.WithValue(ctx, budgetCountedKey{}, b)
 	counted := req.WithContext(marked)
 	return counted
 }

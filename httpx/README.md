@@ -542,6 +542,8 @@ Optional modules: [OAuth2 grants](oauth2/README.md),
 [Brotli](compress/brotli/README.md), [MessagePack](codec/msgpack/README.md),
 [protobuf](codec/proto/README.md).
 The [Gin example](examples/gin/README.md) demonstrates a complete API and client.
+The [tracing example](examples/tracing/README.md) puts OpenTelemetry's HTTP
+instrumentation under an httpx client.
 
 ## Configuration
 
@@ -581,6 +583,10 @@ defaults are:
   concurrency slot, rate-limit refusals, hedges, and the retries and hedges
   a retry budget did not allow. Keep labels bounded: no raw URLs, credentials
   or user IDs.
+- **Tracing.** httpx starts no spans. OpenTelemetry's HTTP instrumentation
+  goes under every layer, as the base transport, so each attempt is one
+  client span; `ResendCount` numbers the retries and hedges for it. See
+  [tracing](docs/security-observability.md#tracing).
 - **Cache storage failures.** `WithOnCacheError` receives each `CacheError`.
   A store failure on a write or an invalidation disables that key's
   coordination stripe, though a write refused with `ErrCacheCapacity` does
@@ -638,6 +644,8 @@ GOWORK=off go test -tags=integration -race -count=1 ./...
   and so on); [development](docs/development.md#code-map) lists every file.
 - `docs/`: the guides and the reference.
 - `examples/quickstart`, `examples/gin`: runnable programs with integration tests.
+- `examples/tracing`: OpenTelemetry's HTTP instrumentation as the base
+  transport, with an integration test.
 - `codec/`, `compress/`, `oauth2/`: the optional modules.
 - `internal/bench`: the comparison benchmarks.
 

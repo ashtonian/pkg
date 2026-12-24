@@ -145,6 +145,7 @@ func (t *HedgingTransport) eligible(req *http.Request) bool {
 // hedge sends an eligible req, launching a further attempt each delay
 // while one is pending, up to the cap.
 func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.Response, error) {
+	sends := trackResends(req.Context())
 	first := req.Clone(req.Context())
 	body := newReplayBody(first, 0)
 
@@ -156,12 +157,12 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 	results := make(chan result, t.max)   // one slot per attempt: senders never block
 	var cancels []context.CancelCauseFunc // indexed by attempt; only this goroutine touches it
 	launch := func(attemptReq *http.Request) {
-		ctx, cancel := context.WithCancelCause(req.Context())
+		ctx, cancel := context.WithCancelCause(sends)
 		attempt := len(cancels)
 		cancels = append(cancels, cancel)
 		if attempt > 0 {
-			// A hedge repeats a request, so a budget below must not count
-			// it as one.
+			// A hedge repeats a request: a budget below must not count it
+			// as one, and a transport below can tell which resend it is.
 			ctx = asResend(ctx)
 		}
 		go func() {
