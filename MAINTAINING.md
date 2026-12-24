@@ -38,8 +38,9 @@ unvalidated. The scope lists the workspace's packages with
   below); the modules job runs only when one is selected.
 
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, `MAINTAINING.md`, the root `README.md`,
-changelogs, the Markdown guides in `config/docs` (but `schema.md`, whose list of credential
-words a test compares with the code), `gowalker/docs` and `httpx/docs`, the
+changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs` (but
+`config/docs/schema.md` and `httpx/docs/security-observability.md`, whose lists of credential
+words a test compares with the code), the
 release-please manifest and configuration, the release scripts, the script that starts a
 test server's container (`tools/service-up.sh`, which `tools/test_ci_service_up.py` checks), the lint toolchain's inputs, and
 the modules outside the workspace (the cookbook, the Gin example and httpx's benchmarks),
