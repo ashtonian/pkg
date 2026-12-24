@@ -63,11 +63,16 @@ a match for any positive `Content-Length`. A wrapped EOF counts as a read
 error. `WithMaxReplayBytes` (1 MiB) limits only the recording.
 
 Backoff is exponential with jitter above or below the computed delay, capped
-by the maximum wait. A valid `Retry-After` supplies the wait instead;
-when that wait exceeds the configured maximum or the remaining deadline,
-httpx returns the last response without another attempt. Numeric bounds
-saturate instead of wrapping. Tune the attempt count, the attempt timeout and
-backoff together with the overall timeout, not independently.
+by the maximum wait. A valid `Retry-After` is the least the next attempt
+waits. When it is longer than the backoff it sets the wait, with jitter only on
+top: at the default 0.1, `Retry-After: 10` waits 10 to 11 seconds, so the
+clients a server turned away together do not return together. When it is
+shorter, zero, negative or a date in the past, the backoff applies. When the
+`Retry-After` itself exceeds the configured maximum, or the wait would outlast
+the remaining deadline, httpx returns the last response without another
+attempt. Numeric bounds saturate instead of wrapping. Tune the attempt count,
+the attempt timeout and backoff together with the overall timeout, not
+independently.
 
 ### Attempt timeouts
 

@@ -162,11 +162,12 @@ func TestClientServesStaleIfError(t *testing.T) {
 	})
 }
 
-// The client's retry waits exactly the Retry-After the origin asks for.
+// The client's retry waits the Retry-After the origin asks for, exactly so
+// without jitter.
 func TestClientRetryHonoursRetryAfter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		up := newTimedUpstream(retryAfterReply(http.StatusTooManyRequests, "1"), status(http.StatusOK))
-		c := must(NewClient(WithTransport(up), WithRetry(WithMaxAttempts(3),
+		c := must(NewClient(WithTransport(up), WithRetry(WithMaxAttempts(3), WithJitter(0),
 			WithBackoff(time.Millisecond, 2*time.Second, 1)))) // max wait admits Retry-After: 1
 
 		code, _, _, err := clientGet(c)

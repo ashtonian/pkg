@@ -89,6 +89,9 @@ type RetryOption func(*RetryTransport)
 // end of the request's own context, by cancellation, deadline or
 // http.Client.Timeout, is never retried.
 //
+// A server's Retry-After is the least the next attempt waits: the backoff
+// applies when it is longer, and the jitter only adds to it.
+//
 // Without WithAttemptTimeout only the base transport's timeouts bound an
 // attempt. Where they are as long as the overall timeout, as in [NewStandard],
 // a server that never answers uses it all on the first attempt.
@@ -170,7 +173,8 @@ func WithBackoff(initial, max time.Duration, multiplier float64) RetryOption {
 	return retryOption
 }
 
-// WithJitter sets the jitter factor (0.0-1.0).
+// WithJitter sets the jitter factor (0.0-1.0): how far a wait may move from
+// its computed backoff, either way, or beyond a server's Retry-After, only up.
 func WithJitter(jitter float64) RetryOption {
 	retryOption := func(t *RetryTransport) { t.jitter = jitter }
 	return retryOption
@@ -422,17 +426,19 @@ func (t *RetryTransport) isRetryableError(err error) bool {
 	return false
 }
 
-// backoff returns how long to wait before the next attempt. It reports
-// false when the server's Retry-After exceeds the configured max wait, or
-// when the wait would outlast the request's deadline.
+// backoff returns how long to wait before the next attempt: the exponential
+// backoff, or the server's Retry-After when that is longer, with jitter on top
+// so that the clients it was sent to do not all come back at once. It reports
+// false when the Retry-After itself exceeds the configured max wait, or when
+// the wait would outlast the request's deadline.
 func (t *RetryTransport) backoff(ctx context.Context, attempt int, resp *http.Response) (time.Duration, bool) {
 	wait := t.exponential(attempt)
-	d, ok := retryAfter(resp)
-	if ok {
-		if d > t.maxWait {
-			return 0, false
-		}
-		wait = d
+	least, ok := retryAfter(resp)
+	if ok && least > t.maxWait {
+		return 0, false
+	}
+	if ok && least > wait {
+		wait = addJitter(least, t.jitter)
 	}
 	deadline, ok := ctx.Deadline()
 	matched := ok && time.Until(deadline) < wait
@@ -464,8 +470,20 @@ func (t *RetryTransport) exponential(attempt int) time.Duration {
 	return exponential
 }
 
+// addJitter returns d plus a random part of d × jitter, at most the longest
+// Duration.
+func addJitter(d time.Duration, jitter float64) time.Duration {
+	extra := float64(d) * jitter * rand.Float64()
+	room := math.MaxInt64 - d
+	if extra >= float64(room) {
+		return math.MaxInt64
+	}
+	jittered := d + time.Duration(extra)
+	return jittered
+}
+
 // retryAfter parses a Retry-After header (delay-seconds or HTTP-date). A
-// date in the past means no wait; a delay too large for a time.Duration
+// date in the past asks for no wait; a delay too large for a time.Duration
 // saturates rather than overflowing.
 func retryAfter(resp *http.Response) (time.Duration, bool) {
 	if resp == nil {
