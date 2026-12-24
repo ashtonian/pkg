@@ -78,9 +78,8 @@ func dualFormatOrigin(accepts *[]string, mu *sync.Mutex) *http.Client {
 }
 
 func TestDoMatchesResponseMediaTypesCaseInsensitively(t *testing.T) {
-	isolateCodecs(t)
 	var custom atomic.Int32
-	RegisterCodec(mediaCodec{contentType: "Application/VND.Acme+JSON", decoded: &custom})
+	selection := WithResponseCodecs(JSON, mediaCodec{contentType: "Application/VND.Acme+JSON", decoded: &custom})
 
 	for _, tt := range []struct {
 		name, contentType string
@@ -95,14 +94,14 @@ func TestDoMatchesResponseMediaTypesCaseInsensitively(t *testing.T) {
 		{name: "conflicting parameter", contentType: "application/json; charset=utf-8; charset=latin1", wantErr: ErrNoCodec},
 		{name: "custom type in another case", contentType: "application/vnd.ACME+json", wantCustom: true},
 		{name: "a +json type without a codec of its own", contentType: "application/hal+json"},
-		{name: "unregistered", contentType: "text/csv", wantErr: ErrNoCodec},
+		{name: "a type outside the selection", contentType: "text/csv", wantErr: ErrNoCodec},
 		{name: "no subtype", contentType: "json", wantErr: ErrNoCodec},
 		{name: "not a media type", contentType: "application/json/extra", wantErr: ErrNoCodec},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			custom.Store(0)
 			body := `{"name":"ok"}`
-			v, resp, err := Get[named](context.Background(), fixedResponse(200, tt.contentType, body, nil), itemEndpoint)
+			v, resp, err := Get[named](t.Context(), fixedResponse(200, tt.contentType, body, nil), itemEndpoint, selection)
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -128,66 +127,8 @@ func TestDoMatchesResponseMediaTypesCaseInsensitively(t *testing.T) {
 	}
 }
 
-func TestRegisterCodecKeysEquivalentSpellingsOnce(t *testing.T) {
-	isolateCodecs(t)
-	first, second := mediaCodec{contentType: "application/x-test"}, mediaCodec{contentType: "Application/X-Test; charset=utf-8"}
-	RegisterCodec(first)
-	RegisterCodec(second)
-
-	got, codecOK := GetCodec("APPLICATION/x-TEST;q=1")
-	if !codecOK || got != Codec(second) {
-		t.Fatalf("GetCodec = %v, %v; want the later registration", got, codecOK)
-	}
-	if !HasCodec("application/X-test") {
-		t.Fatal("HasCodec misses another spelling")
-	}
-	n := 0
-	for _, c := range RegisteredCodecs() {
-		splitN := strings.SplitN(c.ContentType(), ";", 2)
-		if strings.EqualFold(splitN[0], "application/x-test") {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatalf("%d registrations of application/x-test, want 1", n)
-	}
-	accept := codecs.acceptValue()
-	count := strings.Count(accept, "application/x-test")
-	if count != 1 || strings.Contains(accept, "X-Test") || strings.Contains(accept, "charset") {
-		t.Fatalf("Accept = %q, want application/x-test listed once, canonical and without parameters", accept)
-	}
-	for _, unregistered := range []string{"json", "application/x-test; charset", "application/x-test+json", "text/json"} {
-		_, matched := GetCodec(unregistered)
-		if matched {
-			t.Fatalf("GetCodec(%q) found a codec", unregistered)
-		}
-	}
-
-	for _, contentType := range []string{"", "json", "application/", "application/*", "*/*", "application/json; charset", "application/json/extra"} {
-		t.Run(contentType, func(t *testing.T) {
-			defer func() {
-				r := recover()
-				if r == nil {
-					t.Fatalf("RegisterCodec(%q) did not panic", contentType)
-				}
-			}()
-			RegisterCodec(mediaCodec{contentType: contentType})
-		})
-	}
-}
-
 func TestWithResponseCodecs(t *testing.T) {
-	isolateCodecs(t)
-	RegisterCodec(messageCodec{})
 	ctx := context.Background()
-
-	t.Run("registry default advertises a codec the destination cannot use", func(t *testing.T) {
-		_, resp, err := Get[named](ctx, dualFormatOrigin(nil, nil), itemEndpoint)
-		if err == nil {
-			t.Fatal("a plain DTO decoded a message")
-		}
-		resp.Body.Close()
-	})
 
 	t.Run("a selection advertises and decodes only its codecs", func(t *testing.T) {
 		var accepts []string
@@ -198,12 +139,11 @@ func TestWithResponseCodecs(t *testing.T) {
 			t.Fatalf("Get = %+v, %v", v, err)
 		}
 		resp.Body.Close()
-		msg, resp, err := Get[*message](ctx, client, itemEndpoint)
+		msg, _, err := Get[*message](ctx, client, itemEndpoint, WithResponseCodecs(messageCodec{}))
 		if err != nil || msg == nil || msg.Text != "item" {
 			t.Fatalf("Get[*message] = %+v, %v", msg, err)
 		}
-		resp.Body.Close()
-		if accepts[0] != ContentTypeJSON || !strings.Contains(accepts[1], contentTypeMessage) {
+		if accepts[0] != ContentTypeJSON || accepts[1] != contentTypeMessage {
 			t.Fatalf("Accept values %q", accepts)
 		}
 	})
@@ -237,8 +177,9 @@ func TestWithResponseCodecs(t *testing.T) {
 		{"problem types follow, each once", []DecodeOption{
 			WithResponseCodecs(JSON), WithProblemErrors(), WithProblemMediaTypes(ContentTypeJSON, "application/vnd.acme.error+json"),
 		}, "application/json, application/problem+json, application/vnd.acme.error+json"},
-		{"registry with problem types", []DecodeOption{WithProblemErrors()}, codecs.acceptValue() + ", application/problem+json"},
-		{"registry alone", nil, codecs.acceptValue()},
+		{"canonical, without parameters", []DecodeOption{WithResponseCodecs(mediaCodec{contentType: "Application/X-Test; charset=utf-8"})}, "application/x-test"},
+		{"built-in with problem types", []DecodeOption{WithProblemErrors()}, "application/json, application/xml, application/problem+json"},
+		{"built-in alone", nil, "application/json, application/xml"},
 	} {
 		t.Run("Accept: "+tt.name, func(t *testing.T) {
 			var accepts []string
@@ -258,8 +199,14 @@ func TestWithResponseCodecs(t *testing.T) {
 		{"empty", WithResponseCodecs()},
 		{"nil codec", WithResponseCodecs(JSON, nil)},
 		{"one media type twice", WithResponseCodecs(JSON, mediaCodec{contentType: "Application/JSON; charset=utf-8"})},
+		{"one media type in two spellings", WithResponseCodecs(mediaCodec{contentType: "application/x-test"}, mediaCodec{contentType: "Application/X-Test; charset=utf-8"})},
+		{"no media type", WithResponseCodecs(mediaCodec{contentType: ""})},
 		{"no subtype", WithResponseCodecs(mediaCodec{contentType: "json"})},
+		{"an empty subtype", WithResponseCodecs(mediaCodec{contentType: "application/"})},
 		{"media range", WithResponseCodecs(mediaCodec{contentType: "application/*"})},
+		{"any media type", WithResponseCodecs(mediaCodec{contentType: "*/*"})},
+		{"malformed parameter", WithResponseCodecs(mediaCodec{contentType: "application/json; charset"})},
+		{"not a media type", WithResponseCodecs(mediaCodec{contentType: "application/json/extra"})},
 	} {
 		t.Run("invalid: "+tt.name, func(t *testing.T) {
 			var sent atomic.Int32
@@ -274,14 +221,47 @@ func TestWithResponseCodecs(t *testing.T) {
 	}
 }
 
-// Two consumers share the process registry; one selects JSON for a plain
-// DTO while the other decodes the message the origin prefers.
+// Two clients in one process differ in what they accept: nothing given to one
+// reaches the other.
+func TestClientsNegotiateIndependently(t *testing.T) {
+	type seen struct{ accept, acceptEncoding string }
+	origin := func(got *seen) http.RoundTripper {
+		roundTripper := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+			got.accept, got.acceptEncoding = r.Header.Get("Accept"), r.Header.Get("Accept-Encoding")
+			response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {ContentTypeJSON}}, Body: io.NopCloser(strings.NewReader(`{"name":"item"}`)), Request: r}
+			return response, nil
+		})
+		return roundTripper
+	}
+	var plain, extended seen
+	plainClient := must(NewClient(WithTransport(origin(&plain)), WithCompression()))
+	extendedClient := must(NewClient(WithTransport(origin(&extended)),
+		WithCompression(WithCompressor("x-custom", countingGzip{new(atomic.Int32)}))))
+	extendedCodecs := WithResponseCodecs(messageCodec{}, JSON)
+
+	_, _, err := Get[named](t.Context(), plainClient, itemEndpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = Get[named](t.Context(), extendedClient, itemEndpoint, extendedCodecs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantPlain := seen{accept: "application/json, application/xml", acceptEncoding: "gzip, deflate"}
+	wantExtended := seen{accept: contentTypeMessage + ", application/json", acceptEncoding: "x-custom, gzip, deflate"}
+	if plain != wantPlain || extended != wantExtended {
+		t.Fatalf("the plain client sent %+v and the extended one %+v", plain, extended)
+	}
+}
+
+// Two consumers share one client and pass their own selections: JSON for a
+// plain DTO, and the message the origin prefers.
 func TestWithResponseCodecsConcurrentConsumers(t *testing.T) {
-	isolateCodecs(t)
-	RegisterCodec(messageCodec{})
 	client := dualFormatOrigin(nil, nil)
 	ctx := context.Background()
 	jsonOnly := WithResponseCodecs(JSON)
+	messages := WithResponseCodecs(messageCodec{})
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 200)
@@ -297,7 +277,7 @@ func TestWithResponseCodecsConcurrentConsumers(t *testing.T) {
 			errs <- err
 		})
 		wg.Go(func() {
-			msg, resp, err := Get[*message](ctx, client, itemEndpoint)
+			msg, resp, err := Get[*message](ctx, client, itemEndpoint, messages)
 			if err == nil && (msg == nil || msg.Text != "item") {
 				err = fmt.Errorf("message %+v", msg)
 			}

@@ -16,18 +16,6 @@ import (
 	"sync"
 )
 
-func init() {
-	// Register stdlib compressors by default
-	RegisterCompressor(EncodingGzip, func() Compressor {
-		factory := newGzipCompressor(gzip.DefaultCompression)
-		return factory
-	})
-	RegisterCompressor(EncodingDeflate, func() Compressor {
-		factory := newDeflateCompressor(flate.DefaultCompression)
-		return factory
-	})
-}
-
 // Compressor handles compression and decompression for a specific encoding.
 // Implement this interface to add custom compression algorithms.
 type Compressor interface {
@@ -73,8 +61,24 @@ func (o *compressionOptions) override(encoding string, c Compressor) {
 	o.overrides[encoding] = c
 }
 
-// defaultEncodings are advertised, in this order, when registered.
-var defaultEncodings = []string{EncodingBrotli, EncodingGzip, EncodingDeflate}
+// compressionBufferSize is the starting capacity of the buffers in the pool
+// a transport makes for itself.
+const compressionBufferSize = 32 << 10
+
+// builtinCompressor returns a new compressor for a built-in encoding, gzip
+// or deflate, at its default level. Every transport gets its own.
+func builtinCompressor(encoding string) (Compressor, bool) {
+	switch encoding {
+	case EncodingGzip:
+		compressor := newGzipCompressor(gzip.DefaultCompression)
+		return compressor, true
+	case EncodingDeflate:
+		compressor := newDeflateCompressor(flate.DefaultCompression)
+		return compressor, true
+	default:
+		return nil, false
+	}
+}
 
 // CompressionOption configures a CompressionTransport.
 type CompressionOption func(*CompressionTransport)
@@ -82,12 +86,11 @@ type CompressionOption func(*CompressionTransport)
 // NewCompressionTransport creates a new compression transport.
 //
 // By default, it advertises the encodings added with WithCompressor and then
-// the registered brotli, gzip and deflate encodings, in that order without
-// quality weights. The server chooses the encoding. WithEncodings replaces
-// that list. Each advertised encoding uses this transport's own
-// implementation when WithCompressor or a level option supplied one, and
-// the registered compressor otherwise; the order of the options never
-// changes which implementation is used.
+// gzip and deflate, in that order without quality weights. The server
+// chooses the encoding. WithEncodings replaces that list. Each advertised
+// encoding uses the implementation WithCompressor or a level option
+// supplied, and the built-in gzip or deflate otherwise; the order of the
+// options never changes which implementation is used.
 // The transport automatically decompresses complete response bodies. Partial
 // representations retain their encoding and byte offsets; Range and HEAD
 // requests do not receive an automatic Accept-Encoding header.
@@ -96,16 +99,16 @@ type CompressionOption func(*CompressionTransport)
 // that negotiates on its own, as net/http's transparent gzip does, sees an
 // Accept-Encoding it must keep, or a Range or HEAD request it leaves alone.
 //
-// To enable brotli support, import the compress/brotli submodule:
+// Brotli is the compress/brotli module's:
 //
-//	import _ "github.com/ashtonian/pkg/httpx/compress/brotli"
+//	httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())
 func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) (*CompressionTransport, error) {
 	if isNil(base) {
 		err := invalidConfig("compression: base transport is nil")
 		return nil, err
 	}
 
-	t := &CompressionTransport{base: base, pool: defaultPool}
+	t := &CompressionTransport{base: base, pool: newBufferPool(compressionBufferSize)}
 	for _, opt := range opts {
 		opt(t)
 	}
@@ -117,8 +120,8 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 	encodings := o.encodings
 	if !o.selected {
 		encodings = slices.Clone(o.added)
-		for _, enc := range defaultEncodings {
-			if HasCompressor(enc) && !slices.Contains(encodings, enc) {
+		for _, enc := range []string{EncodingGzip, EncodingDeflate} {
+			if !slices.Contains(encodings, enc) {
 				encodings = append(encodings, enc)
 			}
 		}
@@ -132,9 +135,9 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 		if ok {
 			continue
 		}
-		c, ok := GetCompressor(enc)
+		c, ok := builtinCompressor(enc)
 		if !ok {
-			o.errs = append(o.errs, invalidConfig("compression: WithEncodings: no compressor registered or supplied for %q", enc))
+			o.errs = append(o.errs, invalidConfig("compression: WithEncodings: %q is not built in and no WithCompressor supplies it", enc))
 			continue
 		}
 		t.compressors[enc] = c
@@ -158,9 +161,9 @@ func contentCoding(encoding string) string {
 // WithEncodings sets the advertised encoding list, in this order and
 // without quality weights; the last WithEncodings wins. An empty list
 // advertises "identity", so the origin sends no coding. It selects which
-// encodings are advertised, never their implementation: each needs a
-// registered compressor or one this transport was given with WithCompressor
-// or a level option, wherever that option appears, or construction fails.
+// encodings are advertised, never their implementation: each is gzip,
+// deflate, or one this transport was given with WithCompressor, wherever
+// that option appears, or construction fails.
 // Encodings compare case-insensitively; naming one twice is an error.
 func WithEncodings(encodings ...string) CompressionOption {
 	compressionOption := func(t *CompressionTransport) {
@@ -182,11 +185,12 @@ func WithEncodings(encodings ...string) CompressionOption {
 	return compressionOption
 }
 
-// WithCompressor gives this transport its own implementation of an
-// encoding, used instead of the registered one wherever the option appears.
-// It can override a built-in compressor. Without WithEncodings, the encoding
-// is advertised ahead of the registered defaults; with it, list the encoding
-// there to advertise it. Either way the transport decodes responses in it.
+// WithCompressor gives this transport an implementation of an encoding,
+// wherever the option appears: one it does not have built in, such as the
+// compress/brotli module's, or its own in place of the built-in gzip or
+// deflate. Without WithEncodings, the encoding is advertised ahead of gzip
+// and deflate; with it, list the encoding there to advertise it. Either way
+// the transport decodes responses in it.
 func WithCompressor(encoding string, c Compressor) CompressionOption {
 	compressionOption := func(t *CompressionTransport) {
 		o := &t.options
@@ -199,32 +203,6 @@ func WithCompressor(encoding string, c Compressor) CompressionOption {
 		if !slices.Contains(o.added, encoding) {
 			o.added = append(o.added, encoding)
 		}
-	}
-	return compressionOption
-}
-
-// WithBrotliLevel sets the brotli compression level (0-11). It is this
-// transport's brotli implementation, like WithCompressor for br: the last of
-// the two wins. Requires brotli to be registered via
-// import _ "github.com/ashtonian/pkg/httpx/compress/brotli".
-func WithBrotliLevel(level int) CompressionOption {
-	compressionOption := func(t *CompressionTransport) {
-		o := &t.options
-		if level < 0 || level > 11 {
-			o.errs = append(o.errs, invalidConfig("compression: WithBrotliLevel must be within [0, 11], got %d", level))
-			return
-		}
-		c, ok := GetCompressor(EncodingBrotli)
-		if !ok {
-			o.errs = append(o.errs, invalidConfig("compression: WithBrotliLevel: brotli is not registered (import github.com/ashtonian/pkg/httpx/compress/brotli)"))
-			return
-		}
-		lc, ok := c.(interface{ WithLevel(int) Compressor })
-		if !ok {
-			o.errs = append(o.errs, invalidConfig("compression: WithBrotliLevel: registered brotli compressor does not support levels"))
-			return
-		}
-		o.override(EncodingBrotli, lc.WithLevel(level))
 	}
 	return compressionOption
 }
@@ -265,7 +243,9 @@ func validDeflateLevel(level int) bool {
 	return ok
 }
 
-// WithCompressionPool sets the buffer pool.
+// WithCompressionPool sets the pool [CompressionTransport.Compress] takes
+// its buffers from. By default each transport makes its own, of 32 KiB
+// buffers; give several transports one pool to share it.
 func WithCompressionPool(pool *BufferPool) CompressionOption {
 	compressionOption := func(t *CompressionTransport) {
 		t.pool = pool

@@ -205,31 +205,3 @@ func TestWithCompressionPool(t *testing.T) {
 		t.Error("expected custom pool to be set")
 	}
 }
-
-func TestRegistry_Compressor(t *testing.T) {
-	// Test that gzip and deflate are registered by default
-	if !HasCompressor(EncodingGzip) {
-		t.Error("expected gzip to be registered")
-	}
-	if !HasCompressor(EncodingDeflate) {
-		t.Error("expected deflate to be registered")
-	}
-
-	// Brotli should not be registered unless imported
-	// (This test runs in the main package without importing brotli)
-
-	// Test GetCompressor
-	c, ok := GetCompressor(EncodingGzip)
-	if !ok {
-		t.Error("expected to get gzip compressor")
-	}
-	if c == nil {
-		t.Error("expected non-nil compressor")
-	}
-
-	// Test RegisteredEncodings
-	encodings := RegisteredEncodings()
-	if len(encodings) < 2 {
-		t.Errorf("expected at least 2 registered encodings, got %d", len(encodings))
-	}
-}

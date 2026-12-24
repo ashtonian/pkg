@@ -90,7 +90,7 @@ not an application throughput guarantee.
 | `status.go` | `StatusError`, `WithAcceptedStatus` |
 | `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, bounded read, pointer-aware target |
 | `codec.go` | `Codec`, JSON and XML codecs, `EncodeRequest`, `DecodeResponse` |
-| `registry.go` | Codec and compressor registries |
+| `mediatype.go` | Media type keys: how a codec and a `Content-Type` are matched |
 | `body.go` | Body-lifetime release and `CloseIdleConnections` forwarding |
 | `helpers.go` | Request cloning, body replay (GetBody, or recorded as the first attempt sends it), drain-and-close |
 | `pool.go` | `BufferPool` |

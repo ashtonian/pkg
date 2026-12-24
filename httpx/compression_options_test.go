@@ -7,25 +7,11 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
-
-// isolateCompressors restores the compressor registry when the test ends.
-func isolateCompressors(t *testing.T) {
-	t.Helper()
-	compressorFactories.mu.Lock()
-	saved := maps.Clone(compressorFactories.m)
-	compressorFactories.mu.Unlock()
-	t.Cleanup(func() {
-		compressorFactories.mu.Lock()
-		compressorFactories.m = saved
-		compressorFactories.mu.Unlock()
-	})
-}
 
 // countingGzip delegates to gzip and counts Decompress calls.
 type countingGzip struct{ decompressed *atomic.Int32 }
@@ -66,12 +52,7 @@ func encodedOrigin(t *testing.T, coding, body string, acceptEncoding *string) ht
 }
 
 func TestCompressionOptionsComposeInAnyOrder(t *testing.T) {
-	isolateCompressors(t)
-	RegisterCompressor("x-registered", func() Compressor {
-		factory := newGzipCompressor(gzip.DefaultCompression)
-		return factory
-	})
-
+	supplied := WithCompressor("x-supplied", newGzipCompressor(gzip.DefaultCompression))
 	custom := func(n *atomic.Int32) CompressionOption {
 		custom := WithCompressor("gzip", countingGzip{n})
 		return custom
@@ -106,15 +87,15 @@ func TestCompressionOptionsComposeInAnyOrder(t *testing.T) {
 			coding: "GZip", wantAccept: "deflate, gzip", wantCustom: true,
 		},
 		{
-			name: "a registered optional coding beside an override",
+			name: "a supplied coding beside an override",
 			options: func(n *atomic.Int32) [][]CompressionOption {
 				options := [][]CompressionOption{
-					{custom(n), WithEncodings("x-registered", "gzip")},
-					{WithEncodings("x-registered", "gzip"), custom(n)},
+					{supplied, custom(n), WithEncodings("x-supplied", "gzip")},
+					{WithEncodings("x-supplied", "gzip"), custom(n), supplied},
 				}
 				return options
 			},
-			coding: "x-registered", wantAccept: "x-registered, gzip", wantCustom: false,
+			coding: "x-supplied", wantAccept: "x-supplied, gzip", wantCustom: false,
 		},
 		{
 			name: "an override without WithEncodings",
@@ -195,12 +176,12 @@ func TestCompressionLevelsSurviveWithEncodings(t *testing.T) {
 }
 
 func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
-	isolateCompressors(t)
 	for _, tt := range []struct {
 		name string
 		opts []CompressionOption
 	}{
-		{"unregistered", []CompressionOption{WithEncodings("gzip", "x-missing")}},
+		{"neither built in nor supplied", []CompressionOption{WithEncodings("gzip", "x-missing")}},
+		{"brotli without its compressor", []CompressionOption{WithEncodings(EncodingBrotli)}},
 		{"empty", []CompressionOption{WithEncodings("gzip", " ")}},
 		{"listed twice", []CompressionOption{WithEncodings("gzip", "GZIP")}},
 		{"a supplied coding replaced by another list", []CompressionOption{WithEncodings("x-custom"), WithEncodings("x-missing"), WithCompressor("x-custom", countingGzip{new(atomic.Int32)})}},

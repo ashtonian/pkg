@@ -314,7 +314,8 @@ storage failures.
 
 `CompressionTransport` advertises the encodings it can decode, decodes
 complete responses as they are read, and leaves partial (206) responses
-encoded. Blank-import [compress/brotli](compress/brotli/README.md) for Brotli.
+encoded. gzip and deflate are built in;
+[compress/brotli](compress/brotli/README.md) supplies Brotli through `WithCompressor`.
 Without the layer, a client keeps net/http's own gzip handling.
 
 ```go

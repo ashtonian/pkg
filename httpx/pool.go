@@ -62,19 +62,3 @@ func (p *BufferPool) Put(b *bytes.Buffer) {
 func (p *BufferPool) Size() int {
 	return p.size
 }
-
-// defaultPool is the package-internal default buffer pool used by
-// transports when none is configured. 32KB buffers — a sensible default
-// for HTTP response bodies.
-//
-// Consumers either configure their own pool or
-// call DefaultBufferPool() to get the package singleton.
-var defaultPool = newBufferPool(32 * 1024)
-
-// DefaultBufferPool returns the package's shared default BufferPool. The
-// returned pool is the singleton — callers MUST treat it as read-only.
-// Consumers that need to mutate (drain, replace) should construct their
-// own via NewBufferPool.
-func DefaultBufferPool() *BufferPool {
-	return defaultPool
-}

@@ -16,7 +16,7 @@ import (
 //   - Base transport with HTTP/2 + tuned pool defaults
 //     (MaxIdleConns 100 / MaxIdleConnsPerHost 10 / IdleConnTimeout 90s
 //     / TLSHandshakeTimeout 10s / ResponseHeaderTimeout 30s)
-//   - Compression (gzip and zlib deflate; optional registered encodings)
+//   - Compression (gzip and zlib deflate)
 //   - Retry with exponential backoff (3 attempts; transient failures) for
 //     idempotent requests, requests carrying Idempotency-Key and requests
 //     whose context comes from WithReplaySafe; any other POST or PATCH is

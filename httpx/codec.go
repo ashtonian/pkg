@@ -8,17 +8,28 @@ import (
 	"net/http"
 )
 
-func init() {
-	// Register stdlib codecs by default
-	RegisterCodec(JSON)
-	RegisterCodec(XML)
-}
-
 // Built-in codec singletons (stdlib only).
 var (
 	JSON Codec = jsonCodec{}
 	XML  Codec = xmlCodec{}
 )
+
+// builtinAccept is the Accept value of the codecs builtinCodec returns.
+const builtinAccept = ContentTypeJSON + ", " + ContentTypeXML
+
+// builtinCodec returns the codec a typed helper decodes media type key with
+// when the call selects none. It returns the codec types' own values, so
+// assigning to JSON or XML changes no call.
+func builtinCodec(key string) (Codec, bool) {
+	switch key {
+	case ContentTypeJSON:
+		return jsonCodec{}, true
+	case ContentTypeXML:
+		return xmlCodec{}, true
+	default:
+		return nil, false
+	}
+}
 
 // jsonCodec is the default JSON codec.
 type jsonCodec struct{}

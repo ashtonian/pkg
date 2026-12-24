@@ -99,36 +99,3 @@ func TestDecodeResponse(t *testing.T) {
 		t.Errorf("expected {1, John}, got %+v", user)
 	}
 }
-
-func TestRegistry_Codec(t *testing.T) {
-	// Test that JSON and XML are registered by default
-	if !HasCodec(ContentTypeJSON) {
-		t.Error("expected JSON to be registered")
-	}
-	if !HasCodec(ContentTypeXML) {
-		t.Error("expected XML to be registered")
-	}
-
-	// Msgpack and Proto should not be registered unless imported
-	if HasCodec(ContentTypeMsgpack) {
-		t.Error("expected msgpack to NOT be registered by default")
-	}
-	if HasCodec(ContentTypeProtobuf) {
-		t.Error("expected protobuf to NOT be registered by default")
-	}
-
-	// Test GetCodec
-	c, ok := GetCodec(ContentTypeJSON)
-	if !ok {
-		t.Error("expected to get JSON codec")
-	}
-	if c == nil {
-		t.Error("expected non-nil codec")
-	}
-
-	// Test RegisteredCodecs
-	codecs := RegisteredCodecs()
-	if len(codecs) < 2 {
-		t.Errorf("expected at least 2 registered codecs, got %d", len(codecs))
-	}
-}

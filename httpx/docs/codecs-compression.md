@@ -8,8 +8,8 @@ Go's transport negotiates and decodes gzip when a request names no
 `Accept-Encoding`, and so does httpx's base transport: a client from
 `NewClient` without the compression layer gets gzip as a
 plain `http.Client` does. Use `CompressionTransport` when you want an
-explicit, composable policy: gzip and deflate support, optional Brotli,
-configurable accepted encodings, or a custom compressor. Your requests and
+explicit, composable policy: gzip and deflate support, Brotli from its own
+module, configurable accepted encodings, or a custom compressor. Your requests and
 responses still use `net/http`:
 
 ```go
@@ -24,18 +24,23 @@ defer client.CloseIdleConnections()
 // Read the decoded bytes from the response returned by client.Do(req).
 ```
 
-Importing [compress/brotli](../compress/brotli/README.md) registers Brotli.
+gzip and deflate are built in. Any other encoding is a compressor one
+transport is given: `WithCompressor(httpx.EncodingBrotli, brotli.New())` adds
+Brotli from [compress/brotli](../compress/brotli/README.md). Nothing is
+shared between transports, and importing a module changes none, so two clients
+in one program can accept different encodings.
+
 Without an explicit `WithEncodings`, the layer advertises the encodings given
-with `WithCompressor`, in option order, then the registered `br`, `gzip`,
-`deflate` in that order. It sends no quality weights; the server chooses an
-accepted encoding. `WithEncodings` sets the advertised list exactly, in the
-order given; it selects which encodings are advertised, not how they are
-implemented. `WithCompressor` and the level options give one transport its
-own implementation of an encoding, which is used whether they come before or
-after `WithEncodings`; for one encoding the last of them wins. Every listed
-encoding needs that implementation or a registered compressor. Encoding names
-compare case-insensitively, in these options and in the compressor registry.
-The client builders take the same options through `WithCompression`.
+with `WithCompressor`, in option order, then `gzip` and `deflate`. It sends no
+quality weights; the server chooses an accepted encoding. `WithEncodings` sets
+the advertised list exactly, in the order given; it selects which encodings
+are advertised, not how they are implemented. `WithCompressor` and the level
+options give one transport its own implementation of an encoding, which is
+used whether they come before or after `WithEncodings`; for one encoding the
+last of them wins. Every listed encoding is `gzip`, `deflate` or one
+`WithCompressor` supplies, or construction fails. Encoding names compare
+case-insensitively. `NewClient` and `NewStandard` take the same options
+through `WithCompression`.
 
 The layer supplies `Accept-Encoding` when it is absent and decodes supported
 response `Content-Encoding` values. An explicit request header is preserved.
@@ -69,11 +74,11 @@ is available when the upstream explicitly accepts a compressed request.
 
 Compression is about wire encoding (`Content-Encoding`). Codecs are about
 the representation (`Content-Type`). You can read bytes, stream a response,
-or use `encoding/json` with any of the transports above; a codec registry is
-only needed when you choose httpx's encoding/decoding helpers.
+or use `encoding/json` with any of the transports above; a codec is only
+needed when you choose httpx's encoding/decoding helpers.
 
 JSON (`application/json`) and XML (`application/xml`) are built in. Typed
-helpers send `Accept` from the registered codecs when the request has none,
+helpers send `Accept` from the codecs of the call when the request has none,
 and choose the response decoder by the `Content-Type` media type: type and
 subtype case-insensitively, parameters ignored. A `+json` or `+xml` type
 without a codec of its own decodes as JSON or XML, as do `text/json` and
@@ -89,30 +94,34 @@ type can decode; see
 | MessagePack | [codec/msgpack](../codec/msgpack/README.md) | A server that carries the API's JSON data model in MessagePack |
 | Protobuf | [codec/proto](../codec/proto/README.md) | Generated protobuf messages and an agreed schema; decode with `Do[*pb.Message]` |
 
-Blank-import an optional module to register it. Use a named import when
-calling its codec with `EncodeRequest`. A codec is registered under the media
-type its `ContentType` names, lowercase and without parameters, and that is
-the form `Accept` lists. Registration replaces the same media type in any
-spelling globally and is concurrency-safe; register at startup so content
-negotiation stays predictable. `RegisterCodec` panics on a nil codec and on a
-content type that is not a concrete, well-formed `type/subtype`.
+A codec from an optional module is a value you pass: to `EncodeRequest` for
+a request body, to `DecodeResponse`, and to a typed helper with
+`WithResponseCodecs`. Importing the module changes no call, and there is no
+process-wide list, so two clients in one program can accept different
+formats. A selected codec answers for the media type its `ContentType` names,
+lowercase and without parameters, and that is the form `Accept` lists; a nil
+codec, a content type that is not a concrete, well-formed `type/subtype`, or
+one media type selected twice in any spelling is `ErrInvalidConfig`.
+
+To give every call of one client the same codecs, build the option once where
+the client is built, keep it beside the client and pass it to each call. It
+holds no per-call state.
 
 MessagePack's default `Codec` follows `encoding/json`: `json` tags, hidden
 fields, embedded-field selection, omission rules and custom JSON marshalers
 are shared with the JSON API. Byte slices use base64 strings and time/UUID
 types use their JSON representations. `NativeCodec` is an explicit opt-in
 for `msgpack` tags, binary values, timestamp extensions and native marshalers;
-it does not enforce `json:"-"`. Use it directly or register it at startup only
-when both endpoints agree on that native model. Switching to it changes the
-representation for all typed MessagePack responses in that process.
+it does not enforce `json:"-"`. Select it only on the calls whose peer agrees
+on that native model.
 To decode native MessagePack that does not arrive over HTTP, import
 [`codec/msgpack/native`](../codec/msgpack/README.md#which-package-to-import),
-which registers no codec.
+which links no httpx code.
 
 A vendor type such as `application/vnd.api+json` needs no codec of its own:
-the typed helpers decode it with the `application/json` one. Register a codec
-for the exact type to decode it differently; the exact type wins. `GetCodec`
-and `HasCodec` answer for the exact type only. `DecodeResponse` decodes the
+the typed helpers decode it with the `application/json` one. Select a codec
+for the exact type to decode it differently; the exact type wins.
+`DecodeResponse` decodes the
 body you supply; the caller decides whether that response/status has a
 representation.
 Problem-details decoding has its own explicit media-type policy; see

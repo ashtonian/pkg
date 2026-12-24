@@ -104,7 +104,7 @@ func TestConstructorsRejectInvalidConfig(t *testing.T) {
 			_, err := NewCompressionTransport(base, WithDeflateLevel(-3))
 			return err
 		}},
-		{"compression unregistered encoding", func() error {
+		{"compression encoding without a compressor", func() error {
 			_, err := NewCompressionTransport(base, WithEncodings("not-an-encoding"))
 			return err
 		}},

@@ -103,8 +103,9 @@
 //
 // # Optional modules
 //
-// Blank-import codec/msgpack, codec/proto or compress/brotli to register
-// MessagePack, protobuf or Brotli. Named imports expose implementations.
-// Each optional dependency is a separate Go module; the core depends only on
-// golang.org/x/time and github.com/sony/gobreaker/v2.
+// codec/msgpack and codec/proto export codecs for [WithResponseCodecs],
+// [EncodeRequest] and [DecodeResponse], and compress/brotli exports a
+// compressor for [WithCompressor]. Importing one changes no client: each is
+// passed where it is used. Each optional dependency is a separate Go module;
+// the core depends only on golang.org/x/time and github.com/sony/gobreaker/v2.
 package httpx

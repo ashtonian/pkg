@@ -97,10 +97,13 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 // successful response with, in the order its automatic Accept lists them.
 // The selection matches a response as [Do] describes, so JSON alone decodes a
 // +json type too. A response it does not match returns ErrNoCodec, even when a
-// codec is registered for its media type. Without this option the helpers use
-// every registered codec. Repeated options add to the selection. A nil codec,
-// a media type named twice in any spelling, or an empty selection is
+// built-in codec decodes its media type. Without this option the helpers
+// decode JSON and XML. Repeated options add to the selection. A nil codec, a
+// media type named twice in any spelling, or an empty selection is
 // ErrInvalidConfig.
+//
+// The option is a value: to give every call of one client the same codecs,
+// build it where the client is built and pass it to each call.
 // An explicit Accept header on the request is sent unchanged; the selection
 // still decides which responses decode. DecodeResponse and DecodeProblem,
 // which are given their decoding policy, ignore it.
@@ -129,10 +132,10 @@ func (c *decodeConfig) codecFor(key string) (Codec, bool) {
 }
 
 // exactCodec returns the codec whose own media type is key: the selected one,
-// or without a selection the registered one.
+// or without a selection the built-in one.
 func (c *decodeConfig) exactCodec(key string) (Codec, bool) {
 	if !c.selectsCodecs {
-		codec, ok := codecs.load(key)
+		codec, ok := builtinCodec(key)
 		return codec, ok
 	}
 	for _, s := range c.selected {
@@ -148,8 +151,7 @@ func (c *decodeConfig) exactCodec(key string) (Codec, bool) {
 // the problem media types it accepts, each listed once.
 func (c *decodeConfig) accept() string {
 	if !c.selectsCodecs && !c.problemErrors {
-		accept := codecs.acceptValue()
-		return accept
+		return builtinAccept
 	}
 	var types []string
 	if c.selectsCodecs {
@@ -157,7 +159,7 @@ func (c *decodeConfig) accept() string {
 			types = append(types, s.key)
 		}
 	} else {
-		types = codecs.keyList()
+		types = []string{ContentTypeJSON, ContentTypeXML}
 	}
 	if c.problemErrors {
 		for _, problem := range append([]string{ContentTypeProblemJSON}, c.problemMediaTypes...) {
