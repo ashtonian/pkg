@@ -45,12 +45,21 @@ func (t *MetricsTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // returned a Go error; an HTTP error status is a response, not an error.
 // All fields are safe for concurrent use.
 type CountingHook struct {
-	Requests    atomic.Int64
-	Responses   atomic.Int64
-	Errors      atomic.Int64
-	Retries     atomic.Int64
-	CacheHits   atomic.Int64
-	CacheMisses atomic.Int64
+	Requests            atomic.Int64
+	Responses           atomic.Int64
+	Errors              atomic.Int64
+	Retries             atomic.Int64
+	CacheHits           atomic.Int64
+	CacheMisses         atomic.Int64
+	CircuitStateChanges atomic.Int64
+	LimiterBlocked      atomic.Int64
+	RateLimited         atomic.Int64
+	Hedges              atomic.Int64
+	HedgeWins           atomic.Int64
+	// RetryBudgetExhausted and HedgeBudgetExhausted count the retries and
+	// the hedges a RetryBudget did not allow.
+	RetryBudgetExhausted atomic.Int64
+	HedgeBudgetExhausted atomic.Int64
 }
 
 // OnRequest counts a request entering the round trip.
@@ -66,8 +75,8 @@ func (h *CountingHook) OnResponse(_ *http.Request, _ *http.Response, _ time.Dura
 	}
 }
 
-// OnRetry counts a retry.
-func (h *CountingHook) OnRetry(_ *http.Request, _ int, _ error) {
+// OnRetry counts a retry, whatever its cause.
+func (h *CountingHook) OnRetry(_ *http.Request, _ int, _ RetryCause, _ error) {
 	h.Retries.Add(1)
 }
 
@@ -81,6 +90,41 @@ func (h *CountingHook) OnCacheMiss(_ *http.Request) {
 	h.CacheMisses.Add(1)
 }
 
+// OnCircuitStateChange counts a breaker changing state, for any origin.
+func (h *CountingHook) OnCircuitStateChange(_ Origin, _, _ State) {
+	h.CircuitStateChanges.Add(1)
+}
+
+// OnLimiterBlocked counts a request that waited for a concurrency slot.
+func (h *CountingHook) OnLimiterBlocked(_ *http.Request) {
+	h.LimiterBlocked.Add(1)
+}
+
+// OnRateLimited counts a request the rate limiter refused.
+func (h *CountingHook) OnRateLimited(_ *http.Request) {
+	h.RateLimited.Add(1)
+}
+
+// OnHedge counts a hedge sent.
+func (h *CountingHook) OnHedge(_ *http.Request, _ int) {
+	h.Hedges.Add(1)
+}
+
+// OnHedgeWon counts a call a hedge answered before the first attempt.
+func (h *CountingHook) OnHedgeWon(_ *http.Request, _ int) {
+	h.HedgeWins.Add(1)
+}
+
+// OnRetryBudgetExhausted counts a retry the budget did not allow.
+func (h *CountingHook) OnRetryBudgetExhausted(*http.Request) {
+	h.RetryBudgetExhausted.Add(1)
+}
+
+// OnHedgeBudgetExhausted counts a hedge the budget did not allow.
+func (h *CountingHook) OnHedgeBudgetExhausted(*http.Request) {
+	h.HedgeBudgetExhausted.Add(1)
+}
+
 // DefaultLatencyWindow is how many recent latencies a LatencyHook keeps.
 const DefaultLatencyWindow = 1024
 
@@ -91,6 +135,9 @@ const DefaultLatencyWindow = 1024
 // NewLatencyHook sets another window. All methods are safe for concurrent
 // use.
 type LatencyHook struct {
+	// Only OnResponse records anything; the other events do nothing.
+	BaseMetricsHook
+
 	mu       sync.Mutex
 	window   []time.Duration // ring buffer, len == cap once full
 	next     int             // next write position in window
@@ -108,9 +155,6 @@ func NewLatencyHook(window int) (*LatencyHook, error) {
 	latencyHook := &LatencyHook{window: make([]time.Duration, 0, window)}
 	return latencyHook, nil
 }
-
-// OnRequest does nothing: the latency is recorded when the round trip ends.
-func (h *LatencyHook) OnRequest(*http.Request) {}
 
 // OnResponse records the duration of a finished round trip, whether or not
 // it returned an error.
@@ -135,15 +179,6 @@ func (h *LatencyHook) OnResponse(_ *http.Request, _ *http.Response, duration tim
 	h.window[h.next] = duration
 	h.next = (h.next + 1) % len(h.window)
 }
-
-// OnRetry does nothing; LatencyHook records only round-trip durations.
-func (h *LatencyHook) OnRetry(*http.Request, int, error) {}
-
-// OnCacheHit does nothing; LatencyHook records only round-trip durations.
-func (h *LatencyHook) OnCacheHit(*http.Request, bool) {}
-
-// OnCacheMiss does nothing; LatencyHook records only round-trip durations.
-func (h *LatencyHook) OnCacheMiss(*http.Request) {}
 
 // Count returns how many latencies were recorded.
 func (h *LatencyHook) Count() int64 {
@@ -202,8 +237,8 @@ func (h *LatencyHook) Reset() {
 	h.next, h.count, h.sum, h.min, h.max = 0, 0, 0, 0, 0
 }
 
-// MultiHook fans every event out to several MetricsHooks, including
-// OnRetryCause for those that implement RetryCauseHook.
+// MultiHook fans every event out to several MetricsHooks, in the order they
+// were given.
 type MultiHook struct {
 	hooks []MetricsHook
 }
@@ -234,19 +269,9 @@ func (h *MultiHook) OnResponse(req *http.Request, resp *http.Response, duration 
 }
 
 // OnRetry forwards to every hook, in order.
-func (h *MultiHook) OnRetry(req *http.Request, attempt int, err error) {
+func (h *MultiHook) OnRetry(req *http.Request, attempt int, cause RetryCause, err error) {
 	for _, hook := range h.hooks {
-		hook.OnRetry(req, attempt, err)
-	}
-}
-
-// OnRetryCause forwards to the hooks that implement RetryCauseHook.
-func (h *MultiHook) OnRetryCause(req *http.Request, attempt int, cause RetryCause, err error) {
-	for _, hook := range h.hooks {
-		c, ok := hook.(RetryCauseHook)
-		if ok {
-			c.OnRetryCause(req, attempt, cause, err)
-		}
+		hook.OnRetry(req, attempt, cause, err)
 	}
 }
 
@@ -264,7 +289,63 @@ func (h *MultiHook) OnCacheMiss(req *http.Request) {
 	}
 }
 
-var _ RetryCauseHook = (*MultiHook)(nil)
+// OnCircuitStateChange forwards to every hook, in order.
+func (h *MultiHook) OnCircuitStateChange(origin Origin, from, to State) {
+	for _, hook := range h.hooks {
+		hook.OnCircuitStateChange(origin, from, to)
+	}
+}
+
+// OnLimiterBlocked forwards to every hook, in order.
+func (h *MultiHook) OnLimiterBlocked(req *http.Request) {
+	for _, hook := range h.hooks {
+		hook.OnLimiterBlocked(req)
+	}
+}
+
+// OnRateLimited forwards to every hook, in order.
+func (h *MultiHook) OnRateLimited(req *http.Request) {
+	for _, hook := range h.hooks {
+		hook.OnRateLimited(req)
+	}
+}
+
+// OnHedge forwards to every hook, in order.
+func (h *MultiHook) OnHedge(req *http.Request, attempt int) {
+	for _, hook := range h.hooks {
+		hook.OnHedge(req, attempt)
+	}
+}
+
+// OnHedgeWon forwards to every hook, in order.
+func (h *MultiHook) OnHedgeWon(req *http.Request, attempt int) {
+	for _, hook := range h.hooks {
+		hook.OnHedgeWon(req, attempt)
+	}
+}
+
+// OnRetryBudgetExhausted forwards to every hook, in order.
+func (h *MultiHook) OnRetryBudgetExhausted(req *http.Request) {
+	for _, hook := range h.hooks {
+		hook.OnRetryBudgetExhausted(req)
+	}
+}
+
+// OnHedgeBudgetExhausted forwards to every hook, in order.
+func (h *MultiHook) OnHedgeBudgetExhausted(req *http.Request) {
+	for _, hook := range h.hooks {
+		hook.OnHedgeBudgetExhausted(req)
+	}
+}
+
+// CountingHook and MultiHook embed no BaseMetricsHook, so a method added to
+// MetricsHook fails to compile here until one counts it and the other
+// forwards it.
+var (
+	_ MetricsHook = (*CountingHook)(nil)
+	_ MetricsHook = (*LatencyHook)(nil)
+	_ MetricsHook = (*MultiHook)(nil)
+)
 
 // CloseIdleConnections forwards to the wrapped transport.
 func (t *MetricsTransport) CloseIdleConnections() { closeIdleConnections(t.base) }

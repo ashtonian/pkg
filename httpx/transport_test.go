@@ -14,9 +14,16 @@ func TestMetricsHookOrNoop(t *testing.T) {
 	// Should not panic
 	hook.OnRequest(nil)
 	hook.OnResponse(nil, nil, 0, nil)
-	hook.OnRetry(nil, 0, nil)
+	hook.OnRetry(nil, 0, RetryCauseUnknown, nil)
 	hook.OnCacheHit(nil, true)
 	hook.OnCacheMiss(nil)
+	hook.OnCircuitStateChange(Origin{}, StateClosed, StateOpen)
+	hook.OnLimiterBlocked(nil)
+	hook.OnRateLimited(nil)
+	hook.OnHedge(nil, 2)
+	hook.OnHedgeWon(nil, 2)
+	hook.OnRetryBudgetExhausted(nil)
+	hook.OnHedgeBudgetExhausted(nil)
 }
 
 func TestLoggingHookOrNoop(t *testing.T) {

@@ -58,8 +58,8 @@ func TestLimiterReportsItsSlots(t *testing.T) {
 func TestLimiterRunsAtMostItsCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		up := &slowUpstream{latency: 50 * time.Millisecond}
-		var blocked atomic.Int32
-		lt := must(NewLimiterTransport(up, 3, WithOnBlocked(func() { blocked.Add(1) })))
+		hook := &CountingHook{}
+		lt := must(NewLimiterTransport(up, 3, WithLimiterHook(hook)))
 
 		start := time.Now()
 		var wg sync.WaitGroup
@@ -81,7 +81,7 @@ func TestLimiterRunsAtMostItsCapacity(t *testing.T) {
 		if took != 200*time.Millisecond {
 			t.Errorf("ten requests took %v, want four 50ms rounds", took)
 		}
-		n := blocked.Load()
+		n := hook.LimiterBlocked.Load()
 		if n != 7 {
 			t.Errorf("%d waits for a slot reported, want 7", n)
 		}
