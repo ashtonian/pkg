@@ -35,6 +35,11 @@ func TestIsSensitiveName(t *testing.T) {
 		{"AWSAccessKeyID", true},
 		{"MailAPIKey", true},
 		{"APIKEY", true},
+		{"APIkey", true},
+		{"MyAPIkey", true},
+		{"upstream_APIkeys", true},
+		{"DBpassword", true},
+		{"APItoken", true},
 		{"x-api-key", true},
 		{"SigningKeys", true},
 		{"Credential", true},
@@ -97,6 +102,7 @@ func TestIsSensitiveName(t *testing.T) {
 		{"StatusCode", false},
 		{"cert_file", false},
 		{"", false},
+		{"__", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -105,17 +111,15 @@ func TestIsSensitiveName(t *testing.T) {
 	}
 }
 
-func TestNameWords(t *testing.T) {
+func TestCaseWords(t *testing.T) {
 	tests := []struct {
-		name string
+		run  string
 		want []string
 	}{
 		{"HTTPAuthMode", []string{"HTTP", "Auth", "Mode"}},
 		{"APIKey", []string{"API", "Key"}},
 		{"APIKEY", []string{"APIKEY"}},
 		{"AWSAccessKeyID", []string{"AWS", "Access", "Key", "ID"}},
-		{"db_password", []string{"db", "password"}},
-		{"x-api-key", []string{"x", "api", "key"}},
 		{"S3Secret", []string{"S", "3", "Secret"}},
 		{"OAuth2Token", []string{"O", "Auth", "2", "Token"}},
 		{"UserJWTs", []string{"User", "JWTs"}},
@@ -124,11 +128,10 @@ func TestNameWords(t *testing.T) {
 		{"IsHTTPSsl", []string{"Is", "HTTP", "Ssl"}},
 		{"Keyspace", []string{"Keyspace"}},
 		{"ÜberKey", []string{"Über", "Key"}},
-		{"__", nil},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, slices.Collect(nameWords(tt.name)))
+		t.Run(tt.run, func(t *testing.T) {
+			assert.Equal(t, tt.want, slices.Collect(caseWords(tt.run)))
 		})
 	}
 }
@@ -136,7 +139,7 @@ func TestNameWords(t *testing.T) {
 // Judging a name allocates nothing: map keys are judged on every diff and
 // redacted print.
 func TestIsSensitiveName_DoesNotAllocate(t *testing.T) {
-	for _, name := range []string{"AWSAccessKeyID", "Keyspace", "db_password", "ÜberKey", "UserJWTs", "webhook_url", "TOTP", "Spinning"} {
+	for _, name := range []string{"AWSAccessKeyID", "Keyspace", "db_password", "ÜberKey", "MyAPIkey", "UserJWTs", "webhook_url", "TOTP", "Spinning"} {
 		assert.Zero(t, testing.AllocsPerRun(100, func() { IsSensitiveName(name) }), name)
 	}
 }
