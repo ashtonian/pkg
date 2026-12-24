@@ -103,7 +103,7 @@ func sourceEntries(root *schema.Node, data map[string]any) (edits []edit, rest m
 			f, _ := n.Lookup(key)
 			switch {
 			case f == nil && !n.AcceptsUnknown:
-				rest[key] = value
+				rest[key] = schema.YAMLNumbers(value)
 				continue
 			case f != nil && f.Node.Kind == schema.NodeBranch:
 				child, ok := value.(map[string]any)

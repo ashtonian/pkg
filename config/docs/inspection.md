@@ -173,8 +173,8 @@ validation failures and refused values all name such keys this way, as
 
 `inspect.Tree(cfg)` returns `(map[string]any, error)` with resolved values, including
 secrets, detached from the config. It uses canonical config keys and scalar
-representations the decoder accepts: duration text, text-marshaled values,
-byte strings, numeric byte arrays and ordinary scalar values. Supported
+representations the decoder accepts: duration text, an `fs.FileMode`'s octal
+text (`"0644"`), text-marshaled values, byte strings, numeric byte arrays and ordinary scalar values. Supported
 finite values load back with their sensitive values intact.
 
 `inspect.TreeFunc(cfg, leaf)` passes each leaf's actual key, declared `Field` and

@@ -27,9 +27,8 @@ import (
 // outNode trees and written by one writer per format.
 type outNode struct {
 	kind     outKind
-	scalar   any    // outScalar: string, bool, int64, uint64 or float64
-	text     string // the text the decoder reads scalar from, where it is not how scalar prints
-	redacted bool   // a scalar standing in for a sensitive value
+	scalar   any  // outScalar: string, bool, int64, uint64 or float64
+	redacted bool // a scalar standing in for a sensitive value
 	entries  []outEntry
 	items    []*outNode
 }
@@ -272,12 +271,7 @@ func (w *valueTree) atValue(v reflect.Value, c schema.Cursor) *outNode {
 		atValue := &outNode{kind: outNull}
 		return atValue
 	}
-	node := scalarNode(value)
-	elemType := elem.Type()
-	if elemType == schema.FileModeType {
-		node.text = schema.FileModeText(elem.Uint())
-	}
-	atValue := w.project(c, node)
+	atValue := w.project(c, scalarNode(value))
 	return atValue
 }
 
@@ -332,6 +326,10 @@ func scalarOf(v reflect.Value) (any, error) {
 	if vType == schema.DurationType {
 		duration := time.Duration(v.Int()).String()
 		return duration, nil
+	}
+	if vType == schema.FileModeType {
+		mode := schema.FileModeText(v.Uint()) // octal, as a YAML file's 420 is
+		return mode, nil
 	}
 	text, ok, err := schema.TextOf(v)
 	if ok {
@@ -402,7 +400,7 @@ func (n *outNode) plain() any {
 
 // RedactedTree returns cfg's keys and values as a nested tree — maps keyed as
 // the config's keys are, lists, and scalars of the types the config decodes
-// from (a duration as "30s", a time as its text) — with every sensitive value
+// from (a duration as "30s", a file mode as "0644", a time as its text) — with every sensitive value
 // replaced by "[REDACTED]", as [PrintRedacted] judges it; a sensitive map,
 // list or interface is replaced whole, its keys included, and so are the
 // keys a sensitive config:",remain" field collects, as the "[*]" entry of
@@ -630,9 +628,6 @@ func jsonValue(b *bytes.Buffer, n *outNode, indent int) {
 
 // scalarText is n, a scalar, as the environment layer reads it.
 func (n *outNode) scalarText() string {
-	if n.text != "" {
-		return n.text
-	}
 	switch s := n.scalar.(type) {
 	case string:
 		return s
