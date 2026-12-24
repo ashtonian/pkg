@@ -31,7 +31,8 @@ var (
 	// suffix; see WithFileParser) rejects, as distinct from one that could
 	// not be read.
 	ErrFileParse = errors.New("configuration file could not be parsed")
-	// ErrSecretProvider reports a failure of the WithSecretPopulator function.
+	// ErrSecretProvider reports a failure of the WithSecretPopulator function,
+	// or a secret tag that needs one in a load that has none.
 	ErrSecretProvider = errors.New("secret provider error")
 	// ErrPostLoad reports a WithPostLoad hook that returned an error.
 	ErrPostLoad = errors.New("configuration post-load hook failed")

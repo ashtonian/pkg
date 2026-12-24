@@ -470,7 +470,9 @@ func (o *options) unknownInput(ctx context.Context, root reflect.Type, node *sch
 
 // WithSecretPopulator sets the secret resolver. It runs after decoding with
 // the load's context and a pointer to the decoded config; its error or panic
-// fails the load with [ErrSecretProvider].
+// fails the load with [ErrSecretProvider]. So does a load without one whose
+// type has a secret tag that isn't ,optional, naming each such key: the field
+// would otherwise hold only what the sources set.
 func WithSecretPopulator(p SecretPopulator) Option {
 	option := func(o *options) {
 		o.secrets = p

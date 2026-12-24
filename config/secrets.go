@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -108,6 +109,90 @@ func parseSecretTag(tag string) (secretTag, bool) {
 	return t, true
 }
 
+// String is the secret the tag names, as the tag writes it.
+func (t secretTag) String() string {
+	if t.field == "" {
+		return t.ref
+	}
+	name := t.ref + "#" + t.field
+	return name
+}
+
+// checkSecretsPopulated refuses a config type with a secret tag that isn't
+// ,optional, for a load with no populator: its field would hold what the
+// sources set, usually nothing. It reads the type and not the loaded value,
+// so a section no source configured yet is refused at boot rather than by the
+// reload that adds it.
+func checkSecretsPopulated(root *schema.Node) error {
+	var required []string
+	err := eachSecret(nil, root, map[*schema.Node]bool{}, func(key keypath.Path, tag secretTag) {
+		if !tag.optional {
+			required = append(required, fmt.Sprintf("%s: secret %q", key, tag))
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if len(required) == 0 {
+		return nil
+	}
+	slices.Sort(required)
+	advice := "has no populator; add WithSecretPopulator, or mark the tag ,optional to take the value from the sources"
+	if len(required) > 1 {
+		advice = "have no populator; add WithSecretPopulator, or mark the tags ,optional to take the values from the sources"
+	}
+	err = fmt.Errorf("%s %s", strings.Join(required, ", "), advice)
+	return err
+}
+
+// eachSecret calls visit for each secret tag beneath n, at key p. A type's
+// nodes are shared between the fields that hold it, so within has only the
+// ones around n, which end a recursive type.
+func eachSecret(p keypath.Path, n *schema.Node, within map[*schema.Node]bool, visit func(keypath.Path, secretTag)) error {
+	if n == nil || within[n] {
+		return nil
+	}
+	within[n] = true
+	defer delete(within, n)
+	if n.Kind == schema.NodeMap || n.Kind == schema.NodeList {
+		err := eachSecret(p.Any(), n.Elem, within, visit)
+		return err
+	}
+	for _, f := range n.Fields {
+		key := p.Field(f.Key)
+		tag, ok := parseSecretTag(f.StructField.Tag.Get("secret"))
+		if ok {
+			visit(key, tag)
+			continue
+		}
+		err := eachSecret(key, f.Node, within, visit)
+		if err != nil {
+			return err
+		}
+	}
+	if n.Remain == nil {
+		return nil
+	}
+	err := eachCollectedSecret(p, n.Remain, within, visit)
+	return err
+}
+
+// eachCollectedSecret is eachSecret for r, the remain field of the branch at
+// key p: its own tag, or those in the entries it collects.
+func eachCollectedSecret(p keypath.Path, r *schema.RemainField, within map[*schema.Node]bool, visit func(keypath.Path, secretTag)) error {
+	tag, ok := parseSecretTag(r.StructField.Tag.Get("secret"))
+	if ok {
+		visit(p.Any(), tag)
+		return nil
+	}
+	collected, err := r.Node(schema.MetadataOf)
+	if err != nil {
+		return err
+	}
+	err = eachSecret(p, collected, within, visit)
+	return err
+}
+
 // branch sets the secrets of struct value v, at key p.
 func (s *secretSetter) branch(ctx context.Context, p keypath.Path, n *schema.Node, v reflect.Value) {
 	for _, f := range n.Fields {
@@ -135,38 +220,26 @@ func (s *secretSetter) branch(ctx context.Context, p keypath.Path, n *schema.Nod
 				s.branch(ctx, key, f.Node, fv)
 			}
 		case schema.NodeMap, schema.NodeList:
-			at, ref, secretBeneathOK := secretBeneath(key.Any(), f.Node.Elem, map[*schema.Node]bool{})
-			if secretBeneathOK {
-				s.err = fmt.Errorf("config: %s has secret:%q inside a map or list, where one ref cannot name every entry", at, ref)
+			err := eachSecret(key, f.Node, map[*schema.Node]bool{}, s.refuse)
+			if err != nil {
+				s.err = err
 			}
 		}
+	}
+	if n.Remain == nil || s.err != nil {
+		return
+	}
+	err := eachCollectedSecret(p, n.Remain, map[*schema.Node]bool{}, s.refuse)
+	if err != nil {
+		s.err = err
 	}
 }
 
-// secretBeneath finds a secret tag anywhere beneath n, at key p.
-func secretBeneath(p keypath.Path, n *schema.Node, seen map[*schema.Node]bool) (keypath.Path, string, bool) {
-	if seen[n] {
-		return nil, "", false
+// refuse fails on a secret tag inside a map or list, naming the first.
+func (s *secretSetter) refuse(key keypath.Path, tag secretTag) {
+	if s.err == nil {
+		s.err = fmt.Errorf("config: %s has secret:%q inside a map or list, where one ref cannot name every entry", key, tag.ref)
 	}
-	seen[n] = true
-	switch n.Kind {
-	case schema.NodeBranch:
-		for _, f := range n.Fields {
-			tag, ok := parseSecretTag(f.StructField.Tag.Get("secret"))
-			if ok {
-				field := p.Field(f.Key)
-				return field, tag.ref, true
-			}
-			at, ref, ok := secretBeneath(p.Field(f.Key), f.Node, seen)
-			if ok {
-				return at, ref, true
-			}
-		}
-	case schema.NodeMap, schema.NodeList:
-		path, s, ok := secretBeneath(p.Any(), n.Elem, seen)
-		return path, s, ok
-	}
-	return nil, "", false
 }
 
 func (s *secretSetter) set(ctx context.Context, key keypath.Path, tag secretTag, field reflect.Value) {

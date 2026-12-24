@@ -80,7 +80,8 @@ func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
 // Load runs: tag defaults beneath it, aliases and separators, strict keys,
 // decode hooks, secrets, post-load hooks and validation. data loads as a base
 // provider and is copied; opts add to the load as they add to Load's, and a
-// source they add loads above data.
+// source they add loads above data. As in Load, a secret tag needs a
+// [WithSecretPopulator] or ,optional, even when data holds its value.
 //
 //	type Plugin struct {
 //	    Name    string        `koanf:"name" validate:"required"`
@@ -513,6 +514,12 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		})
 		if stageErr != nil {
 			return none, stageErr
+		}
+	} else {
+		unpopulatedErr := checkSecretsPopulated(node)
+		if unpopulatedErr != nil {
+			unpopulatedErr = fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, unpopulatedErr)
+			return none, unpopulatedErr
 		}
 	}
 

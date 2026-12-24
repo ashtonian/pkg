@@ -24,7 +24,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `ErrFileRead` | A required (or previously loaded) file is missing or unreadable. |
 | `ErrFileParse` | The parser rejected a file; a `*ParseError` names the file and line. `it holds more than one YAML document, and a config file is one`: split the file and list each with `WithFiles`, or remove the second `---`. `it was read as YAML: no parser is registered for .toml (see WithFileParser)`, or `its name has no suffix`: the file is not YAML, so register a parser for its suffix, or for `""` ([sources](sources.md)). |
 | `ErrSource` | Defaults or a provider failed to load. |
-| `ErrSecretProvider` | The secret populator failed. |
+| `ErrSecretProvider` | The secret populator failed, or a `secret` tag that isn't `,optional` [has none](secrets.md#without-a-populator). |
 | `ErrPostLoad` | A post-load hook failed. |
 | `reload.ErrFailed` | A reload failed; the previous config is still live. Wraps one of the above. |
 | `reload.ErrApply` | An applier did not apply a config; a `*reload.ApplyError` names which in `Failures`, and the appliers that did in `Applied`. After a reload the config was published, and the failed appliers are called again on the next one. On a reloader's first load (`Initial`) nothing was published and the reloader was not built: roll back the appliers in `Applied`. |
@@ -236,7 +236,7 @@ Load options (`Option`):
 | `WithAllowUnknownKeys()` | unknown keys fail | Accept keys no field decodes, silently. |
 | `WithKeysOf[T]()` | none | Claim every key `T` reads: another program's or command's keys in a shared file, provider or entry source. They leave every unknown-key report, and an entry naming one is dropped. Repeated calls accumulate; a `T` a load would refuse fails the load with `ErrSchema` ([shared files](schema.md#a-file-shared-with-another-program)). |
 | `WithShadowedInputs(fn)` | listed in snapshots, never fail | Decide what inputs a higher-precedence source outranks do: accept, report, or fail with `ErrValidation`. |
-| `WithSecretPopulator(fn)` | none | Resolve secrets with a `SecretPopulator`; `SecretsFrom` makes one. |
+| `WithSecretPopulator(fn)` | none: a `secret` tag that isn't `,optional` fails the load | Resolve secrets with a `SecretPopulator`; `SecretsFrom` makes one. |
 | `WithPostLoad(fn)` | none | Normalize after secrets, before validation. |
 | `WithValidator(v)` | go-playground, keys as field names | Replace the tag validator with a `Validator`: any type with `Struct(v any) error`, called through `StructCtx(ctx, v)` when it has that too. |
 | `WithSkipValidation()` | validation on | Skip tag validation and `Validate`. |
