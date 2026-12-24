@@ -3,14 +3,13 @@ package httpx
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,13 +39,23 @@ var storableStatuses = map[int]bool{
 }
 
 // CacheTransport caches GET and opt-in QUERY responses ([WithQueryCache]).
-// Keys include the effective URI, Authorization and Cookie. Configure other
-// identity headers with [WithCacheIdentityHeaders]. Separate stores by client certificate.
+//
+// The key is the effective URI and every request header that holds a
+// credential by its name: Authorization, Cookie, X-Api-Key and any other with
+// a credential word in it, by the rule [LoggingTransport] redacts by. Only
+// those headers and the ones [WithCacheIdentityHeaders] adds keep one caller's
+// responses from another. Callers the request does not tell apart, such as two
+// client certificates, need separate stores.
+//
+// Set-Cookie reaches only the caller whose request went to the origin
+// ([WithSetCookieReplay]).
 //
 // The cache honors Vary, freshness and validators. HEAD, ranges, caller conditions
 // and GETs with bodies bypass storage. Only-if-cached misses return 504.
 // Unsafe requests returning status < 400 invalidate GET and QUERY for the
-// target in the caller's partition, including pending reads.
+// target in the caller's partition, including pending reads, and in the
+// partitions of the same request without one, or any, of the credential
+// headers no option names: a CSRF token that only writes carry, for instance.
 type CacheTransport struct {
 	base                 http.RoundTripper
 	store                CacheStore
@@ -54,7 +63,9 @@ type CacheTransport struct {
 	maxQueryBytes        int64
 	hook                 MetricsHook
 	onError              func(context.Context, *CacheError)
-	identityHeaders      []string
+	identityHeaders      []string // canonical; in the key ahead of the detected credentials
+	credentialHeaders    credentialHeaderMemo
+	replaySetCookie      bool
 	staleIfError         time.Duration
 	staleWhileRevalidate time.Duration
 	maxBodyBytes         int64
@@ -168,6 +179,7 @@ func NewCacheTransport(base http.RoundTripper, store CacheStore, opts ...CacheOp
 	t := &CacheTransport{
 		base:              base,
 		store:             store,
+		identityHeaders:   []string{"Authorization", "Cookie"},
 		maxBodyBytes:      DefaultMaxCacheBodyBytes,
 		maxRetention:      DefaultMaxRetention,
 		revalidateTimeout: DefaultRevalidateTimeout,
@@ -255,15 +267,28 @@ func WithCacheHook(hook MetricsHook) CacheOption {
 	return cacheOption
 }
 
-// WithCacheIdentityHeaders adds request headers that identify the caller
-// (for example X-API-Key) to the partition key, alongside Authorization and
-// Cookie. Other identity headers are not detected automatically.
+// WithCacheIdentityHeaders adds request headers that identify the caller to
+// the partition key. Name those that do so without a credential word in their
+// name: X-Tenant, say. Headers with one are in the key already (see
+// [CacheTransport]).
 func WithCacheIdentityHeaders(names ...string) CacheOption {
 	cacheOption := func(t *CacheTransport) {
 		for _, n := range names {
-			t.identityHeaders = append(t.identityHeaders, http.CanonicalHeaderKey(n))
+			name := http.CanonicalHeaderKey(n)
+			if !slices.Contains(t.identityHeaders, name) {
+				t.identityHeaders = append(t.identityHeaders, name)
+			}
 		}
 	}
+	return cacheOption
+}
+
+// WithSetCookieReplay stores a response's Set-Cookie and replays it on every
+// hit. By default only the caller whose request reached the origin receives
+// it, since a replayed session cookie signs its receiver in as that caller.
+// Use it only when an origin's cookies are the same for everyone.
+func WithSetCookieReplay() CacheOption {
+	cacheOption := func(t *CacheTransport) { t.replaySetCookie = true }
 	return cacheOption
 }
 
@@ -445,6 +470,7 @@ func (t *CacheTransport) validateSync(req *http.Request, read cacheRead, policy 
 		}
 		t.hook.OnCacheHit(req, true)
 		validateSync := t.serve(req, updated, computeFreshness(updated, parseCacheControl(updated.Header), time.Now()), status)
+		copySetCookies(validateSync.Header, resp.Header) // this caller's request reached the origin
 		return validateSync, nil
 	}
 	t.hook.OnCacheMiss(req)
@@ -630,7 +656,11 @@ func stripeOf(key string) int {
 }
 
 // Check the generation and publish under one lock to prevent stale fills.
+// The caller owns entry, whose Set-Cookie put removes.
 func (t *CacheTransport) put(ctx context.Context, read cacheRead, entry *CachedResponse) (bool, error) {
+	if !t.replaySetCookie {
+		deleteSetCookies(entry.Header)
+	}
 	cc := parseCacheControl(entry.Header)
 	ttl := t.maxRetention
 	if !hasValidator(entry.Header) {
@@ -677,6 +707,9 @@ func storedNothing(err error) bool {
 // serve builds the response for a stored entry.
 func (t *CacheTransport) serve(req *http.Request, entry *CachedResponse, f freshness, status string) *http.Response {
 	h := entry.Header.Clone()
+	if !t.replaySetCookie {
+		deleteSetCookies(h) // another transport may have stored one
+	}
 	h.Set("Age", strconv.FormatInt(int64(f.age/time.Second), 10))
 	h.Set("Cache-Status", cacheStatusName+"; "+status)
 	response := &http.Response{
@@ -759,7 +792,7 @@ func (t *CacheTransport) revalidateInBackground(req *http.Request, read cacheRea
 
 // invalidate removes stored responses a successful unsafe request made
 // stale: the target URI and same-origin Location / Content-Location
-// (RFC 9111 §4.4), within the caller's identity partition.
+// (RFC 9111 §4.4), within the caller's partitions.
 func (t *CacheTransport) invalidate(req *http.Request, resp *http.Response) {
 	if resp.Header == nil {
 		resp.Header = make(http.Header)
@@ -775,10 +808,13 @@ func (t *CacheTransport) invalidate(req *http.Request, resp *http.Response) {
 			}
 		}
 	}
+	var keys []string
 	for _, u := range targets {
 		get := req.WithContext(req.Context())
 		get.URL = u
-		target := t.targetKey(get)
+		keys = append(keys, t.invalidationKeys(get)...)
+	}
+	for _, target := range keys {
 		s := &t.stripes[stripeOf(target)]
 		err := s.lock(req.Context())
 		if err != nil {
@@ -807,29 +843,6 @@ func effectiveHost(req *http.Request) string {
 		return req.Host
 	}
 	return req.URL.Host
-}
-
-// GET and QUERY share an invalidation key per URI and identity.
-func (t *CacheTransport) targetKey(req *http.Request) string {
-	var id strings.Builder
-	for _, h := range append([]string{"Authorization", "Cookie"}, t.identityHeaders...) {
-		for _, v := range headerValuesFold(req.Header, h) {
-			id.WriteString(h)
-			id.WriteByte(':')
-			id.WriteString(v)
-			id.WriteByte('\n')
-		}
-	}
-	target := *req.URL
-	target.Host = effectiveHost(req)
-	target.Fragment, target.RawFragment = "", ""
-	key := http.MethodGet + " " + target.String()
-	idLen := id.Len()
-	if idLen > 0 {
-		sum := sha256.Sum256([]byte(id.String()))
-		key += " id:" + hex.EncodeToString(sum[:])
-	}
-	return key
 }
 
 // storageBypass names why storage never answers req, as a Cache-Status fwd

@@ -31,9 +31,9 @@ connections, and disables proxies. The [egress guide](egress.md) explains truste
 network exceptions, custom dialers and the policy's limits.
 
 When combining auth with caching, follow the [cache partitioning
-rules](caching.md#identity-and-authority). Only `Authorization` and `Cookie`
-are included automatically; API-key and other identity headers need explicit
-configuration. These transports do not establish application authorization
+rules](caching.md#identity-and-authority). Headers that hold a
+[credential by their name](#credential-names) are included automatically; other
+identity headers need explicit configuration. These transports do not establish application authorization
 or tenant boundaries.
 
 ## Logging and redaction
@@ -107,6 +107,10 @@ and `cookie`. The query parameter `code` is redacted too, as a whole name only:
   `WithSensitiveQueryParams`, which win over the two options above whatever
   their order. So do the names in those options' [defaults](reference.md#metrics-and-logging),
   `Authorization` and `Cookie` among them: no option shows one.
+- **The cache's key too.** `CacheTransport` keeps callers apart by the request
+  headers this rule matches ([identity](caching.md#identity-and-authority)). The
+  logging options don't change that: name a missed header with
+  `WithCacheIdentityHeaders` as well.
 
 ### Private paths
 

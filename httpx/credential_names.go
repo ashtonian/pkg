@@ -2,7 +2,11 @@ package httpx
 
 import (
 	"iter"
+	"maps"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 )
@@ -75,6 +79,66 @@ var credentialQueryParams = [...]string{ //nolint:gochecknoglobals // immutable 
 	"x-amz-security-token",
 	"x-goog-signature",
 	"x-goog-credential",
+}
+
+// Bounds of a credentialHeaderMemo. Names beyond either are judged each time.
+const (
+	maxRememberedHeaders   = 256
+	maxRememberedHeaderLen = 64
+)
+
+// credentialHeaderMemo remembers isCredentialHeader's answers. A client sends
+// and receives the same few header names on every request, and the word rule
+// costs far more than a map lookup. The zero value is ready to use.
+type credentialHeaderMemo struct {
+	known atomic.Pointer[map[string]bool] // replaced, never changed
+	mu    sync.Mutex                      // serializes the replacements
+}
+
+func (m *credentialHeaderMemo) isCredentialHeader(canonicalName string) bool {
+	known := m.known.Load()
+	if known != nil {
+		credential, ok := (*known)[canonicalName]
+		if ok {
+			return credential
+		}
+	}
+	credential := isCredentialHeader(canonicalName)
+	m.remember(canonicalName, credential)
+	return credential
+}
+
+func (m *credentialHeaderMemo) remember(canonicalName string, credential bool) {
+	if len(canonicalName) > maxRememberedHeaderLen {
+		return
+	}
+	known := m.known.Load()
+	if known != nil && len(*known) >= maxRememberedHeaders {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := map[string]bool{}
+	known = m.known.Load()
+	if known != nil {
+		if len(*known) >= maxRememberedHeaders {
+			return
+		}
+		next = maps.Clone(*known)
+	}
+	next[strings.Clone(canonicalName)] = credential
+	m.known.Store(&next)
+}
+
+// isCredentialHeader reports whether the header canonicalName, a canonical MIME
+// header key, holds a credential by its name. LoggingTransport redacts such
+// headers and CacheTransport partitions on them.
+func isCredentialHeader(canonicalName string) bool {
+	if slices.Contains(nonCredentialHeaders[:], canonicalName) {
+		return false
+	}
+	ok := isCredentialName(canonicalName)
+	return ok
 }
 
 // isCredentialName reports whether name, a header's or a query parameter's,

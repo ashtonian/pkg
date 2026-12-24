@@ -92,32 +92,60 @@ both keys consistently and remove index entries on eviction.
 
 ## Identity and authority
 
-Keys include the effective target authority (including `Request.Host`) and
-hash `Authorization`, `Cookie` and every configured identity header. A change
-in one of those values creates a distinct partition, so a rotated bearer token
-or session cookie starts a cold one; entries under the old value stay in the
-store, unread, until they expire or are evicted
-([token rotation](authentication.md#origin-replay-and-cache-boundaries) has
-the sizing advice). The target excludes the
-URL fragment, which never reaches the origin: `/doc#summary` and `/doc` share
-one stored response, and a write through either invalidates it. Path escaping
-and the query string remain part of the key. Other headers are not
-included automatically: for API-key authentication, configure
-`WithCacheIdentityHeaders("X-API-Key")`, or the actual custom header name.
-Configure every header the application uses to identify the caller.
-`Vary` also checks the fields named by the response; `Vary: Host` reads the
-effective authority.
+The cache keeps one caller's responses from another's by request headers and
+nothing else. The key hashes the values of:
 
-A client certificate or identity hidden inside a custom transport is not a
-header: use a separate client/store or an explicit identity header. Custom
-chains must put auth outside cache so credentials exist when the cache key
-is computed. Do not share a store across different identities while omitting
-those identity dimensions.
+- **Every header that holds a credential by its name:** `Authorization`,
+  `Cookie`, `X-Api-Key`, `X-Tenant-Token` and any other with a
+  [credential word](security-observability.md#credential-names) in it. It is
+  the rule logging redacts by.
+- **The header an API key provider sends,** whatever its name, when `NewClient`
+  builds both the auth layer and the cache. A `ChainAuthProvider`'s API keys
+  count too.
+- **The headers `WithCacheIdentityHeaders` names.**
+
+Name with `WithCacheIdentityHeaders` every other header that identifies the
+caller: a tenant or policy header, one set by a `FuncAuthProvider` or your own
+`AuthProvider`, and, when you stack the constructors yourself, an API key header
+without a credential word in its name.
+
+A caller the request does not name needs a separate store: a client
+certificate, or an identity hidden inside a custom transport. When you stack the
+constructors yourself, put auth outside the cache, so that the credentials exist
+when the cache key is computed.
+
+A change in one of those values creates a distinct partition, so a rotated
+bearer token or session cookie starts a cold one; entries under the old value
+stay in the store, unread, until they expire or are evicted
+([token rotation](authentication.md#origin-replay-and-cache-boundaries) has
+the sizing advice). A credential header whose value changes on every request,
+such as an `X-Signature` over a timestamp, therefore never gets a hit, and each
+response it fetches takes store capacity: leave the cache off for such requests.
+
+The key also holds the effective target authority (including `Request.Host`),
+the path as escaped and the query string. It excludes the URL fragment, which
+never reaches the origin: `/doc#summary` and `/doc` share one stored response,
+and a write through either invalidates it. `Vary` also checks the fields named
+by the response; `Vary: Host` reads the effective authority.
 
 Partitioning separates stored responses by those inputs. The application
 still owns authentication, authorization and tenant boundaries. Query-string
 credentials remain part of the URL in the cache key; they are not hashed by
 the header-partition mechanism. Protect a custom store accordingly.
+
+### Cookies a response sets
+
+`Set-Cookie` and `Set-Cookie2` reach only the caller whose request went to the
+origin, with a 304 as with a full response. The cache stores the response
+without them, and a hit never carries one, whatever another transport left in a
+shared store. HTTP allows a response that sets a cookie to be cached
+([RFC 9111 §7.3](https://www.rfc-editor.org/rfc/rfc9111.html#section-7.3)); if
+its body belongs to one caller too, the origin has to say so with `no-store`, or
+that caller's requests need an identity header.
+
+`WithSetCookieReplay` stores the cookies and replays them on every hit. A
+replayed session cookie signs its receiver in as the first caller, so use it
+only when the origin sets the same cookies for everyone.
 
 ## Supported HTTP policy
 
@@ -139,7 +167,8 @@ pass through without being stored. Each primary key retains one matching
 | `Date` / `Age` | Correct freshness for response delay and time already spent cached |
 | No explicit freshness | Store only with a validator, and revalidate every use |
 | HEAD, Range, caller conditions, trailers, GET with a body or ineligible QUERY | Bypass cache; a synthetic 504 under `only-if-cached` |
-| Unsafe method with a response below 400 | Invalidate target plus same-origin `Location` / `Content-Location` targets within the request's cache partition |
+| Unsafe method with a response below 400 | Invalidate target plus same-origin `Location` / `Content-Location` targets within the [caller's partitions](#invalidation) |
+| `Set-Cookie` | Deliver to the caller whose request reached the origin; [not stored or replayed](#cookies-a-response-sets) |
 | Read failure | Preserve the original read error; never cache a truncated body as successful |
 
 `only-if-cached` (RFC 9111 §5.2.1.7) takes precedence over every reason to
@@ -154,10 +183,20 @@ request it answers without forwarding. The 504's `Cache-Status` carries
 `fwd=miss` (nothing stored is acceptable), `fwd=bypass` (a request form
 storage never answers) or `fwd=method`.
 
-Invalidation applies within the request's cache partition and this transport's
+### Invalidation
+
+Invalidation applies within the caller's cache partitions and this transport's
 coordination state. It does not invalidate other identities' entries or
 related collection URLs. An in-flight fetch that crosses an invalidation in
 the same transport cannot publish its older representation back into the store.
+
+A write often carries a credential that the caller's reads did not: a CSRF
+token, a signature, or an API key for a resource anyone may read. So an unsafe
+request invalidates its own partition, the partition without each one of the
+credential headers found by name, and the partition without any of them.
+`Authorization`, `Cookie` and the headers of `WithCacheIdentityHeaders` count in
+all of these. That is one store `Delete` per partition: one for a request with
+none of those credential headers, two with one, and *n* + 2 with *n*.
 
 ### Request freshness and stale permissions
 
@@ -233,6 +272,11 @@ httpx v0.4.0 and earlier kept the URL fragment in the key. Entries a
 persistent store holds under such keys are never read or invalidated again;
 they expire at the TTL they were written with, at most `WithMaxRetention`.
 Keys of fragment-free URLs are unchanged.
+
+httpx v0.10.0 and earlier keyed only on `Authorization`, `Cookie` and the
+configured headers. Requests with another credential header start cold once, and
+the entries a persistent store holds for them expire the same way. Keys of other
+requests are unchanged.
 
 Use `(nil, false, nil)` for a miss. A successful `Set` means storage accepted
 the value; return an error for rejected writes. Stores must be concurrent-safe,
