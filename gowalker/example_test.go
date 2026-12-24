@@ -519,7 +519,7 @@ func ExampleWithJSONFields() {
 	type Event struct {
 		Base
 		Kind   string `json:"kind,omitempty"`
-		Quoted string `json:"'q'"` // no leading identifier: keeps its Go name
+		Quoted string `json:"'q'"` // a quoted name names nothing: keeps its Go name
 		Secret string `json:"-"`
 	}
 	engine := gowalker.MustNew(gowalker.WithJSONFields("json"))

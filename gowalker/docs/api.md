@@ -162,13 +162,14 @@ Options relax those defaults:
 | `ValidName(fn)` | Each tag name of a selected field, an unexported embedded struct's that `WithJSONFields` names included, is passed to `fn`; an error fails compilation with ErrSchema, wrapping it. Names from `UntaggedName` are not checked. `nil` is invalid. |
 | `NestedFields()` | Selected fields are not leaves: paths such as `server.port` and walks descend into them. |
 
-`WithJSONFields(key, options...)` is `encoding/json`'s convention under `key`:
+`WithJSONFields(key, options...)` is `encoding/json`'s convention under `key`,
+as the Go release that builds your program has it where releases differ:
 
 | Declaration | Result |
 |---|---|
 | `json:"id,omitempty"` | `id`: the name ends at the first comma |
-| `json:"a\"b"`, `json:"a\\b"`, `json:"a'b"` | `a`: a backslash, quote or backtick ends the name at its leading identifier |
-| `json:"'a b'"`, `json:"\"x\""` | The Go name: no leading identifier, so the tag names nothing |
+| `json:"a\"b"`, `json:"a\\b"`, `json:"a'b"` | The Go name: a name that a backslash, quote or backtick ends names nothing. Built with Go 1.27, `a`: there such a name is cut to its leading identifier |
+| `json:"'a b'"`, `json:"\"x\""` | The Go name, on Go 1.27 too: the name has no leading identifier |
 | Untagged exported field, or `json:",omitempty"` | The Go name |
 | `json:"id,case:strict"` | `id`, which `Shape.Match` matches only exactly, as `encoding/json` does |
 | A named struct, map, list or pointer field | One leaf, read or replaced whole; add `NestedFields()` for paths, `Fields`, `Match` and walks to descend into it |
@@ -393,10 +394,12 @@ back. It is decided once per node when the type is compiled, so a library
 walking a compiled graph reads each map's keys from its `Key()` shape without
 compiling the key type or reflecting on its methods again.
 
-The reference is Go 1.27's `encoding/json` as Go builds it by default, on
-`encoding/json/v2`, and each rule is tested against it. Under
-`GOEXPERIMENT=nojsonv2` the older implementation refuses float and pointer
-keys and the name `null`, which these rules read.
+The reference is the `encoding/json` of the Go release that builds your
+program, as Go builds it by default, on `encoding/json/v2`, and each rule is
+tested against it. Go 1.27 and Go 1.28 differ on the name `null`, as the
+table says. Under `GOEXPERIMENT=nojsonv2` the older implementation refuses
+float, pointer and `any` keys, which these rules read, and on Go 1.27 the
+name `null`, which they read there.
 
 `Shape.JSONKey(name)` returns the key `encoding/json` reads `name` into, the
 member name it writes for that key (the key's canonical text), and whether it
@@ -414,7 +417,7 @@ map key; its text names the type and never a member name.
 | Key type | `JSONKey` reads | Canonical text |
 |---|---|---|
 | String kind without text methods | Every name; each byte of invalid UTF-8 becomes U+FFFD | The name as decoded |
-| Integer kind without text methods | Base-10 text within the type's range, leading zeros included; a signed kind's may carry a `+` or `-`; `null`, read as zero as `encoding/json` reads a JSON null into an integer | Without a `+`, leading zeros or `-0`: `+7` and `07` read as `7`, `null` as `0` |
+| Integer kind without text methods | Base-10 text within the type's range, leading zeros included; a signed kind's may carry a `+` or `-`. Built with Go 1.27, `null` too, read as zero; from Go 1.28 `null` is no key | Without a `+`, leading zeros or `-0`: `+7` and `07` read as `7`, and on Go 1.27 `null` as `0` |
 | A type with `UnmarshalText`, or with `AppendText` or `MarshalText` on its value | What `encoding/json` reads through the method or the kind | What `encoding/json` writes: `AppendText`, else `MarshalText`, of a value that has it (a string kind's own text whatever its methods), otherwise the kind's text |
 | Float kind | Numbers `encoding/json` reads | Their shortest form: `1.50` reads as `1.5` |
 | `any` | Every name, as a string | The name |

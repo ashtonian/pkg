@@ -233,6 +233,7 @@ The standard library only, Go 1.27 or later. There are no external services.
 | `tag_spelling.go` | `MisspeltTagKey`: the known tag key a misspelt one means; `Shape.MisspeltTagKeys` and `TagMisspelling`: every misspelling a struct's declarations carry |
 | `shape.go` | Compilation: the raw type graph, field rules, inlining, name resolution, the view pass and `Declarations` |
 | `json_key.go` | JSON map-key rules: `Shape.JSONKey`, `IsCanonicalJSONKey` and `CheckJSONKey` |
+| `json_go127.go`, `json_go128.go` | The `encoding/json` rules Go 1.27 and Go 1.28 differ on, one release's in each file; a build constraint takes the file of the Go that compiles the package |
 | `json_methods.go` | The methods `encoding/json` calls on a type that codes itself, matched without importing `encoding/json/v2`, and the unexported embedded structs `WithJSONFields` drops for them |
 | `schema.go` | `Schema`, `At`, path resolution and cached root-field accessors |
 | `route.go` | Static routes for paths of struct fields and pointers |

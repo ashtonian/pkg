@@ -13,10 +13,10 @@ import (
 
 // jsonKeyRule is how encoding/json reads a member name into a map key of one
 // type and writes the key back, decided when the type's shape is built.
-// encoding/json is Go 1.27's as Go builds it by default, on
-// encoding/json/v2: under GOEXPERIMENT=nojsonv2 the older implementation
-// refuses float and pointer keys and the name "null", which these rules
-// read.
+// encoding/json is that of the Go that builds the package, as Go builds it
+// by default, on encoding/json/v2: under GOEXPERIMENT=nojsonv2 the older
+// implementation refuses float, pointer and empty interface keys, which
+// these rules read, and on Go 1.27 the name "null", which they read there.
 type jsonKeyRule uint8
 
 const (
@@ -108,8 +108,8 @@ func implementsText(t, iface reflect.Type) bool {
 // JSONKey reads name, a member name as a decoder reads it, into a key of a
 // map whose key type is s's type, as encoding/json reads one, and returns the
 // key and its canonical text: the member name encoding/json writes for that
-// key. The reference is Go 1.27's encoding/json, built on encoding/json/v2;
-// the rules per key type are tabled at
+// key. The reference is the encoding/json of the Go that builds the program,
+// built on encoding/json/v2; the rules per key type are tabled at
 // https://github.com/ashtonian/pkg/blob/main/gowalker/docs/api.md#json-map-keys.
 // ok is false when encoding/json reads no key from name or writes no name
 // for the key it reads: for a type it refuses ([Shape.CheckJSONKey]), or a
@@ -118,12 +118,12 @@ func implementsText(t, iface reflect.Type) bool {
 // A string kind is its own text; a name that still holds invalid UTF-8 is
 // read as decoding replaces it, each invalid byte with U+FFFD. An integer
 // kind reads base-10 text, leading zeros and, for a signed kind, a sign
-// included, and "null" as its zero, as encoding/json reads a JSON null into
-// an integer; it writes the key without any of them. Any other key type, a
-// string or integer with AppendText, MarshalText or UnmarshalText included,
-// is read and written by encoding/json itself, which allocates on each
-// call. JSON methods play no part: encoding/json does not call them on a
-// key.
+// included, and writes the key without any of them. Built with Go 1.27 it
+// also reads "null", as the key's zero; from Go 1.28 "null" is no key. Any
+// other key type, a string or integer with AppendText, MarshalText or
+// UnmarshalText included, is read and written by encoding/json itself,
+// which allocates on each call. JSON methods play no part: encoding/json
+// does not call them on a key.
 func (s *Shape) JSONKey(name string) (key reflect.Value, canonical string, ok bool) {
 	switch s.jsonKey {
 	case jsonKeyRefused:
@@ -138,7 +138,7 @@ func (s *Shape) JSONKey(name string) (key reflect.Value, canonical string, ok bo
 		return key, name, true
 	case jsonKeySigned:
 		key = reflect.New(s.typ).Elem()
-		if name == "null" {
+		if jsonReadsNullIntegerKey && name == "null" {
 			return key, "0", true
 		}
 		n, err := strconv.ParseInt(name, 10, 64)
@@ -150,7 +150,7 @@ func (s *Shape) JSONKey(name string) (key reflect.Value, canonical string, ok bo
 		return key, canonical, true
 	case jsonKeyUnsigned:
 		key = reflect.New(s.typ).Elem()
-		if name == "null" {
+		if jsonReadsNullIntegerKey && name == "null" {
 			return key, "0", true
 		}
 		n, err := strconv.ParseUint(name, 10, 64)
