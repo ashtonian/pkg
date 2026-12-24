@@ -32,6 +32,7 @@
   "httpx/codec/msgpack": {"go_blocks": true},
   "httpx/codec/proto": {"go_blocks": true},
   "httpx/compress/brotli": {"go_blocks": true},
+  "httpx/metrics/prometheus": {"go_blocks": true},
   "httpx/examples/gin": {"go_blocks": true},
   "httpx/examples/tracing": {"go_blocks": true},
   "httpx/internal/bench": {"go_blocks": true}

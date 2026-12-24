@@ -11,6 +11,7 @@ use (
 	./httpx/codec/msgpack
 	./httpx/codec/proto
 	./httpx/compress/brotli
+	./httpx/metrics/prometheus
 	./httpx/oauth2
 	./onepassword
 	./process

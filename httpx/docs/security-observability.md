@@ -176,6 +176,13 @@ tracks counts atomically; `LatencyHook` keeps running aggregates and a
 bounded recent-sample window; `MultiHook` fans out. Export these to your
 preferred metrics system.
 
+For Prometheus, the [metrics/prometheus](../metrics/prometheus/README.md)
+module is that export: a `MetricsHook` that registers counters, gauges and a
+duration histogram, all named `httpx_…`, on a registry you give it. Every
+label value comes from a fixed set, and the origin is a label only through a
+function that maps it to a set you bound. Its README lists the metrics, the
+labels and what to check when one moves.
+
 Every hook method is a plain call on the request that caused the event. A
 hook that blocks holds that request, and one that panics takes it down;
 nothing recovers it.
