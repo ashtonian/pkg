@@ -6,8 +6,8 @@
 
 All decorators accept a base `http.RoundTripper`, return a transport plus an
 error, and work as `http.Client.Transport`. They do not require a new request
-or response type. Use them individually or combine their `With*T`
-functions (or a custom `TransportFunc`) with `NewChain(...).Build(base)`; the first layer is innermost.
+or response type. Use one, or nest several: the result of one is the base of
+the next, so the first built is innermost.
 
 | Constructor | Behavior | Options |
 |---|---|---|
@@ -32,7 +32,7 @@ transports. See [composition](composition.md) for ordering and shutdown.
 
 ## Configuration
 
-Constructors validate durations, counts, levels, thresholds and required providers, returning errors that wrap `ErrInvalidConfig`. Individual transport constructors reject nil bases. `Chain.Build(nil)` and `Chain.Client(nil, timeout)` instead construct the default base transport. Logging and metrics hooks may be nil to disable their output. `MustNewStandard` panics instead and is meant only for literal options.
+Constructors validate durations, counts, levels, thresholds and required providers, returning errors that wrap `ErrInvalidConfig`. Transport constructors reject a base that is nil or an interface holding a nil pointer; `NewClient` and `NewStandard` construct the default base transport when `WithTransport` is not given. Logging and metrics hooks may be nil to disable their output. `MustNewStandard` panics instead and is meant only for literal options.
 
 ### Client
 
@@ -66,29 +66,6 @@ hedging delay. Origin-specific authentication bindings still accumulate.
 **Migration:** Code that relied on a second call replacing a whole group
 should remove the first call or explicitly reset its settings. An empty
 `WithRetry()`, for example, preserves earlier retry options.
-
-### Preset chains
-
-Each preset is a `Chain` in `NewClient`'s order, innermost layer first; an
-option not listed keeps its default. `Append` adds layers outside a preset and
-`Prepend` inside it; both return a new chain.
-
-- `DefaultChain()`: compression; a circuit breaker with its defaults (opens
-  after 5 consecutive failures, for 30 s); retry with 3 attempts. The breaker
-  sits inside retry, so it counts every attempt.
-- `ResilientChain()`: compression; a circuit breaker that opens after 3
-  consecutive failures, for 1 minute; a limiter of 50 in-flight requests;
-  retry with 5 attempts and 100 ms to 30 s backoff, doubling; a cache on a
-  default `MemoryCache` with `WithStaleIfError(10 * time.Minute)`. Every
-  attempt passes the breaker and holds a limiter slot, and the cache answers,
-  stale if need be, while the breaker is open. Build it with a `Lifecycle` to
-  stop the cache's background revalidations.
-- `APIClientChain()`: compression; retry with 3 attempts; a cache on a default
-  `MemoryCache`. Retry sits inside the cache, so a hit is never retried and a
-  miss is. Build it with a `Lifecycle` as well.
-
-None of them is `NewStandard`, which adds no breaker or cache and sets a
-9-second attempt timeout and a 30-second client timeout.
 
 ### Base transport
 
@@ -365,10 +342,9 @@ that is separate from retrying the current call.
 
 - `NewClient(opts...) (*http.Client, error)` — the fixed decorator stack
 - `NewStandard(opts...) (*http.Client, error)` / `MustNewStandard(opts...)` — defaults plus overrides
-- `NewChain(fns...) Chain`, `Chain.Build(base)`, `Chain.Client(base, timeout)` — explicit order, first innermost; presets `DefaultChain()`, `ResilientChain()`, `APIClientChain()`
-- `Chain.BuildWithLifecycle(l, base)`, `Chain.ClientWithLifecycle(l, base, timeout)`, `WithLifecycle(l)` — register what a build constructs with a `Lifecycle`; `(*Lifecycle).Close() error` releases it (see [lifecycle](composition.md#optional-builders-and-lifecycle))
+- `WithLifecycle(l)` — registers what `NewClient` or `NewStandard` constructs with a `Lifecycle`; `(*Lifecycle).Close() error` releases it (see [lifecycle](composition.md#optional-builders-and-lifecycle))
 - `NewBaseTransport(opts...) (*http.Transport, error)`
-- `NewCompressionTransport`, `NewCacheTransport`, `NewCircuitTransport`, `NewRetryTransport`, `NewHedgingTransport`, `NewAdaptiveHedgingTransport`, `NewLimiterTransport`, `NewRateLimitTransport`, `NewAuthTransport`, `NewTokenTransport`, `NewMetricsTransport`, `NewLoggingTransport` — one decorator each, `(base, ...) (*T, error)`
+- `NewCompressionTransport`, `NewCacheTransport`, `NewCircuitTransport`, `NewRetryTransport`, `NewHedgingTransport`, `NewAdaptiveHedgingTransport`, `NewLimiterTransport`, `NewRateLimitTransport`, `NewAuthTransport`, `NewTokenTransport`, `NewMetricsTransport`, `NewLoggingTransport` — one decorator each, `(base, ...) (*T, error)`; nest them for an order of your own
 - `NewTokenSource(token, expiry, refresh, opts...) (*RefreshingTokenSource, error)` — shared context-aware refresh
 - `NewEgressPolicy(allow ...netip.Prefix) *EgressPolicy` — immutable address policy; `Permits` and `CheckURL` inspect inputs
 - `NewMemoryCache(opts...) (*MemoryCache, error)` — bounded `CacheStore`
@@ -391,11 +367,6 @@ that is separate from retrying the current call.
 - `TransportStack(client) []http.RoundTripper` — the layers, outer to inner
 - `RegisterCodec`, `GetCodec`, `HasCodec`, `RegisteredCodecs` — keyed by exact media type, case-insensitive, parameters ignored, without the typed helpers' `+json` and `+xml` fallback; `RegisterCompressor`, `GetCompressor`, `HasCompressor`, `RegisteredEncodings` — keyed by content coding, case-insensitive, listed lowercase; an empty encoding or nil factory panics
 - `NewBufferPool(size) (*BufferPool, error)`, `DefaultBufferPool() *BufferPool`
-
-### Chain layers
-
-- `WithCompressionT`, `WithCircuitBreakerT`, `WithLimiterT`, `WithRateLimitT`, `WithRetryT`, `WithHedgingT`, `WithCacheT`, `WithTokenAuthT`, `WithAuthT`, `WithMetricsT`, `WithLoggingT` — one `TransportFunc` per layer, taking that layer's arguments and options
-- `Chain.Append(fns...)` adds layers outside a chain and `Chain.Prepend(fns...)` inside it; each returns a new chain
 
 ### Runtime state
 

@@ -25,7 +25,7 @@ type TokenTransport struct {
 
 // NewTokenTransport binds each source to a distinct HTTP(S) origin.
 func NewTokenTransport(base http.RoundTripper, bindings ...TokenBinding) (*TokenTransport, error) {
-	if base == nil || len(bindings) == 0 {
+	if isNil(base) || len(bindings) == 0 {
 		err := invalidConfig("token auth: base and bindings are required")
 		return nil, err
 	}
@@ -114,14 +114,4 @@ func WithTokenAuth(originURL string, src TokenSource) Option {
 		cfg.tokenBindings = append(cfg.tokenBindings, TokenBinding{URL: originURL, Source: src})
 	}
 	return option
-}
-
-// WithTokenAuthT adds token authentication to a custom chain. Place it outside
-// caching so the replay uses the new token's identity partition.
-func WithTokenAuthT(bindings ...TokenBinding) TransportFunc {
-	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
-		transportFunc, err := asRoundTripper(NewTokenTransport(base, bindings...))
-		return transportFunc, err
-	}
-	return transportFunc
 }

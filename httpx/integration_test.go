@@ -48,7 +48,7 @@ func (h *testLoggingHook) count() (int, int) {
 	return h.requests, h.responses
 }
 
-// TestProductionStack exercises the full transport chain against a realistic server.
+// TestProductionStack exercises the full transport stack against a realistic server.
 // All transports are configured using the With* options pattern.
 func TestProductionStack(t *testing.T) {
 	var (
@@ -414,9 +414,10 @@ func TestRetryWithCircuitBreaker(t *testing.T) {
 	}
 }
 
-// TestChainAPIIntegration verifies that the Chain API produces a fully functional
-// client with the same behavior as NewClient.
-func TestChainAPIIntegration(t *testing.T) {
+// TestConstructorsComposeInTheCallersOrder builds an order NewClient does not
+// have, with the cache inside the breaker and retry, and hands the stack to
+// NewClient.
+func TestConstructorsComposeInTheCallersOrder(t *testing.T) {
 	var requestCount atomic.Int32
 	var fail503 atomic.Bool
 	fail503.Store(true)
@@ -434,22 +435,25 @@ func TestChainAPIIntegration(t *testing.T) {
 	}))
 	defer server.Close()
 
-	chain := httpx.NewChain(
-		httpx.WithCompressionT(),
-		httpx.WithCacheT(nil),
-		httpx.WithCircuitBreakerT(httpx.WithFailureThreshold(5)),
-		httpx.WithRetryT(
-			httpx.WithMaxAttempts(3),
-			httpx.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
-		),
-		httpx.WithAuthT(server.URL, httpx.NewBearerTokenProvider("chain-token")),
-	)
-	client := must(chain.Client(nil, 30*time.Second))
+	base := must(httpx.NewBaseTransport())
+	defer base.CloseIdleConnections()
+	compressed := must(httpx.NewCompressionTransport(base))
+	cache := must(httpx.NewCacheTransport(compressed, nil))
+	defer cache.Close()
+	breaker := must(httpx.NewCircuitTransport(cache, httpx.WithFailureThreshold(5)))
+	retrying := must(httpx.NewRetryTransport(breaker,
+		httpx.WithMaxAttempts(3),
+		httpx.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
+	))
+	authed := must(httpx.NewAuthTransport(retrying,
+		httpx.AuthBinding{URL: server.URL, Provider: httpx.NewBearerTokenProvider("stack-token")},
+	))
+	client := must(httpx.NewClient(httpx.WithTransport(authed), httpx.WithTimeout(30*time.Second)))
 
 	// First request: 503 → retry → 200.
 	resp, err := client.Get(server.URL)
 	if err != nil {
-		t.Fatalf("chain request failed: %v", err)
+		t.Fatalf("request failed: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -468,7 +472,7 @@ func TestChainAPIIntegration(t *testing.T) {
 	resp2.Body.Close()
 	cacheStatus := resp2.Header.Get("Cache-Status")
 	if !strings.HasPrefix(cacheStatus, "httpx; hit") {
-		t.Error("expected a cache hit from the chain client")
+		t.Error("expected a cache hit from the stack")
 	}
 	n = requestCount.Load()
 	if n != 2 {

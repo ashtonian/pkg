@@ -3,6 +3,7 @@
 package httpx
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -167,10 +168,6 @@ func TestConstructorsRejectInvalidConfig(t *testing.T) {
 		}},
 		{"metrics nil base", func() error { _, err := NewMetricsTransport(nil, nil); return err }},
 		{"logging nil base", func() error { _, err := NewLoggingTransport(nil, nil); return err }},
-
-		{"chain nil layer", func() error { _, err := NewChain(nil).Build(base); return err }},
-		{"chain invalid layer", func() error { _, err := NewChain(WithRetryT(WithMaxAttempts(0))).Build(base); return err }},
-		{"chain negative client timeout", func() error { _, err := NewChain().Client(base, -time.Second); return err }},
 	}
 
 	for _, tt := range tests {
@@ -199,14 +196,48 @@ func TestDefaultsValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStandard defaults: %v", err)
 	}
-	for name, c := range map[string]Chain{
-		"default":   DefaultChain(),
-		"resilient": ResilientChain(),
-		"api":       APIClientChain(),
+}
+
+// A wrapper of the caller's that returns a nil *T hands the next constructor
+// an interface that is not nil. Every constructor refuses it at the build,
+// where the caller can see which layer is missing, not at the first request.
+func TestConstructorsRefuseATypedNilBase(t *testing.T) {
+	var missing http.RoundTripper = (*RetryTransport)(nil)
+	provider := NewBearerTokenProvider("t")
+	source := must(NewTokenSource("t", time.Time{}, func(context.Context) (string, time.Time, error) {
+		return "t", time.Time{}, nil
+	}))
+	defer source.Close()
+
+	for _, tt := range []struct {
+		name  string
+		build func() error
+	}{
+		{"compression", func() error { _, err := NewCompressionTransport(missing); return err }},
+		{"circuit breaker", func() error { _, err := NewCircuitTransport(missing); return err }},
+		{"limiter", func() error { _, err := NewLimiterTransport(missing, 1); return err }},
+		{"rate limit", func() error { _, err := NewRateLimitTransport(missing, 1, 1); return err }},
+		{"retry", func() error { _, err := NewRetryTransport(missing); return err }},
+		{"hedging", func() error { _, err := NewHedgingTransport(missing, time.Second); return err }},
+		{"adaptive hedging", func() error { _, err := NewAdaptiveHedgingTransport(missing, 0.95); return err }},
+		{"cache", func() error { _, err := NewCacheTransport(missing, nil); return err }},
+		{"token auth", func() error {
+			_, err := NewTokenTransport(missing, TokenBinding{URL: "https://h", Source: source})
+			return err
+		}},
+		{"auth", func() error {
+			_, err := NewAuthTransport(missing, AuthBinding{URL: "https://h", Provider: provider})
+			return err
+		}},
+		{"metrics", func() error { _, err := NewMetricsTransport(missing, nil); return err }},
+		{"logging", func() error { _, err := NewLoggingTransport(missing, nil); return err }},
+		{"client", func() error { _, err := NewClient(WithTransport(missing)); return err }},
 	} {
-		_, err = c.Build(nil)
-		if err != nil {
-			t.Errorf("%s chain: %v", name, err)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.build()
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("error %v, want ErrInvalidConfig", err)
+			}
+		})
 	}
 }

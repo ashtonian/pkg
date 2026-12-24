@@ -6,9 +6,11 @@
 // # Transports first
 //
 // [NewRetryTransport], [NewCompressionTransport] and [NewCacheTransport]
-// each wrap one http.RoundTripper. [NewChain] combines layers into another
-// RoundTripper; the first layer listed is innermost. Assign the result to
+// each wrap one http.RoundTripper, and the result of one is the base of the
+// next, so the order is the caller's. Assign the result to
 // http.Client.Transport and use http.NewRequestWithContext and client.Do.
+// [NewClient] builds the layers its options name in a fixed order, and
+// [NewStandard] is NewClient with the defaults for ordinary API calls.
 // Request contexts, cookies, redirects, status codes and streaming bodies
 // keep their standard net/http interfaces. Reuse clients and transports.
 //
@@ -95,9 +97,9 @@
 // transfers cleanup ownership; no second deferred Close is needed.
 // EOF, read error or Close releases limiter slots and hedge winner contexts.
 // Call [CacheTransport.Close] to stop background refreshes before closing
-// idle transport connections with http.Client.CloseIdleConnections. A builder
-// owns the caches and base transport it constructs: give it a [Lifecycle]
-// ([WithLifecycle], [Chain.BuildWithLifecycle]) and close that instead.
+// idle transport connections with http.Client.CloseIdleConnections. NewClient
+// and NewStandard own the cache and base transport they construct: give the
+// build a [Lifecycle] with [WithLifecycle] and close that instead.
 //
 // # Optional modules
 //

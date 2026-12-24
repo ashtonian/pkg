@@ -34,42 +34,49 @@ for the work, including any retry waits and response reads.
 
 ## Compose several behaviors
 
-`NewChain(...).Build(base)` returns a transport, not a new request API.
-The first layer listed is innermost; the last sees the request first:
+A constructor returns a transport, not a new request API, and the result of
+one is the base of the next. The first one built is innermost; the last sees
+the request first:
 
 ```go
-transport, err := httpx.NewChain(
-	httpx.WithCompressionT(),
-	httpx.WithRetryT(httpx.WithMaxAttempts(3)),
-).Build(http.DefaultTransport)
+compressed, err := httpx.NewCompressionTransport(http.DefaultTransport)
 if err != nil {
 	return err
 }
-cache, err := httpx.NewCacheTransport(transport, nil)
+retrying, err := httpx.NewRetryTransport(compressed, httpx.WithMaxAttempts(3))
 if err != nil {
 	return err
 }
-client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
-// Defers run in reverse: the cache closes before the idle connections.
-defer client.CloseIdleConnections()
+cache, err := httpx.NewCacheTransport(retrying, nil)
+if err != nil {
+	return err
+}
+// The cache is this code's to close: a Lifecycle owns only what
+// NewClient builds.
 defer func() { err = errors.Join(err, cache.Close()) }()
+client, err := httpx.NewClient(
+	httpx.WithTransport(cache),
+	httpx.WithTimeout(10*time.Second),
+)
 ```
 
 The request travels through cache → retry → compression → your transport.
 A fresh hit skips the network; revalidation passes through retry and
 compression; the cache retains the decoded response. Keeping the cache
-handle makes `cache.Close()` explicit at shutdown. The
-[quick start](../examples/quickstart/main.go) includes the complete lifecycle.
+handle makes `cache.Close()` explicit at shutdown.
 
-You can insert any compatible decorator as a `TransportFunc`, or wrap the
-result yourself. A decorator must return a usable transport: one returning
-`nil`, or an interface holding a nil pointer, fails `Build` and
-`Chain.Client` with `ErrInvalidConfig` naming the layer's index, before any
-request, rather than letting the client fall back to `http.DefaultTransport`.
-`Build(nil)` constructs a tuned `NewBaseTransport`.
-`Chain.Client(base, timeout)` is an optional shorthand for putting the built
-transport on a new `http.Client`; its timeout is explicit, and zero disables
-the client-wide timeout.
+`NewClient` with `WithTransport` and no layer options puts the stack on a new
+client as it is: it sets the timeout, 30 seconds unless `WithTimeout` says
+otherwise, and installs `CheckQueryRedirect`. To keep an existing client's
+settings, assign the stack to a copy of that client as the first section
+shows. A client you make yourself needs
+`CheckRedirect: httpx.CheckQueryRedirect` for [QUERY redirects](requests.md#query-redirects).
+
+Your own decorator goes between two constructors: any `http.RoundTripper`
+that wraps the one before it. A constructor refuses a base that is nil, or
+an interface holding a nil pointer, with `ErrInvalidConfig` naming the
+layer, before any request. A wrapper that returns a nil `*T` is caught there
+rather than at the first request.
 
 ## Layer order
 
@@ -106,11 +113,6 @@ that client through the same token source.
 | Cache inside breaker | An open breaker can block a usable hit |
 | Cache outside auth | Identity can be captured before credentials are applied |
 
-Preset chains have distinct defaults: `DefaultChain` includes compression,
-a breaker and retry; `APIClientChain` includes compression, retry and cache;
-`ResilientChain` adds a limiter and stale-if-error caching with more attempts.
-They are not aliases for `NewStandard`. See [preset chains](reference.md#preset-chains).
-
 ## Optional builders and lifecycle
 
 With `NewClient` or `NewStandard`, `WithTransport(rt)` replaces the base while
@@ -125,25 +127,23 @@ Every built-in decorator forwards `CloseIdleConnections` and exposes
 `Unwrap`. A cache also needs closing to stop background refreshes; closing
 idle connections alone does not stop them. A builder owns what it constructs
 and registers it with a `Lifecycle` you supply: `WithLifecycle(&life)` for
-`NewClient`, `NewStandard` and `MustNewStandard`, or
-`Chain.BuildWithLifecycle(&life, base)` / `Chain.ClientWithLifecycle(&life, base, timeout)`.
-`life.Close()` releases it at shutdown:
+`NewClient`, `NewStandard` and `MustNewStandard`. `life.Close()` releases it
+at shutdown:
 
 | Resource | Owner | Released by |
 |---|---|---|
-| Cache from `WithCache`, or returned to a chain by a `WithCacheT` layer | The build | `Lifecycle.Close`: cancels its refreshes and waits for them |
-| Base the builder constructs (no `WithTransport`; `Build(nil)`) | The build | `Lifecycle.Close`: closes its idle connections, after the caches |
-| Base passed to `WithTransport`, `Build` or `Client` | Caller | Caller; `client.CloseIdleConnections()` still reaches it |
-| `CacheStore` passed to `WithCache` or `WithCacheT` | Caller | Caller |
+| Cache from `WithCache` | The build | `Lifecycle.Close`: cancels its refreshes and waits for them |
+| Base the builder constructs (no `WithTransport`) | The build | `Lifecycle.Close`: closes its idle connections, after the cache |
+| Base passed to `WithTransport` | Caller | Caller; `client.CloseIdleConnections()` still reaches it |
+| `CacheStore` passed to `WithCache` | Caller | Caller |
 | `TokenSource` or `AuthProvider` | Caller (borrowed) | Its owner, for example `RefreshingTokenSource.Close()` |
-| A transport from a `New*Transport` constructor, or one a custom `TransportFunc` constructs | Caller | Its own `Close`, if it has one |
+| A transport from a `New*Transport` constructor, `NewCacheTransport` included | Caller | Its own `Close`, if it has one |
 
 Ownership follows construction, not reachability: a `Lifecycle` never closes a
 layer it can only reach through `Unwrap`. One `Lifecycle` can own several
 clients. `Close` is idempotent and safe for concurrent use; it stops builds
-newest first and each build's caches outermost first, every call returns once
-they have stopped, and a later build given the closed `Lifecycle` fails with
-`ErrInvalidConfig`. Close it after the
+newest first, every call returns once they have stopped, and a later build
+given the closed `Lifecycle` fails with `ErrInvalidConfig`. Close it after the
 clients' callers stop: the clients still answer requests, but their caches no
 longer refresh in the background.
 
@@ -156,6 +156,7 @@ transport that ignores cancellation can prevent background cleanup from
 finishing.
 
 `TransportStack(client)` inspects layers outermost first. `NewClient`
-threads a configured metrics hook into retry/cache; a custom chain needs
-`WithRetryHook` and `WithCacheHook` explicitly. Per-layer hooks override
-client-wide forwarding.
+hands a configured metrics hook to every layer it builds; a stack built from
+constructors passes the hook to each layer's own option, such as
+`WithRetryHook` and `WithCacheHook`. Per-layer hooks override client-wide
+forwarding.

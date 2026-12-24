@@ -20,7 +20,7 @@ type LimiterOption func(*LimiterTransport)
 
 // NewLimiterTransport creates a new concurrency limiter transport.
 func NewLimiterTransport(base http.RoundTripper, maxConcurrent int, opts ...LimiterOption) (*LimiterTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("limiter: base transport is nil")
 		return nil, err
 	}

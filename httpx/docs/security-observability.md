@@ -160,8 +160,8 @@ receives every other layer's events as well:
   that the origin's [retry budget](resilience.md#retry-budgets) did not
   allow, so it was not sent.
 
-The client builder's `WithMetrics` hands the hook to every layer. In an
-explicit chain, pass it to each layer's own option: `WithRetryHook`,
+The client builder's `WithMetrics` hands the hook to every layer. For a
+stack built from constructors, pass it to each layer's own option: `WithRetryHook`,
 `WithCacheHook`, `WithCircuitHook`, `WithLimiterHook`, `WithRateLimitHook`
 and `WithHedgingHook`.
 

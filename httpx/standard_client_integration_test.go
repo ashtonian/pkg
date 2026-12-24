@@ -100,10 +100,13 @@ func TestComposeExistingStandardClient(t *testing.T) {
 			return nil
 		},
 	}
-	transport, err := httpx.NewChain(
-		httpx.WithCompressionT(),
-		httpx.WithRetryT(httpx.WithMaxAttempts(3), httpx.WithBackoff(time.Millisecond, time.Millisecond, 1)),
-	).Build(existing.Transport)
+	compressed, err := httpx.NewCompressionTransport(existing.Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, err := httpx.NewRetryTransport(compressed,
+		httpx.WithMaxAttempts(3), httpx.WithBackoff(time.Millisecond, time.Millisecond, 1),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,9 +171,11 @@ func TestComposePreservesClientTimeout(t *testing.T) {
 	defer srv.Close()
 	existing := &http.Client{Transport: srv.Client().Transport, Timeout: 50 * time.Millisecond}
 	client := *existing
-	transport, err := httpx.NewChain(
-		httpx.WithCompressionT(), httpx.WithRetryT(httpx.WithMaxAttempts(3)),
-	).Build(existing.Transport)
+	compressed, err := httpx.NewCompressionTransport(existing.Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, err := httpx.NewRetryTransport(compressed, httpx.WithMaxAttempts(3))
 	if err != nil {
 		t.Fatal(err)
 	}
