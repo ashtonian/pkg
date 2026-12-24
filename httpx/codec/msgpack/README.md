@@ -30,12 +30,11 @@ go get github.com/ashtonian/pkg/httpx/codec/msgpack
 
 ## Which package to import
 
-- `httpx/codec/msgpack`, for HTTP requests and responses. Importing it registers
-  `Codec` with httpx, whose typed helpers then list `application/msgpack` in the
-  `Accept` header they send, in the whole program.
+- `httpx/codec/msgpack`, for HTTP requests and responses. Its codecs are
+  values you pass: importing the package changes no request. A typed helper
+  lists `application/msgpack` in `Accept` only on a call that selects a codec.
 - `httpx/codec/msgpack/native`, for native MessagePack from anywhere else.
-  Importing it registers nothing and links no httpx code, so the program's
-  HTTP requests stay as they are.
+  It links no httpx code.
 
 ```go
 var event Event
@@ -75,20 +74,18 @@ if resp.StatusCode != http.StatusOK {
 ### Choose the codec per call
 
 `httpx.WithResponseCodecs` picks one call's decoders and the `Accept` it
-sends. Without it, the call accepts every registered codec, and JSON is
-listed before MessagePack with equal weight. Select `NativeCodec` on the
-endpoints of a native peer:
+sends, in the order given and with equal weight. Without it, the call accepts
+JSON and XML and a MessagePack response is `httpx.ErrNoCodec`. Select
+`NativeCodec` on the endpoints of a native peer:
 
 ```go
 attachment, resp, err := httpx.Get[Attachment](ctx, client, endpoint,
 	httpx.WithResponseCodecs(msgpack.NativeCodec))
 ```
 
-To use the native model for every typed MessagePack response instead, call
-`httpx.RegisterCodec(msgpack.NativeCodec)` at startup. Both codecs use
-`application/msgpack`, so every endpoint in the program must then speak the
-native model. Direct calls to `Codec` or `NativeCodec` do not depend on which
-one is registered.
+The option is a value. To give every call of one client the same codecs,
+build it once where the client is built and pass it to each call. Both codecs
+use `application/msgpack`, so one selection holds one of them.
 
 ### Data models
 
@@ -182,8 +179,8 @@ itself: the library recurses until the stack overflows, which ends the process.
 
 - [Requests and responses](../../docs/requests.md#choose-the-response-codecs):
   codec selection and the typed helpers.
-- [Compression and codecs](../../docs/codecs-compression.md): the codec
-  registry and its process-wide effect.
+- [Compression and codecs](../../docs/codecs-compression.md): the built-in
+  codecs and how a call selects others.
 - [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/msgpack#pkg-examples):
   the examples with their servers.
 
@@ -191,9 +188,9 @@ itself: the library recurses until the stack overflows, which ends the process.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `Codec` | `httpx.Codec` | registered on import | JSON tags, field selection, omission rules and JSON or text marshal methods |
-| `NativeCodec` | `httpx.Codec` | not registered | Native MessagePack tags, binary values, extensions and marshal methods |
-| `httpx.WithResponseCodecs(codecs...)` | decode option | every registered codec | One call's `Accept` and response decoders |
+| `Codec` | `httpx.Codec` | not selected | JSON tags, field selection, omission rules and JSON or text marshal methods |
+| `NativeCodec` | `httpx.Codec` | not selected | Native MessagePack tags, binary values, extensions and marshal methods |
+| `httpx.WithResponseCodecs(codecs...)` | decode option | JSON and XML | One call's `Accept` and response decoders |
 | `httpx.WithMaxResponseBytes(n)` | `int64` | 10 MiB | A typed helper's read bound; direct codec calls get the caller's bytes |
 
 `native.Marshal(v)` is the library's `msgpack.Marshal`, and
@@ -262,7 +259,7 @@ They do not cover:
 
 ## Dependencies
 
-- `github.com/ashtonian/pkg/httpx`: the codec interface, registry and typed
+- `github.com/ashtonian/pkg/httpx`: the codec interface and the typed
   helpers, at the version `go.mod` requires. `native` does not import it.
 - `github.com/vmihailenco/msgpack/v5` v5.4.1: the wire encoding and the
   native model.
@@ -284,7 +281,7 @@ test lanes.
 
 | File | Responsibility |
 |---|---|
-| `msgpack.go` | `Codec`, `NativeCodec` and default registration |
+| `msgpack.go` | `Codec` and `NativeCodec` |
 | `jsonmodel.go` | JSON-model transcoding and wire validation |
 | `native/native.go` | `Marshal`, and `Unmarshal` through the bounded reader with panics recovered |
 | `internal/limit/limit.go` | The nesting bound both codecs share |

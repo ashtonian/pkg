@@ -17,13 +17,6 @@ type testUser struct {
 	Name string `msgpack:"name"`
 }
 
-func TestMsgpackRegistered(t *testing.T) {
-	// The init() function should have registered msgpack
-	if !httpx.HasCodec(httpx.ContentTypeMsgpack) {
-		t.Error("expected msgpack to be registered")
-	}
-}
-
 func TestMsgpackCodec(t *testing.T) {
 	user := testUser{ID: 1, Name: "John"}
 

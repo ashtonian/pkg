@@ -56,8 +56,8 @@ while IFS=$'\t' read -r module version source; do
     go vet -tags=integration "$module/..."
     go test -tags=integration -count=1 "$module/..."
     if [[ $module == "$httpx_module/codec/msgpack" ]]; then
-      # Importing native must not register a codec with httpx, as importing
-      # its parent does.
+      # native decodes MessagePack for programs that make no HTTP requests,
+      # so it must link neither httpx nor its parent.
       go list -deps "$module/native" |
         awk -v httpx="$httpx_module" -v parent="$module" '$0 == httpx || $0 == parent {print "native imports " $0 > "/dev/stderr"; bad=1} END {exit bad}'
     fi
