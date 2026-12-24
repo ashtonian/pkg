@@ -63,7 +63,7 @@ type LoggingOption func(*LoggingTransport)
 // NewLoggingTransport creates a new logging transport. A nil hook logs
 // nothing.
 func NewLoggingTransport(base http.RoundTripper, hook LoggingHook, opts ...LoggingOption) (*LoggingTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("logging: base transport is nil")
 		return nil, err
 	}

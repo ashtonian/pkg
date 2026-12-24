@@ -32,8 +32,8 @@ var (
 	ErrNoCodec = errors.New("httpx: no codec registered for content type")
 
 	// ErrInvalidConfig is wrapped by every construction-time validation
-	// failure returned from NewClient, NewStandard, NewBaseTransport, the
-	// New*Transport constructors and Chain.Build.
+	// failure returned from NewClient, NewStandard, NewBaseTransport and the
+	// New*Transport constructors.
 	ErrInvalidConfig = errors.New("httpx: invalid configuration")
 )
 

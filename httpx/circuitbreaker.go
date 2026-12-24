@@ -115,7 +115,7 @@ type CircuitOption func(*CircuitTransport)
 // admission layers outside the breaker to keep their refusals out of these
 // outcomes.
 func NewCircuitTransport(base http.RoundTripper, opts ...CircuitOption) (*CircuitTransport, error) {
-	if base == nil {
+	if isNil(base) {
 		err := invalidConfig("circuit breaker: base transport is nil")
 		return nil, err
 	}

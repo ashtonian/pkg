@@ -4,8 +4,8 @@
 
 `NewTokenSource` supplies a bearer token and serializes refresh callbacks.
 `NewTokenTransport` binds sources to origins and replays an explicitly rejected
-request once. `WithTokenAuth` and `WithTokenAuthT` add the same transport through
-the client and chain builders.
+request once. `WithTokenAuth` adds the same transport through the client
+builders.
 
 Use a token source for a token that expires. `NewBearerTokenProvider` with
 `WithAuth` sends one fixed token and never refreshes it; it and the basic and
@@ -62,7 +62,7 @@ first use. Once a nonempty token is installed, normal expiry rules apply.
 A `TokenBinding` may also provide `InitialAuth`, for example
 `httpx.NewAPIKeyProvider("initial-key")`. It runs only when `Token` returns an
 empty token without an error, under the same origin and effective-Host binding.
-Use `NewTokenTransport` or `WithTokenAuthT` to supply this binding. The provider
+Use `NewTokenTransport` to supply this binding. The provider
 is borrowed and must be safe for concurrent use. With no initial provider, an
 empty token leaves the request's existing headers unchanged.
 
@@ -119,7 +119,7 @@ POST/PATCH without an idempotency key. This is distinct from retrying an
 ambiguous network failure; use it only with APIs whose 401 rejects the operation.
 Retry and hedging retain their own replay contracts.
 
-Place token auth outside cache in a custom chain so the current bearer token
+Place token auth outside cache in an order of your own so the current bearer token
 partitions the cache before lookup. A replay after rotation gets the new token's
 partition. `NewClient` chooses that order. Each rotation therefore starts a
 cold partition: entries stored under the old token are never read again and
