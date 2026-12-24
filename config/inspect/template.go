@@ -23,8 +23,8 @@ import (
 // default is commented out with its printable example, if any; a sensitive key
 // and a default [config.Field.PrintableDefault] withholds have no value. A map or
 // list with no default is commented out with one example entry built from its
-// element's defaults. A struct with no key to set is commented out whole,
-// since an empty one would load as null over its defaults.
+// element's defaults. A struct with no key to set is commented out whole: with
+// every key beneath it commented, it would set nothing.
 //
 // Loading the file gives the same config as loading no source at all, and
 // strict keys accept it. [WithFormat] selects FormatYAML (the default) or

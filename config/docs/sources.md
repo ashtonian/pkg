@@ -2,6 +2,7 @@
 
 [Documentation](README.md) · [Quick start](../README.md#quick-start) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
 
+- [Empty YAML values](#empty-yaml-values)
 - [Shadowed inputs](#shadowed-inputs)
 - [Code defaults](#code-defaults)
 - [Any koanf provider](#any-koanf-provider)
@@ -22,7 +23,7 @@ Highest wins:
 
 Each file takes the parser registered for the longest suffix of its name, ignoring case: `.yaml` and `.yml` are YAML, `.json` is JSON, and any other file is YAML. `WithFileParser(".toml", toml.Parser())` adds a format, so `config.yaml`, `overrides.json` and `local.toml` load together; `WithFileParser("", p)` changes the parser for every file no other suffix matches. JSON is strict: one object per file, integers within int64/uint64 kept exact (larger integer literals fail), a key set twice in one object an error.
 
-A YAML config file is one document. A leading `---`, a trailing `...` and comments around them are part of it; anything after a second `---`, or after `...`, fails the load with `ErrFileParse` at its line, even an empty document, rather than being dropped. To layer settings, give each document its own file and list them in `WithFiles`. An empty file, or one of comments alone, sets nothing. A top-level key that begins with `x-` can hold an anchor other keys refer to ([top-level `x-` keys](schema.md#top-level-x--keys)). A koanf parser registered for `.yaml` decides this for itself.
+A YAML config file is one document. A leading `---`, a trailing `...` and comments around them are part of it; anything after a second `---`, or after `...`, fails the load with `ErrFileParse` at its line, even an empty document, rather than being dropped. To layer settings, give each document its own file and list them in `WithFiles`. An empty file, or one of comments alone, sets nothing, and neither does [a key with nothing after it](#empty-yaml-values). A top-level key that begins with `x-` can hold an anchor other keys refer to ([top-level `x-` keys](schema.md#top-level-x--keys)). A koanf parser registered for `.yaml` decides this for itself.
 
 A file with no parser for its suffix loads when it is YAML. When it does not parse, the error says why YAML was tried: `c.toml does not parse at line 1 (…); it was read as YAML: no parser is registered for .toml (see WithFileParser)`. Once a parser is registered for `""`, the error leaves that out.
 
@@ -32,9 +33,27 @@ An optional file may be absent, but one that exists and cannot be read or parsed
 
 Keys match fields in any letter case, as decoding does, and each source's keys are respelled as the fields are before the merge — so precedence holds whatever case a source used. A source that spells one field two ways (`port` and `Port`) fails the load.
 
+## Empty YAML values
+
+In a YAML file, a key with nothing after it sets nothing, at any depth, so commenting out the last line of a section leaves the section's defaults in force:
+
+```yaml
+port:          # not set: the default, or a lower source's value, stays
+db:            # not set: every key beneath it is commented out
+  # host: db.example.com
+cache: null    # set: the zero value, with nothing beneath it
+```
+
+- **Empty is not written.** `port:`, and an alias of an anchor with nothing after it, are in no provenance, shadowed-input or unknown-key report. A key the file sets twice is still an error when one of the two is empty.
+- **A written null clears.** `null`, `~` and `!!null` set the zero value and drop what the lower sources set beneath the key. `""` is empty text and `{}` an empty section, which keeps its defaults.
+- **In a map**, an entry with nothing after its key does not exist. `{}` makes one that takes its [element's defaults](schema.md#defining-a-config).
+- **In a list**, `-` with nothing after it is a null element, since dropping it would renumber the ones after it.
+
+JSON has no empty value. A koanf parser from `WithFileParser` returns its own map, and a null in it clears.
+
 ## Shadowed inputs
 
-A key that two sources set takes the higher one's value, so the lower one's input is *shadowed*: it cannot take effect while the higher source sets the key. Maps merge key by key, so `APP_DB_HOST` shadows a file's `db.host` and leaves the rest of its `db` in force; any other value — a scalar, a list, `null` — replaces everything the lower source set beneath its key.
+A key that two sources set takes the higher one's value, so the lower one's input is *shadowed*: it cannot take effect while the higher source sets the key. Maps merge key by key, so `APP_DB_HOST` shadows a file's `db.host` and leaves the rest of its `db` in force; any other value — a scalar, a list, a written `null` — replaces everything the lower source set beneath its key.
 
 | Where | What it lists |
 |---|---|
@@ -75,7 +94,7 @@ Bridging a provider's watch to a reloader is one call — `p.Watch(func(_ any, e
 
 A provider that returns keys, `WithDefaults` and `SetDefaults` may hold typed Go values as well as the text a file or variable sets. A typed `netip.Addr`, `time.Time`, `*url.URL` or `*time.Location` loads whole, alone or in a section, list, array or map, and a field of interface type receives the value itself. The load copies what it merges, so a provider may return the same map on every read. The copy shares what a value keeps behind unexported fields, as a `*big.Int` keeps its digits: replace such a value in a loaded config instead of changing it in place, which would change later loads too. A section that has keys merges by them: its exported fields load, and unexported state beside them does not. A struct set for a field of a different struct type that reads text, such as a `netip.Prefix` for a type embedding one, gets there through its `MarshalText`; an error from that fails the load with `ErrValidation`, naming the key. From a provider or `WithDefaults`, a typed map or section still replaces what the layers beneath it set, and a nil list stays nil. A higher source that sets keys beneath it then sets one key of it as it sets one key of a nested map: a file's `addresses: {first: {port: 9}}` over a default `map[string]Server` changes that one port, and every other entry and field keeps its value. So does an environment variable naming a key beneath it (`APP_ADDRESSES_FIRST_PORT`), an override provider's `map[string]any`, a stored entry, a flag that sets one field of a section, and a key edit. A typed value replaces it whole instead, as it replaces any layer beneath it — a higher provider's typed map or section, a flag that sets a whole map ([kongprovider](../kongprovider) hands on Kong's typed map) — and so does a variable that sets the whole map (`APP_LABELS=team=core`). A `json.Number`, which a JSON decoder with `UseNumber` returns so large integers keep every digit, decodes as the number it holds wherever a number or a bool belongs, so it loads or is refused [as a file's number is](schema.md#decoding-and-unknown-keys), and as its text into anything else.
 
-A higher source can add entries to such a map and change them, but not remove one: an entry it sets to `null` keeps its key, holding the element's zero value. To let a higher source narrow a default, such as an allow-list `map[string]bool{"*": true}`, give the default as a list, which a higher source replaces whole; have the program treat an entry's zero value (`"*": false`) as absent; or set the map to `null` in one source and to the narrowed map in a source above it. Only a map keyed by `string` or by a predeclared integer type merges this way. A map keyed by a named type — `slog.Level`, `time.Duration`, or a string or integer type of your own — is the exception: a decode hook of yours can read such a key its own way, which no text written for it would survive, so it keeps its own keys, and a higher source replaces it whole. Its entries are named, and keys beneath them reached, by their keys' text all the same (see [map entries](schema.md#map-entries)). A map `SetDefaults` sets follows the [code defaults](#code-defaults) rules instead: one keyed by a named string type that only adds to its tag's entries merges entry by entry.
+A higher source can add entries to such a map and change them, but not remove one: an entry it sets to `null` keeps its key, holding the element's zero value, and one it leaves empty changes nothing. To let a higher source narrow a default, such as an allow-list `map[string]bool{"*": true}`, give the default as a list, which a higher source replaces whole; have the program treat an entry's zero value (`"*": false`) as absent; or set the map to `null` in one source and to the narrowed map in a source above it. Only a map keyed by `string` or by a predeclared integer type merges this way. A map keyed by a named type — `slog.Level`, `time.Duration`, or a string or integer type of your own — is the exception: a decode hook of yours can read such a key its own way, which no text written for it would survive, so it keeps its own keys, and a higher source replaces it whole. Its entries are named, and keys beneath them reached, by their keys' text all the same (see [map entries](schema.md#map-entries)). A map `SetDefaults` sets follows the [code defaults](#code-defaults) rules instead: one keyed by a named string type that only adds to its tag's entries merges entry by entry.
 
 A provider whose `Read` returns a copy made with koanf's `maps.Copy` has lost a value such as a `netip.Addr` before the load reads it: that copy keeps a struct only by its exported fields, unless it knows the type, as it knows `time.Time`. `confmap.Provider` makes it when it is built. Return the map as built, or use `NewMapProvider`, which copies without the loss.
 
@@ -122,7 +141,7 @@ func (w *Worker) SetDefaults() {
 
 A load fills a fresh value with the default tags, then calls `SetDefaults` on every `Defaulter` in it, innermost first, so `Worker`'s overrides what `QueueConfig.SetDefaults` sets, and `queue.retries` keeps its tag's `3`. What the calls change is the code-defaults layer: above the tags, below `WithDefaults`, providers, files, the environment and flags. A field `SetDefaults` leaves alone keeps its tag — `brokers.primary.user` is still `guest`. Provenance names the layer `code_defaults`. Because the values are typed Go, a misspelled field or a value of the wrong type fails to compile rather than to load.
 
-- **Pointer sections.** A nil pointer section whose type sets defaults is allocated for its `SetDefaults` and kept only if it then holds anything. Setting a section to `nil` in `SetDefaults` turns off what its tags would set, as a source's `null` does.
+- **Pointer sections.** A nil pointer section whose type sets defaults is allocated for its `SetDefaults` and kept only if it then holds anything. Setting a section to `nil` in `SetDefaults` turns off what its tags would set, as a source's written `null` does.
 - **Collections.** A map's or list's element type that is a `Defaulter` runs for every entry a source creates. The entry holds what the source wrote, then, for the fields it left out, what the element's `SetDefaults` sets, then the element's tags: a file's `routes: {a: {timeout: 1s}}` keeps its timeout and takes the rest from `Route`. A map or list `SetDefaults` itself sets merges like a source's: map entries one by one, a list whole, its elements taking their element defaults. A map keyed by a predeclared integer type, and a map keyed by `string` that drops an entry the field's `default` tag sets (`Labels` tagged `default:"a=1,b=2"` set to `{c: 3}`), replace the tag's map whole, as a typed map from `WithDefaults` does, and a higher source merges into them the same way: a file's `labels: {d: 4}` then loads `{c: 3, d: 4}`. A map keyed by a named integer type, and one keyed by a named string type that drops such an entry, replace the tag's map too, and a higher source replaces them whole, as it replaces such a map from `WithDefaults`.
 - **Embedding.** An embedded struct's `SetDefaults` is promoted as Go promotes methods: it runs as the enclosing struct's, unless the enclosing struct declares its own, which then calls the embedded one when it should run. Two embedded `Defaulter`s whose methods collide promote neither and fail with `ErrSchema`, as does a `SetDefaults` with a value receiver, which could change nothing.
 - **Values with unexported state.** A `netip.Prefix`, `[]netip.Addr` or `map[string]netip.Prefix` that `SetDefaults` sets loads as set, like a typed value from any source ([above](#any-koanf-provider)).
@@ -171,7 +190,7 @@ and every other entry, whether the defaults hold them as a typed
 beneath it: a struct and a typed map such as `map[string]int` are the whole
 section or map, as `WithDefaults` sets them, so `addresses["first"]` set to
 `Server{Port: 9}` leaves that entry's host empty. `nil` sets the zero value,
-as an explicit null from any source does. An index edits that element of
+as a null written in any source does. An index edits that element of
 the defaults' list. A key beneath a value decoded from text, such as a
 `netip.Prefix`, names nothing config reads. A key a section's
 `koanf:",remain"` field collects is a key like any other, and so is an entry

@@ -114,6 +114,10 @@
 // every map entry and slice element; an entry set to null stays null — write
 // {} for an entry that takes its defaults.
 //
+// In a YAML file, a key with nothing after it is not set, so a section whose
+// keys are all commented out keeps its defaults. A written null, as null or ~,
+// sets the zero value.
+//
 // # Pipeline
 //
 //	merge → decode, unknown keys refused → secrets (WithSecretPopulator) →
