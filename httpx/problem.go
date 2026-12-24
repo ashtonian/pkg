@@ -15,8 +15,8 @@ import (
 // ContentTypeProblemJSON is the RFC 9457 JSON problem-details media type.
 const ContentTypeProblemJSON = "application/problem+json"
 
-// ErrNotProblem means the response media type was not accepted as problem details.
-// Its body has not been read or closed.
+// ErrNotProblem is returned by DecodeProblem for a response that holds no
+// accepted problem details.
 var ErrNotProblem = errors.New("httpx: response is not problem details")
 
 // ErrProblemExtensionNotFound means a problem has no extension by that name.
@@ -235,9 +235,11 @@ func (p Problem) MarshalJSON() ([]byte, error) {
 	return buf, err
 }
 
-// WithProblemErrors makes typed request helpers return *Problem for a non-2xx
-// problem response. Other media types and HEAD responses remain caller-owned.
-// Malformed or oversized problem bodies return their decoding error instead.
+// WithProblemErrors makes the [*StatusError] a typed request helper or
+// [Delete] returns wrap the *Problem its response holds, for errors.As to
+// reach, and adds the problem media types to the automatic Accept. For a
+// malformed problem it wraps the decoding error. A response in another media
+// type, or to a HEAD, holds no problem.
 func WithProblemErrors() DecodeOption {
 	decodeOption := func(c *decodeConfig) { c.problemErrors = true }
 	return decodeOption
@@ -280,13 +282,9 @@ func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 		err := invalidConfig("DecodeProblem: response is nil")
 		return nil, err
 	}
-	mediaType, err := mediaTypeKey(resp.Header.Get("Content-Type"))
+	mediaType, err := cfg.problemMediaType(resp.Header)
 	if err != nil {
-		return nil, ErrNotProblem
-	}
-	accepted := mediaType == ContentTypeProblemJSON || slices.Contains(cfg.problemMediaTypes, mediaType)
-	if !accepted {
-		return nil, ErrNotProblem
+		return nil, err
 	}
 	if resp.Body == nil {
 		return nil, io.EOF
@@ -295,17 +293,38 @@ func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 	if err != nil {
 		return nil, err
 	}
+	problem, err := parseProblem(data, mediaType, resp.Request)
+	return problem, err
+}
+
+// problemMediaType returns a response's media type when this call accepts it
+// as problem details, and ErrNotProblem when it does not.
+func (c *decodeConfig) problemMediaType(header http.Header) (string, error) {
+	mediaType, err := mediaTypeKey(header.Get("Content-Type"))
+	if err != nil {
+		return "", ErrNotProblem
+	}
+	accepted := mediaType == ContentTypeProblemJSON || slices.Contains(c.problemMediaTypes, mediaType)
+	if !accepted {
+		return "", ErrNotProblem
+	}
+	return mediaType, nil
+}
+
+// parseProblem decodes a document of an accepted media type, resolving its
+// URIs against the URL of the request it answers, if known.
+func parseProblem(data []byte, mediaType string, req *http.Request) (*Problem, error) {
 	if mediaType == ContentTypeJSON && !isProblemDocument(data) {
 		return nil, ErrNotProblem
 	}
 	var problem Problem
-	err = json.Unmarshal(data, &problem)
+	err := json.Unmarshal(data, &problem)
 	if err != nil {
 		err = fmt.Errorf("decode problem details: %w", err)
 		return nil, err
 	}
-	if resp.Request != nil && resp.Request.URL != nil {
-		base := resolutionBase(resp.Request.URL)
+	if req != nil && req.URL != nil {
+		base := resolutionBase(req.URL)
 		for _, field := range []*string{&problem.Type, &problem.Instance} {
 			if *field == "" {
 				continue

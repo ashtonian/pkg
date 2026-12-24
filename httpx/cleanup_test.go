@@ -211,7 +211,7 @@ func TestDrainAndCloseLeavesProtocolDecisionAndTransportOwnershipWithCaller(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, response, err := Do[named](client, request)
+	response, err := client.Do(request) //nolint:bodyclose // DrainAndClose closes it
 	if err != nil || response == nil || body.reads != 0 || body.closes != 0 {
 		t.Fatalf("response=%v error=%v reads=%d closes=%d", response, err, body.reads, body.closes)
 	}

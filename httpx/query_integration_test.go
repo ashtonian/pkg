@@ -209,10 +209,10 @@ func TestQueryRedirectRefusals(t *testing.T) {
 		return http.ErrUseLastResponse
 	}
 	_, resp, err := Query[int](t.Context(), client, server.URL, struct{}{})
-	if err != nil {
-		t.Fatal(err)
+	statusErr, ok := errors.AsType[*StatusError](err)
+	if !ok || statusErr.StatusCode != http.StatusMovedPermanently || statusErr.Method != MethodQuery {
+		t.Fatalf("err = %v, want the refused redirect's *StatusError", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || !checked || resp.StatusCode != http.StatusMovedPermanently || string(body) != "redirect" {
 		t.Fatalf("policy called=%t, response=%d %q, %v", checked, resp.StatusCode, body, err)

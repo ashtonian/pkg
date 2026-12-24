@@ -76,9 +76,11 @@ only needed when you choose httpx's encoding/decoding helpers.
 JSON (`application/json`) and XML (`application/xml`) are built in. Typed
 helpers send `Accept` from the registered codecs when the request has none,
 and choose the response decoder by the `Content-Type` media type: type and
-subtype case-insensitively, parameters ignored. Select the codecs an endpoint
-uses with `WithResponseCodecs`, or set an explicit `Accept`, when the API must
-return a format the destination type can decode; see
+subtype case-insensitively, parameters ignored. A `+json` or `+xml` type
+without a codec of its own decodes as JSON or XML, as do `text/json` and
+`text/xml`. Select the codecs an endpoint uses with `WithResponseCodecs`, or
+set an explicit `Accept`, when the API must return a format the destination
+type can decode; see
 [choose the response codecs](requests.md#choose-the-response-codecs).
 
 | Format | Module | When to use |
@@ -108,10 +110,12 @@ To decode native MessagePack that does not arrive over HTTP, import
 [`codec/msgpack/native`](../codec/msgpack/README.md#which-package-to-import),
 which registers no codec.
 
-The API does not guess a vendor-specific `application/*+json` media type;
-register a codec for the exact type or explicitly call `DecodeResponse`
-with the appropriate codec. `DecodeResponse` decodes the body you supply;
-the caller decides whether that response/status has a representation.
+A vendor type such as `application/vnd.api+json` needs no codec of its own:
+the typed helpers decode it with the `application/json` one. Register a codec
+for the exact type to decode it differently; the exact type wins. `GetCodec`
+and `HasCodec` answer for the exact type only. `DecodeResponse` decodes the
+body you supply; the caller decides whether that response/status has a
+representation.
 Problem-details decoding has its own explicit media-type policy; see
 [problem details](requests.md#problem-details).
 

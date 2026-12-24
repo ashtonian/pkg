@@ -162,6 +162,8 @@ for a URL. Config redaction checks a decoder’s immediate cause before includin
 message. The overlay exempts those two type assertions from the wrapping check.
 Map key validation checks reflexivity to reject NaN and composite keys containing NaN.
 The overlay exempts its self-comparison from go-critic’s duplicate-operand check.
+httpx's typed helpers and `Delete` return a response whose body they have closed, which
+`bodyclose` cannot see. The overlay exempts their calls in httpx's tests and examples.
 The overlay enables go vet's `shadow` pass in golangci-lint: a name keeps one meaning
 in its scope, so an inner `err :=` that hides an outer `err` is reported. Name the
 inner value for its operation (`readErr`, `parseErr`) or assign to the outer one.

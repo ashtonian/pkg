@@ -79,15 +79,17 @@
 // also enables compression and retry. Other policies must be enabled.
 // Builders use [CheckQueryRedirect] for same-origin QUERY replay.
 // [Get], [Query], [Post], [Put], [Patch] and [Do] decode bounded 2xx values
-// by Content-Type. JSON and XML are built in; MessagePack and protobuf use
+// by Content-Type and return a [*StatusError] for any other status. JSON and XML are built in; MessagePack and protobuf use
 // separate modules. [WithMaxResponseBytes] defaults to 10 MiB after
 // decompression. [ReadAtMost] bounds complete reads without typed decoding.
 //
 // # Status, bodies and shutdown
 //
-// A nil error is not an HTTP success check. Inspect the response status and
-// close each response body, including one returned with a typed decode error.
-// Raw client.Do bodies remain streaming and need application-owned bounds.
+// A nil error from client.Do is not an HTTP success check: inspect the status
+// and close the body, which remains streaming and needs an application-owned
+// bound. The typed helpers and [Delete] do all three. They return a
+// [*StatusError] for a status outside 2xx that [WithAcceptedStatus] does not
+// name, and have closed the body, which resp.Body replays.
 // [DrainAndClose] explicitly bounds cleanup of a remaining body and reports
 // drain/close observations separately from application acceptance. Its caller
 // transfers cleanup ownership; no second deferred Close is needed.

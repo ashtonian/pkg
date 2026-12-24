@@ -213,10 +213,7 @@ func ExampleLifecycle() {
 		}
 		defer func() { err = errors.Join(err, background.Close()) }()
 
-		item, resp, err := httpx.Get[Item](ctx, client, endpoint)
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }()
-		}
+		item, _, err := httpx.Get[Item](ctx, client, endpoint)
 		if err != nil {
 			return err
 		}
@@ -579,15 +576,9 @@ func ExampleQuery() {
 	endpoint := server.URL
 
 	run := func(ctx context.Context) error {
-		items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }()
-		}
+		items, _, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
 		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("querying active items: HTTP %d", resp.StatusCode)
+			err = fmt.Errorf("querying active items: %w", err)
 			return err
 		}
 		fmt.Println(len(items), "active items")
@@ -627,15 +618,9 @@ func ExampleNewBody() {
 
 	run := func(ctx context.Context) error {
 		upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
-		result, resp, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }()
-		}
+		result, _, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
 		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("importing rows: HTTP %d", resp.StatusCode)
+			err = fmt.Errorf("importing rows: %w", err)
 			return err
 		}
 		fmt.Println(result.Rows, "row imported")
@@ -646,6 +631,44 @@ func ExampleNewBody() {
 		fmt.Println(err)
 	}
 	// Output: 1 row imported
+}
+
+// NewFormBody sends URL-encoded form values, and a retry replays them.
+func ExampleNewFormBody() {
+	type Token struct {
+		AccessToken string `json:"access_token"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		grant := r.PostFormValue("grant_type")
+		if grant != "client_credentials" {
+			http.Error(w, "unsupported grant", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"for %s"}`, r.PostFormValue("scope"))
+	}))
+	defer server.Close()
+	client := server.Client()
+	tokenURL := server.URL
+
+	run := func(ctx context.Context) error {
+		form := httpx.NewFormBody(url.Values{
+			"grant_type": {"client_credentials"},
+			"scope":      {"orders:read"},
+		})
+		token, _, err := httpx.Post[Token](ctx, client, tokenURL, form)
+		if err != nil {
+			err = fmt.Errorf("requesting a token: %w", err)
+			return err
+		}
+		fmt.Println(token.AccessToken)
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: for orders:read
 }
 
 // A response in a media type outside the selection fails with ErrNoCodec.
@@ -663,10 +686,7 @@ func ExampleWithResponseCodecs() {
 
 	run := func(ctx context.Context) error {
 		jsonOnly := httpx.WithResponseCodecs(httpx.JSON)
-		item, resp, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }()
-		}
+		item, _, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
 		if err != nil {
 			return err
 		}
@@ -678,8 +698,53 @@ func ExampleWithResponseCodecs() {
 	// Output: true
 }
 
-// WithProblemErrors returns an RFC 9457 problem response as a *Problem
-// error, whose extension members decode on request.
+// A status outside 2xx is a *StatusError. WithAcceptedStatus names the ones
+// the caller handles itself.
+func ExampleWithAcceptedStatus() {
+	type Item struct {
+		Name string `json:"name"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/items/2" {
+			http.Error(w, "database down", http.StatusInternalServerError)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	client := server.Client()
+
+	find := func(ctx context.Context, endpoint string) error {
+		item, resp, err := httpx.Get[Item](ctx, client, endpoint,
+			httpx.WithAcceptedStatus(http.StatusNotFound))
+		statusErr, isStatus := errors.AsType[*httpx.StatusError](err)
+		if isStatus && statusErr.StatusCode >= http.StatusInternalServerError {
+			err = fmt.Errorf("item service is down: %w", err)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			fmt.Println("no such item")
+			return nil
+		}
+		fmt.Println(item.Name)
+		return nil
+	}
+	for _, path := range []string{"/items/1", "/items/2"} {
+		err := find(context.Background(), server.URL+path)
+		if err != nil {
+			fmt.Println(err)
+		}
+	}
+	// Output:
+	// no such item
+	// item service is down: httpx: GET: HTTP 500 Internal Server Error
+}
+
+// WithProblemErrors decodes an RFC 9457 problem response into the *Problem
+// its *StatusError wraps, whose extension members decode on request.
 func ExampleWithProblemErrors() {
 	type Item struct {
 		Name string `json:"name"`
@@ -694,11 +759,8 @@ func ExampleWithProblemErrors() {
 	endpoint := server.URL
 
 	run := func(ctx context.Context) error {
-		item, resp, err := httpx.Get[Item](ctx, client, endpoint,
+		item, _, err := httpx.Get[Item](ctx, client, endpoint,
 			httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
-		if resp != nil {
-			defer func() { _ = resp.Body.Close() }()
-		}
 		problem, isProblem := errors.AsType[*httpx.Problem](err)
 		if isProblem {
 			var code string
@@ -706,7 +768,7 @@ func ExampleWithProblemErrors() {
 			if decodeErr != nil {
 				return decodeErr
 			}
-			err = fmt.Errorf("getting item (code %s, HTTP %d): %w", code, resp.StatusCode, err)
+			err = fmt.Errorf("getting item: %s (code %s): %w", problem.Title, code, err)
 			return err
 		}
 		if err != nil {
@@ -717,7 +779,7 @@ func ExampleWithProblemErrors() {
 	}
 	err := run(context.Background())
 	fmt.Println(err)
-	// Output: getting item (code locked, HTTP 409): httpx: Item is locked (status 409)
+	// Output: getting item: Item is locked (code locked): httpx: GET: HTTP 409 Conflict
 }
 
 // A retry transport sends a POST once unless the request declares it safe to

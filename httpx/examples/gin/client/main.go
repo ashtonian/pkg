@@ -281,9 +281,9 @@ func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string
 	return nil
 }
 
-// checkResponse closes every returned body, including responses returned with a
-// decoding error. HTTP status is separate from err: a non-2xx response has nil
-// err in the typed helpers and must be checked before using the decoded value.
+// checkResponse checks the status before the helper's error: the body of an
+// unexpected status says more than the error does. It closes every returned
+// body, including those returned with an error.
 func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err error) {
 	if resp == nil {
 		if requestErr != nil {
@@ -293,17 +293,14 @@ func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err e
 		return err
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
-	if requestErr != nil {
-		return requestErr
-	}
 	if resp.StatusCode != wantStatus {
 		// Bound an unexpected error body as well as successful typed responses.
 		body, readErr := httpx.ReadAtMost(resp.Body, 16<<10)
 		statusErr := fmt.Errorf("unexpected HTTP %d (want %d): %s", resp.StatusCode, wantStatus, body)
-		err = errors.Join(statusErr, readErr)
+		err = errors.Join(statusErr, requestErr, readErr)
 		return err
 	}
-	return nil
+	return requestErr
 }
 
 // testMultipleTypes shows two representations through one client. The server
@@ -412,8 +409,11 @@ func testCRUD(ctx context.Context, client *http.Client, baseURL string) error {
 	return nil
 }
 
+// readAPIError decodes the API's error from a response with the failed status
+// wantStatus. The helper's own error for that status is the expected outcome;
+// an error in reading the body shows up again when the body is read here.
 func readAPIError(resp *http.Response, requestErr error, wantStatus int) (apiErr APIError, err error) {
-	if resp == nil || requestErr != nil || resp.StatusCode != wantStatus {
+	if resp == nil || resp.StatusCode != wantStatus {
 		err = checkResponse(resp, requestErr, wantStatus)
 		return apiErr, err
 	}
@@ -429,7 +429,8 @@ func readAPIError(resp *http.Response, requestErr error, wantStatus int) (apiErr
 	return apiErr, nil
 }
 
-// Non-2xx returns zero T, the response with its body intact, and nil error.
+// A failed status returns zero T and the response, whose body holds the API's
+// own error.
 func testErrorHandling(ctx context.Context, client *http.Client, baseURL string) error {
 	user, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/9999")
 	apiErr, err := readAPIError(resp, err, http.StatusNotFound)

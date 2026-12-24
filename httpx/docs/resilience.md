@@ -117,7 +117,11 @@ for instance.
 
 The layers preserve `net/http`'s separation between an HTTP response and a
 Go error. Retry and breaker classification are policies for handling an
-attempt; they do not turn every unsuccessful HTTP status into an error.
+attempt; they do not turn every unsuccessful HTTP status into an error. The
+typed helpers above them do: a final status outside 2xx is a `*StatusError`
+unless `WithAcceptedStatus` names it (see
+[statuses](requests.md#statuses)). "Return the response" below is what
+`client.Do` gives you.
 
 | Situation | Layer behavior and caller responsibility |
 |---|---|

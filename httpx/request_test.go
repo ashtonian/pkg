@@ -3,6 +3,7 @@
 package httpx_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,43 +142,107 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-func TestGet_NonSuccessStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, `{"error":"not found"}`)
-	}))
-	defer srv.Close()
+// upperCodec decodes a media type of its own, upper-casing the name, so a
+// test can tell its decoding from the JSON codec's.
+type upperCodec struct{ contentType string }
 
-	user, resp, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL)
+func (c upperCodec) ContentType() string      { return c.contentType }
+func (upperCodec) Encode(any) ([]byte, error) { return nil, errors.ErrUnsupported }
+func (upperCodec) Decode(data []byte, v any) error {
+	err := json.Unmarshal(data, v)
 	if err != nil {
-		t.Fatalf("expected nil error for 404, got %v", err)
+		return err
 	}
-	if resp.StatusCode != 404 {
-		t.Errorf("expected 404, got %d", resp.StatusCode)
+	user, ok := v.(*reqTestUser)
+	if !ok {
+		return errors.ErrUnsupported
 	}
-	// T should be zero.
-	if user.ID != 0 || user.Name != "" {
-		t.Errorf("expected zero value, got %+v", user)
+	user.Name = strings.ToUpper(user.Name)
+	return nil
+}
+
+func TestGet_DecodesByMediaType(t *testing.T) {
+	const (
+		jsonUser = `{"id":1,"name":"Alice"}`
+		xmlUser  = `<user><ID>1</ID><Name>Alice</Name></user>`
+		vendor   = "application/vnd.acme+json"
+	)
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		codecs      []httpx.Codec // nil: every registered codec
+		wantName    string        // empty: ErrNoCodec
+	}{
+		{name: "JSON", contentType: "application/json", body: jsonUser, wantName: "Alice"},
+		{name: "a +json type", contentType: "application/vnd.api+json", body: jsonUser, wantName: "Alice"},
+		{name: "another +json type", contentType: "application/hal+json", body: jsonUser, wantName: "Alice"},
+		{name: "a +json type in another case with a parameter", contentType: "Application/HAL+JSON; charset=utf-8", body: jsonUser, wantName: "Alice"},
+		{name: "text/json", contentType: "text/json", body: jsonUser, wantName: "Alice"},
+		{name: "XML", contentType: "application/xml", body: xmlUser, wantName: "Alice"},
+		{name: "a +xml type", contentType: "application/atom+xml", body: xmlUser, wantName: "Alice"},
+		{name: "text/xml", contentType: "text/xml", body: xmlUser, wantName: "Alice"},
+
+		{name: "an unrelated type", contentType: "text/plain", body: jsonUser},
+		{name: "another suffix", contentType: "application/problem+cbor", body: jsonUser},
+		{name: "json without the suffix's plus", contentType: "application/notjson", body: jsonUser},
+		{name: "a malformed +json type", contentType: "application/hal+json; charset", body: jsonUser},
+		{name: "no Content-Type", body: jsonUser},
+
+		{name: "JSON selected, a +json type", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.JSON}, wantName: "Alice"},
+		{name: "XML selected, a +json type", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.XML}},
+		{name: "JSON selected, text/xml", contentType: "text/xml", body: xmlUser, codecs: []httpx.Codec{httpx.JSON}},
+		{name: "the type's own codec selected after JSON", contentType: vendor, body: jsonUser, codecs: []httpx.Codec{httpx.JSON, upperCodec{vendor}}, wantName: "ALICE"},
+		{name: "a +json type's codec does not decode another", contentType: "application/hal+json", body: jsonUser, codecs: []httpx.Codec{upperCodec{vendor}}},
+		{name: "a +json type's codec does not decode JSON", contentType: "application/json", body: jsonUser, codecs: []httpx.Codec{upperCodec{vendor}}},
 	}
-	// Body should be intact for error inspection.
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(body), "not found") {
-		t.Errorf("expected error body, got %s", string(body))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header()["Content-Type"] = nil // Keep net/http from guessing one.
+				if tt.contentType != "" {
+					w.Header().Set("Content-Type", tt.contentType)
+				}
+				_, err := io.WriteString(w, tt.body)
+				if err != nil {
+					t.Errorf("writing the response: %v", err)
+				}
+			}))
+			defer srv.Close()
+			var opts []httpx.DecodeOption
+			if tt.codecs != nil {
+				opts = append(opts, httpx.WithResponseCodecs(tt.codecs...))
+			}
+
+			user, resp, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL, opts...)
+			if resp == nil {
+				t.Fatalf("no response: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if tt.wantName == "" {
+				if !errors.Is(err, httpx.ErrNoCodec) {
+					t.Fatalf("decoded %+v, err = %v, want ErrNoCodec", user, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			want := reqTestUser{ID: 1, Name: tt.wantName}
+			if user != want {
+				t.Fatalf("decoded %+v, want %+v", user, want)
+			}
+		})
 	}
 }
 
-func TestGet_NoCodec(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		fmt.Fprint(w, "hello")
-	}))
-	defer srv.Close()
+// An empty 200 carries nothing to decode, so it needs no media type.
+func TestGet_EmptyBodyWithoutContentType(t *testing.T) {
+	srv := respondWith(t, http.StatusOK, "", "")
 
-	_, _, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL)
-	if !errors.Is(err, httpx.ErrNoCodec) {
-		t.Errorf("expected ErrNoCodec, got %v", err)
+	user, resp, err := httpx.Get[reqTestUser](ctx, srv.Client(), srv.URL)
+	if err != nil || resp.StatusCode != http.StatusOK || user != (reqTestUser{}) {
+		t.Fatalf("Get = %+v, %v; want the zero value and no error", user, err)
 	}
 }
 
@@ -325,6 +393,147 @@ func TestPost_ReaderBody(t *testing.T) {
 	resp.Body.Close()
 	if user.Name != "raw-data" {
 		t.Errorf("expected raw-data, got %s", user.Name)
+	}
+}
+
+// received is one request as an origin saw it.
+type received struct {
+	method, contentType, body string
+}
+
+// recordRequests answers the first failures requests with a 503 and the rest
+// with a 204. The function it returns lists what it received.
+func recordRequests(t *testing.T, failures int) (*httptest.Server, func() []received) {
+	t.Helper()
+	var mu sync.Mutex
+	var requests []received
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading the request body: %v", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, received{method: r.Method, contentType: r.Header.Get("Content-Type"), body: string(body)})
+		if len(requests) <= failures {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	all := func() []received {
+		mu.Lock()
+		defer mu.Unlock()
+		seen := slices.Clone(requests)
+		return seen
+	}
+	return srv, all
+}
+
+func TestRequestBodiesByType(t *testing.T) {
+	const (
+		jsonType = "application/json"
+		formType = "application/x-www-form-urlencoded"
+		refused  = "refused" // ErrInvalidConfig, before a request is sent
+	)
+	form := url.Values{"scope": {"read", "write"}, "client": {"a b"}}
+	type send func(context.Context, *http.Client, string, any, ...httpx.DecodeOption) (struct{}, *http.Response, error)
+	for method, call := range map[string]send{
+		http.MethodPost:   httpx.Post[struct{}],
+		http.MethodPut:    httpx.Put[struct{}],
+		http.MethodPatch:  httpx.Patch[struct{}],
+		httpx.MethodQuery: httpx.Query[struct{}],
+	} {
+		// Built for each method: sending a reader spends it.
+		tests := []struct {
+			name      string
+			body      any
+			wantType  string
+			wantBody  string
+			queryType string // the Content-Type Query sends, where it differs
+		}{
+			{name: "struct", body: reqTestUser{ID: 1, Name: "Bob"}, wantType: jsonType, wantBody: `{"id":1,"name":"Bob"}`},
+			{name: "pointer to a struct", body: &reqTestUser{ID: 1, Name: "Bob"}, wantType: jsonType, wantBody: `{"id":1,"name":"Bob"}`},
+			{name: "map", body: map[string]int{"n": 1}, wantType: jsonType, wantBody: `{"n":1}`},
+			{name: "string", body: "str", wantType: jsonType, wantBody: `"str"`},
+			{name: "json.RawMessage", body: json.RawMessage(`{"raw":true}`), wantType: jsonType, wantBody: `{"raw":true}`},
+			{name: "url.Values", body: form, wantType: formType, wantBody: "client=a+b&scope=read&scope=write"},
+			{name: "NewFormBody", body: httpx.NewFormBody(form), wantType: formType, wantBody: "client=a+b&scope=read&scope=write"},
+			{name: "an empty form", body: httpx.NewFormBody(nil), wantType: formType},
+			{name: "[]byte", body: []byte(`{"n":1}`), wantType: refused},
+			{name: "a nil []byte", body: []byte(nil), wantType: refused},
+			{name: "io.Reader", body: strings.NewReader(`{"n":1}`), wantBody: `{"n":1}`, queryType: jsonType},
+			{name: "NewBody", body: httpx.NewBody("text/csv", strings.NewReader("a,b")), wantType: "text/csv", wantBody: "a,b"},
+			{name: "nil", queryType: refused},
+			{name: "a nil pointer", body: (*reqTestUser)(nil), queryType: refused},
+			{name: "a nil *Body", body: (*httpx.Body)(nil), queryType: refused},
+			{name: "a nil pointer that is a reader", body: (*bytes.Buffer)(nil), queryType: refused},
+		}
+		for _, tt := range tests {
+			t.Run(method+" "+tt.name, func(t *testing.T) {
+				srv, requests := recordRequests(t, 0)
+				want := received{method: method, contentType: tt.wantType, body: tt.wantBody}
+				if method == httpx.MethodQuery && tt.queryType != "" {
+					want.contentType = tt.queryType
+				}
+
+				_, resp, err := call(ctx, srv.Client(), srv.URL, tt.body)
+				if resp != nil {
+					closeErr := resp.Body.Close()
+					if closeErr != nil {
+						t.Fatal(closeErr)
+					}
+				}
+				got := requests()
+				if want.contentType == refused {
+					if !errors.Is(err, httpx.ErrInvalidConfig) || len(got) != 0 {
+						t.Fatalf("err = %v after %d requests, want ErrInvalidConfig before any", err, len(got))
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != 1 || got[0] != want {
+					t.Fatalf("sent %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// The bodies the helpers encode replay on a retry, and a form can be sent
+// again in a later request.
+func TestEncodedBodiesReplay(t *testing.T) {
+	client := must(httpx.NewClient(httpx.WithRetry(
+		httpx.WithMaxAttempts(2),
+		httpx.WithBackoff(time.Millisecond, time.Millisecond, 1.0),
+	)))
+	defer client.CloseIdleConnections()
+	for _, tt := range []struct {
+		name string
+		body any
+		want received
+	}{
+		{"form", httpx.NewFormBody(url.Values{"k": {"v"}}), received{http.MethodPut, "application/x-www-form-urlencoded", "k=v"}},
+		{"url.Values", url.Values{"k": {"v"}}, received{http.MethodPut, "application/x-www-form-urlencoded", "k=v"}},
+		{"encoded JSON", json.RawMessage(`{"n":1}`), received{http.MethodPut, "application/json", `{"n":1}`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, requests := recordRequests(t, 1)
+			for range 2 {
+				_, _, err := httpx.Put[struct{}](ctx, client, srv.URL, tt.body)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := requests()
+			want := []received{tt.want, tt.want, tt.want} // The 503, its retry and the second call.
+			if !slices.Equal(got, want) {
+				t.Fatalf("sent %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

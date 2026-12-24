@@ -33,8 +33,8 @@ The client prints the demonstration to standard output. Both programs log JSON t
 | Authenticated caching | The server sends `Cache-Control: private`; `httpx` partitions entries by the credentials actually sent. Do not mark user-specific responses `public`. |
 | Compression | The server honors gzip quality values and varies by `Accept-Encoding`. The client's compression layer decodes the body and removes `Content-Encoding`, so the client prints `resp.Uncompressed` to show the decoding. Weak ETags identify the same representation across gzip and identity encoding. |
 | Conditional requests | The server compares `If-None-Match` weakly, as RFC 9110 requires: `W/"a"` and `"a"` match, a list may name several tags, and `*` matches any representation. |
-| CRUD and 204 | The typed helpers decode any 2xx answer; the client uses the decoded POST and PUT values only after checking the status. DELETE checks 204 and closes the raw response. |
-| Structured errors | The client checks status separately from `err`, bounds error bodies, and decodes 401/404 responses into `APIError`. |
+| CRUD and 204 | The typed helpers decode any 2xx answer; the client uses the decoded POST and PUT values only after checking for the exact status. DELETE checks 204. |
+| Structured errors | The client checks the status before `err`, bounds error bodies, and decodes 401/404 responses into `APIError`. |
 | Safe retries | The flaky GET fails every third attempt. Retry recovers it; POST is not automatically replayed without a server-supported idempotency contract. |
 | Concurrent work | Twenty requests share a limiter, per-origin rate limit, and circuit breaker. All errors are collected and reported. |
 | Hooks | Logging, cache, retry, and metrics hooks show the request path through an injected JSON `slog` logger. Logging hooks receive redacted snapshots; other hooks receive live requests. |

@@ -10,7 +10,9 @@ import (
 // MethodQuery is the safe, idempotent HTTP QUERY method (RFC 10008).
 const MethodQuery = "QUERY"
 
-// Query sends JSON and decodes the response with [Do]. Readers must supply encoded JSON.
+// Query sends a QUERY request with a JSON body and decodes the response with
+// [Do]. It treats body as [Post] does, but requires one, and sends a reader as
+// application/json: it must hold encoded JSON.
 func Query[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
 	if isNil(body) {
 		var zero T

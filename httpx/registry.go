@@ -158,9 +158,10 @@ func RegisterCodec(c Codec) {
 	codecs.store(key, c)
 }
 
-// GetCodec returns the codec registered for a media type, if any. The
-// lookup follows RegisterCodec: case-insensitive, parameters ignored. A
-// malformed value names no codec.
+// GetCodec returns the codec registered for exactly this media type, if any:
+// case-insensitive and parameters ignored, as RegisterCodec keys it, but
+// without the +json and +xml fallback [Do] decodes with. A malformed value
+// names no codec.
 func GetCodec(contentType string) (Codec, bool) {
 	key, err := mediaTypeKey(contentType)
 	if err != nil {
@@ -177,7 +178,8 @@ func RegisteredCodecs() []Codec {
 	return registeredCodecs
 }
 
-// HasCodec reports whether a codec is registered for the media type.
+// HasCodec reports whether a codec is registered for exactly this media type,
+// as [GetCodec] looks it up.
 func HasCodec(contentType string) bool {
 	_, ok := GetCodec(contentType)
 	return ok
@@ -199,6 +201,21 @@ func mediaTypeKey(value string) (string, error) {
 		return "", err
 	}
 	return mediaType, nil
+}
+
+// formatKey returns the key of the general format a media type's documents are
+// written in, which any parser of that format can read: JSON for a +json
+// structured syntax suffix (RFC 6838 §4.2.8) and for text/json, XML for +xml
+// and text/xml.
+func formatKey(key string) (string, bool) {
+	switch {
+	case key == "text/json", strings.HasSuffix(key, "+json"):
+		return ContentTypeJSON, true
+	case key == "text/xml", strings.HasSuffix(key, "+xml"):
+		return ContentTypeXML, true
+	default:
+		return "", false
+	}
 }
 
 // codecKey returns the media type a codec decodes: a concrete type/subtype,

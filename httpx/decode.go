@@ -14,14 +14,15 @@ import (
 // helpers read.
 const DefaultMaxResponseBytes int64 = 10 << 20
 
-// DecodeOption configures the decoding helpers ([Get], [Post], [Put],
-// [Patch], [Do], [DecodeResponse] and [DecodeProblem]).
+// DecodeOption configures the typed request helpers ([Get], [Query], [Post],
+// [Put], [Patch] and [Do]), [Delete], [DecodeResponse] and [DecodeProblem].
 type DecodeOption func(*decodeConfig)
 
 type decodeConfig struct {
 	maxBytes          int64
 	problemErrors     bool
 	problemMediaTypes []string
+	acceptedStatuses  []int
 	selectsCodecs     bool
 	responseCodecs    []Codec
 	// selected is responseCodecs validated and keyed by media type.
@@ -59,6 +60,12 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 		}
 		c.problemMediaTypes[i] = mediaType
 	}
+	for _, code := range c.acceptedStatuses {
+		if code < 300 || code > 999 {
+			err := invalidConfig("decode: WithAcceptedStatus takes statuses from 300 up, got %d", code)
+			return c, err
+		}
+	}
 	if c.selectsCodecs {
 		if len(c.responseCodecs) == 0 {
 			err := invalidConfig("decode: WithResponseCodecs needs at least one codec")
@@ -75,7 +82,7 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 				err = invalidConfig("decode: WithResponseCodecs: %v", err)
 				return c, err
 			}
-			_, taken := c.codecFor(key)
+			_, taken := c.exactCodec(key)
 			if taken {
 				err = invalidConfig("decode: WithResponseCodecs names %s twice", key)
 				return c, err
@@ -88,10 +95,12 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 
 // WithResponseCodecs selects the codecs a typed request helper may decode a
 // successful response with, in the order its automatic Accept lists them.
-// A response in another media type returns ErrNoCodec, even when a codec is
-// registered for it. Without this option the helpers use every registered
-// codec. Repeated options add to the selection. A nil codec, a media type
-// named twice in any spelling, or an empty selection is ErrInvalidConfig.
+// The selection matches a response as [Do] describes, so JSON alone decodes a
+// +json type too. A response it does not match returns ErrNoCodec, even when a
+// codec is registered for its media type. Without this option the helpers use
+// every registered codec. Repeated options add to the selection. A nil codec,
+// a media type named twice in any spelling, or an empty selection is
+// ErrInvalidConfig.
 // An explicit Accept header on the request is sent unchanged; the selection
 // still decides which responses decode. DecodeResponse and DecodeProblem,
 // which are given their decoding policy, ignore it.
@@ -105,8 +114,23 @@ func WithResponseCodecs(selection ...Codec) DecodeOption {
 }
 
 // codecFor returns the codec this call decodes a response of media type key
-// with: the selected one, or without a selection the registered one.
+// with: the media type's own, or else the one for the format it is written in.
 func (c *decodeConfig) codecFor(key string) (Codec, bool) {
+	codec, ok := c.exactCodec(key)
+	if ok {
+		return codec, true
+	}
+	format, ok := formatKey(key)
+	if !ok {
+		return nil, false
+	}
+	codec, ok = c.exactCodec(format)
+	return codec, ok
+}
+
+// exactCodec returns the codec whose own media type is key: the selected one,
+// or without a selection the registered one.
+func (c *decodeConfig) exactCodec(key string) (Codec, bool) {
 	if !c.selectsCodecs {
 		codec, ok := codecs.load(key)
 		return codec, ok
@@ -160,34 +184,76 @@ func ReadAtMost(r io.Reader, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if !complete {
-		err = fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+		err = tooLarge(limit)
 		return nil, err
 	}
 	return data, nil
 }
 
-// readBody reads resp.Body up to limit bytes and replaces it with a reader
-// over what was read, so the caller can still inspect it. When the body is
-// larger, it returns ErrResponseTooLarge and leaves resp.Body reading the
-// whole body from the start; the caller must close it. When a read fails it
-// closes the body, releasing its connection, and leaves resp.Body replaying
-// the bytes received and then failing with the same error, so a prefix
-// cannot pass for the whole body.
+// readBody reads resp.Body up to limit bytes for a caller that made the
+// request itself and owns the response. It finishes a body it read, or one
+// whose read failed. A larger body it leaves to the caller: it returns
+// ErrResponseTooLarge, and resp.Body still reads the whole body from the
+// start and must be closed.
 func readBody(resp *http.Response, limit int64) ([]byte, error) {
 	data, complete, err := readUpTo(resp.Body, limit)
-	if err != nil {
-		_ = resp.Body.Close() // the read already failed; that error is the one to report
-		resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(data), errReader{err}))
-		return nil, err
-	}
-	if !complete {
+	if err == nil && !complete {
 		resp.Body = prefixedBody{Reader: io.MultiReader(bytes.NewReader(data), resp.Body), Closer: resp.Body}
-		err = fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+		err = tooLarge(limit)
 		return nil, err
 	}
-	_ = resp.Body.Close() // fully read; a close error cannot change what was received
-	resp.Body = io.NopCloser(bytes.NewReader(data))
+	finishBody(resp, data, err)
+	if err != nil {
+		return nil, err
+	}
 	return data, nil
+}
+
+// receivedBody is what arrived of a response body: all of it, or the bytes
+// before err ended the read.
+type receivedBody struct {
+	data []byte
+	err  error
+}
+
+// receiveBody reads resp.Body up to limit bytes and finishes it whatever the
+// outcome, so a caller that drops the response holds no connection. A larger
+// body is ErrResponseTooLarge.
+func receiveBody(resp *http.Response, limit int64) receivedBody {
+	if resp.Body == http.NoBody {
+		return receivedBody{}
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// The body is the connection itself. It ends only when the peer hangs
+		// up, not with the request's context.
+		finishBody(resp, nil, nil)
+		return receivedBody{}
+	}
+	data, complete, err := readUpTo(resp.Body, limit)
+	if err == nil && !complete {
+		data = data[:limit]
+		err = tooLarge(limit)
+	}
+	finishBody(resp, data, err)
+	body := receivedBody{data: data, err: err}
+	return body
+}
+
+// finishBody closes resp.Body, releasing its connection, and leaves it
+// replaying data. After a read that ended in err the replay ends in it too, so
+// a prefix cannot pass for the whole body.
+func finishBody(resp *http.Response, data []byte, err error) {
+	_ = resp.Body.Close() // a close error cannot change what was received
+	if err != nil {
+		resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(data), errReader{err}))
+		return
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(data))
+}
+
+func tooLarge(limit int64) error {
+	err := fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+	return err
 }
 
 // decodeInto decodes data into a new T through a pointer to it, as

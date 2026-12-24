@@ -36,6 +36,13 @@
             ],
             "text": "^type assertion on error",
             "source": "^\\s*unconvertible, ok := cause\\.\\(\\*mapstructure\\.UnconvertibleTypeError\\)$"
+          },
+          {
+            "path": "^httpx/.*_test\\.go$",
+            "linters": [
+              "bodyclose"
+            ],
+            "source": "\\b(Get|Query|Post|Put|Patch|Do)\\[.+\\]\\(|\\bhttpx\\.Delete\\("
           }
         ]
       }

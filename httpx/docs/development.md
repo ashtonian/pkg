@@ -84,7 +84,9 @@ not an application throughput guarantee.
 | `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |
 | `query_cache.go` | `WithQueryCache`, `QueryCacheStore`, bounded request snapshots and query keys |
 | `accept_query.go` | `ParseAcceptQuery` and the Structured Field grammar for `QueryMediaRange` |
-| `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]`, `Body` / `NewBody` |
+| `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]` |
+| `request_body.go` | `Body`, `NewBody`, `NewFormBody` and the encoding of a helper's body by its type |
+| `status.go` | `StatusError`, `WithAcceptedStatus` |
 | `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, bounded read, pointer-aware target |
 | `codec.go` | `Codec`, JSON and XML codecs, `EncodeRequest`, `DecodeResponse` |
 | `registry.go` | Codec and compressor registries |
