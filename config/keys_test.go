@@ -274,7 +274,7 @@ func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 		Named map[string]*elementEntry `config:"named"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(configtest.RawBytes("items: [null, {port: 0, enabled: false, child: null}]\nnamed: {off: null}\n"), yamlParser{}),
+		WithBaseProvider(configtest.RawBytes("items: [null, {port: 0, enabled: false, child: null}]\nnamed: {off: null}\n"), YAMLParser()),
 		WithSkipValidation())
 	require.NoError(t, err)
 	require.Len(t, got.Items, 2)
@@ -307,7 +307,7 @@ func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.source, func(t *testing.T) {
-			got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(tt.source), yamlParser{}), WithSkipValidation())
+			got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(tt.source), YAMLParser()), WithSkipValidation())
 			require.NoError(t, err)
 			e := tt.entry(got)
 			assert.Equal(t, 50, e.Port)

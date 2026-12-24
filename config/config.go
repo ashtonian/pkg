@@ -766,8 +766,13 @@ func (e *ParseError) Unwrap() error { return e.Err }
 func (l *merger) parse(ctx context.Context, name string, parser Parser, b []byte) (map[string]any, *ParseError) {
 	var data map[string]any
 	err := cfgerr.Recover(ctx, l.logger, name, func() error {
+		unmarshal := parser.Unmarshal
+		own, ok := parser.(yamlParser)
+		if ok {
+			unmarshal = own.unmarshalWritten
+		}
 		var unmarshalErr error
-		data, unmarshalErr = parser.Unmarshal(b)
+		data, unmarshalErr = unmarshal(b)
 		return unmarshalErr
 	})
 	if err != nil {

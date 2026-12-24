@@ -167,12 +167,12 @@ An environment variable, a `default` tag, a quoted value in a file, an unquoted 
 - **Empty text** is no number, bool or duration, and fails the load the same way: `port: ""` in a file is an error, not 0. An empty environment variable never gets this far: [it is not set](sources.md#environment-variables).
 - **Floats are finite.** `NaN` and the infinities fail the load from any source, `WithDefaults` included, as text and as YAML's `.nan` and `.inf`. An infinity your own code sets in `SetDefaults` or a post-load hook stays.
 
-An integer in a YAML file needs no quotes: `port: 010` is 10, `mode: 644` and `mode: 0644` are both mode `0644`, and `mode: 800`, which is no octal number, fails the load. Only the integer, float or `fs.FileMode` a field holds, itself or in a list or map, reads the text. Elsewhere the number is the one YAML makes of it: `010` is 8 in an `any`, a `map[string]any` or a `,remain` field, in a type that decodes itself, and in an error about a `string` or `time.Duration` field.
+An integer in a YAML file, or in the YAML a provider gives [`YAMLParser()`](sources.md#any-koanf-provider), needs no quotes: `port: 010` is 10, `mode: 644` and `mode: 0644` are both mode `0644`, and `mode: 800`, which is no octal number, fails the load. Only the integer, float or `fs.FileMode` a field holds, itself or in a list or map, reads the text. Elsewhere the number is the one YAML makes of it: `010` is 8 in an `any`, a `map[string]any` or a `,remain` field, in a type that decodes itself, and in an error about a `string` or `time.Duration` field.
 
 A number a source holds as a number is not text, so these rules don't reach it:
 
 - **A number in a JSON file** is its value: `{"mode": 420}` is mode `0644`. JSON has no octal, and refuses a leading zero.
-- **A number from a parser of your own**, given to `WithFileParser` or to a provider, is whatever the parser made of it: a koanf YAML parser reads `010` as 8.
+- **A number from another parser**, given to `WithFileParser` or to a provider, is whatever the parser made of it: koanf's YAML parser reads `010` as 8. Give a provider of YAML bytes `YAMLParser()`, which reads them as a `.yaml` file is read.
 - **A command-line flag** from `config/kongprovider` is read by Kong, in any base Go spells: `--port=010` is 8. Write `--mode=0644`.
 
 ### Unknown keys

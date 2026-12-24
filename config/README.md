@@ -265,7 +265,7 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Concern | Options and tags | Guide |
 |---|---|---|
 | Keys, defaults, rules, help, secrecy | Tags: `config`, `default`, `validate`, `desc`, `example`, `secret`, `sensitive`, `env`, `alias`, `sep`, `format`, `reload`, `envref` | [Schema](docs/schema.md) |
-| Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in) | [Sources](docs/sources.md) |
+| Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in), `YAMLParser` | [Sources](docs/sources.md) |
 | Environment | `WithEnvPrefix`, `WithEnvPrefixes`, `WithEnviron`; claim names read elsewhere with `WithVariablesOf`, `WithKnownVariables`, `WithVariableFilter` | [Environment variables](docs/sources.md#environment-variables) |
 | Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider) |
 | Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
@@ -348,7 +348,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `field.go` | `Field` and the functions that return it, the reload classes, `FieldName`, `DefaultsFromTags`, `ListElements` and `ForeignTagDeclarer`, over `internal/schema` |
 | `diff.go` | `Diff`, `RestartChanges`, `KeyOf`, `KeyOfValue`, `MatchFields` and the types they return, over `internal/diff` |
 | `errors.go`, `key_errors.go`, `problem.go`, `defaulter.go`, `redact.go` | Error categories, `Diagnose` and its kinds, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, what a config type may implement, and `RedactText` |
-| `provider.go`, `provider_func.go`, `yaml.go`, `entries.go`, `secrets.go`, `env_refs.go` | The `Provider`, `Parser` and `ContextProvider` interfaces and the YAML parser; function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar; secrets and environment references |
+| `provider.go`, `provider_func.go`, `yaml.go`, `entries.go`, `secrets.go`, `env_refs.go` | The `Provider`, `Parser` and `ContextProvider` interfaces and `YAMLParser`; function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar; secrets and environment references |
 | `config.go`, `options.go`, `layers.go`, `loader.go` | The `Load` pipeline and source options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
 | `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's, with top-level `x-` keys |
 | `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |

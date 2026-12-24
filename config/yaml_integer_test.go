@@ -135,7 +135,7 @@ func TestLoad_DecodeHookSeesPlainYAMLNumbers(t *testing.T) {
 func TestLoad_YAMLIntegerInAWithheldProvider(t *testing.T) {
 	var withheld []string
 	got, err := Load[numberTextConfig](t.Context(),
-		WithOverrideProvider(configtest.RawBytes("port: 010\nmode: 800\nany: {a: 010}\nports: [010]\nother: 010\n"), yamlParser{},
+		WithOverrideProvider(configtest.RawBytes("port: 010\nmode: 800\nany: {a: 010}\nports: [010]\nother: 010\n"), YAMLParser(),
 			WithInvalidEntries(func(_ context.Context, refused []KeyError) error {
 				for i := range refused {
 					withheld = append(withheld, refused[i].Key)
@@ -146,6 +146,35 @@ func TestLoad_YAMLIntegerInAWithheldProvider(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, numberTextConfig{Port: 10, Any: map[string]any{"a": 8}, Ports: []int{10}}, *got)
 	assert.Equal(t, []string{"mode"}, withheld)
+}
+
+// YAMLParser reads a provider's bytes, and files of another suffix, as a .yaml
+// file is read. Called directly, it returns plain numbers.
+func TestYAMLParser_ReadsAsAFileIsRead(t *testing.T) {
+	const body = "port: 010\nmode: 644\nany: {010: 010}\nratio:\n"
+	want := numberTextConfig{Port: 10, Mode: 0o644, Any: map[string]any{"010": 8}, Ratio: 0.5}
+	file := filepath.Join(t.TempDir(), "c.conf")
+	configtest.WriteFile(t, file, body)
+	for name, source := range map[string]Option{
+		"base provider":     WithBaseProvider(configtest.RawBytes(body), YAMLParser()),
+		"override provider": WithOverrideProvider(configtest.RawBytes(body), YAMLParser()),
+		"file":              WithFile(file),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Load[numberTextConfig](t.Context(), WithDefaults(map[string]any{"ratio": 0.5}), WithFileParser(".conf", YAMLParser()), source)
+			require.NoError(t, err)
+			assert.Equal(t, want, *got)
+		})
+	}
+
+	tree, err := YAMLParser().Unmarshal([]byte(body))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"port": 8, "mode": 644, "any": map[string]any{"010": 8}}, tree)
+	empty, err := YAMLParser().Unmarshal(nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+	_, err = YAMLParser().Unmarshal([]byte("port: 1\nport: 2\n"))
+	require.Error(t, err)
 }
 
 // A mapping's key is the text the file writes, read by the map's key type.
