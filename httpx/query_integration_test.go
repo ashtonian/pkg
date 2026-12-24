@@ -288,7 +288,8 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 	client = newClient()
 	check("GET", "", "", "", "", hit)
 	check("GET", "", "Cache-Control", "no-cache", "", miss)
-	check("QUERY", a, "", "", "", miss) // Vary replaced this entry with French.
+	check("QUERY", a, "", "", "", hit)
+	check("QUERY", a, "Accept-Language", "fr", "", hit)
 	check("QUERY", b, "", "", "", hit)
 	queryResult(t, client, queryRequest(t, http.MethodPost, server.URL, "{}"), http.StatusCreated)
 	check("GET", "", "", "", "", miss)

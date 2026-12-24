@@ -151,8 +151,14 @@ only when the origin sets the same cookies for everyone.
 
 Storage requires a validator or explicit freshness, plus one of these status
 codes: 200, 203, 204, 300, 301, 308, 404, 405, 410, 414 or 501. Other statuses
-pass through without being stored. Each primary key retains one matching
-`Vary` variant at a time; fetching another variant can replace it.
+pass through without being stored.
+
+A response with `Vary` is kept beside the others of its key, one per combination
+of values the named request fields had, up to `WithMaxVaryVariants` (8). A new
+variant beyond that replaces the one stored least recently, so an origin that
+varies by a field with many values, such as `User-Agent`, still gets few hits.
+Each variant expires and revalidates on its own. A response that names other
+`Vary` fields replaces all variants, and an unsafe request removes them all.
 
 | Case | Behavior |
 |---|---|
@@ -239,9 +245,11 @@ the caller's identity and, for QUERY, the body, so callers with different
 credentials never wait for each other.
 
 A request that waited goes to the origin itself when the shared response can't
-answer it: the response was not stored, it is another `Vary` variant, or an
-unsafe request invalidated it in the meantime. All the requests that waited go
-together, never one after the other.
+answer it: the response was not stored, or an unsafe request invalidated it in
+the meantime. All the requests that waited go together, never one after the
+other. Each `Vary` variant has its own shared request. While the cache doesn't
+know yet what a key varies by, requests for other variants wait for the first
+response, then share one request per variant.
 
 - **Bound.** A request waits at most `WithCoalesceTimeout`, 2 seconds by default,
   then sends its own. Set it above the origin's usual response time for a slow,
@@ -300,6 +308,15 @@ type CacheStore interface {
 	Delete(ctx context.Context, key string) error
 }
 ```
+
+The store sees two kinds of entry for a response with `Vary`: an index under the
+key itself, with status 0 and a JSON body that lists the variants, and each
+variant under a random key of its own. Both count towards the limits of a
+`MemoryCache`. A variant is served only while the index lists it, so deleting the
+index invalidates all of them. When two processes write one index at the same
+moment, a variant can drop out of it: that costs a miss, and the unlisted entry
+expires at its TTL. Earlier versions of httpx read an index as a miss, and this
+one reads the entries they stored, so both can share a store during an upgrade.
 
 httpx v0.4.0 and earlier kept the URL fragment in the key. Entries a
 persistent store holds under such keys are never read or invalidated again;
