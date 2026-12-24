@@ -13,13 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-func TestProtoRegistered(t *testing.T) {
-	// The init() function should have registered protobuf
-	if !httpx.HasCodec(httpx.ContentTypeProtobuf) {
-		t.Error("expected protobuf to be registered")
-	}
-}
-
 func TestProtoCodecContentType(t *testing.T) {
 	contentType := Codec.ContentType()
 	if contentType != httpx.ContentTypeProtobuf {
@@ -98,7 +91,7 @@ func TestDoDecodesIntoAGeneratedMessage(t *testing.T) {
 		return response, nil
 	})}
 	req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/msg", nil)
-	msg, _, err := httpx.Do[*wrapperspb.StringValue](client, req)
+	msg, _, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(Codec))
 	if err != nil {
 		t.Fatalf("Do[*T]: %v", err)
 	}
@@ -106,7 +99,7 @@ func TestDoDecodesIntoAGeneratedMessage(t *testing.T) {
 	if s != "hello" {
 		t.Fatalf("decoded %q", msg.GetValue())
 	}
-	defined, _, err := httpx.Do[stringValuePtr](client, req)
+	defined, _, err := httpx.Do[stringValuePtr](client, req, httpx.WithResponseCodecs(Codec))
 	unexpected := err != nil || (*wrapperspb.StringValue)(defined).GetValue() != "hello"
 	if unexpected {
 		t.Fatalf("Do[stringValuePtr]: %v, %v", defined, err)

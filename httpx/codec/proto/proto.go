@@ -1,14 +1,10 @@
 // Package proto provides Protocol Buffers codec support for httpx.
 //
-// Import this package to register the protobuf codec:
-//
-//	import _ "github.com/ashtonian/pkg/httpx/codec/proto"
-//
-// Once imported, httpx's typed request helpers can decode protobuf
-// responses by Content-Type. Ordinary http.Client.Do still returns bytes.
-// To encode request bodies as protobuf, use [httpx.EncodeRequest]. Decode
-// into a message pointer, and select [Codec] so that a response in another
-// media type fails with [httpx.ErrNoCodec] instead of decoding as JSON:
+// Importing the package changes no client: the codec is passed where a body
+// is encoded or decoded. Encode a request body with [httpx.EncodeRequest].
+// Decode into a message pointer, and give the typed request helper [Codec]
+// with [httpx.WithResponseCodecs]: a response in another media type then
+// fails with [httpx.ErrNoCodec]. Ordinary http.Client.Do still returns bytes.
 //
 //	err := httpx.EncodeRequest(req, proto.Codec, request)
 //	if err != nil {
@@ -25,12 +21,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func init() {
-	httpx.RegisterCodec(Codec)
-}
-
-// Codec is the protobuf codec singleton.
-// Use this with [httpx.EncodeRequest] for request body encoding.
+// Codec is the protobuf codec singleton. Use it with [httpx.EncodeRequest]
+// for a request body and [httpx.WithResponseCodecs] for a response.
 var Codec httpx.Codec = codec{}
 
 // codec is the internal protobuf codec implementation.
