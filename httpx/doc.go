@@ -104,8 +104,9 @@
 // # Optional modules
 //
 // codec/msgpack and codec/proto export codecs for [WithResponseCodecs],
-// [EncodeRequest] and [DecodeResponse], and compress/brotli exports a
-// compressor for [WithCompressor]. Importing one changes no client: each is
+// [EncodeRequest] and [DecodeResponse], compress/brotli exports a
+// compressor for [WithCompressor], and metrics/prometheus exports a
+// [MetricsHook] for [WithMetrics]. Importing one changes no client: each is
 // passed where it is used. Each optional dependency is a separate Go module;
 // the core depends only on golang.org/x/time and github.com/sony/gobreaker/v2.
 package httpx

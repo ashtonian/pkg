@@ -481,8 +481,10 @@ See [bounded response cleanup](docs/requests.md#bounded-response-cleanup).
 ### Observe and redact
 
 `WithMetrics` feeds one `MetricsHook` from every layer the client builds;
-`CountingHook`, `LatencyHook` and `MultiHook` are ready to use. For your own,
-embed `BaseMetricsHook` and define the events to count.
+`CountingHook`, `LatencyHook` and `MultiHook` are ready to use, and
+[metrics/prometheus](metrics/prometheus/README.md) exports the events to a
+Prometheus registry. For your own, embed `BaseMetricsHook` and define the
+events to count.
 
 ```go
 hook := &httpx.LatencyHook{}
@@ -540,7 +542,8 @@ boundaries](docs/resilience.md#failure-handling-and-failover).
 
 Optional modules: [OAuth2 grants](oauth2/README.md),
 [Brotli](compress/brotli/README.md), [MessagePack](codec/msgpack/README.md),
-[protobuf](codec/proto/README.md).
+[protobuf](codec/proto/README.md),
+[Prometheus metrics](metrics/prometheus/README.md).
 The [Gin example](examples/gin/README.md) demonstrates a complete API and client.
 The [tracing example](examples/tracing/README.md) puts OpenTelemetry's HTTP
 instrumentation under an httpx client.
@@ -582,7 +585,8 @@ defaults are:
   their cause, cache hits and misses, breaker state changes, waits for a
   concurrency slot, rate-limit refusals, hedges, and the retries and hedges
   a retry budget did not allow. Keep labels bounded: no raw URLs, credentials
-  or user IDs.
+  or user IDs. The [metrics/prometheus](metrics/prometheus/README.md) module
+  is a hook that does, for a Prometheus registry.
 - **Tracing.** httpx starts no spans. OpenTelemetry's HTTP instrumentation
   goes under every layer, as the base transport, so each attempt is one
   client span; `ResendCount` numbers the retries and hedges for it. See
@@ -622,8 +626,9 @@ defaults are:
 
 The optional modules carry their own: `golang.org/x/oauth2` (oauth2),
 `github.com/vmihailenco/msgpack/v5` (codec/msgpack),
-`google.golang.org/protobuf` (codec/proto) and `github.com/andybalholm/brotli`
-(compress/brotli).
+`google.golang.org/protobuf` (codec/proto), `github.com/andybalholm/brotli`
+(compress/brotli) and `github.com/prometheus/client_golang`
+(metrics/prometheus).
 
 ## Build and test
 
@@ -646,7 +651,7 @@ GOWORK=off go test -tags=integration -race -count=1 ./...
 - `examples/quickstart`, `examples/gin`: runnable programs with integration tests.
 - `examples/tracing`: OpenTelemetry's HTTP instrumentation as the base
   transport, with an integration test.
-- `codec/`, `compress/`, `oauth2/`: the optional modules.
+- `codec/`, `compress/`, `metrics/`, `oauth2/`: the optional modules.
 - `internal/bench`: the comparison benchmarks.
 
 ## License

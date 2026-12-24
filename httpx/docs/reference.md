@@ -277,6 +277,8 @@ waiter leaves. See [authentication](authentication.md) for replay and ownership.
 
 For a stack built from the transport constructors, pass each layer its own hook option: only `NewClient` hands the client hook to the layers.
 
+The [metrics/prometheus](../metrics/prometheus/README.md) module supplies a `MetricsHook` that exports every event to a Prometheus registry: `prometheus.New(registerer, clientName, opts...)`. Its README has the option, metric and label tables.
+
 ### Decoding helpers
 
 | Option | Type | Default | Description |
