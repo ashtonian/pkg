@@ -64,6 +64,7 @@ type CacheTransport struct {
 	hook                 MetricsHook
 	onError              func(context.Context, *CacheError)
 	identityHeaders      []string // canonical; in the key ahead of the detected credentials
+	credentialHeaders    credentialHeaderMemo
 	replaySetCookie      bool
 	staleIfError         time.Duration
 	staleWhileRevalidate time.Duration
