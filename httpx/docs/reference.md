@@ -275,7 +275,7 @@ waiter leaves. See [authentication](authentication.md) for replay and ownership.
 | `WithLoggedQueryParams(names...)` | `...string` | none | Query parameters shown although their name has a credential word; one that is always redacted stays so |
 | `WithURLRedactor(fn)` | `func(url.URL) (url.URL, error)` | none (paths visible) | Detached URL policy for request/header/error URLs; edit `Path`, with `RawPath` discarded and credential redaction enforced before/after. Error, panic, opaque input or invalid output redacts the whole URL; explicit nil is invalid |
 
-With the `Chain` API, pass each layer its own hook option: only `NewClient` hands the client hook to the layers.
+For a stack built from the transport constructors, pass each layer its own hook option: only `NewClient` hands the client hook to the layers.
 
 ### Decoding helpers
 
