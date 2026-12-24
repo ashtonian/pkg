@@ -209,8 +209,8 @@ onepassword), `gowalker-release-check`, `httpx-release-check`, and the standalon
 `config-release-check` and `kongprovider-release-check`. Verify public-proxy installation after
 a release.
 
-`httpx-release-check` builds separate archives for httpx and its four add-on modules (OAuth2,
-MessagePack, protobuf and Brotli), resolves them in fresh consumers through a local module
+`httpx-release-check` builds separate archives for httpx and its five add-on modules (OAuth2,
+MessagePack, protobuf, Brotli and Prometheus metrics), resolves them in fresh consumers through a local module
 proxy with their own module cache, and builds the Gin and tracing examples and httpx's
 comparison benchmarks against them. An add-on requires a released httpx version: when it needs a new
 httpx API, release httpx first, then raise the add-on's requirement.

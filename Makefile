@@ -1,7 +1,7 @@
 # Published modules. Each has its own go.mod, tags and releases.
 CORE_MODULES := gowalker
 CONFIG_MODULES := config config/kongprovider
-HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/compress/brotli
+HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/compress/brotli httpx/metrics/prometheus
 NATIVE_MODULES := process state onepassword
 TAGGED_MODULES := $(HTTPX_MODULES) $(NATIVE_MODULES)
 MODULES := $(CORE_MODULES) $(CONFIG_MODULES) $(TAGGED_MODULES)
