@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/ashtonian/pkg/compare/httpx/v0.11.0...httpx/v0.12.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx:** package httpx no longer declares the 42 names v0.11.0 kept for the add-on modules; call each in its layer's package. A name not listed as renamed keeps its name there. auth: NewBearerTokenProvider is auth.NewBearer and ErrAuthRefresh is auth.ErrRefresh; NewTokenSource, RefreshingTokenSource, TokenOption, WithOnRefresh and ErrTokenSourceClosed. breaker: ErrCircuitOpen is breaker.ErrOpen; State, StateClosed, StateOpen, StateHalfOpen, WithFailureThreshold, WithSuccessThreshold and WithOpenTimeout. cache: WithCacheHook is cache.WithHook; WithStaleIfError and WithStaleWhileRevalidate. compress: NewCompressionTransport is compress.New; Compressor, EncodingBrotli and WithCompressor. limit: ErrLimiterTimeout is limit.ErrAcquireTimeout; ErrRateLimited. metrics: MetricsHook is metrics.Hook and BaseMetricsHook is metrics.BaseHook; CountingHook. origin: Origin is origin.Origin, ParseOrigin is origin.Parse and OriginOf is origin.Of. retry: RetryCause is retry.Cause, and RetryCauseStatus, RetryCauseNetwork, RetryCauseTimeout and RetryCauseUnknown lose the Retry prefix; ErrAttemptTimeout, WithMaxAttempts, WithBackoff, WithJitter and WithRetryOn. transport: ErrDestinationRefused. In the root, WithLimiter is WithConcurrencyLimit. httpx/compress/brotli, httpx/metrics/prometheus and httpx/oauth2 called these names until the releases that require httpx v0.11.0, so upgrade them with httpx.
+
+### Features
+
+* **httpx:** the add-ons call the layer packages, and package httpx drops the names it forwarded to them ([#757](https://github.com/ashtonian/pkg/issues/757)) ([c5659d2](https://github.com/ashtonian/pkg/commit/c5659d27cb3e6c3086d9e8c064b68570f11750da))
+
 ## [0.11.0](https://github.com/ashtonian/pkg/compare/httpx/v0.10.1...httpx/v0.11.0) (2026-12-25)
 
 

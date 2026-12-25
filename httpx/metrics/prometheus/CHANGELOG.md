@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.1.0...httpx/metrics/prometheus/v0.1.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **httpx:** the add-ons call the layer packages, and package httpx drops the names it forwarded to them ([#757](https://github.com/ashtonian/pkg/issues/757)) ([c5659d2](https://github.com/ashtonian/pkg/commit/c5659d27cb3e6c3086d9e8c064b68570f11750da))
+
 ## 0.1.0 (2026-12-24)
 
 
