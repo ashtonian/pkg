@@ -107,9 +107,9 @@ jobs:
           persist-credentials: false
       # Every runs-on label must be one a runner of this repository carries,
       # or the job waits until it is cancelled; macos-latest is GitHub's.
-      - uses: ashtonian/go-ci-actions/runner-labels@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions/runner-labels@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
       # Go for scope's package graph; nothing is built.
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: '1.27.x'
           cache-mode: off
@@ -118,7 +118,7 @@ jobs:
       # The patterns name private code, so they live in a secret, not here;
       # the check prints only path:line.
       - name: Refuse private references
-        uses: ashtonian/go-ci-actions/private-references@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+        uses: ashtonian/go-ci-actions/private-references@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           patterns: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
       # A job runs when one of its paths changed or the change reaches one of its
@@ -129,7 +129,7 @@ jobs:
       # branch, whose ci job runs this; the jobs are this file's. A staged
       # release merge's branch has none, so its push checks everything.
       - id: scope
-        uses: ashtonian/go-ci-actions/scope@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+        uses: ashtonian/go-ci-actions/scope@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           workflow: release-please.yml
           jobs-workflow: ci.yml
@@ -216,7 +216,7 @@ jobs:
       # declined here and runs every job.
       - id: accepted
         if: github.event_name == 'push'
-        uses: ashtonian/go-ci-actions/acceptance@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+        uses: ashtonian/go-ci-actions/acceptance@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           mode: verify
           workflow: ci.yml
@@ -247,7 +247,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: ${{ inputs.go-version || '1.27.x' }}
           cache-dependency-path: "**/go.sum"
@@ -284,7 +284,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: ${{ inputs.go-version || '1.27.x' }}
           cache-dependency-path: "**/go.sum"
@@ -344,7 +344,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: ${{ inputs.go-version || 'stable' }}
           cache-dependency-path: "**/go.sum"
@@ -372,7 +372,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: ${{ inputs.go-version || 'stable' }}
           cache-dependency-path: "**/go.sum"
@@ -393,7 +393,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: '1.26.x'
           cache-dependency-path: "**/go.sum"
@@ -422,7 +422,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: ${{ inputs.go-version || 'stable' }}
           cache-dependency-path: "**/go.sum"
@@ -460,7 +460,7 @@ jobs:
           # golangci-lint reports the issues new since the merge base with
           # origin/main (.lint-overlay.json), which needs main's history.
           fetch-depth: 0
-      - uses: ashtonian/go-ci-actions@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           go-version: '1.27.0'
           cache-dependency-path: "**/go.sum"
@@ -515,7 +515,7 @@ jobs:
       # which jobs passed from GitHub. A dispatched run records the branch head,
       # and a staged release merge's run the merge commit itself, which the push
       # to main then lands.
-      - uses: ashtonian/go-ci-actions/acceptance@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+      - uses: ashtonian/go-ci-actions/acceptance@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
         with:
           mode: record
           results: ${{ toJSON(needs) }}
