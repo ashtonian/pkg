@@ -13,7 +13,7 @@ concurrency:
 jobs:
   contract:
     if: github.actor_id == '4212452'
-    uses: ashtonian/go-ci-actions/.github/workflows/artifact-consumer.yml@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
+    uses: ashtonian/go-ci-actions/.github/workflows/artifact-consumer.yml@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
     with:
       runner: arc-pkg-light
     secrets:

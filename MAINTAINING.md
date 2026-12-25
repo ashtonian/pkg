@@ -154,6 +154,18 @@ step's make target and fix it on a branch.
 GitHub turns off a public repository's schedules after 60 days without activity; turn the
 workflow back on from the Actions tab.
 
+The `go next` workflow (`go-next.yml`) runs `ci.yml` once a day, and on
+`gh workflow run go-next.yml -R ashtonian/pkg`, on the newest beta or release candidate of
+Go's next release: the run on another Go release described above, with the version from
+go-ci-actions' `next-go`, which reads go.dev's release list. From the day a
+release is out until the next one's first pre-release there is no candidate, and only the
+`candidate` job runs. A scheduled run selects nothing when the last green scheduled run of
+this workflow was on the same commit, so a newer candidate is checked once main moves; a
+dispatched one always runs everything. When `candidate` fails, go.dev's list could not be read:
+run the workflow again. When a job of `ci` fails, the next Go release breaks something here:
+reproduce it with `GOTOOLCHAIN=<candidate>` and the failing step's make target, and fix it on
+a branch before `stable` moves to that release.
+
 ### CI artifacts
 
 Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.17.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Run summaries give each receipt's S3 URI and digest; fetch one with the shared download action or authenticated S3 access.
@@ -288,8 +300,8 @@ waiting behind another's is replaced by the next push's, and its run shows cance
 the rest of its run (probed 2026-11-28, runs 46199840458 and 46199840477 of this
 repository), so a gate that calls `always()` or `!cancelled()`
 runs after it unless the gate reads that job's result. `tools/test_ci_job_gates.py` holds what every job
-does when any other job of the run ends cancelled. The nightly is measured from its own
-scheduled runs.
+does when any other job of the run ends cancelled. The nightly and
+`go next` are each measured from their own scheduled runs.
 
 `tools/test_ci_release_commit.py` holds the triggers, the call, the concurrency groups of
 `release-please` and `ci` and that a newer push replaces no other job, the actionlint ignore, the `release-sums`
