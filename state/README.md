@@ -242,9 +242,10 @@ of the development loop.
 | File | Responsibility |
 |---|---|
 | `files.go` | JSON and byte reads and writes, exclusive creation, atomic publication |
-| `input.go`, `open_*.go` | Bounded regular-file reads and the non-blocking open flag |
-| `sync.go`, `sync_*.go` | `SyncRoot`, directory durability, and the platforms writes refuse |
-| `lock.go`, `lock_*.go` | `LockFile`, `ErrLocked` and platform support |
+| `input.go` | Bounded regular-file reads |
+| `sync.go` | `SyncRoot`, directory durability, and the platform writes refuse |
+| `lock.go` | `LockFile` and `ErrLocked` |
+| `platform_unix.go`, `platform_other.go` | What Linux and macOS give the package and other platforms do not: `flock(2)` and the non-blocking open flag |
 | `digest.go` | `JSONDigest` and `ValidSHA256` |
 | `example_test.go`, `example_unix_test.go` | The examples on pkg.go.dev and in this README |
 | `*_integration_test.go`, `digest_test.go`, `platform_windows_test.go` | Real files, modes, races, cancellation, locks and digests; on Windows, the refusals |

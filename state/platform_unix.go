@@ -23,3 +23,5 @@ func lockController(file *os.File) error {
 	}
 	return nil
 }
+
+func nonblockingReadFlag() int { return syscall.O_NONBLOCK }

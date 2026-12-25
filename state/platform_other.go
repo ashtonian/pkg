@@ -19,3 +19,5 @@ func lockController(*os.File) error {
 	err := lockPlatform()
 	return err
 }
+
+func nonblockingReadFlag() int { return 0 }
