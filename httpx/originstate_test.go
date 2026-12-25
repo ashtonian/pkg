@@ -12,7 +12,7 @@ func TestOriginStatesEvictsLeastRecentlyUsed(t *testing.T) {
 	created := 0
 	var evicted []Origin
 	s := newOriginStates(2, func(Origin) int { created++; return created }, func(o Origin, _ int) { evicted = append(evicted, o) })
-	a, b, c := mustOrigin(originA), mustOrigin(originB), mustOrigin(originC)
+	a, b, c := must(ParseOrigin(originA)), must(ParseOrigin(originB)), must(ParseOrigin(originC))
 
 	s.get(a)
 	s.get(b)
@@ -39,7 +39,7 @@ func TestOriginStatesEvictsLeastRecentlyUsed(t *testing.T) {
 func TestOriginStatesReplace(t *testing.T) {
 	n := 0
 	s := newOriginStates(4, func(Origin) int { n++; return n }, nil)
-	a := mustOrigin(originA)
+	a := must(ParseOrigin(originA))
 	_, sOK := s.replace(a)
 	if sOK {
 		t.Fatal("replacing an absent origin reports nothing")
@@ -64,7 +64,7 @@ func TestOriginStatesConcurrentUse(t *testing.T) {
 	for i := range 32 {
 		wg.Go(func() {
 			for j := range 100 {
-				o := mustOrigin(fmt.Sprintf("https://h%d.example.com", (i+j)%16))
+				o := must(ParseOrigin(fmt.Sprintf("https://h%d.example.com", (i+j)%16)))
 				s.get(o)
 				s.peek(o)
 				if j%10 == 0 {

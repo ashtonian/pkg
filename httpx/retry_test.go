@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -304,7 +305,7 @@ func TestRetryConditions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				hook := &CountingHook{}
+				hook := &retryEvents{}
 				up := newTimedUpstream(tt.replies...)
 				opts := append([]RetryOption{WithMaxAttempts(4), WithRetryHook(hook)}, tt.opts...)
 				resp := getThrough(t, must(NewRetryTransport(up, opts...)))
@@ -323,3 +324,18 @@ func TestRetryConditions(t *testing.T) {
 		})
 	}
 }
+
+// retryEvents counts what a RetryTransport and a HedgingTransport report.
+type retryEvents struct {
+	Retries              atomic.Int64
+	RetryBudgetExhausted atomic.Int64
+	Hedges               atomic.Int64
+	HedgeWins            atomic.Int64
+	HedgeBudgetExhausted atomic.Int64
+}
+
+func (e *retryEvents) OnRetry(*http.Request, int, RetryCause, error) { e.Retries.Add(1) }
+func (e *retryEvents) OnRetryBudgetExhausted(*http.Request)          { e.RetryBudgetExhausted.Add(1) }
+func (e *retryEvents) OnHedge(*http.Request, int)                    { e.Hedges.Add(1) }
+func (e *retryEvents) OnHedgeWon(*http.Request, int)                 { e.HedgeWins.Add(1) }
+func (e *retryEvents) OnHedgeBudgetExhausted(*http.Request)          { e.HedgeBudgetExhausted.Add(1) }

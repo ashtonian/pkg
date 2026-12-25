@@ -14,9 +14,9 @@ import (
 )
 
 // Accepted numeric configuration and header values never wrap around: the
-// largest budgets keep every byte, the largest backoff stays at its cap, and
-// a delay too large for a Duration saturates instead of being ignored.
-func TestNumericBoundsSaturate(t *testing.T) {
+// largest backoff stays at its cap, and a delay too large for a Duration
+// saturates instead of being ignored.
+func TestBackoffBoundsSaturate(t *testing.T) {
 	t.Run("largest duration cap", func(t *testing.T) {
 		// Large durations lose precision as float64; return the exact
 		// integer cap instead of a rounded or negative delay.
@@ -55,20 +55,23 @@ func TestNumericBoundsSaturate(t *testing.T) {
 			}
 		}
 	})
-	t.Run("largest decode budget", func(t *testing.T) {
-		resp := &http.Response{Body: io.NopCloser(strings.NewReader(`"payload"`))}
-		var out string
-		err := DecodeResponse(resp, JSON, &out, WithMaxResponseBytes(math.MaxInt64))
-		if err != nil || out != "payload" {
-			t.Errorf("DecodeResponse = (%q, %v)", out, err)
-		}
-	})
-	t.Run("negative buffer pool", func(t *testing.T) {
-		_, err := NewBufferPool(-1)
-		if !errors.Is(err, ErrInvalidConfig) {
-			t.Errorf("NewBufferPool(-1) = %v, want ErrInvalidConfig", err)
-		}
-	})
+}
+
+// The largest decode budget keeps every byte.
+func TestDecodeAcceptsTheLargestBudget(t *testing.T) {
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(`"payload"`))}
+	var out string
+	err := DecodeResponse(resp, JSON, &out, WithMaxResponseBytes(math.MaxInt64))
+	if err != nil || out != "payload" {
+		t.Errorf("DecodeResponse = (%q, %v)", out, err)
+	}
+}
+
+func TestBufferPoolRejectsANegativeSize(t *testing.T) {
+	_, err := NewBufferPool(-1)
+	if !errors.Is(err, errInvalidConfig) {
+		t.Errorf("NewBufferPool(-1) = %v, want an invalid configuration", err)
+	}
 }
 
 func TestCircuitRejectsThresholdsThatOverflowItsCounters(t *testing.T) {
@@ -87,7 +90,7 @@ func TestCircuitRejectsThresholdsThatOverflowItsCounters(t *testing.T) {
 			}
 			for _, n := range []uint64{maxThreshold + 1, maxThreshold + 2} {
 				_, err = NewCircuitTransport(http.DefaultTransport, option(int(n)))
-				if !errors.Is(err, ErrInvalidConfig) {
+				if !errors.Is(err, errInvalidConfig) {
 					t.Errorf("threshold %d: error = %v, want ErrInvalidConfig", n, err)
 				}
 			}

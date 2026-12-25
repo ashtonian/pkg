@@ -16,8 +16,8 @@ import (
 
 func cacheQuery(t *testing.T, rt http.RoundTripper, body, directives string, status int) string {
 	t.Helper()
-	req := must(http.NewRequestWithContext(t.Context(), MethodQuery, itemsURL, strings.NewReader(body)))
-	req.Header.Set("Content-Type", ContentTypeJSON)
+	req := must(http.NewRequestWithContext(t.Context(), methodQuery, itemsURL, strings.NewReader(body)))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "identity")
 	if directives != "" {
 		req.Header.Set("Cache-Control", directives)
@@ -48,7 +48,7 @@ func TestQueryCacheRevalidation(t *testing.T) {
 					_ = req.Body.Close()
 					media := req.Header.Get("Content-Type")
 					encoding := req.Header.Get("Content-Encoding")
-					if err != nil || req.Method != MethodQuery || string(body) != "{}" || media != ContentTypeJSON || encoding != "identity" {
+					if err != nil || req.Method != methodQuery || string(body) != "{}" || media != "application/json" || encoding != "identity" {
 						t.Errorf("request %d: %s %q %v, %v", n, req.Method, body, req.Header, err)
 					}
 					if n == 1 {
@@ -125,13 +125,13 @@ func TestQueryCacheUnkeyableContent(t *testing.T) {
 		data    string
 		readErr error
 	}{
-		{"known oversize", 3, false, ContentTypeJSON, "123", nil},
-		{"unknown oversize", -1, false, ContentTypeJSON, "123456", nil},
-		{"short", 2, false, ContentTypeJSON, "1", nil},
-		{"read failure", 2, false, ContentTypeJSON, "1", io.ErrUnexpectedEOF},
-		{"failure with over-limit byte", -1, false, ContentTypeJSON, "123", io.ErrUnexpectedEOF},
+		{"known oversize", 3, false, "application/json", "123", nil},
+		{"unknown oversize", -1, false, "application/json", "123456", nil},
+		{"short", 2, false, "application/json", "1", nil},
+		{"read failure", 2, false, "application/json", "1", io.ErrUnexpectedEOF},
+		{"failure with over-limit byte", -1, false, "application/json", "123", io.ErrUnexpectedEOF},
 		{"invalid type", 2, false, "invalid", "12", nil},
-		{"stream", -1, true, ContentTypeJSON, "12", nil},
+		{"stream", -1, true, "application/json", "12", nil},
 		{"no type", 2, false, "", "12", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestQueryCacheUnkeyableContent(t *testing.T) {
 			}}
 			cache := newCache(t, o, WithQueryCache(2))
 			for range 2 {
-				req := must(http.NewRequestWithContext(t.Context(), MethodQuery, itemsURL, strings.NewReader(tt.data)))
+				req := must(http.NewRequestWithContext(t.Context(), methodQuery, itemsURL, strings.NewReader(tt.data)))
 				if tt.media != "" {
 					req.Header.Set("Content-Type", tt.media)
 				}
@@ -182,9 +182,9 @@ func TestQueryCacheCancellationDuringRead(t *testing.T) {
 		defer cancel()
 		reader, writer := io.Pipe()
 		defer func() { _ = writer.Close() }()
-		req := must(http.NewRequestWithContext(ctx, MethodQuery, itemsURL, strings.NewReader("12")))
+		req := must(http.NewRequestWithContext(ctx, methodQuery, itemsURL, strings.NewReader("12")))
 		req.Body = reader
-		req.Header.Set("Content-Type", ContentTypeJSON)
+		req.Header.Set("Content-Type", "application/json")
 		o := &origin{respond: func(_ int, _ *http.Request) *http.Response {
 			t.Error("forwarded canceled request")
 			resp := reply(200, "")
@@ -215,11 +215,11 @@ func TestQueryCacheCancellationDuringRead(t *testing.T) {
 func TestQueryCacheBoundsAndStore(t *testing.T) {
 	store := must(NewMemoryCache(WithMaxEntries(2)))
 	_, err := NewCacheTransport(http.DefaultTransport, store, WithQueryCache(-1))
-	if !errors.Is(err, ErrInvalidConfig) {
+	if !errors.Is(err, errInvalidConfig) {
 		t.Fatalf("negative bound: %v", err)
 	}
 	_, err = NewCacheTransport(http.DefaultTransport, &controlledCacheStore{CacheStore: store}, WithQueryCache(2))
-	if !errors.Is(err, ErrInvalidConfig) {
+	if !errors.Is(err, errInvalidConfig) {
 		t.Fatalf("store without target invalidation: %v", err)
 	}
 
@@ -253,20 +253,21 @@ func TestQueryReplayLimits(t *testing.T) {
 		length   int64
 		attempts int
 	}{
-		{"over limit", MethodQuery, "123", 0, 1},
-		{"at limit", MethodQuery, "12", 0, 2},
-		{"known length", MethodQuery, "12", 2, 2},
-		{"short", MethodQuery, "1", 2, 1},
-		{"excess", MethodQuery, "12", 1, 1},
+		{"over limit", methodQuery, "123", 0, 1},
+		{"at limit", methodQuery, "12", 0, 2},
+		{"known length", methodQuery, "12", 2, 2},
+		{"short", methodQuery, "1", 2, 1},
+		{"excess", methodQuery, "12", 1, 1},
 		{"lowercase", "query", "12", 0, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				up := &scriptedUpstream{statuses: []int{503}}
-				retry := fastRetry(up, WithMaxReplayBytes(2), WithMaxAttempts(2))
+				retrying := must(NewRetryTransport(up,
+					WithBackoff(time.Millisecond, 10*time.Millisecond, 2), WithMaxReplayBytes(2), WithMaxAttempts(2)))
 				req := must(http.NewRequestWithContext(t.Context(), tt.method, itemsURL, opaqueBody(tt.body)))
 				req.ContentLength = tt.length
-				resp, err := retry.RoundTrip(req)
+				resp, err := retrying.RoundTrip(req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -288,13 +289,13 @@ func TestQueryHedgesOnlyByOptIn(t *testing.T) {
 			want := 1
 			if optIn {
 				opts = append(opts, WithHedgeIf(func(req *http.Request) bool {
-					ok := req.Method == MethodQuery
+					ok := req.Method == methodQuery
 					return ok
 				}))
 				want = 2
 			}
 			transport := must(NewHedgingTransport(up, time.Millisecond, opts...))
-			req := must(http.NewRequestWithContext(t.Context(), MethodQuery, itemsURL, strings.NewReader("{}")))
+			req := must(http.NewRequestWithContext(t.Context(), methodQuery, itemsURL, strings.NewReader("{}")))
 			resp, err := transport.RoundTrip(req)
 			if err != nil {
 				t.Fatal(err)
@@ -320,8 +321,8 @@ func TestQueryCacheKeysTheSentBody(t *testing.T) {
 	}}
 	cache := newCache(t, o, WithQueryCache(2))
 	for _, data := range []string{"{}", "[]", "{}"} {
-		req := must(http.NewRequestWithContext(t.Context(), MethodQuery, itemsURL, strings.NewReader("{}")))
-		req.Header.Set("Content-Type", ContentTypeJSON)
+		req := must(http.NewRequestWithContext(t.Context(), methodQuery, itemsURL, strings.NewReader("{}")))
+		req.Header.Set("Content-Type", "application/json")
 		// A caller replaced Body but left GetBody pointing to the original.
 		body := &trackedBody{Reader: strings.NewReader(data)}
 		req.Body = body

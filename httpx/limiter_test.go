@@ -58,7 +58,7 @@ func TestLimiterReportsItsSlots(t *testing.T) {
 func TestLimiterRunsAtMostItsCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		up := &slowUpstream{latency: 50 * time.Millisecond}
-		hook := &CountingHook{}
+		hook := &limitEvents{}
 		lt := must(NewLimiterTransport(up, 3, WithLimiterHook(hook)))
 
 		start := time.Now()
@@ -131,3 +131,12 @@ func TestLimiterWaitEnds(t *testing.T) {
 		})
 	}
 }
+
+// limitEvents counts what a LimiterTransport and a RateLimitTransport report.
+type limitEvents struct {
+	LimiterBlocked atomic.Int64
+	RateLimited    atomic.Int64
+}
+
+func (e *limitEvents) OnLimiterBlocked(*http.Request) { e.LimiterBlocked.Add(1) }
+func (e *limitEvents) OnRateLimited(*http.Request)    { e.RateLimited.Add(1) }

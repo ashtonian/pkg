@@ -105,14 +105,8 @@ func sendAsync(ctx context.Context, rt http.RoundTripper, target string) <-chan 
 	return out
 }
 
-func mustOrigin(s string) Origin {
-	o := must(ParseOrigin(s))
-	return o
-}
-
-// stateHook is a MetricsHook that hands breaker state changes to fn.
+// stateHook hands breaker state changes to fn.
 type stateHook struct {
-	BaseMetricsHook
 	fn func(Origin, State, State)
 }
 
@@ -137,7 +131,7 @@ func TestCircuitIsPerOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("b must be unaffected by a, got %v", err)
 	}
-	a, b := ct.State(mustOrigin(originA)), ct.State(mustOrigin(originB))
+	a, b := ct.State(must(ParseOrigin(originA))), ct.State(must(ParseOrigin(originB)))
 	if a != StateOpen || b != StateClosed {
 		t.Errorf("states: a=%s b=%s", a, b)
 	}
@@ -150,7 +144,7 @@ func TestCircuitSuccessResetsConsecutiveFailures(t *testing.T) {
 	send(t, ct, originA+"/fail")
 	send(t, ct, originA+"/ok")
 	send(t, ct, originA+"/fail")
-	s := ct.State(mustOrigin(originA))
+	s := ct.State(must(ParseOrigin(originA)))
 	if s != StateClosed {
 		t.Fatalf("failures are consecutive, state %s", s)
 	}
@@ -161,7 +155,7 @@ func TestCircuitHalfOpenAdmitsSuccessThresholdProbes(t *testing.T) {
 		p := newPathOrigin()
 		p.respond("/fail", http.StatusInternalServerError)
 		ct := must(NewCircuitTransport(p, WithFailureThreshold(1), WithSuccessThreshold(2), WithOpenTimeout(10*time.Second)))
-		a := mustOrigin(originA)
+		a := must(ParseOrigin(originA))
 		send(t, ct, originA+"/fail")
 
 		time.Sleep(10 * time.Second)
@@ -205,7 +199,7 @@ func TestCircuitProbeFailureReopens(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the probe should be sent, got %v", err)
 		}
-		s := ct.State(mustOrigin(originA))
+		s := ct.State(must(ParseOrigin(originA)))
 		if s != StateOpen {
 			t.Fatalf("a failed probe reopens, state %s", s)
 		}
@@ -217,7 +211,7 @@ func TestCircuitIgnoresOutcomesFromAnEarlierState(t *testing.T) {
 		p := newPathOrigin()
 		p.respond("/fail", http.StatusInternalServerError)
 		ct := must(NewCircuitTransport(p, WithFailureThreshold(1), WithSuccessThreshold(1), WithOpenTimeout(10*time.Second)))
-		a := mustOrigin(originA)
+		a := must(ParseOrigin(originA))
 
 		release := p.gate("/slow")
 		slow := sendAsync(context.Background(), ct, originA+"/slow") // admitted while closed
@@ -245,7 +239,7 @@ func TestCircuitCallerCancellationIsNotAFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPathOrigin()
 		ct := must(NewCircuitTransport(p, WithFailureThreshold(1)))
-		a := mustOrigin(originA)
+		a := must(ParseOrigin(originA))
 		p.gate("/slow")
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -304,7 +298,7 @@ func TestCircuitReportsTransitions(t *testing.T) {
 		var rec transitions
 		ct := must(NewCircuitTransport(p, WithFailureThreshold(1), WithSuccessThreshold(1),
 			WithOpenTimeout(10*time.Second), WithCircuitHook(stateHook{fn: rec.record})))
-		a := mustOrigin(originA)
+		a := must(ParseOrigin(originA))
 
 		send(t, ct, originA+"/fail")
 		time.Sleep(11 * time.Second) // past the open timeout
@@ -328,7 +322,7 @@ func TestCircuitResetClearsFailures(t *testing.T) {
 	p.respond("/fail", http.StatusInternalServerError)
 	var rec transitions
 	ct := must(NewCircuitTransport(p, WithFailureThreshold(2), WithCircuitHook(stateHook{fn: rec.record})))
-	a := mustOrigin(originA)
+	a := must(ParseOrigin(originA))
 
 	send(t, ct, originA+"/fail")
 	ct.Reset(a)
@@ -363,7 +357,7 @@ func TestCircuitBoundsBreakers(t *testing.T) {
 	p.respond("/fail", http.StatusInternalServerError)
 	var rec transitions
 	ct := must(NewCircuitTransport(p, WithFailureThreshold(1), WithMaxBreakers(2), WithCircuitHook(stateHook{fn: rec.record})))
-	a := mustOrigin(originA)
+	a := must(ParseOrigin(originA))
 
 	send(t, ct, originA+"/fail")
 	send(t, ct, originB+"/ok")

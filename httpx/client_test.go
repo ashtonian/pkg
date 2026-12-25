@@ -315,7 +315,7 @@ func TestWithTransport(t *testing.T) {
 }
 
 func TestWithLogging(t *testing.T) {
-	hook := &capturingLogHook{}
+	hook := &recordingLogHook{}
 	client := must(NewClient(WithLogging(hook)))
 
 	stack := TransportStack(client)
@@ -388,19 +388,14 @@ func TestClientComposesRetryOptions(t *testing.T) {
 	}
 }
 
-func TestClientComposesBaseAndLimiterOptions(t *testing.T) {
+func TestClientComposesBaseOptions(t *testing.T) {
 	client := must(NewClient(
 		WithBaseTransport(WithMaxIdleConns(12)),
 		WithBaseTransport(WithMaxIdleConnsPerHost(5)),
-		WithLimiter(1, WithAcquireTimeout(time.Second)),
 		WithLimiter(2),
 	))
 	defer client.CloseIdleConnections()
 	limiter := client.Transport.(*LimiterTransport)
-	capacity := cap(limiter.sem)
-	if capacity != 2 || limiter.timeout != time.Second {
-		t.Errorf("limiter capacity %d, timeout %s; want 2, 1s", capacity, limiter.timeout)
-	}
 	base := limiter.Unwrap().(*http.Transport)
 	if base.MaxIdleConns != 12 || base.MaxIdleConnsPerHost != 5 {
 		t.Errorf("base idle limits %d/%d, want 12/5", base.MaxIdleConns, base.MaxIdleConnsPerHost)

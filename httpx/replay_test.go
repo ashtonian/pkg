@@ -279,8 +279,20 @@ func TestRejectionsCloseTheRequestBody(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	full := must(NewLimiterTransport(ok, 1, WithAcquireTimeout(time.Millisecond)))
-	full.sem <- struct{}{} // occupy the only slot
+	entered, release := make(chan struct{}), make(chan struct{})
+	holding := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+		close(entered)
+		<-release
+		response := &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}
+		return response, nil
+	})
+	full := must(NewLimiterTransport(holding, 1, WithAcquireTimeout(time.Millisecond)))
+	occupying := sendAsync(t.Context(), full, "https://api.example.com/hold") // occupy the only slot
+	<-entered
+	t.Cleanup(func() {
+		close(release)
+		<-occupying
+	})
 
 	failingAuth := must(NewAuthTransport(ok, AuthBinding{URL: "https://api.example.com", Provider: FuncAuthProvider(func(*http.Request) error {
 		tokenErr := errors.New("no token")

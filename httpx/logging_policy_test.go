@@ -138,7 +138,7 @@ func TestLoggingURLPolicyFailure(t *testing.T) {
 		})
 	}
 	_, err := NewLoggingTransport(http.DefaultTransport, nil, WithURLRedactor(nil))
-	if !errors.Is(err, ErrInvalidConfig) {
+	if !errors.Is(err, errInvalidConfig) {
 		t.Fatalf("nil policy: %v", err)
 	}
 }

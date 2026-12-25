@@ -13,7 +13,7 @@ import (
 func TestRateLimitIsPerOrigin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPathOrigin()
-		hook := &CountingHook{}
+		hook := &limitEvents{}
 		rl := must(NewRateLimitTransport(p, 1, 1, WithRateLimitHook(hook)))
 
 		err := send(t, rl, originA+"/x")
@@ -52,7 +52,7 @@ func TestRateLimitIsPerOrigin(t *testing.T) {
 func TestRateLimitWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPathOrigin()
-		hook := &CountingHook{}
+		hook := &limitEvents{}
 		rl := must(NewRateLimitTransport(p, 1, 1, WithWait(), WithRateLimitHook(hook)))
 		send(t, rl, originA+"/x")
 

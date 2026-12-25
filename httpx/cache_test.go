@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -828,3 +829,12 @@ func TestCacheArithmeticSaturates(t *testing.T) {
 		})
 	})
 }
+
+// cacheEvents counts what a CacheTransport reports.
+type cacheEvents struct {
+	CacheHits   atomic.Int64
+	CacheMisses atomic.Int64
+}
+
+func (e *cacheEvents) OnCacheHit(*http.Request, bool) { e.CacheHits.Add(1) }
+func (e *cacheEvents) OnCacheMiss(*http.Request)      { e.CacheMisses.Add(1) }

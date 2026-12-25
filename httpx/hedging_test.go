@@ -112,7 +112,7 @@ func TestHedgingLaunchesAfterItsDelay(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				up := newHedgedUpstream(tt.latency)
-				hook := &CountingHook{}
+				hook := &retryEvents{}
 				opts := append([]HedgingOption{WithHedgingHook(hook)}, tt.opts...)
 				winner, took := hedgedGet(t, must(NewHedgingTransport(up, tt.delay, opts...)), tt.method)
 				synctest.Wait()

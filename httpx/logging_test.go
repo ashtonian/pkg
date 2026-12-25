@@ -13,18 +13,6 @@ import (
 	"time"
 )
 
-// recordingLogHook captures exactly what a LoggingHook receives.
-type recordingLogHook struct {
-	req  *http.Request
-	resp *http.Response
-	err  error
-}
-
-func (h *recordingLogHook) LogRequest(req *http.Request) { h.req = req }
-func (h *recordingLogHook) LogResponse(req *http.Request, resp *http.Response, _ time.Duration, err error) {
-	h.resp, h.err = resp, err
-}
-
 type stubRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {

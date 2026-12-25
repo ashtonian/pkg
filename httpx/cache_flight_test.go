@@ -92,7 +92,7 @@ func wantOriginCalls(t *testing.T, o *origin, want int) {
 func TestCacheCoalescesColdMisses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := slowly(cacheable("slow"))
-		hook := &CountingHook{}
+		hook := &cacheEvents{}
 		ct := newCache(t, o, WithCacheHook(hook))
 
 		results := together(20, func(int) outcome {
@@ -466,7 +466,7 @@ func revalidated(policy string) *origin {
 func TestCacheCoalescesValidation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := revalidated("max-age=10")
-		hook := &CountingHook{}
+		hook := &cacheEvents{}
 		ct := newCache(t, o, WithCacheHook(hook))
 		call(t.Context(), ct)
 		time.Sleep(time.Minute)
@@ -530,8 +530,8 @@ func TestCacheCoalescesQueriesByBody(t *testing.T) {
 		bodies := []string{"one", "one", "two", "one"}
 
 		results := together(len(bodies), func(i int) outcome {
-			req := must(http.NewRequestWithContext(t.Context(), MethodQuery, itemsURL, strings.NewReader(bodies[i])))
-			req.Header.Set("Content-Type", ContentTypeJSON)
+			req := must(http.NewRequestWithContext(t.Context(), methodQuery, itemsURL, strings.NewReader(bodies[i])))
+			req.Header.Set("Content-Type", "application/json")
 			resp, err := ct.RoundTrip(req)
 			if err != nil {
 				failed := outcome{err: err}

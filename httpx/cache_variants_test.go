@@ -436,8 +436,8 @@ func TestCacheQueryVariants(t *testing.T) {
 	ct := must(NewCacheTransport(o, store, WithQueryCache(64)))
 	defer func() { _ = ct.Close() }()
 	query := func(body, accept string) string {
-		req := must(http.NewRequestWithContext(t.Context(), MethodQuery, itemsURL, strings.NewReader(body)))
-		req.Header.Set("Content-Type", ContentTypeJSON)
+		req := must(http.NewRequestWithContext(t.Context(), methodQuery, itemsURL, strings.NewReader(body)))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", accept)
 		resp, err := ct.RoundTrip(req)
 		if err != nil {

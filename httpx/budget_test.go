@@ -158,7 +158,7 @@ func TestNewRetryBudgetValidatesItsConfiguration(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, ErrInvalidConfig) || budget != nil {
+			if !errors.Is(err, errInvalidConfig) || budget != nil {
 				t.Fatalf("got %v, %v, want ErrInvalidConfig", budget, err)
 			}
 		})
@@ -171,7 +171,7 @@ func TestRetryBudgetCutsOffRetriesAtTheRatio(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newBudgetClock()
 		budget := must(NewRetryBudget(0.2, 0, WithBudgetClock(clock.Now)))
-		hook := &CountingHook{}
+		hook := &retryEvents{}
 		upstream := newBudgetUpstream(0)
 		rt := must(NewRetryTransport(upstream, WithRetryBudget(budget), WithRetryHook(hook)))
 
@@ -195,7 +195,7 @@ func TestRetryBudgetMinimumRefillsWithTheWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newBudgetClock()
 		budget := must(NewRetryBudget(0, 1, WithBudgetClock(clock.Now)))
-		hook := &CountingHook{}
+		hook := &retryEvents{}
 		rt := must(NewRetryTransport(newBudgetUpstream(0), WithMaxAttempts(2), WithRetryBudget(budget), WithRetryHook(hook)))
 
 		steps := []struct {
@@ -236,7 +236,7 @@ func TestRetryBudgetForgetsRequestsOlderThanTheWindow(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				clock := newBudgetClock()
 				budget := must(NewRetryBudget(0.2, 0, WithBudgetClock(clock.Now)))
-				hook := &CountingHook{}
+				hook := &retryEvents{}
 				upstream := newBudgetUpstream(0)
 				rt := must(NewRetryTransport(upstream, WithMaxAttempts(2), WithRetryBudget(budget), WithRetryHook(hook)))
 
@@ -287,7 +287,7 @@ func TestRetryBudgetBoundsItsOrigins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newBudgetClock()
 		budget := must(NewRetryBudget(0, 0.1, WithBudgetClock(clock.Now), WithBudgetMaxOrigins(1)))
-		hook := &CountingHook{}
+		hook := &retryEvents{}
 		rt := must(NewRetryTransport(newBudgetUpstream(0), WithMaxAttempts(2), WithRetryBudget(budget), WithRetryHook(hook)))
 
 		steps := []struct {
@@ -345,7 +345,7 @@ func TestRetryBudgetIsNotSpentOnARetryThatIsNotSent(t *testing.T) {
 				clock := newBudgetClock()
 				// One retry a window.
 				budget := must(NewRetryBudget(0, 0.1, WithBudgetClock(clock.Now)))
-				hook := &CountingHook{}
+				hook := &retryEvents{}
 				upstream := newTimedUpstream(tt.replies...)
 				rt := must(NewRetryTransport(upstream, WithMaxAttempts(tt.maxAttempts), WithRetryBudget(budget), WithRetryHook(hook)))
 
@@ -375,7 +375,7 @@ func TestHedgingBudgetStopsHedgesWhenItIsSpent(t *testing.T) {
 		clock := newBudgetClock()
 		// One hedge a window.
 		budget := must(NewRetryBudget(0, 0.1, WithBudgetClock(clock.Now)))
-		hook := &CountingHook{}
+		hook := &retryEvents{}
 		upstream := newBudgetUpstream(time.Second)
 		upstream.answer(budgetHostA, http.StatusOK)
 		rt := must(NewHedgingTransport(upstream, 100*time.Millisecond, WithHedgingBudget(budget), WithHedgingHook(hook)))
@@ -501,7 +501,7 @@ func TestRetryBudgetHoldsItsRatioUnderConcurrentRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newBudgetClock()
 		budget := must(NewRetryBudget(0.2, 0, WithBudgetClock(clock.Now)))
-		hook := &CountingHook{}
+		hook := &retryEvents{}
 		upstream := newBudgetUpstream(0)
 		rt := must(NewRetryTransport(upstream, WithMaxAttempts(2), WithRetryBudget(budget), WithRetryHook(hook)))
 

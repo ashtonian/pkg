@@ -17,8 +17,17 @@ import (
 type countingGzip struct{ decompressed *atomic.Int32 }
 
 func (countingGzip) Compress(data []byte, buf *bytes.Buffer) ([]byte, error) {
-	compress, err := newGzipCompressor(gzip.DefaultCompression).Compress(data, buf)
-	return compress, err
+	w := gzip.NewWriter(buf)
+	_, err := w.Write(data)
+	if err != nil {
+		return nil, err
+	}
+	err = w.Close()
+	if err != nil {
+		return nil, err
+	}
+	compressed := buf.Bytes()
+	return compressed, nil
 }
 
 func (c countingGzip) Decompress(r io.Reader) (io.Reader, error) {
@@ -115,7 +124,7 @@ func TestCompressionOptionsComposeInAnyOrder(t *testing.T) {
 				if err != nil {
 					t.Fatalf("ordering %d: %v", i, err)
 				}
-				resp, err := (&http.Client{Transport: transport}).Get(itemEndpoint)
+				resp, err := (&http.Client{Transport: transport}).Get(itemsURL)
 				if err != nil {
 					t.Fatalf("ordering %d: %v", i, err)
 				}
@@ -188,7 +197,7 @@ func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := NewCompressionTransport(http.DefaultTransport, tt.opts...)
-			if !errors.Is(err, ErrInvalidConfig) {
+			if !errors.Is(err, errInvalidConfig) {
 				t.Fatalf("err = %v, want ErrInvalidConfig", err)
 			}
 		})

@@ -11,17 +11,6 @@ import (
 	"time"
 )
 
-type capturingLogHook struct {
-	req  *http.Request
-	resp *http.Response
-	err  error
-}
-
-func (h *capturingLogHook) LogRequest(req *http.Request) { h.req = req }
-func (h *capturingLogHook) LogResponse(_ *http.Request, resp *http.Response, _ time.Duration, err error) {
-	h.resp, h.err = resp, err
-}
-
 func TestLoggingTransportThroughClient(t *testing.T) {
 	var gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +20,7 @@ func TestLoggingTransportThroughClient(t *testing.T) {
 	}))
 	defer server.Close()
 
-	hook := &capturingLogHook{}
+	hook := &recordingLogHook{}
 	client := must(NewClient(
 		WithAuth(server.URL, NewBearerTokenProvider("secret")),
 		WithLogging(hook),
@@ -130,7 +119,7 @@ func TestLoggingRedactsCredentialNamesThroughClient(t *testing.T) {
 }
 
 func TestLoggingTransportReportsDialErrors(t *testing.T) {
-	hook := &capturingLogHook{}
+	hook := &recordingLogHook{}
 	client := must(NewClient(WithLogging(hook), WithTimeout(time.Second)))
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:1", nil)

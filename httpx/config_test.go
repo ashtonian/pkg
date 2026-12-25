@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -239,5 +240,48 @@ func TestConstructorsRefuseATypedNilBase(t *testing.T) {
 				t.Fatalf("error %v, want ErrInvalidConfig", err)
 			}
 		})
+	}
+}
+
+// A later WithLimiter sets the limit and keeps the options given before it.
+func TestClientComposesLimiterOptions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := &slowUpstream{latency: time.Hour}
+		client := must(NewClient(
+			WithTransport(held),
+			WithLimiter(1, WithAcquireTimeout(time.Second)),
+			WithLimiter(2),
+		))
+		first := sendAsync(t.Context(), client.Transport, itemsURL)
+		second := sendAsync(t.Context(), client.Transport, itemsURL)
+		synctest.Wait()
+		inFlight := held.active.Load()
+		if inFlight != 2 {
+			t.Fatalf("%d requests in flight, want the later limit of 2", inFlight)
+		}
+
+		start := time.Now()
+		err := send(t, client.Transport, itemsURL)
+		waited := time.Since(start)
+		if !errors.Is(err, ErrLimiterTimeout) || waited != time.Second {
+			t.Errorf("third request: %v after %s, want ErrLimiterTimeout after the earlier 1s", err, waited)
+		}
+
+		time.Sleep(time.Hour)
+		for _, done := range []<-chan error{first, second} {
+			err = <-done
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
+// A client given its own transport cannot also guard it: the policy would
+// be dropped unseen.
+func TestClientRefusesAnEgressPolicyOverItsOwnTransport(t *testing.T) {
+	_, err := NewClient(WithTransport(http.DefaultTransport), WithBaseTransport(WithEgressPolicy(NewEgressPolicy())))
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("ignored egress: %v", err)
 	}
 }

@@ -71,7 +71,7 @@ func TestCircuitHookDoesNotHoldBackStateChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := mustOrigin(originA)
+	o := must(ParseOrigin(originA))
 	reset := make(chan struct{})
 	go func() {
 		ct.Reset(o)
@@ -139,7 +139,7 @@ func TestCircuitReportsAfterAHookPanic(t *testing.T) {
 		}()
 		_ = send(t, ct, originA)
 	}()
-	o := mustOrigin(originA)
+	o := must(ParseOrigin(originA))
 	ct.Reset(o)
 	want := []transition{{o, StateOpen, StateClosed}}
 	got := rec.list()

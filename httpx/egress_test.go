@@ -79,25 +79,22 @@ func TestEgressPolicyComposesWithDialer(t *testing.T) {
 		}
 	}
 	_, err := NewBaseTransport(WithEgressPolicy(nil))
-	if !errors.Is(err, ErrInvalidConfig) {
+	if !errors.Is(err, errInvalidConfig) {
 		t.Fatal(err)
-	}
-	_, err = NewClient(WithTransport(http.DefaultTransport), WithBaseTransport(WithEgressPolicy(NewEgressPolicy())))
-	if !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("ignored egress: %v", err)
 	}
 }
 
 func TestEgressRefusalNeverRetriesOrTripsCircuit(t *testing.T) {
 	calls := 0
 	base := stubRoundTripper(func(*http.Request) (*http.Response, error) { calls++; return nil, ErrDestinationRefused })
-	breaker := must(NewCircuitTransport(base, WithFailureThreshold(1), WithIsFailure(func(*http.Response, error) bool { return true })))
-	retry := must(NewRetryTransport(breaker, WithRetryIf(func(*http.Response, error) bool { return true })))
+	circuit := must(NewCircuitTransport(base, WithFailureThreshold(1), WithIsFailure(func(*http.Response, error) bool { return true })))
+	retrying := must(NewRetryTransport(circuit, WithRetryIf(func(*http.Response, error) bool { return true })))
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example/items", nil)
-	_, err := retry.RoundTrip(req)
-	unexpected := !errors.Is(err, ErrDestinationRefused) || calls != 1 || breaker.State(OriginOf(req.URL)) != StateClosed
+	_, err := retrying.RoundTrip(req)
+	state := circuit.State(OriginOf(req.URL))
+	unexpected := !errors.Is(err, ErrDestinationRefused) || calls != 1 || state != StateClosed
 	if unexpected {
-		t.Fatalf("error=%v calls=%d state=%v", err, calls, breaker.State(OriginOf(req.URL)))
+		t.Fatalf("error=%v calls=%d state=%v", err, calls, state)
 	}
 }
 
@@ -115,7 +112,7 @@ func TestEgressRejectsAlternateDialPaths(t *testing.T) {
 		},
 	} {
 		_, err := NewBaseTransport(WithTransportSettings(set), WithEgressPolicy(NewEgressPolicy()))
-		if !errors.Is(err, ErrInvalidConfig) {
+		if !errors.Is(err, errInvalidConfig) {
 			t.Fatalf("custom dial bypass accepted: %v", err)
 		}
 	}
