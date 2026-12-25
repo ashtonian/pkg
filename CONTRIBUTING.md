@@ -192,12 +192,13 @@ Land a pull request as a signed merge commit with main as its first parent, titl
 
 The conventional commits on the branch decide what the merge releases: the highest type among them, `BREAKING CHANGE` notes, `Release-As` and closed issues, counted per module by the files each commit touched. Mark the breaking branch commit itself (`feat(httpx)!: …` or a `BREAKING CHANGE:` footer). A pull request that breaks one module and only adds a test to another releases the first and not the second.
 
-release-please drops a commit its parser cannot read, and with it the commit's type, notes and closed issues, and nothing fails. So every commit a pull request brings follows two rules:
+release-please drops a commit its parser cannot read, and with it the commit's type, notes and closed issues, and nothing fails. A `Release-As` footer it cannot read fails the release run instead. So every commit a pull request brings follows three rules:
 
 - The subject is a conventional header (`type: description`, with an optional `(scope)` and `!`), and no body line starts with a word running straight into `(` with a second `(` or a line break before its `)`, such as `parse_decimal(CAST('10.50' AS BLOB))`: it reads as a footer and can fail the parser.
 - A commit carries at most one `BREAKING CHANGE` footer or paragraph, since release-please keeps only the last. State every break in one.
+- A `Release-As` footer holds a SemVer version and nothing else, as `Release-As: 1.2.3` or `Release-As: 1.2.3-rc.1`.
 
-The `release notes` workflow checks both on every pull request, and again when its description changes, naming each commit whose type, notes or references would be lost. A `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block in the description replaces each of the pull request's commits, follows the same rules, and is the fix once the commits cannot be reworded. Run the check before pushing, after `make release-tools`:
+The `release notes` workflow checks them on every pull request, and again when its description changes, naming each commit whose type, notes or references would be lost, or whose `Release-As` footer release-please refuses. A `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block in the description replaces each of the pull request's commits, follows the same rules, and is the fix once the commits cannot be reworded. Run the check before pushing, after `make release-tools`:
 
 ```bash
 node ~/.cache/go-ci-actions/release-please/check-commits.mjs --base origin/main
