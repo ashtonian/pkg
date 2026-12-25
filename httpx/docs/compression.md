@@ -39,7 +39,7 @@ options give one transport its own implementation of an encoding, which is
 used whether they come before or after `compress.WithEncodings`; for one encoding the
 last of them wins. Every listed encoding is `gzip`, `deflate` or one
 `compress.WithCompressor` supplies, or construction fails. Encoding names compare
-case-insensitively. `NewClient` and `NewStandard` take the same options
+case-insensitively, as content codings do (RFC 9110 §8.4.1). `NewClient` and `NewStandard` take the same options
 through `WithCompression`.
 
 The layer supplies `Accept-Encoding` when it is absent and decodes supported
@@ -49,8 +49,8 @@ origin sends no coding. The layer alone decides what the origin sees, whatever
 base it wraps: a base with its own gzip negotiation, such as
 `http.DefaultTransport`, never adds or decodes a coding behind it.
 Unknown or stacked content codings pass through unchanged for the caller.
-HTTP deflate uses zlib framing; the decoder also accepts raw DEFLATE for
-interoperability. Decoding starts on the first body read, so malformed data
+HTTP deflate uses zlib framing (RFC 9110 §8.4.1.2); the decoder also accepts
+raw DEFLATE for interoperability. Decoding starts on the first body read, so malformed data
 returns a read error. A decoded response has `Uncompressed` set, its wire
 `Content-Encoding` and `Content-Length` removed, and unknown content length.
 
@@ -68,4 +68,5 @@ Raw `client.Do` reads need application-owned bounds. Use `ReadAtMost` for a
 bounded complete body, or process a stream with your own limits. Optional
 typed-helper limits apply after decompression. Compression negotiation does
 not automatically compress request bodies; `compress.Transport.Compress`
-is available when the upstream explicitly accepts a compressed request.
+is available when the upstream explicitly accepts a compressed request, and
+the caller sets that request's `Content-Encoding`.

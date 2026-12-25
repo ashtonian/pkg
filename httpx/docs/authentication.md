@@ -10,7 +10,8 @@ and after a 401.
 ## Origin-bound credentials
 
 `auth.New(base, auth.Binding{URL: originURL, Provider: provider})`
-binds a provider to scheme, host and port; the path is ignored. Pass more
+binds a provider to scheme, host and port; the path is ignored. The URL is an
+absolute `http` or `https` URL without userinfo, or construction fails. Pass more
 bindings for additional origins. The client-builder equivalent is
 `WithAuth(originURL, provider)`. Redirects to another
 origin or from HTTPS to HTTP do not receive that provider's credentials.
