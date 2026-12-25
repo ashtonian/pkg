@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.5.0...httpx/codec/msgpack/v0.5.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **httpx:** the add-ons and examples require httpx v0.10.0 and use its typed-helper contract ([#743](https://github.com/ashtonian/pkg/issues/743)) ([5430305](https://github.com/ashtonian/pkg/commit/5430305ba564e49486062a438b8987bc69642d57))
+
 ## [0.5.0](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.4.1...httpx/codec/msgpack/v0.5.0) (2026-12-24)
 
 

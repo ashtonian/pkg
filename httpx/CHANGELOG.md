@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/ashtonian/pkg/compare/httpx/v0.10.0...httpx/v0.10.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **httpx:** the add-ons and examples require httpx v0.10.0 and use its typed-helper contract ([#743](https://github.com/ashtonian/pkg/issues/743)) ([5430305](https://github.com/ashtonian/pkg/commit/5430305ba564e49486062a438b8987bc69642d57))
+* **httpx:** the guide says what the QUERY redirect check is for on each Go ([#749](https://github.com/ashtonian/pkg/issues/749)) ([558cfe2](https://github.com/ashtonian/pkg/commit/558cfe23962bf04bea0339d15dd752b41d48d99c))
+
 ## [0.10.0](https://github.com/ashtonian/pkg/compare/httpx/v0.9.0...httpx/v0.10.0) (2026-12-24)
 
 
