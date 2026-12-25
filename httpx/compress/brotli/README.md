@@ -93,7 +93,7 @@ restored, err := httpx.ReadAtMost(reader, 1<<20)
 
 ## Documentation
 
-- [Compression and codecs](../../docs/codecs-compression.md): negotiation,
+- [Compression](../../docs/compression.md): negotiation,
   range requests and a transport's own compressors.
 - [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/compress/brotli#pkg-examples):
   the examples with their servers.

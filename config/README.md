@@ -18,7 +18,7 @@ and providers through one validated pipeline.
   files and JSON Schema from the same struct.
 
 Requires **Go 1.27 or later**. The module is pre-1.0; minor releases may
-change its API. See [design and guarantees](docs/overview.md).
+change its API.
 
 ## Install
 
@@ -92,156 +92,24 @@ db.password   [REDACTED]  string
 
 The logger exists before the load, and its `slog.LevelVar` takes the level the config sets. A load given no logger logs nothing; a reloader requires one.
 
-The program is [`examples/quickstart`](examples/quickstart/main.go). Every Go block below is cut from an example that runs as a test, with its output checked, and appears on [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/config#pkg-examples).
+The program is [`examples/quickstart`](examples/quickstart/main.go). Every Go block in the guides is cut from an example that runs as a test, with its output checked, and appears on [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/config#pkg-examples).
 
-## Features
+## Guides
 
-### Layer sources with explicit precedence
+| Task | Guide |
+|---|---|
+| Define fields, defaults, validation and key migrations | [Schema and validation](docs/schema.md) |
+| Combine files, variables and remote providers | [Sources and precedence](docs/sources.md) |
+| Resolve credentials from a secret store | [Secrets](docs/secrets.md) |
+| Watch config and apply changes to a running service | [Hot reload](docs/reloading.md) |
+| Print, explain, diff or generate configuration | [Inspection and output](docs/inspection.md) |
+| Check settings an API or a database writes, and load them as a source | [Stored settings](docs/stored-settings.md) |
+| Add CLI flags or keep an existing koanf loader | [Integrations](docs/integrations.md), [Kong provider](kongprovider/README.md) |
+| Find errors, log events, metrics, types and every option | [Reference and operations](docs/reference.md) |
+| Run a complete service or provider recipe | [Cookbook](examples/cookbook/README.md) |
 
-Tag defaults, code defaults, `WithDefaults`, base providers, files, the environment and override providers — CLI flags among them, through kongprovider — merge key by key, each layer over the ones beneath it. Lists and maps from variables use a separator or JSON.
-
-```go
-cfg, err := config.Load[AppConfig](context.Background(),
-	config.WithDefaults(map[string]any{"log_level": "warn"}),
-	config.WithFile(file),
-	config.WithEnvPrefix("APP"),
-	config.WithEnviron(func() []string {
-		environ := []string{"APP_REPLICAS=5", "APP_TAGS=web,api,grpc"}
-		return environ
-	}),
-	config.WithOverrideProvider(overrides{"debug": true}, nil),
-)
-```
-
-```txt
-region=us-east-1 log_level=warn replicas=5 tags=[web api grpc] debug=true
-```
-
-See [sources and precedence](docs/sources.md), including [layered prefixes](docs/sources.md#layered-prefixes) for services that share one environment.
-
-### Refuse what no field reads
-
-A key in a file, or a variable under the prefix, that no field reads fails the load, naming what it most likely misspells; a [top-level `x-` key](docs/schema.md#top-level-x--keys), such as one holding a YAML anchor, does not. Claim the variables other programs read under the prefix with [`WithVariablesOf` or `WithKnownVariables`](docs/sources.md#unknown-variables). A `WithUnknownKeys` handler gets the rest, and can warn instead, or accept what it expects:
-
-```go
-warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
-	logger.WarnContext(ctx, "config input no field reads", slog.Any("error", unknown))
-	return nil
-})
-```
-
-```txt
-keys no field of main.AppConfig decodes: server.prot (did you mean server.port?); environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
-```
-
-Former names stay readable through an `alias` tag, with a warning to rename them. See [decoding and unknown keys](docs/schema.md#decoding-and-unknown-keys).
-
-### Validate with tags and code
-
-`validate` tags run on every load and reload, and errors name config keys, never values. A `Validate` method states what a tag cannot:
-
-```go
-func (c *ServerConfig) Validate() error {
-	if c.TLS.Enabled && c.TLS.CertFile == "" {
-		err := errors.New("tls.cert_file is required when tls.enabled is set")
-		return err
-	}
-	return nil
-}
-```
-
-See [validation](docs/schema.md#validation) and [post-load hooks](docs/schema.md#post-load-hooks).
-
-### Resolve secrets from your store
-
-A `secret` tag says where a field's value lives; `SecretsFrom` turns one fetch function into the populator, reading `ref#field` members of a JSON secret, once per ref per load:
-
-```go
-fetch := func(_ context.Context, ref string) (string, error) {
-	value, ok := store[ref]
-	if !ok {
-		err := fmt.Errorf("%w: %s", config.ErrSecretNotFound, ref)
-		return "", err
-	}
-	return value, nil
-}
-ctx := context.Background()
-cfg, err := config.Load[AppConfig](ctx, config.WithSecretPopulator(config.SecretsFrom(fetch)))
-```
-
-A load with a `secret` tag and no populator fails, naming the key, unless the tag is `,optional`. Diagnostic output withholds secret fields. See [secrets](docs/secrets.md).
-
-### Reload safely, and push changes live
-
-A reloader publishes a new config only after the whole pipeline passes, on a file change (Kubernetes volume swaps included), a poll, a signal or a call. An applier pushes the keys it owns into the running process:
-
-```go
-reload.WithApplier(reload.Applier[AppConfig]{
-	Name:     "logging",
-	Prefixes: []string{"log.level"},
-	Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
-		err := logLevel.UnmarshalText([]byte(ev.Desired.Log.Level))
-		return reload.ApplyResult{}, err
-	},
-}),
-```
-
-Keys no applier takes are reported as waiting for a restart. See [hot reload](docs/reloading.md).
-
-### See where each value came from
-
-```go
-snap, err := config.LoadSnapshot[AppConfig](context.Background(),
-	config.WithEnvPrefix("APP"),
-	config.WithEnviron(func() []string {
-		environ := []string{"APP_PORT=9000", "APP_DB_PASSWORD=s3cret"}
-		return environ
-	}),
-	config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
-		c.LogLevel = strings.ToUpper(c.LogLevel)
-		return nil
-	}),
-)
-```
-
-```go
-err = inspect.PrintExplain(snap.Config, snap.Provenance, inspect.WithWriter(os.Stdout))
-```
-
-```txt
-KEY          VALUE       SOURCE
----------------------------------------------------
-port         9000        environment APP_PORT
-log_level    INFO        tag_default → post_load 0
-db.host      localhost   tag_default
-db.password  [REDACTED]  environment APP_DB_PASSWORD
-```
-
-`inspect.PrintRedacted`, `Diff`, `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.JSONSchema` describe the same struct. See [inspection and output](docs/inspection.md).
-
-### Check stored settings before writing them
-
-A settings API checks a batch of edits over the live config, with the whole pipeline, before it stores them:
-
-```go
-candidate, err := config.DecodeEdits(ctx, baseline, map[string]any{
-	"limits.min": 12,
-	"limits.max": 20,
-})
-```
-
-`CanonicalKey` spells each key one way for storage, and `WithOverrideEntries` loads the stored rows. See [validating stored entries](docs/sources.md#validating-stored-entries).
-
-### Describe settings to other tools
-
-```go
-type Settings struct {
-	Port int `config:"port" default:"8080" desc:"HTTP port"`
-}
-fields, err := config.FieldsChecked[Settings]()
-```
-
-`FieldsChecked` gives each setting's key, type, tags, redaction and reload class without loading; `FieldFor`, `KeyOf` and `MatchFields` find one. [kongprovider](kongprovider/README.md) builds Kong flags and help from them. See [fields and struct tags](docs/inspection.md#fields-and-struct-tags).
+The [Go API reference](https://pkg.go.dev/github.com/ashtonian/pkg/config) has
+the runnable examples the guides quote.
 
 ## API
 
@@ -267,12 +135,12 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Keys, defaults, rules, help, secrecy | Tags: `config`, `default`, `validate`, `desc`, `example`, `secret`, `sensitive`, `env`, `alias`, `sep`, `format`, `reload`, `envref` | [Schema](docs/schema.md) |
 | Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in), `YAMLParser` | [Sources](docs/sources.md) |
 | Environment | `WithEnvPrefix`, `WithEnvPrefixes`, `WithEnviron`; claim names read elsewhere with `WithVariablesOf`, `WithKnownVariables`, `WithVariableFilter` | [Environment variables](docs/sources.md#environment-variables) |
-| Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider) |
+| Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider), [Stored settings](docs/stored-settings.md) |
 | Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
-| Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md) |
+| Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md), [Post-load hooks](docs/schema.md#post-load-hooks), [Decoding](docs/schema.md#decoding-and-unknown-keys) |
 | Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
 | Reload triggers | `reload.WithFileWatch` (500ms debounce at 0), `reload.WithWatchedFiles`, `reload.WithPollInterval`, `reload.WithSignal` | [Hot reload](docs/reloading.md) |
-| Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Applying changes](docs/reloading.md#applying-changes) |
+| Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Hot reload](docs/reloading.md), [Applying changes](docs/reloading.md#applying-changes), [Declared reload classes](docs/reloading.md#declared-reload-classes) |
 | Logging | `WithLogger` (a load logs nothing without it); the logger `reload.New` and `reload.NewFunc` require | [Observability](docs/reference.md#observability) |
 
 Every option with its default is in the [options reference](docs/reference.md#options). A load, every generator and checked redaction refuse a tag key that misspells one of config's (`defualt`, `envRef`); a type lists another library's keys with a `ForeignTagKeys` method.
@@ -299,11 +167,9 @@ keeps from taking effect lists it in `reload.Result.Shadowed` and logs a
 warning (see [shadowed inputs](docs/sources.md#shadowed-inputs)). Use
 `Stop(ctx)` with a shutdown deadline.
 
-Reflection metadata (field routes, the key graph, tag checks) is computed
-once per Go type and kept for the life of the process, never with a
-configuration value in it. It grows with the config types a program loads,
-inspects or prints, which is a fixed set unless the program builds types at
-run time with `reflect.StructOf`.
+Reflection metadata is computed once per Go type and kept for the life of the
+process, never with a configuration value in it; see
+[reflection metadata](docs/reference.md#reflection-metadata).
 
 ## Security
 
@@ -359,23 +225,6 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `reload/` | The reloader: publication, triggers and policy (`reloader.go`, `options.go`, `tags.go`), what each applier has applied (`applier.go`), and what a reload reports (`snapshot.go`, `errors.go`) |
 | `internal/configtest` | Fixtures the packages' tests share |
 | `examples/quickstart/main.go` | The program the [quick start](#quick-start) is cut from |
-
-## Documentation
-
-| Task | Guide |
-|---|---|
-| Define fields, defaults, validation and key migrations | [Schema and validation](docs/schema.md) |
-| Combine files, variables and remote providers | [Sources and precedence](docs/sources.md) |
-| Resolve credentials from a secret store | [Secrets](docs/secrets.md) |
-| Watch config and apply changes to a running service | [Hot reload](docs/reloading.md) |
-| Print, explain, diff or generate configuration | [Inspection and output](docs/inspection.md) |
-| Add CLI flags or keep an existing koanf loader | [Integrations](docs/integrations.md), [Kong provider](kongprovider/README.md) |
-| Find options, errors, metrics and test patterns | [Reference and operations](docs/reference.md) |
-| Run a complete service or provider recipe | [Cookbook](examples/cookbook/README.md) |
-
-See the [documentation index](docs/README.md),
-[Go API reference](https://pkg.go.dev/github.com/ashtonian/pkg/config),
-and [contributor workflow](../CONTRIBUTING.md).
 
 ## License
 

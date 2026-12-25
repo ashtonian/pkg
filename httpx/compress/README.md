@@ -11,5 +11,5 @@ only the algorithms it uses; the core module depends on none of them.
 
 Importing a compressor module changes no client. A compression layer offers
 a module's coding in `Accept-Encoding`, and decodes it, when the layer is
-given the compressor with `compress.WithCompressor`. See [compression and
-codecs](../docs/codecs-compression.md).
+given the compressor with `compress.WithCompressor`. See
+[compression](../docs/compression.md).

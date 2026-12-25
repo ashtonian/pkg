@@ -111,7 +111,7 @@ func TestFetchSecret(t *testing.T) {
 
 // Every variable BootConfig reads is in the README's Run table.
 func TestREADMENamesEveryBootVariable(t *testing.T) {
-	readme, err := os.ReadFile("../README.md")
+	readme, err := os.ReadFile("README.md")
 	require.NoError(t, err)
 	usage, err := inspect.Usage[BootConfig]("BOOT")
 	require.NoError(t, err)

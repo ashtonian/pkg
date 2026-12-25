@@ -1,7 +1,9 @@
 # Recipes
 
+[gowalker](../README.md) · [Guides](../README.md#guides) · [API reference](api.md)
+
 Each recipe is a complete program with its exact output; the release check runs
-them against the published module. Start with the [quick start](../README.md).
+them against the module's release archive. Start with the [quick start](../README.md).
 Detailed rules live in the [API reference](api.md).
 
 | Your library needs to… | Recipe |
@@ -148,7 +150,7 @@ Payload [2] true
 A name two fields claim is settled as `encoding/json` settles it: the
 shallowest wins, then a field whose tag names it. A tie that remains is a
 compilation error, where `encoding/json` drops every tied field; add the engine
-option `DropTies` for that behavior, as for stored documents.
+option `DropTies` for that behavior.
 
 Each named field is a leaf, as under `WithTaggedFields`: a nested object's
 fields are not listed, matched or walked, and a path into one returns
@@ -754,7 +756,8 @@ int
 ```
 
 Pointers and interfaces in the middle of a path are followed automatically:
-`Payload.Name` reaches `Name` inside an interface holding a struct. `Deref`
+a path `Payload.Name` reaches `Name` inside an interface field `Payload` that
+holds a struct. `Deref`
 matters only when the pointer or interface is the location you selected.
 
 ## A failed write changes nothing

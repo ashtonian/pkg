@@ -150,4 +150,4 @@ The example runs in every lane. The integration lane sends a GET that is retried
 | `example_test.go` | The wiring, as a runnable example |
 | `tracing_integration_test.go` | The spans and the wire headers of a retried request and of a cache hit |
 
-See the [httpx guide to tracing](../../docs/security-observability.md#tracing) for the same reasoning beside the metrics and logging hooks.
+See the [httpx guide to tracing](../../docs/observability.md#tracing) for the same reasoning beside the metrics and logging hooks.

@@ -1,6 +1,6 @@
 # Contributing
 
-[Module index](README.md) · [Maintaining: CI and releases](MAINTAINING.md) · [Gowalker guides](gowalker/docs/README.md) · [httpx guides](httpx/docs/README.md) · [Config documentation](config/docs/README.md) · [Cookbook](config/examples/cookbook/README.md)
+[Modules](README.md) · [Maintaining: CI, dependency updates and releases](MAINTAINING.md)
 
 ## Development
 
@@ -13,7 +13,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make test-httpx-unit` / `make test-httpx-integration` | httpx unit or real HTTP integration lane |
 | `make lint` / `make lint-cookbook` | actionlint over every workflow (`make lint-workflows` alone), gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags, and `go vet` of `process`, `state` and `onepassword` for Windows, which no CI runner builds / `go vet`, `go fix -diff`, staticcheck and golangci-lint ([every issue](#lint-baseline)) over the cookbook |
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
-| `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks below. `RELEASE_CHECKS='httpx-release-check'` runs a subset |
+| `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks in this table. `RELEASE_CHECKS='httpx-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Six module ZIPs downloaded by fresh consumers, both tagged lanes, the Gin and tracing examples' tests and benchmark smoke tests |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
@@ -41,24 +41,17 @@ The repository's `go.work` ties the published modules together, so a change to o
 Workspace development requires Go 1.27. The release targets need Node.js 22 or later, npm, and
 the GitHub CLI signed in (`gh auth login`) or a `GITHUB_TOKEN`.
 
+Run `make ci` from the repository root before opening a pull request.
+
+## Tests
+
 Most tests carry a build tag: those of the httpx family and of process, state and onepassword
 need `-tags=unit` or `-tags=integration`, so a plain `go test ./...` runs none of them; use the
 make targets. Examples (`example_test.go`, `example_*_test.go`) carry no tag, so they run in
-every lane and pkg.go.dev shows them. httpx's Gin and tracing examples, its comparison benchmarks and the config cookbook
+every lane and pkg.go.dev shows them; one that needs a platform takes a platform constraint
+(`//go:build linux || darwin`) in its own file. httpx's Gin and tracing examples, its comparison benchmarks and the config cookbook
 are development modules outside the workspace; their own checks test them against candidate
 releases without local replacements.
-
-A module that requires another module of this repository requires a released version of it.
-When it needs an unreleased change, release the dependency first, then raise the requirement:
-the release checks build each module against the released versions it requires, so a change
-that uses a sibling's unreleased API passes in the workspace and fails there.
-
-Public modules contain source, tests, licenses and user documentation; project plans, reviews
-and audits stay outside the public repository.
-
-CI runs what a change reaches, and runs only for the repository owner. The `full-ci` label on
-a pull request runs everything; [Maintaining](MAINTAINING.md#ci) covers the scope, each job and
-how to run CI on a branch it skipped.
 
 ### Test cache
 
@@ -96,55 +89,23 @@ the macOS job keeps them in the GitHub cache. A local working tree replays from 
 | A package reruns on every run | Its tests read a file written during the job, or one newer than two seconds (untracked files keep their times), or an environment variable that differs per run. `t.TempDir` reads `GOTMPDIR`, so a wrapper that sets a fresh `GOTMPDIR` per run defeats replay for every test that uses it | Read the fixture from the tracked tree; leave `GOTMPDIR` unset or fixed; `GODEBUG=gocachetest=1 go test …` prints why each result missed |
 | `go clean -testcache` in a job did not rerun a package | `go clean -testcache` expires results older than its stamp by the time the cache reports for each; the remote cache reports when it copied the result into the job | Pass `UNIT_TEST_COUNT=-count=1` |
 
-### Dependency updates
+## Modules
 
-Dependabot (`.github/dependabot.yml`) opens one grouped pull request a week per ecosystem,
-for releases at least seven days old:
+A module that requires another module of this repository requires a released version of it.
+When it needs an unreleased change, release the dependency first, then raise the requirement:
+the release checks build each module against the released versions it requires, so a change
+that uses a sibling's unreleased API passes in the workspace and fails there.
 
-| Ecosystem | Directories | Commit prefix |
-|---|---|---|
-| Go modules | Every module in the repository, published or not: the modules `make docs-check` reads | `chore(deps)` |
-| GitHub Actions | The workflows. The owner's own actions skip the cooldown | `ci` |
+Public modules contain source, tests, licenses and user documentation; project plans, reviews
+and audits stay outside the public repository.
 
-The configuration names every directory, and
-`tools/test_ci_dependabot.py`, which the change-scope job runs, derives each list from the
-tracked tree: it fails when a module or composite action is missing, or when a
-listed directory holds none. A change that adds one adds its directory there.
+## CI
 
-A Dependabot pull request runs nothing by itself: the Actions policy refuses every run
-Dependabot starts. That is deliberate: CI runs on self-hosted runners with the repository's
-secrets, and a dependency update is code from outside the repository. The owner's push to its
-branch is what runs CI, since `ci.yml` and `release-notes.yml` admit a pull request Dependabot
-opened once the owner is the actor. A dispatched run on the branch is no substitute: its checks
-can pass on the head commit while the pull request stays blocked. For each one:
+CI runs what a change reaches, and runs only for the repository owner. The `full-ci` label on
+a pull request runs everything; [Maintaining](MAINTAINING.md#ci) covers the scope, each job and
+how to run CI on a branch it skipped.
 
-1. Review the diff: the requirement and lockfile or `go.sum` changes, and the linked
-   release notes. A new dependency, or a module path that changed, needs more care than a
-   version bump.
-2. Merge `main` into the branch with a signed merge commit and push it. The push runs CI and
-   the commit check on the pull request, as on any of the owner's.
-
-   ```bash
-   gh pr checkout <number> -R ashtonian/pkg
-   git fetch origin main
-   git merge -S --no-edit origin/main
-   git push
-   ```
-
-   When the branch already contains `main`, the merge makes no commit and there is nothing to
-   push: wait for `main` to move, or push an empty signed commit,
-   `git commit --allow-empty -S -m "chore: run CI on the dependency update"`.
-3. Once `Preserve complete validation coverage` passes, merge with a signed merge commit:
-   `gh pr merge <number> --merge --subject "<title> (#<number>)" --body ""`. The push reuses the
-   pull request run's passing jobs as [CI](MAINTAINING.md#ci) describes. The merge subject
-   decides the release as [Releases](MAINTAINING.md#releases) describes: Dependabot's
-   `chore(deps): …` releases nothing.
-
-Dependabot stops rebasing a pull request once someone else has pushed to it, so keeping the
-branch current is the owner's from then on. A push of Dependabot's, such as the one
-`@dependabot recreate` makes, runs nothing: repeat step 2. An update to go-ci-actions moves every
-pin of one of its actions together; the release targets then fetch the release tools at the new
-pin.
+## Lint
 
 ### Lint baseline
 
@@ -159,7 +120,8 @@ cannot read a `toolchain-v*` tag as a version and would pin the action's default
 
 HTTP log redaction walks every branch of an error tree and checks each node directly
 for a URL. Config redaction checks a decoder’s immediate cause before including its
-message. The overlay exempts those two type assertions from the wrapping check.
+message. Each does so with a type assertion on the error, which the overlay exempts
+from errorlint's check for wrapped errors.
 Map key validation checks reflexivity to reject NaN and composite keys containing NaN.
 The overlay exempts its self-comparisons from go-critic’s duplicate-operand and
 duplicate-argument checks.
@@ -212,31 +174,6 @@ Read a fixer's rewrite before keeping it: `make fix` applies them as `go fix` wr
 | `make lint` prints a diff and fails after `go vet` | A `go fix` fixer has a rewrite for that code | `make fix`, review the result, commit it |
 | A fixer's rewrite is wrong for the code | The fixer does not know a constraint the code has | Restructure the code so it states the constraint (in place of a loop `slices.Contains` would replace, `slices.ContainsFunc` compares a `[]byte` without copying it), or turn the fixer off in `GOFIX` and add it to the table above |
 
-
-### Tool configuration in the root
-
-Five of the files tracked in the repository root configure a tool. They stay there, and
-this is what fixes each one's place:
-
-- **`.lint-toolchain.lock.json` and `.lint-overlay.json`.** The lint toolchain reads both
-  from the top of the checkout, writes the configuration it composes from them beside
-  them as `.lint-toolchain.generated.json`, which `.gitignore` names, and refuses to run
-  golangci-lint with any other file. They can move only once a toolchain release takes a
-  directory.
-- **`release-please-config.json` and `.release-please-manifest.json`.** The release-please
-  action and the release checks take both paths as arguments, so the names are this
-  repository's to choose. The release tooling finds where each module's changes start
-  from the two files' history, which it reads by path without following a rename. After a
-  move it would see neither file before the commit that moved them, and what that does
-  to a release pull request has not been tried.
-- **`.doccheck.json`.** `make docs-check` passes its path, so nothing outside the
-  repository holds it in the root. It stays so that tool configuration is in one place
-  and not split between the root and a directory.
-
-A directory for them would be a new one, such as `.config/`. Under `.github/` every
-change to them would run every CI job, since `ci.yml` lists `.github/**` as shared, and
-the manifest changes in every release pull request.
-
 ## Versioning
 
 Every module is tagged with its directory as the prefix, as Go expects for a module below a repository's root: `config/vX.Y.Z`, `config/kongprovider/vX.Y.Z`, `httpx/codec/msgpack/vX.Y.Z`. `release-please-config.json` lists every released module under `packages`, keyed by its directory. Versions follow [semantic versioning](https://semver.org); while a module is at `v0`, a minor version may change its API. Each module's `CHANGELOG.md` lists what changed.
@@ -268,10 +205,19 @@ node ~/.cache/go-ci-actions/release-please/check-commits.mjs --base origin/main
 
 ## Documentation checks
 
-Every module README has the same shape: what the module is for, a quick start that compiles
-and prints what its text block shows, a feature tour with a short snippet per feature, then
-configuration, operations, security, dependencies and a code map. These checks hold it to
-the code:
+Every module README is a front page with the same shape: what the module is for, how to
+install it, a quick start that compiles and prints what its text block shows, then a map to
+the rest. For httpx, config and gowalker that map is a table of packages and guides; for the
+small modules and the add-ons it is a usage tour with a short snippet per feature.
+Configuration, operations, security, dependencies, build and test and a code map close it.
+
+A topic has one home. A guide explains it once, and READMEs and other guides link there
+rather than restate it. A guide's title is its label in the README's guide table, and its
+first line links back to the README and to that table. An example program kept as files
+of the repository is documented on a page beside its code, as the cookbook's recipes and
+the Kong provider's examples are.
+
+These checks hold the documentation to the code:
 
 - `make docs-check` resolves every Go identifier a code span names, every relative link and
   anchor, and every code-map entry.
@@ -291,15 +237,10 @@ the code:
   server. The native and gowalker programs are no file of their module, so `.doccheck.json`
   names them, with that reason, and `make docs-check` leaves them to the release checks.
 
-Example files are the one exception to the build-tag rule: `example_test.go` and
-`example_*_test.go` carry no tag, so pkg.go.dev renders them and every lane runs
-them. An example that needs a platform takes a platform constraint
-(`//go:build linux || darwin`) in its own file. Keep the user guides about
-present behaviour; contributor and release material belongs here or in
-[MAINTAINING.md](MAINTAINING.md). Run `make ci` from the repository root before
-opening a pull request.
+Keep the user guides about present behaviour; contributor and release material
+belongs here or in [MAINTAINING.md](MAINTAINING.md).
 
-### Private references
+## Private references
 
 This repository is public. Docs, comments, tests, fixtures and tooling
 describe code outside it generically ("a downstream consumer", "any service

@@ -1,4 +1,6 @@
-# How gowalker works
+# How it works
+
+[gowalker](../README.md) · [Guides](../README.md#guides) · [API reference](api.md)
 
 A library that uses struct tags often needs the same information in several
 places: which fields exist, what names they use, and how to reach their values.
@@ -100,18 +102,15 @@ path from the root must have a valid view, so a conflict among its names fails
 compilation.
 
 A struct reached only as an inline owner, or through a field that lost its
-name, is not a location of the view that reaches it. Under depth resolution its
-own fields can tie over a name its owner settles, as when a struct embeds two
-structs that each declare `ID` and its owner declares its own `ID`;
-`encoding/json` writes the owner without reading the tie. Such a struct keeps
-the conflict in place of a view (its `Fields` and `Declarations` are empty) and
-its owner compiles. The types its own fields declare still get views, so every
-check compilation makes, such as of tags, applies below it.
+name, is not a location of the view that reaches it. Under depth resolution a
+tie among its own fields over a name its owner settles therefore does not fail
+the owner: the struct keeps the conflict in place of a view, and the types its
+fields declare still get views.
+[Ties an embedding struct settles](api.md#ties-an-embedding-struct-settles)
+gives the example and what each call returns.
 
-Reaching that struct on a path later in the same pass, as a named section or an
-element, reports the conflict; so do compiling it alone, or any type that
-reaches it on a path, and `Schema.At` on it or on a node from which a path
-reaches it. `At` searches for such a struct in the order compiling the node's
+Reaching that struct on a path later in the same pass reports the conflict,
+and so does `Schema.At`. `At` searches for such a struct in the order compiling the node's
 type alone meets it, so both report the same conflict, and only in a graph
 that holds one; it keeps each node's outcome. Each struct is resolved once and
 each is checked at most once per kind of reach.
@@ -232,10 +231,9 @@ itself retains keys supplied in its path for as long as the caller keeps it.
 
 Schemas, fields, shapes and accessors expose immutable metadata; slice getters
 return copies and tag keys are yielded, never exposed. Their internal caches are
-synchronized. Engines and schemas must not be copied. Rule callbacks must be
-deterministic and safe for concurrent calls; create another engine to change the
-rules. The built-in options copy what they are given when they are made, so one
-option can configure many engines, concurrently.
+synchronized. To change the rules, create another engine. What a caller must
+hold to, such as not copying an engine and keeping callbacks deterministic, is
+in the [API reference](api.md#choose-an-entry-point).
 
 Live values still follow ordinary Go ownership rules. Reads borrow references,
 and `Value.Reflect()` exposes the capabilities of the underlying reflected

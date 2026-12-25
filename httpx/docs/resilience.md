@@ -1,6 +1,6 @@
-# Retries, breakers and request budgets
+# Resilience
 
-[Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md)
+[httpx](../README.md) · [Guides](../README.md#guides) · [Reference](reference.md)
 
 ## Retries
 
@@ -80,8 +80,7 @@ A retry needs time left to run in. `NewStandard` gives each attempt 9 seconds to
 be answered, so three attempts and their backoff fit in its 30-second client
 timeout, and a server that accepts a request and never answers is retried.
 
-`NewClient` with `WithRetry`, `retry.New` and the preset chains set no
-such bound. There only the base transport limits an attempt: `transport.New`
+`NewClient` with `WithRetry`, and `retry.New`, set no such bound. There only the base transport limits an attempt: `transport.New`
 allows 30 seconds to dial, 10 for the TLS handshake and 30 for the response
 headers. With a client timeout of 30 seconds, `NewClient`'s default, a stalled
 server uses the whole budget on the first attempt, and only failures that come
@@ -175,7 +174,7 @@ Go error. Retry and breaker classification are policies for handling an
 attempt; they do not turn every unsuccessful HTTP status into an error. The
 typed helpers above them do: a final status outside 2xx is a `*StatusError`
 unless `WithAcceptedStatus` names it (see
-[statuses](requests.md#statuses)). "Return the response" below is what
+[statuses](typed-calls.md#statuses)). "Return the response" below is what
 `client.Do` gives you.
 
 | Situation | Layer behavior and caller responsibility |
@@ -218,6 +217,24 @@ counts as a failure. Rate/concurrency rejection is kept outside the breaker
 by the recommended layer order; a stack built in a different order can
 count local refusals as failures.
 
+```go
+transport, err := breaker.New(http.DefaultTransport,
+	breaker.WithFailureThreshold(2),
+	breaker.WithOpenTimeout(time.Minute),
+)
+```
+
+While the breaker is open a request fails with `breaker.ErrOpen` without
+being sent:
+
+```go
+resp, err = client.Do(req)
+if errors.Is(err, breaker.ErrOpen) {
+	fmt.Println("refused: the circuit is open")
+	continue
+}
+```
+
 The bounded origin registry defaults to 1024 entries. Eviction restarts a
 returning origin with a closed circuit; it is not a durable failure history
 or a strict admission budget under adversarial origin churn. A single
@@ -240,6 +257,21 @@ and no other. Thresholds must fit an unsigned 32-bit counter, from 1 through
 | `limit.NewConcurrency(base, n)` | In-flight attempts across the transport | Slot releases on response EOF, read error or Close |
 | `transport.WithMaxConnsPerHost(n)` | Transport connections per host | Connections may carry several HTTP/2 requests |
 
+```go
+// One request a minute per origin, with a burst of one.
+limited, err := limit.NewRate(http.DefaultTransport, 1.0/60, 1)
+```
+
+A limiter holds each slot until the response body is closed;
+`limit.WithAcquireTimeout` bounds the wait for one with
+`limit.ErrAcquireTimeout`.
+
+```go
+limiter, err := limit.NewConcurrency(http.DefaultTransport, 1,
+	limit.WithAcquireTimeout(10*time.Millisecond),
+)
+```
+
 Rate buckets and concurrency slots belong to each transport instance. They
 do not coordinate quotas across clients or processes. The rate limiter
 retains at most 1024 origins by default; an evicted origin starts with a full
@@ -259,6 +291,10 @@ starts an extra request after the delay, up to two concurrent attempts by
 default. It is off by default and only GET is eligible unless you change
 `retry.WithHedgeIf`. A body-bearing request needs `GetBody` so concurrent attempts
 never share the same stream.
+
+```go
+transport, err := retry.NewHedging(http.DefaultTransport, 10*time.Millisecond)
+```
 
 The first response wins, including an HTTP error status. The other attempts
 are cancelled and their responses closed. The winner remains readable until
