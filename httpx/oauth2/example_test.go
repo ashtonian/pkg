@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
 	httpxoauth2 "github.com/ashtonian/pkg/httpx/oauth2"
 	xoauth2 "golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
@@ -66,7 +67,7 @@ func ExampleSource() {
 		return nil
 	}
 	var refreshFailures atomic.Int64
-	countFailures := httpx.WithOnRefresh(func(_ context.Context, err error) {
+	countFailures := auth.WithOnRefresh(func(_ context.Context, err error) {
 		if err != nil {
 			refreshFailures.Add(1)
 		}
@@ -233,7 +234,7 @@ func ExampleSource_revokedGrant() {
 		fmt.Println("authorize again:", retrieveErr.ErrorCode)
 		return
 	}
-	if errors.Is(err, httpx.ErrAuthRefresh) {
+	if errors.Is(err, auth.ErrRefresh) {
 		fmt.Println("token refresh failed; retry later")
 		return
 	}

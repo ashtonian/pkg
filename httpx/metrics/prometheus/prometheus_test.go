@@ -17,6 +17,12 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/limit"
+	"github.com/ashtonian/pkg/httpx/origin"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 	prom "github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -39,13 +45,13 @@ func newHookOn(t *testing.T, reg *prom.Registry, opts ...Option) *Hook {
 	return hook
 }
 
-func mustOrigin(t *testing.T, rawURL string) httpx.Origin {
+func mustOrigin(t *testing.T, rawURL string) origin.Origin {
 	t.Helper()
-	origin, err := httpx.ParseOrigin(rawURL)
+	o, err := origin.Parse(rawURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return origin
+	return o
 }
 
 func TestNewExportsZerosBeforeAnyEvent(t *testing.T) {
@@ -79,7 +85,7 @@ func TestNewExportsZerosBeforeAnyEvent(t *testing.T) {
 }
 
 func TestEventsReachTheirSeries(t *testing.T) {
-	origin := mustOrigin(t, "https://api.example.com")
+	o := mustOrigin(t, "https://api.example.com")
 	tests := []struct {
 		name string
 		fire func(t *testing.T, hook *Hook)
@@ -109,7 +115,7 @@ func TestEventsReachTheirSeries(t *testing.T) {
 			fire: func(t *testing.T, hook *Hook) {
 				req := newRequest(t, http.MethodPost, "https://api.example.com/invoices")
 				hook.OnRequest(req)
-				err := fmt.Errorf("sending: %w", httpx.ErrCircuitOpen)
+				err := fmt.Errorf("sending: %w", breaker.ErrOpen)
 				hook.OnResponse(req, nil, time.Millisecond, err)
 			},
 			want: map[string]float64{
@@ -123,7 +129,7 @@ func TestEventsReachTheirSeries(t *testing.T) {
 			fire: func(t *testing.T, hook *Hook) {
 				req := newRequest(t, "PROPFIND", "https://api.example.com/invoices")
 				hook.OnResponse(req, &http.Response{StatusCode: http.StatusMultiStatus}, time.Millisecond, nil)
-				hook.OnRetry(req, 1, httpx.RetryCauseNetwork, errors.New("reset"))
+				hook.OnRetry(req, 1, retry.CauseNetwork, errors.New("reset"))
 			},
 			want: map[string]float64{
 				`httpx_request_duration_seconds{client="billing",method="other",status_class="2xx"}`: 1,
@@ -165,10 +171,10 @@ func TestEventsReachTheirSeries(t *testing.T) {
 			name: "retries by cause",
 			fire: func(t *testing.T, hook *Hook) {
 				req := newRequest(t, http.MethodPut, "https://api.example.com/invoices/7")
-				hook.OnRetry(req, 1, httpx.RetryCauseStatus, nil)
-				hook.OnRetry(req, 2, httpx.RetryCauseTimeout, context.DeadlineExceeded)
-				hook.OnRetry(req, 3, httpx.RetryCauseUnknown, nil)
-				hook.OnRetry(req, 4, httpx.RetryCause("https://api.example.com/invoices/7"), nil)
+				hook.OnRetry(req, 1, retry.CauseStatus, nil)
+				hook.OnRetry(req, 2, retry.CauseTimeout, context.DeadlineExceeded)
+				hook.OnRetry(req, 3, retry.CauseUnknown, nil)
+				hook.OnRetry(req, 4, retry.Cause("https://api.example.com/invoices/7"), nil)
 			},
 			want: map[string]float64{
 				`httpx_retries_total{cause="status",client="billing",method="PUT"}`:  1,
@@ -194,7 +200,7 @@ func TestEventsReachTheirSeries(t *testing.T) {
 		{
 			name: "a breaker that opens",
 			fire: func(_ *testing.T, hook *Hook) {
-				hook.OnCircuitStateChange(origin, httpx.StateClosed, httpx.StateOpen)
+				hook.OnCircuitStateChange(o, breaker.StateClosed, breaker.StateOpen)
 			},
 			want: map[string]float64{
 				`httpx_circuit_transitions_total{client="billing",from="closed",to="open"}`: 1,
@@ -205,9 +211,9 @@ func TestEventsReachTheirSeries(t *testing.T) {
 		{
 			name: "a breaker that probes and closes",
 			fire: func(_ *testing.T, hook *Hook) {
-				hook.OnCircuitStateChange(origin, httpx.StateClosed, httpx.StateOpen)
-				hook.OnCircuitStateChange(origin, httpx.StateOpen, httpx.StateHalfOpen)
-				hook.OnCircuitStateChange(origin, httpx.StateHalfOpen, httpx.StateClosed)
+				hook.OnCircuitStateChange(o, breaker.StateClosed, breaker.StateOpen)
+				hook.OnCircuitStateChange(o, breaker.StateOpen, breaker.StateHalfOpen)
+				hook.OnCircuitStateChange(o, breaker.StateHalfOpen, breaker.StateClosed)
 			},
 			want: map[string]float64{
 				`httpx_circuit_transitions_total{client="billing",from="closed",to="open"}`:      1,
@@ -221,9 +227,9 @@ func TestEventsReachTheirSeries(t *testing.T) {
 			name: "two origins open and one is reset",
 			fire: func(t *testing.T, hook *Hook) {
 				other := mustOrigin(t, "https://files.example.com")
-				hook.OnCircuitStateChange(origin, httpx.StateClosed, httpx.StateOpen)
-				hook.OnCircuitStateChange(other, httpx.StateClosed, httpx.StateOpen)
-				hook.OnCircuitStateChange(other, httpx.StateOpen, httpx.StateClosed)
+				hook.OnCircuitStateChange(o, breaker.StateClosed, breaker.StateOpen)
+				hook.OnCircuitStateChange(other, breaker.StateClosed, breaker.StateOpen)
+				hook.OnCircuitStateChange(other, breaker.StateOpen, breaker.StateClosed)
 			},
 			want: map[string]float64{
 				`httpx_circuit_transitions_total{client="billing",from="closed",to="open"}`: 2,
@@ -259,7 +265,7 @@ func TestEventsReachTheirSeries(t *testing.T) {
 			fire: func(_ *testing.T, hook *Hook) {
 				hook.OnRequest(nil)
 				hook.OnResponse(nil, nil, time.Millisecond, errors.New("no request"))
-				hook.OnRetry(nil, 1, httpx.RetryCauseNetwork, nil)
+				hook.OnRetry(nil, 1, retry.CauseNetwork, nil)
 			},
 			want: map[string]float64{
 				`httpx_requests_in_flight{client="billing"}`:                                           0,
@@ -308,13 +314,13 @@ func TestErrorReasons(t *testing.T) {
 		{name: "transport stopped after the deadline", ctx: expired, err: stopped, want: "deadline_exceeded"},
 		{name: "transport stopped at a deadline the context has not reported", ctx: pending, err: stopped, want: "deadline_exceeded"},
 		{name: "transport failed before the deadline", ctx: later, err: stopped, want: "other"},
-		{name: "refusal with the deadline passed", ctx: expired, err: httpx.ErrCircuitOpen, want: "circuit_open"},
-		{name: "open breaker", err: httpx.ErrCircuitOpen, want: "circuit_open"},
-		{name: "rate limit", err: fmt.Errorf("origin: %w", httpx.ErrRateLimited), want: "rate_limited"},
-		{name: "limiter wait", err: httpx.ErrLimiterTimeout, want: "limiter_timeout"},
-		{name: "attempt timeout over a deadline", err: errors.Join(httpx.ErrAttemptTimeout, context.DeadlineExceeded), want: "attempt_timeout"},
-		{name: "egress policy", err: httpx.ErrDestinationRefused, want: "destination_refused"},
-		{name: "token refresh", err: fmt.Errorf("%w: %w", httpx.ErrAuthRefresh, context.DeadlineExceeded), want: "auth_refresh"},
+		{name: "refusal with the deadline passed", ctx: expired, err: breaker.ErrOpen, want: "circuit_open"},
+		{name: "open breaker", err: breaker.ErrOpen, want: "circuit_open"},
+		{name: "rate limit", err: fmt.Errorf("origin: %w", limit.ErrRateLimited), want: "rate_limited"},
+		{name: "limiter wait", err: limit.ErrAcquireTimeout, want: "limiter_timeout"},
+		{name: "attempt timeout over a deadline", err: errors.Join(retry.ErrAttemptTimeout, context.DeadlineExceeded), want: "attempt_timeout"},
+		{name: "egress policy", err: transport.ErrDestinationRefused, want: "destination_refused"},
+		{name: "token refresh", err: fmt.Errorf("%w: %w", auth.ErrRefresh, context.DeadlineExceeded), want: "auth_refresh"},
 		{name: "caller cancelled", err: fmt.Errorf("round trip: %w", context.Canceled), want: "canceled"},
 		{name: "caller deadline", err: context.DeadlineExceeded, want: "deadline_exceeded"},
 		{name: "network timeout", err: &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, want: "timeout"},
@@ -338,11 +344,11 @@ func TestErrorReasons(t *testing.T) {
 
 func TestOriginLabel(t *testing.T) {
 	known := mustOrigin(t, "https://api.example.com")
-	label := func(origin httpx.Origin) string {
+	label := func(o origin.Origin) string {
 		switch {
-		case origin == known:
+		case o == known:
 			return "billing-api"
-		case origin.IsZero():
+		case o.IsZero():
 			return "none"
 		default:
 			return "other"
@@ -357,10 +363,10 @@ func TestOriginLabel(t *testing.T) {
 		hook.OnRequest(req)
 		hook.OnResponse(req, &http.Response{StatusCode: http.StatusOK}, time.Millisecond, nil)
 		hook.OnRequest(stray)
-		hook.OnResponse(stray, nil, time.Millisecond, httpx.ErrDestinationRefused)
-		hook.OnRetry(req, 1, httpx.RetryCauseStatus, nil)
+		hook.OnResponse(stray, nil, time.Millisecond, transport.ErrDestinationRefused)
+		hook.OnRetry(req, 1, retry.CauseStatus, nil)
 		hook.OnCacheMiss(req)
-		hook.OnCircuitStateChange(known, httpx.StateClosed, httpx.StateOpen)
+		hook.OnCircuitStateChange(known, breaker.StateClosed, breaker.StateOpen)
 		hook.OnLimiterBlocked(req)
 		hook.OnRateLimited(stray)
 		hook.OnHedge(req, 2)
@@ -393,7 +399,7 @@ func TestOriginLabel(t *testing.T) {
 
 	t.Run("a label that is not UTF-8 is repaired", func(t *testing.T) {
 		reg := prom.NewRegistry()
-		raw := func(httpx.Origin) string { return "host\xff" }
+		raw := func(origin.Origin) string { return "host\xff" }
 		hook := newHookOn(t, reg, WithOriginLabel(raw))
 		hook.OnRateLimited(newRequest(t, http.MethodGet, "https://api.example.com/"))
 		requireSeries(t, reg, map[string]float64{
@@ -498,7 +504,7 @@ func TestHooksOnOneRegistry(t *testing.T) {
 		t.Fatalf("error %q does not name the client", message)
 	}
 
-	label := func(httpx.Origin) string { return "other" }
+	label := func(origin.Origin) string { return "other" }
 	_, err = New(reg, "files", WithOriginLabel(label))
 	if err == nil {
 		t.Fatal("a hook with an origin label joined a registry whose hooks have none")
@@ -518,9 +524,9 @@ func TestMetricNamesFollowPrometheusConventions(t *testing.T) {
 	hook := newHookOn(t, reg)
 	req := newRequest(t, http.MethodGet, "https://api.example.com/invoices")
 	hook.OnRequest(req)
-	hook.OnResponse(req, nil, time.Millisecond, httpx.ErrRateLimited)
-	hook.OnRetry(req, 1, httpx.RetryCauseStatus, nil)
-	hook.OnCircuitStateChange(mustOrigin(t, "https://api.example.com"), httpx.StateClosed, httpx.StateOpen)
+	hook.OnResponse(req, nil, time.Millisecond, limit.ErrRateLimited)
+	hook.OnRetry(req, 1, retry.CauseStatus, nil)
+	hook.OnCircuitStateChange(mustOrigin(t, "https://api.example.com"), breaker.StateClosed, breaker.StateOpen)
 
 	problems, err := testutil.GatherAndLint(reg)
 	if err != nil {

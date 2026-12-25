@@ -3,7 +3,7 @@ module github.com/ashtonian/pkg/httpx/oauth2
 go 1.26.0
 
 require (
-	github.com/ashtonian/pkg/httpx v0.10.0
+	github.com/ashtonian/pkg/httpx v0.11.0
 	golang.org/x/oauth2 v0.38.0
 )
 

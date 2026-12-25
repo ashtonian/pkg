@@ -105,7 +105,6 @@ package under it, and each optional dependency is a module of its own.
 | `problem.go` | `Problem`, `DecodeProblem`, `WithProblemErrors` |
 | `codec.go` | `Codec`, the JSON and XML codecs, `EncodeRequest`, `DecodeResponse`, media type matching |
 | `body.go` | `DrainAndClose`, `ReadAtMost` |
-| `moved.go` | The names the add-on modules call that now live in a layer package |
 | `example_test.go` | Untagged examples of the builders and helpers, which pkg.go.dev shows and the guides quote |
 | `transport/transport.go` | `transport.New` and its options: pool and timeout defaults |
 | `transport/egress.go` | `transport.EgressPolicy`, `transport.WithEgressPolicy`, resolved-address enforcement |

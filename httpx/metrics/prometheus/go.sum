@@ -1,5 +1,5 @@
-github.com/ashtonian/pkg/httpx v0.10.0 h1:uBvPgcnmzNJtFPK/OWCXebxFFhQoVJx0J7/4C0xhDSM=
-github.com/ashtonian/pkg/httpx v0.10.0/go.mod h1:oLFQmeD4ZqDFBITukwUdu4XKLHPdERFim+IPXrNtU9M=
+github.com/ashtonian/pkg/httpx v0.11.0 h1:FJYGJ6M5R49CJspw82ENHJLoZEimqBevYx+Zr9J6Z18=
+github.com/ashtonian/pkg/httpx v0.11.0/go.mod h1:oLFQmeD4ZqDFBITukwUdu4XKLHPdERFim+IPXrNtU9M=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=

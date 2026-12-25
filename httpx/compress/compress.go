@@ -116,7 +116,7 @@ type Option func(*Transport)
 //
 // Brotli is the compress/brotli module's:
 //
-//	httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())
+//	compress.WithCompressor(compress.EncodingBrotli, brotli.New())
 func New(base http.RoundTripper, opts ...Option) (*Transport, error) {
 	if cfgerr.IsNil(base) {
 		err := cfgerr.Invalid("compression: base transport is nil")

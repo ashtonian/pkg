@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
 	xoauth2 "golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 )
@@ -136,15 +137,15 @@ func TestTokenRequestsUseTheGrantClient(t *testing.T) {
 
 	sources := []struct {
 		name string
-		new  func() (*httpx.RefreshingTokenSource, error)
+		new  func() (*auth.RefreshingTokenSource, error)
 	}{
-		{"Source", func() (*httpx.RefreshingTokenSource, error) {
+		{"Source", func() (*auth.RefreshingTokenSource, error) {
 			cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}
 			tok := &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}
 			source, err := Source(grantClient, cfg, tok, nil)
 			return source, err
 		}},
-		{"Reacquire", func() (*httpx.RefreshingTokenSource, error) {
+		{"Reacquire", func() (*auth.RefreshingTokenSource, error) {
 			ccfg := &clientcredentials.Config{ClientID: "service", ClientSecret: "secret", TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}
 			newGrant := func(ctx context.Context) xoauth2.TokenSource {
 				grant := ccfg.TokenSource(ctx)
@@ -202,7 +203,7 @@ func TestTokenRequestsUseTheGrantClient(t *testing.T) {
 }
 
 // The failures the README's troubleshooting list names reach the caller of
-// client.Do with ErrAuthRefresh and their cause.
+// client.Do with auth.ErrRefresh and their cause.
 func TestRefreshFailuresReachTheCaller(t *testing.T) {
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		err := r.ParseForm()
@@ -240,7 +241,7 @@ func TestRefreshFailuresReachTheCaller(t *testing.T) {
 		}
 	}
 	closed := func(t *testing.T, err error) {
-		if !errors.Is(err, httpx.ErrTokenSourceClosed) {
+		if !errors.Is(err, auth.ErrTokenSourceClosed) {
 			t.Fatalf("not ErrTokenSourceClosed: %v", err)
 		}
 	}
@@ -288,8 +289,8 @@ func TestRefreshFailuresReachTheCaller(t *testing.T) {
 				closeErr := resp.Body.Close()
 				t.Fatalf("got a response, status %d, close %v", resp.StatusCode, closeErr)
 			}
-			if !errors.Is(err, httpx.ErrAuthRefresh) {
-				t.Fatalf("not ErrAuthRefresh: %v", err)
+			if !errors.Is(err, auth.ErrRefresh) {
+				t.Fatalf("not auth.ErrRefresh: %v", err)
 			}
 			tc.check(t, err)
 		})

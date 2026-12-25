@@ -17,6 +17,9 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/limit"
+	"github.com/ashtonian/pkg/httpx/retry"
 	prom "github.com/prometheus/client_golang/prometheus"
 )
 
@@ -72,9 +75,9 @@ func TestScrapeAfterRetryCacheHitAndBreakerTrip(t *testing.T) {
 	}
 	client, err := httpx.NewClient(
 		httpx.WithMetrics(hook),
-		httpx.WithRetry(httpx.WithMaxAttempts(2), httpx.WithBackoff(time.Millisecond, time.Millisecond, 1), httpx.WithJitter(0)),
+		httpx.WithRetry(retry.WithMaxAttempts(2), retry.WithBackoff(time.Millisecond, time.Millisecond, 1), retry.WithJitter(0)),
 		httpx.WithCache(nil),
-		httpx.WithCircuitBreaker(httpx.WithFailureThreshold(2), httpx.WithOpenTimeout(time.Hour)),
+		httpx.WithCircuitBreaker(breaker.WithFailureThreshold(2), breaker.WithOpenTimeout(time.Hour)),
 		httpx.WithTimeout(10*time.Second))
 	if err != nil {
 		t.Fatal(err)
@@ -98,8 +101,8 @@ func TestScrapeAfterRetryCacheHitAndBreakerTrip(t *testing.T) {
 		}
 	}
 	_, err = get(t.Context(), t, client, srv.URL+"/down")
-	if !errors.Is(err, httpx.ErrCircuitOpen) {
-		t.Fatalf("request to a tripped origin: error %v, want httpx.ErrCircuitOpen", err)
+	if !errors.Is(err, breaker.ErrOpen) {
+		t.Fatalf("request to a tripped origin: error %v, want breaker.ErrOpen", err)
 	}
 
 	requireSeries(t, reg, map[string]float64{
@@ -176,7 +179,7 @@ func TestClientErrorsReachTheirReason(t *testing.T) {
 				_, err = get(t.Context(), t, client, srv.URL+"/")
 				return err
 			},
-			wantErr:    httpx.ErrRateLimited,
+			wantErr:    limit.ErrRateLimited,
 			wantReason: "rate_limited",
 			wantSeries: map[string]float64{`httpx_rate_limited_total{client="billing"}`: 1},
 		},

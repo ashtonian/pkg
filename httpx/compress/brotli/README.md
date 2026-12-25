@@ -7,10 +7,10 @@ Brotli for the [httpx](../../README.md) compression layer, over
 Use it when the APIs you call answer in `br`, or when you send large
 compressible request bodies.
 
-- **One transport at a time.** A `CompressionTransport` given the compressor
+- **One transport at a time.** A `compress.Transport` given the compressor
   offers `br` in `Accept-Encoding`, first, and decodes brotli responses.
   Importing the package changes no transport.
-- **Request bodies.** `CompressionTransport.Compress` encodes a body at the
+- **Request bodies.** `compress.Transport.Compress` encodes a body at the
   level of the compressor that transport was given.
 - **Standalone use.** A `Compressor` compresses and decompresses outside any
   transport.
@@ -31,7 +31,7 @@ Give the compression layer the compressor. This is
 
 ```go
 client, err := httpx.NewClient(
-	httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())),
+	httpx.WithCompression(compress.WithCompressor(compress.EncodingBrotli, brotli.New())),
 	httpx.WithTimeout(10*time.Second))
 if err != nil {
 	return err
@@ -53,8 +53,8 @@ the first body read.
 accept them.
 
 ```go
-transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-	httpx.WithCompressor(httpx.EncodingBrotli, brotli.NewWithLevel(11)),
+transport, err := compress.New(http.DefaultTransport,
+	compress.WithCompressor(compress.EncodingBrotli, brotli.NewWithLevel(11)),
 )
 if err != nil {
 	return err
@@ -62,7 +62,7 @@ if err != nil {
 client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
 
-compressed, err := transport.Compress(payload, httpx.EncodingBrotli)
+compressed, err := transport.Compress(payload, compress.EncodingBrotli)
 if err != nil {
 	return err
 }
@@ -71,7 +71,7 @@ if err != nil {
 	return err
 }
 req.Header.Set("Content-Type", "application/json")
-req.Header.Set("Content-Encoding", httpx.EncodingBrotli)
+req.Header.Set("Content-Encoding", compress.EncodingBrotli)
 ```
 
 ### Use a compressor directly
@@ -102,7 +102,7 @@ restored, err := httpx.ReadAtMost(reader, 1<<20)
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `httpx.WithCompressor(httpx.EncodingBrotli, c)` | `httpx.Compressor` | not set | Gives one transport `br`, advertised ahead of gzip and deflate; without it the transport neither offers nor decodes brotli |
+| `compress.WithCompressor(compress.EncodingBrotli, c)` | `compress.Compressor` | not set | Gives one transport `br`, advertised ahead of gzip and deflate; without it the transport neither offers nor decodes brotli |
 | `New()` | — | `DefaultLevel` (4) | A compressor at the default level |
 | `NewWithLevel(level)` | `int` | — | A compressor at `level`; the upstream encoder clamps a level outside 0 to 11 |
 
@@ -115,17 +115,17 @@ pools its encoders, so repeated `Compress` calls reuse encoder state; the pool
 empties under garbage collection.
 
 - **`br` missing from `Accept-Encoding`.** Check that the transport was built
-  with `httpx.WithCompressor(httpx.EncodingBrotli, …)` and that its
-  `WithEncodings` list, if it has one, includes `br`. The layer adds no
+  with `compress.WithCompressor(compress.EncodingBrotli, …)` and that its
+  `compress.WithEncodings` list, if it has one, includes `br`. The layer adds no
   `Accept-Encoding` when the request already sets one, or to a HEAD or Range
   request.
 - **A read error starting `brotli:`.** The body is not a valid brotli stream.
   Decoding is lazy, so this surfaces on the first body read, not from
   `client.Do`. To capture the encoded bytes, repeat the request through a
   transport without the compression layer.
-- **`httpx.ErrInvalidConfig`** from `NewCompressionTransport`, or from
-  `httpx.NewClient` through `WithCompression`. `WithEncodings` lists `br` and
-  no `WithCompressor` supplies it.
+- **`httpx.ErrInvalidConfig`** from `compress.New`, or from
+  `httpx.NewClient` through `httpx.WithCompression`. `compress.WithEncodings`
+  lists `br` and no `compress.WithCompressor` supplies it.
 
 ## Security
 
