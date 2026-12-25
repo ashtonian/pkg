@@ -618,24 +618,35 @@ func TestStandardClientFallsBackToStaleAfterWaiting(t *testing.T) {
 		lifecycle := &Lifecycle{}
 		defer func() { _ = lifecycle.Close() }()
 		client := must(NewStandard(WithTransport(base), WithLifecycle(lifecycle), WithCache(nil, WithStaleIfError(time.Hour))))
-		get := func(int) outcome {
+		type answer struct {
+			body   string
+			status string // Cache-Status
+			err    error
+		}
+		fetch := func() answer {
 			req := must(http.NewRequestWithContext(t.Context(), http.MethodGet, itemsURL, nil))
 			resp, err := client.Do(req)
 			if err != nil {
-				failed := outcome{err: err}
+				failed := answer{err: err}
 				return failed
 			}
 			body, err := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			got := outcome{body: string(body), status: resp.Header.Get("Cache-Status"), err: err}
+			got := answer{body: string(body), status: resp.Header.Get("Cache-Status"), err: err}
 			return got
 		}
-		get(0)
+		fetch()
 		time.Sleep(time.Minute)
 
-		results := together(5, get)
+		answers := make([]answer, 5)
+		var wg sync.WaitGroup
+		for i := range answers {
+			wg.Go(func() { answers[i] = fetch() })
+			synctest.Wait()
+		}
+		wg.Wait()
 
-		for i, got := range results {
+		for i, got := range answers {
 			if got.body != "b" || got.status != "httpx; hit; detail=stale-if-error" {
 				t.Errorf("caller %d received %+v, want the stale response", i, got)
 			}

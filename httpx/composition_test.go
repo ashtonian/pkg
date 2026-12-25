@@ -99,3 +99,36 @@ func TestClientCacheServesWhileTheBreakerIsOpen(t *testing.T) {
 		t.Fatalf("a fresh hit behind an open breaker = (%d, %q)", count, body)
 	}
 }
+
+// A request deposits once in a client's budget, whichever of its retry and
+// hedging layers hold it. A ratio of 1 makes the request worth exactly one
+// retry or hedge.
+func TestClientBudgetCountsARequestOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		budget := must(NewRetryBudget(1, 0))
+		hook := &CountingHook{}
+		upstream := &scriptedUpstream{statuses: []int{http.StatusServiceUnavailable}}
+		client := must(NewClient(
+			WithTransport(upstream),
+			WithRetry(),
+			WithHedging(time.Minute),
+			WithBudget(budget),
+			WithMetrics(hook),
+		))
+
+		req := must(http.NewRequestWithContext(t.Context(), http.MethodGet, itemsURL, nil))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeErr := resp.Body.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
+
+		retries, refused, sent := hook.Retries.Load(), hook.RetryBudgetExhausted.Load(), upstream.attempts()
+		if retries != 1 || refused != 1 || sent != 2 {
+			t.Errorf("retries=%d refused=%d attempts=%d, want 1, 1 and 2", retries, refused, sent)
+		}
+	})
+}

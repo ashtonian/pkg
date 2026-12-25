@@ -395,49 +395,14 @@ func TestHedgingBudgetStopsHedgesWhenItIsSpent(t *testing.T) {
 	})
 }
 
-// A request deposits once whichever layers hold the budget, and a retry or
-// a hedge passing a layer beneath never deposits. A ratio of 1 makes each
-// counted request worth exactly one retry or hedge.
-func TestBudgetCountsARequestOnceAndItsResendsNever(t *testing.T) {
-	t.Run("one budget in the retry and hedging layers of a client", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			clock := newBudgetClock()
-			budget := must(NewRetryBudget(1, 0, WithBudgetClock(clock.Now)))
-			hook := &CountingHook{}
-			upstream := newBudgetUpstream(0)
-			client := must(NewClient(
-				WithTransport(upstream),
-				WithRetry(),
-				WithHedging(time.Minute),
-				WithBudget(budget),
-				WithMetrics(hook),
-			))
-
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+budgetHostA+"/x", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := client.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			closeErr := resp.Body.Close()
-			if closeErr != nil {
-				t.Error(closeErr)
-			}
-
-			retries, refused, sent := hook.Retries.Load(), hook.RetryBudgetExhausted.Load(), upstream.sent(budgetHostA)
-			if retries != 1 || refused != 1 || sent != 2 {
-				t.Errorf("retries=%d refused=%d attempts=%d, want 1, 1 and 2", retries, refused, sent)
-			}
-		})
-	})
-
+// A retry or a hedge passing a layer beneath never deposits. A ratio of 1
+// makes each counted request worth exactly one retry or hedge.
+func TestBudgetNeverCountsAResend(t *testing.T) {
 	t.Run("a hedge passing a retry layer", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			clock := newBudgetClock()
 			budget := must(NewRetryBudget(1, 0, WithBudgetClock(clock.Now)))
-			hook := &CountingHook{}
+			hook := &retryEvents{}
 			upstream := newBudgetUpstream(time.Second)
 			retry := must(NewRetryTransport(upstream,
 				WithMaxAttempts(2),
@@ -467,7 +432,7 @@ func TestBudgetCountsARequestOnceAndItsResendsNever(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			clock := newBudgetClock()
 			budget := must(NewRetryBudget(1, 0, WithBudgetClock(clock.Now)))
-			hook := &CountingHook{}
+			hook := &retryEvents{}
 			upstream := newBudgetUpstream(time.Second)
 			hedging := must(NewHedgingTransport(upstream, 100*time.Millisecond, WithHedgingBudget(budget), WithHedgingHook(hook)))
 			rt := must(NewRetryTransport(hedging))

@@ -335,7 +335,8 @@ func TestEncodeRequestReplaysTheNewPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := fastRetry(up).RoundTrip(req)
+	retrying := must(NewRetryTransport(up, WithMaxAttempts(3), WithBackoff(time.Millisecond, 10*time.Millisecond, 2)))
+	resp, err := retrying.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
 	}
