@@ -70,11 +70,11 @@ func TestNewClient_WithCompression(t *testing.T) {
 
 	client := httpxtest.Must(NewClient(WithCompression()))
 
-	resp, err := client.Get(server.URL)
+	resp, err := client.Do(httpxtest.NewGet(t, server.URL))
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 }
 
 func TestNewClient_WithRetry(t *testing.T) {
@@ -97,11 +97,11 @@ func TestNewClient_WithRetry(t *testing.T) {
 		),
 	))
 
-	resp, err := client.Get(server.URL)
+	resp, err := client.Do(httpxtest.NewGet(t, server.URL))
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	if requestCount != 3 {
 		t.Errorf("expected 3 requests, got %d", requestCount)
@@ -121,12 +121,12 @@ func TestNewClient_WithCache(t *testing.T) {
 	client := httpxtest.Must(NewClient(WithCache(nil)))
 
 	// First request
-	resp1, _ := client.Get(server.URL)
-	resp1.Body.Close()
+	resp1, _ := client.Do(httpxtest.NewGet(t, server.URL))
+	_ = resp1.Body.Close()
 
 	// Second request - should hit cache
-	resp2, _ := client.Get(server.URL)
-	resp2.Body.Close()
+	resp2, _ := client.Do(httpxtest.NewGet(t, server.URL))
+	_ = resp2.Body.Close()
 
 	if requestCount != 1 {
 		t.Errorf("expected 1 request (cache hit), got %d", requestCount)
@@ -143,8 +143,8 @@ func TestNewClient_WithMetrics(t *testing.T) {
 
 	client := httpxtest.Must(NewClient(WithMetrics(hook)))
 
-	resp, _ := client.Get(server.URL)
-	resp.Body.Close()
+	resp, _ := client.Do(httpxtest.NewGet(t, server.URL))
+	_ = resp.Body.Close()
 
 	requests := hook.Requests.Load()
 	if requests != 1 {
@@ -171,8 +171,8 @@ func TestNewClient_WithAuth(t *testing.T) {
 
 	client := httpxtest.Must(NewClient(WithAuth(server.URL, auth.NewBearer("token"))))
 
-	resp, _ := client.Get(server.URL)
-	resp.Body.Close()
+	resp, _ := client.Do(httpxtest.NewGet(t, server.URL))
+	_ = resp.Body.Close()
 
 	if receivedHeader != "Bearer token" {
 		t.Errorf("expected 'Bearer token', got '%s'", receivedHeader)
@@ -286,18 +286,18 @@ func TestNewClient_FullStack(t *testing.T) {
 	))
 
 	// First request
-	resp1, err := client.Get(server.URL)
+	resp1, err := client.Do(httpxtest.NewGet(t, server.URL))
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
-	resp1.Body.Close()
+	_ = resp1.Body.Close()
 
 	// Second request - should hit cache
-	resp2, err := client.Get(server.URL)
+	resp2, err := client.Do(httpxtest.NewGet(t, server.URL))
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
-	resp2.Body.Close()
+	_ = resp2.Body.Close()
 
 	if requestCount != 1 {
 		t.Errorf("expected 1 request (cache hit), got %d", requestCount)
