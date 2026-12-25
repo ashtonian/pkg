@@ -61,10 +61,10 @@ func oneValue(typ reflect.Type) any {
 
 // The name a json tag gives is the one json.Marshal writes, for every tag
 // value up to four characters over the characters that end a name, start
-// an identifier or are neither.
+// or continue an identifier or are neither.
 func TestWithJSONFields_NamesAsJSONWrites(t *testing.T) {
 	e := engine(t, gowalker.WithJSONFields("json"))
-	alphabet := []string{"a", "_", "1", " ", ",", "\\", "'", "\"", "`", "-", "é", "\xff"}
+	alphabet := []string{"a", "_", "1", "½", " ", ",", "\\", "'", "\"", "`", "-", "é", "\xff"}
 	values, level := []string{""}, []string{""}
 	for range 4 {
 		var next []string
@@ -93,13 +93,14 @@ func TestWithJSONFields_NamesAsJSONWrites(t *testing.T) {
 }
 
 // The tags where cutting at the first comma, as WithTaggedFields does, names
-// a member encoding/json does not write.
+// a member encoding/json does not write. A name a backslash or quote ends
+// is what the Go running the test makes of it (stoppedEarly).
 func TestWithJSONFields_ReservedCharacters(t *testing.T) {
 	e := engine(t, gowalker.WithJSONFields("json"))
 	for value, want := range map[string]string{
-		`a"b`:       "a",
-		`a\b`:       "a",
-		`a'b`:       "a",
+		`a"b`:       stoppedEarly("a", "V"),
+		`a\b`:       stoppedEarly("a", "V"),
+		`a'b`:       stoppedEarly("a", "V"),
 		`'a b'`:     "V",
 		`"x"`:       "V",
 		"a b":       "a b",
@@ -138,7 +139,8 @@ func TestWithJSONFields_OtherKey(t *testing.T) {
 		B int `json:"ignored"`
 	}
 	got := fieldNames(t, engine(t, gowalker.WithJSONFields("api")), reflect.TypeFor[row]())
-	want := []string{"B", "a"}
+	want := []string{"B", stoppedEarly("a", "A")}
+	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("names %q, want %q", got, want)
 	}

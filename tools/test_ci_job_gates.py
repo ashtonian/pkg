@@ -41,12 +41,12 @@ STATUS_GATES = {
 RESULTS = ("success", "failure", "cancelled", "skipped")
 
 
-def context(event, results, outputs=None, actor=OWNER, payload=None, ref=None):
+def context(event, results, outputs=None, actor=OWNER, payload=None, ref=None, inputs=None):
     outputs = outputs or {}
     return {
         "github": {"actor_id": actor, "event_name": event, "event": payload or {}, "repository": REPOSITORY, "ref": ref},
         "needs": {name: {"result": result, "outputs": outputs.get(name, {})} for name, result in results.items()},
-        "inputs": {},
+        "inputs": inputs or {},
         "vars": {},
     }
 
@@ -156,6 +156,57 @@ class Admission(unittest.TestCase):
 
     def test_both_workflows_admit_the_same_runs(self):
         self.assertEqual(gate(RELEASE_NOTES, "commits"), gate(CI, "scope"))
+
+
+class NamedGo(unittest.TestCase):
+    """A run on a Go release its caller names (inputs.go-version): a dispatch
+    of ci.yml that names one, or a workflow that calls ci.yml with one."""
+    CANDIDATE = {"go-version": "go1.28rc1"}
+    EVERY = {"scope": {"jobs": json.dumps(jobs(CI))}}
+    # lint's pinned Go and httpx's floor are those jobs' subjects, and
+    # accepted records only the runs a merge may reuse.
+    LEFT_OUT = {"lint", "minimum-go", "accepted"}
+    # The jobs whose Go is theirs whatever the caller names: the scope reads
+    # the package graph and builds nothing.
+    OWN = {"scope": "'1.27.x'", "lint": "'1.27.0'", "minimum-go": "'1.26.x'"}
+
+    @staticmethod
+    def go_versions(name):
+        """The go-version of each Go setup in a ci.yml job."""
+        return re.findall(r"^          go-version: (.+)$", job(CI, name), re.M)
+
+    def test_it_runs_every_job_whose_go_is_not_its_subject_and_records_nothing(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                run = simulate(CI, event, outputs=self.EVERY, inputs=self.CANDIDATE, ref=MAIN)
+                ran = {name for name, result in run.items() if result != "skipped"}
+                self.assertEqual(ran, set(jobs(CI)) - Admission.NIGHTLY - self.LEFT_OUT)
+        # Without the input the same dispatch runs and records them all.
+        run = simulate(CI, "workflow_dispatch", outputs=self.EVERY, ref=MAIN)
+        self.assertEqual({name for name, result in run.items() if result != "skipped"}, set(jobs(CI)) - Admission.NIGHTLY)
+
+    def test_each_job_sets_up_the_callers_go_in_place_of_its_own(self):
+        for name in jobs(CI):
+            versions = self.go_versions(name)
+            with self.subTest(job=name):
+                if name in self.OWN:
+                    self.assertEqual(versions, [self.OWN[name]])
+                    continue
+                if name in self.LEFT_OUT:
+                    self.assertEqual(versions, [])
+                    continue
+                self.assertEqual(len(versions), 1)
+                own = evaluate(versions[0], context("pull_request", {}))
+                self.assertIn(own, ("1.27.x", "stable"))
+                self.assertEqual(evaluate(versions[0], context("schedule", {}, inputs=self.CANDIDATE)), "go1.28rc1")
+
+    def test_both_callers_can_name_the_release(self):
+        # A dispatch's inputs and a call's are read alike, as inputs.go-version.
+        dispatched = CI.split("\n  workflow_dispatch:\n", 1)[1].split("\n  push:\n", 1)[0]
+        called = CI.split("\n  workflow_call:\n", 1)[1].split("\n    secrets:\n", 1)[0]
+        for inputs in (dispatched, called):
+            declared = inputs.split("\n      go-version:\n", 1)[1]
+            self.assertRegex(declared, r"\A        description: .+\n        type: string\n        default: ''(\n|\Z)")
 
 
 class ReleaseGates(unittest.TestCase):

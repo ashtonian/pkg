@@ -88,6 +88,12 @@ or not, so a change to any of them runs it. The suites run once each:
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
   keeps generic methods in declaration order; on earlier ones its facts about methods are
   misattributed (golang/go#82106). httpx runs its tests on Go 1.26, its floor.
+- A run can name another Go release: `gh workflow run ci.yml --ref <branch> -f go-version=go1.28rc1`
+  sets it up in the test, cookbook and module jobs in place of the release each names, so a
+  branch is checked on a release candidate before `stable` moves to it. Lint and httpx's
+  floor job, whose Go is their subject, are left out, and so is the required check: a merge
+  reuses only jobs that ran on the releases they name. `tools/test_ci_job_gates.py` holds
+  which jobs run.
 - The cookbook's tests that need a server run in their own job (`cookbook-integration`): both
   database recipes on SQLite and PostgreSQL 19, the Vault recipe on a Vault dev server and
   the AWS recipe on moto. The recipes run on real servers without a service container in the

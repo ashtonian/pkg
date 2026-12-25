@@ -269,12 +269,16 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 
 // WithJSONFields names fields as encoding/json names the members it writes,
 // reading the tag key instead of "json" when key is another: an API's own
-// tags, say, that follow encoding/json's rules under their own key.
+// tags, say, that follow encoding/json's rules under their own key. Where Go
+// releases differ, the rules are those of the Go that builds the program.
 //
 //   - A tag's name ends at the first comma. When a backslash, quote or
-//     backtick ends it instead, only its leading Go identifier is the name,
-//     and with none the field keeps its Go name: json:"a\"b" names "a",
-//     json:"'a b'" names nothing. Invalid UTF-8 becomes U+FFFD.
+//     backtick ends it instead, the tag names nothing and the field keeps
+//     its Go name: json:"a\"b" and json:"'a b'" name nothing. Built with Go
+//     1.27, the name's leading identifier is the name (a letter or
+//     underscore, then letters, numbers and underscores), and only a tag
+//     without one names nothing: json:"a\"b" names "a". Invalid UTF-8
+//     becomes U+FFFD.
 //   - An exported field without a tag name keeps its Go name.
 //   - An embedded struct, or pointer to one, without a tag name contributes
 //     its fields, an unexported struct type included.
@@ -434,11 +438,14 @@ func (n *tagNaming) tagName(tag string) (string, bool) {
 	return name, ok
 }
 
-// jsonTagName reads a tag's name as encoding/json does (parseFieldOptions in
-// Go 1.27's encoding/json/v2, which the v1 API uses): the text before the
-// first comma, cut at a reserved character (comma, backslash, quote,
-// backtick) to its leading identifier. ok is false when the tag names
-// nothing, and the field keeps its Go name.
+// jsonTagName reads a tag's name as the encoding/json of the Go that builds
+// the package does (parseFieldOptions in encoding/json/v2, which the v1 API
+// uses): the text before the first reserved character (comma, backslash,
+// quote, backtick). A comma or the tag's end makes that text the name. Any
+// other reserved character names nothing from Go 1.28, and on Go 1.27 cuts
+// the name to its leading identifier: a letter or underscore, then letters,
+// numbers of any Unicode kind and underscores. ok is false when the tag
+// names nothing, and the field keeps its Go name.
 func jsonTagName(tag string) (name string, ok bool) {
 	if tag == "" || strings.HasPrefix(tag, ",") {
 		return "", false
@@ -449,12 +456,15 @@ func jsonTagName(tag string) (name string, ok bool) {
 	}))
 	name = tag[:n]
 	if !strings.HasPrefix(tag[n:], ",") && len(name) != len(tag) {
+		if !jsonNamesLeadingIdentifier {
+			return "", false
+		}
 		r, _ := utf8.DecodeRuneInString(tag)
 		if r != '_' && !unicode.IsLetter(r) {
 			return "", false
 		}
 		m := len(tag) - len(strings.TrimLeftFunc(tag, func(r rune) bool {
-			matched := r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+			matched := r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 			return matched
 		}))
 		name = tag[:m]
