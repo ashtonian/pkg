@@ -22,6 +22,7 @@ CI = WORKFLOWS["ci.yml"]
 RELEASE = WORKFLOWS["release-please.yml"]
 RELEASE_PR = WORKFLOWS["release-pr.yml"]
 RELEASE_NOTES = WORKFLOWS["release-notes.yml"]
+GO_NEXT = WORKFLOWS["go-next.yml"]
 OWNER = "4212452"
 # dependabot[bot]'s account.
 DEPENDABOT = "49699333"
@@ -207,6 +208,20 @@ class NamedGo(unittest.TestCase):
         for inputs in (dispatched, called):
             declared = inputs.split("\n      go-version:\n", 1)[1]
             self.assertRegex(declared, r"\A        description: .+\n        type: string\n        default: ''(\n|\Z)")
+
+    def test_the_scheduled_run_checks_the_candidate_while_there_is_one(self):
+        candidate = {"candidate": {"version": self.CANDIDATE["go-version"]}}
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(simulate(GO_NEXT, event, outputs=candidate), {"candidate": "success", "ci": "success"})
+                none = simulate(GO_NEXT, event, outputs={"candidate": {"version": ""}})
+                self.assertEqual(none, {"candidate": "success", "ci": "skipped"})
+                self.assertEqual(simulate(GO_NEXT, event, outputs=candidate, actor="1"), {"candidate": "skipped", "ci": "skipped"})
+        self.assertIn("      version: ${{ steps.newest.outputs.version }}\n", job(GO_NEXT, "candidate"))
+        self.assertIn("      - id: newest\n        uses: ashtonian/go-ci-actions/next-go@", job(GO_NEXT, "candidate"))
+        called = job(GO_NEXT, "ci")
+        self.assertIn("    uses: ./.github/workflows/ci.yml\n", called)
+        self.assertIn("      go-version: ${{ needs.candidate.outputs.version }}\n", called)
 
 
 class ReleaseGates(unittest.TestCase):

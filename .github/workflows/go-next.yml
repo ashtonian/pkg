@@ -1,0 +1,43 @@
+name: go next
+
+# ci.yml on the newest beta or release candidate of Go's next release, while
+# there is one: the test, cookbook and module jobs on it, in place of the
+# release each names, so what it changes shows before stable moves to it.
+# Nothing runs from the day a release is out until the next one's first
+# pre-release. ci.yml's scope runs nothing when an earlier scheduled run of
+# this workflow passed on main's commit, so a later candidate is checked once
+# main moves; a dispatched run always checks everything. The schedule follows
+# the nightly's, since both runs' ci.yml share one concurrency group.
+on:
+  schedule:
+    - cron: '17 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    name: Go's next release candidate
+    if: github.actor_id == '4212452'
+    runs-on: arc-pkg-light
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      version: ${{ steps.newest.outputs.version }}
+    steps:
+      # A list it cannot read fails the job: an empty version means there is
+      # no candidate.
+      - id: newest
+        uses: ashtonian/go-ci-actions/next-go@e2ebb0c6e843a93e2c86fb8fce29916ac187df2b # v1.20.0
+  ci:
+    needs: candidate
+    if: needs.candidate.outputs.version != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      go-version: ${{ needs.candidate.outputs.version }}
+    secrets:
+      CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
+      PRIVATE_REFERENCE_PATTERNS: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
