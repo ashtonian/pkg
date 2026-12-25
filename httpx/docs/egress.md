@@ -1,6 +1,6 @@
-# Outbound destination policy
+# Egress policy
 
-[Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md#base-transport)
+[httpx](../README.md) · [Guides](../README.md#guides) · [Reference](reference.md#base-transport)
 
 Enable `transport.WithEgressPolicy` when a client accepts untrusted destination URLs.
 It refuses internal addresses immediately before socket connection, after DNS

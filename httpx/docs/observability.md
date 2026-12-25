@@ -1,40 +1,6 @@
-# Credentials, logging and operations
+# Logging, metrics and tracing
 
-[Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md)
-
-## Origin-bound credentials
-
-`auth.New(base, auth.Binding{URL: originURL, Provider: provider})`
-binds a provider to scheme, host and port; the path is ignored. Pass more
-bindings for additional origins. The client-builder equivalent is
-`WithAuth(originURL, provider)`. Redirects to another
-origin or from HTTPS to HTTP do not receive that provider's credentials.
-An overridden HTTP `Host` must also match the binding; a gateway socket URL
-does not authorize credentials for every virtual host it can route to.
-
-Providers support bearer tokens, basic auth, API-key headers and your own
-`auth.Provider`. The built-in providers send the credential they were built
-with and never refresh it. For a bearer token that expires, use `auth.NewTokenSource` with
-`auth.NewTokenTransport` or `WithTokenAuth`: it refreshes before expiry and after
-a 401. The
-[authentication guide](authentication.md) covers cancellation, replay and
-source ownership.
-Prefer these providers for credentials instead of a custom decorator that
-re-adds secrets on every redirect.
-
-Bindings govern credentials the provider adds. Headers the caller already
-put on a request, cookies managed by `http.Client`, and a custom transport's
-identity remain separate concerns. Use TLS for credentials. For untrusted
-destination URLs, enable `transport.WithEgressPolicy(transport.NewEgressPolicy(...))` on the base
-transport. It checks resolved addresses before connecting, including redirect
-connections, and disables proxies. The [egress guide](egress.md) explains trusted
-network exceptions, custom dialers and the policy's limits.
-
-When combining auth with caching, follow the [cache partitioning
-rules](caching.md#identity-and-authority). Headers that hold a
-[credential by their name](#credential-names) are included automatically; other
-identity headers need explicit configuration. These transports do not establish application authorization
-or tenant boundaries.
+[httpx](../README.md) · [Guides](../README.md#guides) · [Reference](reference.md#metrics-and-logging)
 
 ## Logging and redaction
 
@@ -142,10 +108,6 @@ remain visible. Arbitrary header values, context values and non-URL error
 text still need application-specific handling; URL redaction cannot infer
 which of that text is private.
 
-A metrics hook receives live requests, from every layer. Use it to count
-bounded categories; do not dump their headers, URLs or errors to logs. Use
-the dedicated logging hook for redacted request/response records.
-
 ## Metrics
 
 `metrics.New` reports round-trip events, and one `metrics.Hook`
@@ -164,6 +126,10 @@ receives every other layer's events as well:
   that the origin's [retry budget](resilience.md#retry-budgets) did not
   allow, so it was not sent.
 
+A metrics hook receives live requests, from every layer. Use it to count
+bounded categories; do not dump their headers, URLs or errors to logs. Use
+the dedicated logging hook for redacted request/response records.
+
 The client builder's `WithMetrics` hands the hook to every layer. For a
 stack built from constructors, pass it to each layer's own option: `retry.WithHook`,
 `cache.WithHook`, `breaker.WithHook`, `limit.WithConcurrencyHook`, `limit.WithRateHook`
@@ -175,6 +141,11 @@ so the implementation still compiles when that happens. `metrics.CountingHook`
 tracks counts atomically; `metrics.LatencyHook` keeps running aggregates and a
 bounded recent-sample window; `metrics.MultiHook` fans out. Export these to your
 preferred metrics system.
+
+```go
+hook := &metrics.LatencyHook{}
+client, err := httpx.NewClient(httpx.WithMetrics(hook), httpx.WithTimeout(5*time.Second))
+```
 
 For Prometheus, the [metrics/prometheus](../metrics/prometheus/README.md)
 module is that export: a `metrics.Hook` that registers counters, gauges and a
@@ -222,22 +193,3 @@ The [tracing example](../examples/tracing/README.md) holds that wiring, its
 configuration and security notes, and a test that reads the spans and the
 `traceparent` each attempt carried. The transport handed to `WithTransport`
 is the caller's to close.
-
-## Troubleshooting
-
-| Symptom | Check |
-|---|---|
-| `breaker.ErrOpen` | Origin state, recent failure classifications and the `OnCircuitStateChange` events |
-| `limit.ErrRateLimited` | Attempt rate including retries/hedges, burst and `limit.WithWait` |
-| `limit.ErrAcquireTimeout` | Whether callers close response bodies; slot acquisition deadline |
-| `retry.ErrAttemptTimeout` | Origin latency and upload time against `retry.WithAttemptTimeout`, which `NewStandard` sets to 9 s and a longer `WithTimeout` does not raise; time spent waiting for a limiter slot or rate token counts too |
-| A stalled origin is never retried | Whether `retry.WithAttemptTimeout` is set and leaves room for every attempt within the client timeout |
-| POST/PATCH did not retry | Server-supported idempotency key, safe replay policy and body availability |
-| A failed request was not retried with attempts left | `OnRetryBudgetExhausted`, or `metrics.CountingHook.RetryBudgetExhausted`: the origin's [retry budget](resilience.md#retry-budgets) is spent. If the origin is failing, that is the budget working. If it is healthy and the client sends little, raise `minPerSecond` |
-| Unexpected cached value | Effective authority, all identity dimensions, `Vary`, freshness and `Cache-Status` |
-| `ErrResponseTooLarge` | Decoded response size; use a deliberate larger bound or stream it |
-| `ErrNoCodec` | Response content type, which may be missing or malformed, and the codecs the call passes with `WithResponseCodecs`: without it, JSON and XML |
-| Shutdown waits | Open bodies and cache background refreshes; cancel work and close the cache, or the builder's `Lifecycle`, before idle connections |
-
-See [errors](reference.md#errors), [auth options](reference.md#auth), and
-[observability options](reference.md#metrics-and-logging).

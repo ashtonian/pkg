@@ -1,6 +1,53 @@
-# Automatic bearer authentication
+# Authentication
 
-[Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md#automatic-bearer-refresh)
+[httpx](../README.md) · [Guides](../README.md#guides) · [Reference](reference.md#auth)
+
+The `auth` package adds a credential to requests for the origin it is bound
+to, and to no other. `auth.New` sends a fixed credential;
+`auth.NewTokenTransport` sends a bearer token that it refreshes before expiry
+and after a 401.
+
+## Origin-bound credentials
+
+`auth.New(base, auth.Binding{URL: originURL, Provider: provider})`
+binds a provider to scheme, host and port; the path is ignored. Pass more
+bindings for additional origins. The client-builder equivalent is
+`WithAuth(originURL, provider)`. Redirects to another
+origin or from HTTPS to HTTP do not receive that provider's credentials.
+An overridden HTTP `Host` must also match the binding; a gateway socket URL
+does not authorize credentials for every virtual host it can route to.
+
+```go
+// The token is bound to the api server's origin only.
+transport, err := auth.New(
+	api.Client().Transport,
+	auth.Binding{URL: api.URL, Provider: auth.NewBearer("my-secret-token")},
+)
+```
+
+Providers support bearer tokens, basic auth, API-key headers and your own
+`auth.Provider`. The built-in providers send the credential they were built
+with and never refresh it. For a bearer token that expires, use `auth.NewTokenSource` with
+`auth.NewTokenTransport` or `WithTokenAuth`: it refreshes before expiry and after
+a 401, as [bearer tokens that expire](#bearer-tokens-that-expire) describes.
+Prefer these providers for credentials instead of a custom decorator that
+re-adds secrets on every redirect.
+
+Bindings govern credentials the provider adds. Headers the caller already
+put on a request, cookies managed by `http.Client`, and a custom transport's
+identity remain separate concerns. Use TLS for credentials. For untrusted
+destination URLs, enable `transport.WithEgressPolicy(transport.NewEgressPolicy(...))` on the base
+transport. It checks resolved addresses before connecting, including redirect
+connections, and disables proxies. The [egress guide](egress.md) explains trusted
+network exceptions, custom dialers and the policy's limits.
+
+When combining auth with caching, follow the [cache partitioning
+rules](caching.md#identity-and-authority). Headers that hold a
+[credential by their name](observability.md#credential-names) are included automatically; other
+identity headers need explicit configuration. These transports do not establish application authorization
+or tenant boundaries.
+
+## Bearer tokens that expire
 
 `auth.NewTokenSource` supplies a bearer token and serializes refresh callbacks.
 `auth.NewTokenTransport` binds sources to origins and replays an explicitly rejected
@@ -31,10 +78,12 @@ defer client.CloseIdleConnections()
 defer func() { err = errors.Join(err, source.Close()) }()
 ```
 
+The enclosing function returns its error through a named `err` result, so
+closing the source can join it.
+
 Here `refresh` is an `auth.RefreshFunc`, the application's own acquisition
 and persistence: it returns the access token, its expiry and an error. It must
-propagate `ctx` into I/O. The function returns its error through a named `err`
-result, so closing the source can join it.
+propagate `ctx` into I/O.
 Use a separate bounded `httpx` client for its HTTP calls; a grant client that
 uses the same source would recurse. There is no mandatory storage format,
 identity service or OAuth dependency in the core module.

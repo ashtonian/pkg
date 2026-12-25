@@ -12,4 +12,4 @@ the core module depends on none of them.
 
 Importing a metrics module changes no client. A client reports to a
 module's hook when the hook is given to `httpx.WithMetrics`; see
-[metrics](../docs/security-observability.md#metrics).
+[metrics](../docs/observability.md#metrics).

@@ -1,6 +1,6 @@
-# HTTP caching
+# Caching
 
-[Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md)
+[httpx](../README.md) · [Guides](../README.md#guides) · [Reference](reference.md#cache)
 
 ## Add ETag revalidation to a standard client
 
@@ -83,7 +83,7 @@ metadata persist. Protect sensitive responses and `Vary` values or use `no-store
 
 `cache.Memory` tracks one target per stored query and counts target bytes
 against its cap. Custom `cache.QueryStore` implementations must namespace
-both keys consistently and remove index entries on eviction.
+the target and the key `SetQuery` receives consistently and remove index entries on eviction.
 
 - `SetQuery` atomically stores and indexes a result.
 - `DeleteEntry` retires one key on revalidation.
@@ -97,7 +97,7 @@ nothing else. The key hashes the values of:
 
 - **Every header that holds a credential by its name:** `Authorization`,
   `Cookie`, `X-Api-Key`, `X-Tenant-Token` and any other with a
-  [credential word](security-observability.md#credential-names) in it. It is
+  [credential word](observability.md#credential-names) in it. It is
   the rule logging redacts by.
 - **The header an API key provider sends,** whatever its name, when `NewClient`
   builds both the auth layer and the cache. A `auth.Chain`'s API keys
@@ -293,11 +293,9 @@ if err != nil {
 defer func() { err = errors.Join(err, background.Close()) }()
 ```
 
-`Close` cancels the owned cache's refreshes and waits for them, then closes
-the idle connections of a base transport the builder constructed. It never
-closes a store, a base passed to `WithTransport`, or a cache the caller
-constructed with `cache.New`, even when `Unwrap` reaches it; that
-cache is the caller's to close. See [builders and lifecycle](composition.md#optional-builders-and-lifecycle).
+A cache the caller constructs with `cache.New` is the caller's to close.
+[Builders and lifecycle](composition.md#optional-builders-and-lifecycle) lists
+what `Close` releases and what it leaves to its owner.
 
 A custom `cache.Store` implements one context-aware, error-bearing contract:
 
@@ -336,14 +334,16 @@ context. Background calls receive a detached context preserving request values,
 bounded by `cache.WithRevalidation` and canceled by `Close`. Cancellation cannot stop
 an adapter that ignores its context; do not hide blocked I/O in an orphan goroutine.
 
-Cache stripe admission is cancelable. Store calls serialize with publication
+The cache coordinates keys through 256 stripes, which
+[storage failures](#storage-failures) describes. Waiting for a stripe is
+cancelable. Store calls serialize with publication
 and invalidation, while origin requests and body reads run outside that gate.
 One generation counter per in-flight key prevents stale writes after
 invalidation. The last reader or refresh releases it. Lookup averages O(1).
 Writes visit only the target's active and stored keys.
 
-Coalescing, generation fences and failure quarantine belong to one
-`cache.Transport`; they are not distributed coordination between processes or
+Coalescing, the generation counters and a stripe disabled after a storage
+failure belong to one `cache.Transport`; they are not distributed coordination between processes or
 transports sharing a store. A persistent adapter must own cross-process
 invalidation, durability and namespace isolation.
 

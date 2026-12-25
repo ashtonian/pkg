@@ -1,11 +1,11 @@
-# Transport composition
+# Composition
 
-[Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md)
+[httpx](../README.md) · [Guides](../README.md#guides) · [Reference](reference.md)
 
 ## Add a behavior to an existing client
 
-Each `New*Transport` accepts an `http.RoundTripper` and implements that same
-interface. You can use one layer without adopting a client builder or typed
+Each layer's constructor, such as `retry.New` or `cache.New`, accepts an
+`http.RoundTripper` and returns one. You can use one layer without adopting a client builder or typed
 request API. For example, add retry/backoff to a configured client:
 
 ```go
@@ -102,8 +102,9 @@ optional; the table lists enabled layers in request order, outer to inner.
 This order makes cached hits available while an origin's breaker is open,
 protects cache revalidation with the same budgets, and avoids counting local
 admission refusal as an upstream failure. Both auth layers precede cache identity.
-Token acquisition uses the refresh callback's own bounded client; do not route
-that client through the same token source.
+A token source's [refresh function](authentication.md#construct-and-own-a-source)
+uses its own bounded client; do not route that client through the same token
+source.
 
 | Ordering change | Consequence |
 |---|---|
@@ -138,7 +139,7 @@ at shutdown:
 | Base passed to `WithTransport` | Caller | Caller; `client.CloseIdleConnections()` still reaches it |
 | `cache.Store` passed to `WithCache` | Caller | Caller |
 | `auth.TokenSource` or `auth.Provider` | Caller (borrowed) | Its owner, for example `auth.RefreshingTokenSource.Close()` |
-| A transport from a `New*Transport` constructor, `cache.New` included | Caller | Its own `Close`, if it has one |
+| A transport from a layer's constructor, `cache.New` included | Caller | Its own `Close`, if it has one |
 
 Ownership follows construction, not reachability: a `Lifecycle` never closes a
 layer it can only reach through `Unwrap`. One `Lifecycle` can own several

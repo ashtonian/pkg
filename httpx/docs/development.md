@@ -1,6 +1,6 @@
 # Development
 
-[Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md)
+[httpx](../README.md) · [Guides](../README.md#guides) · [Reference](reference.md)
 
 ## Test lanes
 
@@ -70,7 +70,7 @@ package under it, and each optional dependency is a module of its own.
 - **A layer declares the hook it calls.** `retry.Hook`, `cache.Hook`,
   `breaker.Hook` and the others each list one layer's events. `metrics.Hook`
   embeds them all, so the one value given to `WithMetrics` serves every
-  layer, and `metrics` is the only layer package that imports the others.
+  layer, and `metrics` imports each layer whose hook it embeds.
 - **What the layers share is below them.** `origin` is the exported key of
   the per-origin layers. The rest is `internal`: `cfgerr` (configuration
   errors), `httpbody` (cloning, draining, bounded reads, release when a body

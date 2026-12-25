@@ -181,8 +181,8 @@ appears at its first event.
 
 ## Documentation
 
-- [Security and observability](../../docs/security-observability.md#metrics):
-  the events a `MetricsHook` receives and what each means.
+- [Metrics](../../docs/observability.md#metrics): the events a
+  `metrics.Hook` receives and what each means.
 - [Resilience](../../docs/resilience.md): the retry, breaker, limiter and
   hedging layers the metrics describe.
 - [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/metrics/prometheus#pkg-examples):

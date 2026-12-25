@@ -43,7 +43,7 @@ const Redacted = "[REDACTED]"
 // name is: X-Vault-Token by token, clientSecret by secret. Whole words count,
 // so monkey is no key. The rule leans towards redacting, since a value wrongly
 // hidden costs a debugging session and one wrongly shown costs a credential;
-// docs/security-observability.md lists the words. Redaction is always on.
+// docs/observability.md lists the words. Redaction is always on.
 // WithSensitiveHeaders and WithSensitiveQueryParams add names the rule misses;
 // WithLoggedHeaders and WithLoggedQueryParams show ordinary names it hides;
 // WithURLRedactor supplies an application policy for private URL paths.

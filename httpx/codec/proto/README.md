@@ -93,11 +93,11 @@ err = httpx.DecodeResponse(resp, proto.Codec, &reply, httpx.WithMaxResponseBytes
 - **Only 2xx responses are decoded.** Any other status is an
   `*httpx.StatusError` and the zero `T`. The helper has read and closed the body
   when it returns, and `resp.Body` replays what arrived; see
-  [bodies](../../docs/requests.md#bodies).
+  [bodies](../../docs/typed-calls.md#bodies).
 
 ## Documentation
 
-- [Requests and responses](../../docs/requests.md#choose-the-response-codecs):
+- [Typed calls and codecs](../../docs/typed-calls.md#choose-the-response-codecs):
   codec selection and the typed helpers.
 - [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/proto#pkg-examples):
   the examples with their servers.

@@ -12,6 +12,6 @@ module depends on none of them. JSON and XML are built into the core.
 Importing a codec module changes no client. A typed call decodes a module's
 media type, and lists it in `Accept`, when the call passes the codec with
 `httpx.WithResponseCodecs`; see [choose the response
-codecs](../docs/requests.md#choose-the-response-codecs). To decode native
+codecs](../docs/typed-calls.md#choose-the-response-codecs). To decode native
 MessagePack outside httpx, import
 [`httpx/codec/msgpack/native`](msgpack/README.md#which-package-to-import).

@@ -95,10 +95,10 @@ func TestIsCredentialName(t *testing.T) {
 	}
 }
 
-// docs/security-observability.md lists the credential words and the headers
+// docs/observability.md lists the credential words and the headers
 // the rule leaves alone, in the source's order.
 func TestCredentialNamesMatchTheDocs(t *testing.T) {
-	doc := string(httpxtest.Must(os.ReadFile("../../docs/security-observability.md")))
+	doc := string(httpxtest.Must(os.ReadFile("../../docs/observability.md")))
 	tests := []struct {
 		intro string
 		want  []string

@@ -170,10 +170,8 @@ itself: the library recurses until the stack overflows, which ends the process.
 
 ## Documentation
 
-- [Requests and responses](../../docs/requests.md#choose-the-response-codecs):
-  codec selection and the typed helpers.
-- [Compression and codecs](../../docs/codecs-compression.md): the built-in
-  codecs and how a call selects others.
+- [Typed calls and codecs](../../docs/typed-calls.md#codecs): the typed
+  helpers, the built-in codecs and how a call selects others.
 - [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/msgpack#pkg-examples):
   the examples with their servers.
 
@@ -221,7 +219,7 @@ Both codecs name the value they refused and its byte offset; `Codec` puts
 A typed helper returns with the response body read and closed. A status outside
 2xx is an `*httpx.StatusError`, and a body in a media type the call selected no
 codec for is `httpx.ErrNoCodec`. After either, `resp.Body` replays what arrived;
-see [bodies](../../docs/requests.md#bodies).
+see [bodies](../../docs/typed-calls.md#bodies).
 
 ## Security
 
