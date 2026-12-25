@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/compress"
 	"github.com/ashtonian/pkg/httpx/compress/brotli"
 )
 
@@ -19,7 +20,7 @@ import (
 func Example() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		acceptEncoding := r.Header.Get("Accept-Encoding")
-		if !strings.Contains(acceptEncoding, httpx.EncodingBrotli) {
+		if !strings.Contains(acceptEncoding, compress.EncodingBrotli) {
 			http.Error(w, "brotli not offered", http.StatusNotAcceptable)
 			return
 		}
@@ -29,7 +30,7 @@ func Example() {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Encoding", httpx.EncodingBrotli)
+		w.Header().Set("Content-Encoding", compress.EncodingBrotli)
 		_, err = w.Write(body)
 		if err != nil {
 			return
@@ -40,7 +41,7 @@ func Example() {
 
 	run := func(ctx context.Context) error {
 		client, err := httpx.NewClient(
-			httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())),
+			httpx.WithCompression(compress.WithCompressor(compress.EncodingBrotli, brotli.New())),
 			httpx.WithTimeout(10*time.Second))
 		if err != nil {
 			return err
@@ -79,7 +80,7 @@ func Example() {
 func Example_compressRequestBody() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encoding := r.Header.Get("Content-Encoding")
-		if encoding != httpx.EncodingBrotli {
+		if encoding != compress.EncodingBrotli {
 			http.Error(w, "want a brotli body", http.StatusUnsupportedMediaType)
 			return
 		}
@@ -100,8 +101,8 @@ func Example_compressRequestBody() {
 	payload := []byte(strings.Repeat(`{"event":"page_view"}`, 100))
 
 	run := func(ctx context.Context) error {
-		transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-			httpx.WithCompressor(httpx.EncodingBrotli, brotli.NewWithLevel(11)),
+		transport, err := compress.New(http.DefaultTransport,
+			compress.WithCompressor(compress.EncodingBrotli, brotli.NewWithLevel(11)),
 		)
 		if err != nil {
 			return err
@@ -109,7 +110,7 @@ func Example_compressRequestBody() {
 		client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 		defer client.CloseIdleConnections()
 
-		compressed, err := transport.Compress(payload, httpx.EncodingBrotli)
+		compressed, err := transport.Compress(payload, compress.EncodingBrotli)
 		if err != nil {
 			return err
 		}
@@ -118,7 +119,7 @@ func Example_compressRequestBody() {
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Content-Encoding", httpx.EncodingBrotli)
+		req.Header.Set("Content-Encoding", compress.EncodingBrotli)
 		resp, err := client.Do(req)
 		if err != nil {
 			return err

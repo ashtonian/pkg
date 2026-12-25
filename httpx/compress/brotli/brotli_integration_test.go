@@ -15,6 +15,7 @@ import (
 
 	wire "github.com/andybalholm/brotli"
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/compress"
 	"github.com/ashtonian/pkg/httpx/compress/brotli"
 )
 
@@ -48,7 +49,7 @@ func TestBrotliHTTPInteroperability(t *testing.T) {
 	defer srv.Close()
 	compressor := brotli.New()
 	client, err := httpx.NewClient(
-		httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, compressor)),
+		httpx.WithCompression(compress.WithCompressor(compress.EncodingBrotli, compressor)),
 		httpx.WithTimeout(5*time.Second))
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +105,7 @@ func TestBrotliDecodedBodyLimit(t *testing.T) {
 	}))
 	defer srv.Close()
 	client, err := httpx.NewClient(
-		httpx.WithCompression(httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())),
+		httpx.WithCompression(compress.WithCompressor(compress.EncodingBrotli, brotli.New())),
 		httpx.WithTimeout(5*time.Second))
 	if err != nil {
 		t.Fatal(err)

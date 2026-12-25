@@ -31,6 +31,11 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/metrics"
+	"github.com/ashtonian/pkg/httpx/retry"
 
 	"github.com/ashtonian/pkg/httpx/examples/gin/internal/logging"
 )
@@ -70,7 +75,7 @@ type APIError struct {
 // Embedding it leaves the retry event to CountingHook, so this program
 // builds against every httpx release whatever OnRetry's parameters are.
 type metricsHook struct {
-	httpx.CountingHook
+	metrics.CountingHook
 	logger    *slog.Logger
 	totalTime atomic.Int64
 }
@@ -185,7 +190,7 @@ func run(logger *slog.Logger, level *slog.LevelVar, cfg clientConfig) error {
 }
 
 func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string) error {
-	metrics := &metricsHook{logger: logger}
+	hook := &metricsHook{logger: logger}
 
 	// Compose the features exercised by this example. Choose limits for your API.
 	// All transports compose at the HTTP level; the typed helpers (Get[T],
@@ -193,25 +198,25 @@ func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string
 	client, err := httpx.NewClient(
 		httpx.WithCompression(),
 		httpx.WithCache(nil,
-			httpx.WithStaleIfError(5*time.Minute),
-			httpx.WithStaleWhileRevalidate(30*time.Second),
-			httpx.WithCacheHook(metrics),
+			cache.WithStaleIfError(5*time.Minute),
+			cache.WithStaleWhileRevalidate(30*time.Second),
+			cache.WithHook(hook),
 		),
 		httpx.WithRetry(
-			httpx.WithMaxAttempts(3),
-			httpx.WithBackoff(50*time.Millisecond, 2*time.Second, 2.0),
-			httpx.WithJitter(0.1),
-			httpx.WithRetryOn(429, 502, 503, 504),
+			retry.WithMaxAttempts(3),
+			retry.WithBackoff(50*time.Millisecond, 2*time.Second, 2.0),
+			retry.WithJitter(0.1),
+			retry.WithRetryOn(429, 502, 503, 504),
 		),
-		httpx.WithLimiter(10),
+		httpx.WithConcurrencyLimit(10),
 		httpx.WithRateLimit(100, 200),
 		httpx.WithCircuitBreaker(
-			httpx.WithFailureThreshold(5),
-			httpx.WithSuccessThreshold(2),
-			httpx.WithOpenTimeout(10*time.Second),
+			breaker.WithFailureThreshold(5),
+			breaker.WithSuccessThreshold(2),
+			breaker.WithOpenTimeout(10*time.Second),
 		),
-		httpx.WithAuth(baseURL, httpx.NewBearerTokenProvider(token)),
-		httpx.WithMetrics(metrics),
+		httpx.WithAuth(baseURL, auth.NewBearer(token)),
+		httpx.WithMetrics(hook),
 		httpx.WithLogging(&loggingHook{logger: logger}),
 		httpx.WithTimeout(30*time.Second),
 	)
@@ -268,7 +273,7 @@ func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string
 		return err
 	}
 
-	metrics.Summary()
+	hook.Summary()
 	return nil
 }
 

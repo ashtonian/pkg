@@ -1,7 +1,7 @@
 // Package prometheus reports an httpx client's events to Prometheus.
 //
 // [New] builds a [Hook] and registers it on the Registerer it is given. The
-// hook is an [httpx.MetricsHook]: hand it to [httpx.WithMetrics] and the
+// hook is a [metrics.Hook]: hand it to [httpx.WithMetrics] and the
 // client's requests, retries, cache results, breaker changes, limiter waits,
 // rate-limit refusals and hedges reach the registry. It is also a Prometheus
 // Collector, so the Registerer that took it can unregister it. Nothing is
@@ -31,6 +31,13 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/limit"
+	"github.com/ashtonian/pkg/httpx/metrics"
+	"github.com/ashtonian/pkg/httpx/origin"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 	prom "github.com/prometheus/client_golang/prometheus"
 )
 
@@ -77,7 +84,7 @@ const (
 type Option func(*config)
 
 type config struct {
-	originLabel    func(httpx.Origin) string
+	originLabel    func(origin.Origin) string
 	originLabelSet bool
 	buckets        []float64
 }
@@ -90,7 +97,7 @@ type config struct {
 // caller bounds: name the origins the service knows and give every other one
 // a single value. Returning the host of an arbitrary URL gives the registry
 // a series per host.
-func WithOriginLabel(label func(httpx.Origin) string) Option {
+func WithOriginLabel(label func(origin.Origin) string) Option {
 	option := func(cfg *config) {
 		cfg.originLabel = label
 		cfg.originLabelSet = true
@@ -148,9 +155,9 @@ func increasing(bounds []float64) bool {
 // concurrent use. Build one with New.
 type Hook struct {
 	// Embedded so an event httpx adds later is ignored, not a compile error.
-	httpx.BaseMetricsHook
+	metrics.BaseHook
 
-	originLabel func(httpx.Origin) string
+	originLabel func(origin.Origin) string
 	collectors  []prom.Collector
 
 	inFlight        *prom.GaugeVec
@@ -168,8 +175,8 @@ type Hook struct {
 }
 
 var (
-	_ httpx.MetricsHook = (*Hook)(nil)
-	_ prom.Collector    = (*Hook)(nil)
+	_ metrics.Hook   = (*Hook)(nil)
+	_ prom.Collector = (*Hook)(nil)
 )
 
 // New registers a hook's metrics on reg and returns the hook. client names
@@ -289,19 +296,19 @@ func (h *Hook) exportZeros() {
 	for _, result := range []string{resultFresh, resultStale, resultMiss} {
 		h.cache.WithLabelValues(result)
 	}
-	for _, state := range []httpx.State{httpx.StateOpen, httpx.StateHalfOpen} {
+	for _, state := range []breaker.State{breaker.StateOpen, breaker.StateHalfOpen} {
 		label := state.String()
 		h.tripped.WithLabelValues(label)
 	}
 	// The changes an httpx breaker reports: it opens, probes, and from a
 	// probe opens again or closes, and a reset or dropped breaker goes
 	// straight to closed.
-	changes := []struct{ from, to httpx.State }{
-		{from: httpx.StateClosed, to: httpx.StateOpen},
-		{from: httpx.StateOpen, to: httpx.StateHalfOpen},
-		{from: httpx.StateHalfOpen, to: httpx.StateOpen},
-		{from: httpx.StateHalfOpen, to: httpx.StateClosed},
-		{from: httpx.StateOpen, to: httpx.StateClosed},
+	changes := []struct{ from, to breaker.State }{
+		{from: breaker.StateClosed, to: breaker.StateOpen},
+		{from: breaker.StateOpen, to: breaker.StateHalfOpen},
+		{from: breaker.StateHalfOpen, to: breaker.StateOpen},
+		{from: breaker.StateHalfOpen, to: breaker.StateClosed},
+		{from: breaker.StateOpen, to: breaker.StateClosed},
 	}
 	for _, change := range changes {
 		from := change.from.String()
@@ -328,11 +335,11 @@ func (h *Hook) Collect(ch chan<- prom.Metric) {
 }
 
 // labels returns values, followed by the origin label when the hook has one.
-func (h *Hook) labels(origin httpx.Origin, values ...string) []string {
+func (h *Hook) labels(o origin.Origin, values ...string) []string {
 	if h.originLabel == nil {
 		return values
 	}
-	label := h.originLabel(origin)
+	label := h.originLabel(o)
 	// The client panics on a label value that is not UTF-8, and a host can
 	// carry percent-decoded bytes that are not.
 	label = strings.ToValidUTF8(label, "\uFFFD")
@@ -342,123 +349,123 @@ func (h *Hook) labels(origin httpx.Origin, values ...string) []string {
 
 // OnRequest counts a round trip as in flight.
 func (h *Hook) OnRequest(req *http.Request) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin)
+	o := requestOrigin(req)
+	labels := h.labels(o)
 	h.inFlight.WithLabelValues(labels...).Inc()
 }
 
 // OnResponse records the round trip's duration under its method and status
 // class and, when it returned an error, counts the error under its reason.
 func (h *Hook) OnResponse(req *http.Request, resp *http.Response, duration time.Duration, err error) {
-	origin := requestOrigin(req)
+	o := requestOrigin(req)
 	method := methodLabel(req)
 	class := statusClass(resp, err)
-	inFlightLabels := h.labels(origin)
+	inFlightLabels := h.labels(o)
 	h.inFlight.WithLabelValues(inFlightLabels...).Dec()
-	durationLabels := h.labels(origin, method, class)
+	durationLabels := h.labels(o, method, class)
 	seconds := duration.Seconds()
 	h.duration.WithLabelValues(durationLabels...).Observe(seconds)
 	if err == nil {
 		return
 	}
 	reason := errorReason(req, err)
-	failureLabels := h.labels(origin, method, reason)
+	failureLabels := h.labels(o, method, reason)
 	h.failures.WithLabelValues(failureLabels...).Inc()
 }
 
 // OnRetry counts a retried attempt under its cause.
-func (h *Hook) OnRetry(req *http.Request, _ int, cause httpx.RetryCause, _ error) {
-	origin := requestOrigin(req)
+func (h *Hook) OnRetry(req *http.Request, _ int, cause retry.Cause, _ error) {
+	o := requestOrigin(req)
 	method := methodLabel(req)
 	label := causeLabel(cause)
-	labels := h.labels(origin, method, label)
+	labels := h.labels(o, method, label)
 	h.retries.WithLabelValues(labels...).Inc()
 }
 
 // OnCacheHit counts a response served from the cache as fresh or stale.
 func (h *Hook) OnCacheHit(req *http.Request, fresh bool) {
-	origin := requestOrigin(req)
+	o := requestOrigin(req)
 	result := resultStale
 	if fresh {
 		result = resultFresh
 	}
-	labels := h.labels(origin, result)
+	labels := h.labels(o, result)
 	h.cache.WithLabelValues(labels...).Inc()
 }
 
 // OnCacheMiss counts a request the cache could not answer from storage.
 func (h *Hook) OnCacheMiss(req *http.Request) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin, resultMiss)
+	o := requestOrigin(req)
+	labels := h.labels(o, resultMiss)
 	h.cache.WithLabelValues(labels...).Inc()
 }
 
 // OnCircuitStateChange counts the change and moves the origin's breaker
 // between the tripped gauge's states. httpx reports a dropped or reset
 // breaker as a change to closed, so the gauge returns to zero with it.
-func (h *Hook) OnCircuitStateChange(origin httpx.Origin, from, to httpx.State) {
+func (h *Hook) OnCircuitStateChange(o origin.Origin, from, to breaker.State) {
 	fromLabel := from.String()
 	toLabel := to.String()
-	changeLabels := h.labels(origin, fromLabel, toLabel)
+	changeLabels := h.labels(o, fromLabel, toLabel)
 	h.transitions.WithLabelValues(changeLabels...).Inc()
-	if from != httpx.StateClosed {
-		leftLabels := h.labels(origin, fromLabel)
+	if from != breaker.StateClosed {
+		leftLabels := h.labels(o, fromLabel)
 		h.tripped.WithLabelValues(leftLabels...).Dec()
 	}
-	if to != httpx.StateClosed {
-		enteredLabels := h.labels(origin, toLabel)
+	if to != breaker.StateClosed {
+		enteredLabels := h.labels(o, toLabel)
 		h.tripped.WithLabelValues(enteredLabels...).Inc()
 	}
 }
 
 // OnLimiterBlocked counts a request that waited for a concurrency slot.
 func (h *Hook) OnLimiterBlocked(req *http.Request) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin)
+	o := requestOrigin(req)
+	labels := h.labels(o)
 	h.limiterBlocked.WithLabelValues(labels...).Inc()
 }
 
 // OnRateLimited counts a request the rate limiter refused.
 func (h *Hook) OnRateLimited(req *http.Request) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin)
+	o := requestOrigin(req)
+	labels := h.labels(o)
 	h.rateLimited.WithLabelValues(labels...).Inc()
 }
 
 // OnHedge counts a hedge attempt sent.
 func (h *Hook) OnHedge(req *http.Request, _ int) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin)
+	o := requestOrigin(req)
+	labels := h.labels(o)
 	h.hedges.WithLabelValues(labels...).Inc()
 }
 
 // OnHedgeWon counts a response that came from a hedge attempt.
 func (h *Hook) OnHedgeWon(req *http.Request, _ int) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin)
+	o := requestOrigin(req)
+	labels := h.labels(o)
 	h.hedgesWon.WithLabelValues(labels...).Inc()
 }
 
 // OnRetryBudgetExhausted counts a retry the retry budget did not allow.
 func (h *Hook) OnRetryBudgetExhausted(req *http.Request) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin, kindRetry)
+	o := requestOrigin(req)
+	labels := h.labels(o, kindRetry)
 	h.budgetExhausted.WithLabelValues(labels...).Inc()
 }
 
 // OnHedgeBudgetExhausted counts a hedge the retry budget did not allow.
 func (h *Hook) OnHedgeBudgetExhausted(req *http.Request) {
-	origin := requestOrigin(req)
-	labels := h.labels(origin, kindHedge)
+	o := requestOrigin(req)
+	labels := h.labels(o, kindHedge)
 	h.budgetExhausted.WithLabelValues(labels...).Inc()
 }
 
-func requestOrigin(req *http.Request) httpx.Origin {
+func requestOrigin(req *http.Request) origin.Origin {
 	if req == nil {
-		return httpx.Origin{}
+		return origin.Origin{}
 	}
-	origin := httpx.OriginOf(req.URL)
-	return origin
+	o := origin.Of(req.URL)
+	return o
 }
 
 // methodLabel bounds the method label: a caller can send any token as a
@@ -502,17 +509,17 @@ func statusClass(resp *http.Response, err error) string {
 // refusals come first: an attempt timeout also matches the deadline it wraps.
 func errorReason(req *http.Request, err error) string {
 	switch {
-	case errors.Is(err, httpx.ErrCircuitOpen):
+	case errors.Is(err, breaker.ErrOpen):
 		return reasonCircuitOpen
-	case errors.Is(err, httpx.ErrRateLimited):
+	case errors.Is(err, limit.ErrRateLimited):
 		return reasonRateLimited
-	case errors.Is(err, httpx.ErrLimiterTimeout):
+	case errors.Is(err, limit.ErrAcquireTimeout):
 		return reasonLimiterTimeout
-	case errors.Is(err, httpx.ErrAttemptTimeout):
+	case errors.Is(err, retry.ErrAttemptTimeout):
 		return reasonAttemptTimeout
-	case errors.Is(err, httpx.ErrDestinationRefused):
+	case errors.Is(err, transport.ErrDestinationRefused):
 		return reasonDestinationRefused
-	case errors.Is(err, httpx.ErrAuthRefresh):
+	case errors.Is(err, auth.ErrRefresh):
 		return reasonAuthRefresh
 	case errors.Is(err, context.Canceled):
 		return reasonCanceled
@@ -558,12 +565,12 @@ func contextReason(ctx context.Context) string {
 }
 
 // causeLabel bounds the cause label to the causes this version knows.
-func causeLabel(cause httpx.RetryCause) string {
+func causeLabel(cause retry.Cause) string {
 	switch cause {
-	case httpx.RetryCauseStatus, httpx.RetryCauseNetwork, httpx.RetryCauseTimeout:
+	case retry.CauseStatus, retry.CauseNetwork, retry.CauseTimeout:
 		label := string(cause)
 		return label
 	default:
-		return string(httpx.RetryCauseUnknown)
+		return string(retry.CauseUnknown)
 	}
 }

@@ -16,7 +16,7 @@ valid on its own: refresh tokens it stores, or client credentials.
 - **One client for token requests.** Every grant goes through the client you
   pass, whichever request starts the refresh.
 
-Both constructors return the core `*httpx.RefreshingTokenSource`, so
+Both constructors return the core `*auth.RefreshingTokenSource`, so
 concurrent requests share one refresh, each caller can cancel its own wait,
 and `Close` stops refresh work.
 
@@ -58,7 +58,7 @@ persist := func(_ context.Context, rotated *xoauth2.Token) error {
 	return nil
 }
 var refreshFailures atomic.Int64
-countFailures := httpx.WithOnRefresh(func(_ context.Context, err error) {
+countFailures := auth.WithOnRefresh(func(_ context.Context, err error) {
 	if err != nil {
 		refreshFailures.Add(1)
 	}
@@ -128,14 +128,14 @@ defer func() { _ = source.Close() }()
 ```
 
 `Reacquire` acquires a token for the first request. With
-`httpx.WithDeferredAcquisition()` in `opts`, requests go out without a bearer
+`auth.WithDeferredAcquisition()` in `opts`, requests go out without a bearer
 token until the API answers 401; the source then acquires one and replays the
 request once.
 
 ### Persist rotated credentials
 
 `onRotate` receives a copy of each new grant and runs before waiting requests
-resume. If it returns an error, those requests fail with `httpx.ErrAuthRefresh`,
+resume. If it returns an error, those requests fail with `auth.ErrRefresh`,
 but the new access and refresh tokens stay installed and later requests use
 them. Repair persistence before a restart, or before another process uses the
 old grant. Never restore the invalidated refresh token. A nil `onRotate` keeps
@@ -145,7 +145,7 @@ rotated grants in memory only.
 
 An issuer rejects a revoked, expired or reused refresh token with
 `invalid_grant`. `client.Do` then returns an error that matches
-`httpx.ErrAuthRefresh` and wraps x/oauth2's `*oauth2.RetrieveError`. From
+`auth.ErrRefresh` and wraps x/oauth2's `*oauth2.RetrieveError`. From
 [`ExampleSource_revokedGrant`](example_test.go):
 
 ```go
@@ -157,13 +157,13 @@ if revoked {
 	fmt.Println("authorize again:", retrieveErr.ErrorCode)
 	return
 }
-if errors.Is(err, httpx.ErrAuthRefresh) {
+if errors.Is(err, auth.ErrRefresh) {
 	fmt.Println("token refresh failed; retry later")
 	return
 }
 ```
 
-Other `ErrAuthRefresh` causes, such as a network failure or an issuer outage,
+Other `auth.ErrRefresh` causes, such as a network failure or an issuer outage,
 may succeed on a later request.
 
 ### Several processes
@@ -195,43 +195,43 @@ individual requests.
 | `tok` (`Source`) | `*oauth2.Token` | required | The stored grant: a bearer token with a refresh token. The source owns a copy |
 | `onRotate` (`Source`) | `func(context.Context, *oauth2.Token) error` | nil | Persists each new grant before waiting requests resume |
 | `newSource` (`Reacquire`) | `func(context.Context) oauth2.TokenSource` | required | Builds a fresh grant from the refresh context |
-| `opts` | `...httpx.TokenOption` | core defaults | `WithRefreshMargin` (30 s), `WithRefreshTimeout` (30 s), `WithTokenClock`, `WithOnRefresh` and `WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
+| `opts` | `...auth.TokenOption` | core defaults | `auth.WithRefreshMargin` (30 s), `auth.WithRefreshTimeout` (30 s), `auth.WithTokenClock`, `auth.WithOnRefresh` and `auth.WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
 
-`WithRefreshTimeout` bounds each refresh, including the grant client's
+`auth.WithRefreshTimeout` bounds each refresh, including the grant client's
 request and `onRotate`. Context values from the first request that waits
 reach the grant and `onRotate`.
 
 ## Operations
 
 Apart from the goroutine that runs a refresh, the source holds no goroutines,
-connections or metrics; the grant client's connections are yours to close. Observe refreshes with `httpx.WithOnRefresh`, counting failures by a
+connections or metrics; the grant client's connections are yours to close. Observe refreshes with `auth.WithOnRefresh`, counting failures by a
 bounded classification. Never log the underlying error text or token values:
 issuer and persistence errors can carry credentials.
 
 Troubleshooting, by the error `client.Do` returns:
 
-- **`httpx.ErrAuthRefresh` wrapping `*oauth2.RetrieveError` with
+- **`auth.ErrRefresh` wrapping `*oauth2.RetrieveError` with
   `ErrorCode == "invalid_grant"`.** The refresh token is revoked, expired or
   already used. Retrying cannot help; authorize the client again and store the
   new grant. If replicas share the grant, check that only one rotates it.
-- **`httpx.ErrAuthRefresh` wrapping your `onRotate` error.** The new grant is
+- **`auth.ErrRefresh` wrapping your `onRotate` error.** The new grant is
   installed, but persisting it failed. Fix storage before the process
   restarts; the stored grant is now stale.
-- **`httpx.ErrAuthRefresh` saying the token type is not bearer.** The issuer
+- **`auth.ErrRefresh` saying the token type is not bearer.** The issuer
   returned another token type. `Source` refuses a stored token of another type
   at construction with `httpx.ErrInvalidConfig`.
-- **`httpx.ErrTokenSourceClosed`.** The request ran after `Close`. Stop callers
+- **`auth.ErrTokenSourceClosed`.** The request ran after `Close`. Stop callers
   before closing the source.
 - **`httpx.ErrInvalidConfig` from `Source` or `Reacquire`.** A required input is
   nil, or the stored token has no refresh token.
 - **Token requests time out.** The grant client's timeout or
-  `WithRefreshTimeout` expired. Check the issuer's reachability from the grant
+  `auth.WithRefreshTimeout` expired. Check the issuer's reachability from the grant
   client's network path.
 
 ## Security
 
 Bind the source to each intended origin with `httpx.WithTokenAuth` or
-`httpx.TokenBinding`: the URL origin and the effective `Host` must both match,
+`auth.TokenBinding`: the URL origin and the effective `Host` must both match,
 so redirects and authority overrides never receive the token. Keep TLS
 verification on in the grant client, store refresh tokens as secrets, and
 pass the context through persistence. Sign-in, authorization redirects, device

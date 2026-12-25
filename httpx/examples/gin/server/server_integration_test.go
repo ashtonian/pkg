@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/retry"
 
 	"github.com/ashtonian/pkg/httpx/examples/gin/internal/logging"
 )
@@ -106,9 +108,9 @@ func TestGinHTTPXCacheRetryAndConcurrentCRUD(t *testing.T) {
 	srv := httptest.NewServer(newRouter(demoToken, discardLogger))
 	defer srv.Close()
 	client, err := httpx.NewClient(
-		httpx.WithAuth(srv.URL, httpx.NewBearerTokenProvider(demoToken)),
+		httpx.WithAuth(srv.URL, auth.NewBearer(demoToken)),
 		httpx.WithCompression(), httpx.WithCache(nil),
-		httpx.WithRetry(httpx.WithMaxAttempts(3), httpx.WithBackoff(time.Millisecond, time.Millisecond, 1)),
+		httpx.WithRetry(retry.WithMaxAttempts(3), retry.WithBackoff(time.Millisecond, time.Millisecond, 1)),
 		httpx.WithTimeout(5*time.Second),
 	)
 	if err != nil {

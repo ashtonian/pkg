@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+
 	"github.com/ashtonian/pkg/httpx/metrics/prometheus"
+	"github.com/ashtonian/pkg/httpx/origin"
 	prom "github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -69,12 +71,12 @@ func Example() {
 func ExampleWithOriginLabel() {
 	registry := prom.NewRegistry()
 	run := func() error {
-		billing, err := httpx.ParseOrigin("https://billing.example.com")
+		billing, err := origin.Parse("https://billing.example.com")
 		if err != nil {
 			return err
 		}
-		originLabel := func(origin httpx.Origin) string {
-			if origin == billing {
+		originLabel := func(o origin.Origin) string {
+			if o == billing {
 				return "billing"
 			}
 			return "other"

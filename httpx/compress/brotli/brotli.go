@@ -5,7 +5,7 @@
 // and deflate and decompresses brotli-encoded responses:
 //
 //	httpx.NewClient(httpx.WithCompression(
-//		httpx.WithCompressor(httpx.EncodingBrotli, brotli.New())))
+//		compress.WithCompressor(compress.EncodingBrotli, brotli.New())))
 package brotli
 
 import (
@@ -14,14 +14,14 @@ import (
 	"sync"
 
 	"github.com/andybalholm/brotli"
-	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/compress"
 )
 
 // DefaultLevel is the default brotli compression level (0-11).
 // Level 4 provides a good balance between speed and compression ratio.
 const DefaultLevel = 4
 
-// Compressor implements httpx.Compressor for brotli.
+// Compressor implements compress.Compressor for brotli.
 type Compressor struct {
 	level int
 	pool  sync.Pool
@@ -53,8 +53,8 @@ func (c *Compressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	compress := buf.Bytes()
-	return compress, nil
+	compressed := buf.Bytes()
+	return compressed, nil
 }
 
 // Decompress wraps a reader with brotli decompression.
@@ -79,4 +79,4 @@ func (c *Compressor) putWriter(w *brotli.Writer) {
 }
 
 // Ensure Compressor implements the interface.
-var _ httpx.Compressor = (*Compressor)(nil)
+var _ compress.Compressor = (*Compressor)(nil)

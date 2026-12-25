@@ -7,7 +7,7 @@ Prometheus metrics for an [httpx](../../README.md) client, over
 Use it when the service already exposes a Prometheus registry and its
 outbound HTTP calls should be on it.
 
-- **One hook, every layer.** A `Hook` is an `httpx.MetricsHook`. Given to
+- **One hook, every layer.** A `Hook` is a `metrics.Hook`. Given to
   `httpx.WithMetrics`, it receives requests and responses, retries, cache
   results, breaker changes, limiter waits, rate-limit refusals, hedges and
   the resends a retry budget refused.
@@ -75,12 +75,12 @@ value. The lines are the start of
 [`ExampleWithOriginLabel`](example_test.go).
 
 ```go
-billing, err := httpx.ParseOrigin("https://billing.example.com")
+billing, err := origin.Parse("https://billing.example.com")
 if err != nil {
 	return err
 }
-originLabel := func(origin httpx.Origin) string {
-	if origin == billing {
+originLabel := func(o origin.Origin) string {
+	if o == billing {
 		return "billing"
 	}
 	return "other"
@@ -93,7 +93,7 @@ if err != nil {
 
 The function runs on every event, so keep it to a comparison or a map
 lookup, and return the same value for the same origin. A request without an
-http or https URL has the zero `httpx.Origin`. Every hook on one registry
+http or https URL has the zero `origin.Origin`. Every hook on one registry
 must make the same choice, with or without the label.
 
 ### Query the metrics
@@ -193,7 +193,7 @@ appears at its first event.
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `New(reg, client, opts...)` | the Prometheus client's `Registerer`, `string` | — | Registers the metrics on `reg` under the client name `client`; both are required |
-| `WithOriginLabel(fn)` | `func(httpx.Origin) string` | no `origin` label | Adds an `origin` label with the value `fn` returns; `fn` must return values from a bounded set |
+| `WithOriginLabel(fn)` | `func(origin.Origin) string` | no `origin` label | Adds an `origin` label with the value `fn` returns; `fn` must return values from a bounded set |
 | `WithDurationBuckets(bounds...)` | `...float64` | the Prometheus client's `DefBuckets`: 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 | Upper bounds, in seconds, of the duration histogram's buckets: at least one, each larger than the one before |
 
 The metric names and the `httpx_` prefix are fixed.
@@ -260,7 +260,7 @@ goroutine that reports the event; nothing is logged.
 
 ## Dependencies
 
-- `github.com/ashtonian/pkg/httpx`: the `MetricsHook` interface and the
+- `github.com/ashtonian/pkg/httpx`: the `metrics.Hook` interface and the
   events, at the version `go.mod` requires.
 - `github.com/prometheus/client_golang` v1.25.0: the collectors and the
   registry interface.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
 	xoauth2 "golang.org/x/oauth2"
 )
 
@@ -70,7 +71,7 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 		t.Fatal(token, err, calls)
 	}
 	_, _, err = source.Refresh(ctx, "access-old")
-	unexpected := !errors.Is(err, storageErr) || !errors.Is(err, httpx.ErrAuthRefresh) || strings.Contains(err.Error(), "private")
+	unexpected := !errors.Is(err, storageErr) || !errors.Is(err, auth.ErrRefresh) || strings.Contains(err.Error(), "private")
 	if unexpected {
 		t.Fatal(err)
 	}
