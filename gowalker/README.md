@@ -229,19 +229,16 @@ The standard library only, Go 1.27 or later. There are no external services.
 | File | Responsibility |
 |---|---|
 | `engine.go` | `Engine`, options, limits, the schema cache and `CacheStats` |
-| `tags.go` | Tag parsing, `TagKeys`, `WithTaggedFields` and `WithJSONFields` |
-| `tag_spelling.go` | `MisspeltTagKey`: the known tag key a misspelt one means; `Shape.MisspeltTagKeys` and `TagMisspelling`: every misspelling a struct's declarations carry |
+| `tags.go` | Tag parsing, `TagKeys`, `WithTaggedFields` and `WithJSONFields`; `MisspeltTagKey`: the known tag key a misspelt one means; `Shape.MisspeltTagKeys` and `TagMisspelling`: every misspelling a struct's declarations carry |
 | `shape.go` | Compilation: the raw type graph, field rules, inlining, name resolution, the view pass and `Declarations` |
-| `json_key.go` | JSON map-key rules: `Shape.JSONKey`, `IsCanonicalJSONKey` and `CheckJSONKey` |
+| `json.go` | JSON map-key rules: `Shape.JSONKey`, `IsCanonicalJSONKey` and `CheckJSONKey`; the methods `encoding/json` calls on a type that codes itself, matched without importing `encoding/json/v2`, and the unexported embedded structs `WithJSONFields` drops for them |
 | `json_go127.go`, `json_go128.go` | The `encoding/json` rules Go 1.27 and Go 1.28 differ on, one release's in each file; a build constraint takes the file of the Go that compiles the package |
-| `json_methods.go` | The methods `encoding/json` calls on a type that codes itself, matched without importing `encoding/json/v2`, and the unexported embedded structs `WithJSONFields` drops for them |
 | `schema.go` | `Schema`, `At`, path resolution and cached root-field accessors |
 | `route.go` | Static routes for paths of struct fields and pointers |
 | `access.go` | Reads and value states |
-| `write.go`, `assign.go` | Writes, allocation, `Locate` and checked numeric assignment |
-| `walk.go`, `walk_type.go`, `walk_value.go` | Type and value walks |
-| `cache.go` | `TypeCache` for your per-type metadata |
-| `write_once_map.go` | The bounded, write-once map behind the schema cache, `TypeCache` and the root-field accessors, read without a lock |
+| `write.go` | Writes, allocation, `Locate` and checked numeric assignment |
+| `walk.go` | Type and value walks |
+| `cache.go` | `TypeCache` for your per-type metadata, and the bounded, write-once map behind it, the schema cache and the root-field accessors, read without a lock |
 | `errors.go` | `Error`, sentinels and `NameConflict` |
 | `path/` | Typed paths and their text grammar |
 

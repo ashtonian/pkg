@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
+	"github.com/go-viper/mapstructure/v2"
 )
 
 // ErrSecretNotFound is what a [SecretsFrom] fetch function wraps when the
@@ -308,4 +308,17 @@ func memberText(v any) string {
 	b, _ := json.Marshal(v)
 	text := string(b)
 	return text
+}
+
+// RedactText removes recognizable credentials from text: URL userinfo, PEM
+// blocks, credential key/value pairs, Basic/Bearer credentials and JWTs.
+// URLs keep their username, host and path when a password is present,
+// postgres://alice:[REDACTED]@db.internal/app; userinfo without one is
+// withheld whole, https://[REDACTED]@api.internal/. A URL without a scheme,
+// //alice:[REDACTED]@db.internal/app, is treated alike. Other text is
+// retained. This is a diagnostic filter, not a secret detector: keep
+// sensitive tags on fields whose values need protection regardless of shape.
+func RedactText(text string) string {
+	masked := redact.Text(text)
+	return masked
 }

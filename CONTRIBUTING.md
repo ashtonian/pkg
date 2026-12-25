@@ -161,7 +161,11 @@ HTTP log redaction walks every branch of an error tree and checks each node dire
 for a URL. Config redaction checks a decoder’s immediate cause before including its
 message. The overlay exempts those two type assertions from the wrapping check.
 Map key validation checks reflexivity to reject NaN and composite keys containing NaN.
-The overlay exempts its self-comparison from go-critic’s duplicate-operand check.
+The overlay exempts its self-comparisons from go-critic’s duplicate-operand and
+duplicate-argument checks.
+gowalker's tests declare malformed and repeated struct tags on purpose, each under a
+`//lint:ignore SA5008` that staticcheck honours and golangci-lint's copy of it does not.
+The overlay leaves that check in gowalker's tests to staticcheck.
 httpx's typed helpers and `Delete` return a response whose body they have closed, which
 `bodyclose` cannot see. The overlay exempts their calls in httpx's tests and examples.
 The overlay enables go vet's `shadow` pass in golangci-lint: a name keeps one meaning

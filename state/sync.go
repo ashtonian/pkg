@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 )
 
 // SyncRoot syncs root's directory, making its entry changes durable. It does
@@ -35,5 +36,16 @@ func SyncRoot(ctx context.Context, root *os.Root) (err error) {
 		return err
 	}
 	err = ctx.Err()
+	return err
+}
+
+// writePlatform refuses a write before it creates anything. Windows syncs
+// only a directory opened for writing, and os.Root opens one for reading, so
+// a write would publish its document and then fail to make the entry durable.
+func writePlatform() error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	err := fmt.Errorf("state writes require Linux or macOS: Windows cannot sync a directory opened for reading: %w", errors.ErrUnsupported)
 	return err
 }

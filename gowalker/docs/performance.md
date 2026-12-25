@@ -93,8 +93,8 @@ gowalker's code as of commit 0371ea4b, from the `gowalker/` directory:
 go test . -run '^$' -bench . -benchmem -benchtime=2000x -cpu=1
 ```
 
-These are allocation snapshots of the [core](../benchmark_test.go) and
-[extended](../extended_benchmark_test.go) fixtures. Allocation counts do not
+These are allocation snapshots of the core and extended fixtures in
+[`benchmark_test.go`](../benchmark_test.go). Allocation counts do not
 depend on timing, so a fixed iteration count reproduces them; they describe
 these fixtures, not every root shape.
 
