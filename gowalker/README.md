@@ -10,6 +10,8 @@ writes values by name. Your library decides what the tags mean.
 
 Go 1.27+ · standard library only · MIT
 
+## Install
+
 ```sh
 go get github.com/ashtonian/pkg/gowalker@latest
 ```
@@ -83,6 +85,19 @@ one that repeats a key. To refuse a misspelt key such as `defualt:"4"` instead
 of ignoring it, see
 [Refuse misspelt tag keys](docs/usage.md#refuse-misspelt-tag-keys).
 
+## Guides
+
+| Start here when you want to… | Guide |
+|---|---|
+| Copy a complete program for a job: per-type metadata, naming conventions, nested sections, inherited tags, nil and errors, writes, walks | [Recipes](docs/usage.md) |
+| Check a method's inputs, results, errors or ownership rules | [API reference](docs/api.md) |
+| Understand what is compiled, cached and reused | [How it works](docs/architecture.md) |
+| Decide which behaviour belongs in your library | [Scope](docs/scope.md) |
+| Avoid repeated work and understand allocation costs | [Performance](docs/performance.md) |
+
+The [examples](example_test.go) run as tests and appear on
+[pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/gowalker#pkg-examples).
+
 ## Pick a naming convention
 
 The engine decides which fields exist and what they are called. Create one per
@@ -108,7 +123,7 @@ with an error naming both.
 |---|---|---|---|
 | `gowalker.Compile[T]()` or `engine.Compile[T]()` | `*Schema`, cached by the engine | Every use of `T` | [Quick start](#quick-start-read-your-tags) |
 | `schema.Root().Fields()` | `[]*Field`: `Name`, `Type`, `Tag(key)`, `Tags`, `Index`; `GoSelector` (`Audit.ID`) to name one in your errors; `Ordinal`, its place, with `NumFields` | Building your metadata; per-field state in a slice, such as the members a decoder has met | [Naming conventions](docs/usage.md#follow-a-naming-convention) |
-| `schema.Root().Match(name)` | The field `encoding/json` decodes a member named `name` into, and whether it matched exactly or only by case (`ExactMatch`, `FoldedMatch`, `NoMatch`); `MatchBytes` for a decoder's bytes | Telling a member spelled in another case from an unknown one | [API](docs/api.md#tags-and-naming-conventions) |
+| `schema.Root().Match(name)` | The field `encoding/json` decodes a member named `name` into, and whether it matched exactly or only by case (`ExactMatch`, `FoldedMatch`, `NoMatch`); `MatchBytes` for a decoder's bytes | Telling a member spelled in another case from an unknown one | [Matching member names](docs/api.md#matching-member-names) |
 | `shape.JSONKey(name)`, `IsCanonicalJSONKey(name)`, `CheckJSONKey()` | The key `encoding/json` reads a member name into for a map keyed by the shape's type, the name it writes back, and whether it refuses the type as a key | Checking that a document spells each map key as `encoding/json` writes it | [JSON map keys](docs/usage.md#check-json-map-keys) |
 | `schema.Root().Declarations()`, `MisspeltTagKeys(known)` | Every declared field with what the view made of it: named, unnamed, shadowed, tied, skipped; each tag key that misspells one of yours | Checking your tags on every field; reading fields the view hides, with `KeepHidden`; refusing a field behind an unexported embedded pointer, which no write can allocate (`UnallocatableParent`) | [Misspelt keys](docs/usage.md#refuse-misspelt-tag-keys) |
 | `gowalker.NewTypeCache(engine, build)` | Your per-type metadata, built once | Your library's hot path | [Per-type metadata](docs/usage.md#build-per-type-metadata-once) |
@@ -119,9 +134,9 @@ with an error naming both.
 | `schema.At(shape)` | The `*Schema` of a node of the compiled graph, such as a collection's element, cached per node | Accessors relative to a nested value in hand, without compiling its type again | [Element in hand](docs/usage.md#fields-of-an-element-in-hand) |
 | `gowalker.Get`, `GetAs`, `Set` | One read or write using Go names | Occasional access | [Zero, nil and missing](docs/usage.md#zero-nil-and-missing) |
 
-Engines, schemas, caches and accessors are safe to share across goroutines and
-retain metadata only, never the values you pass them, except that an accessor
-keeps the map keys of its own path. Synchronize your own values.
+Engines, schemas, caches and accessors are safe to share across goroutines.
+Synchronize your own values: gowalker does not lock them.
+[Security](#security) says what each retains.
 
 ## Terms
 
@@ -161,14 +176,6 @@ Walks take `WithWalkLimits` (default depth 128, 100000 nodes),
 `WithLeaveEvents`, `WithUnorderedMaps`, `WithMapKeyOrder` and, for type walks,
 `WithDeclaredView`; writes take `WithPointerAllocation`, `WithMapAllocation`
 and `WithCheckedNumbers`. The [API reference](docs/api.md) defines each one.
-
-## Build and test
-
-From the repository root: `make test-gowalker` runs the race tests, `make lint`
-vets and lints every module, and `make gowalker-release-check` builds the
-module from its release archive, runs its tests there, and runs the quick start
-above and every program in the [usage guide](docs/usage.md) against their
-printed output.
 
 ## Operations
 
@@ -216,13 +223,21 @@ goroutines. What an owner can observe:
   65536 bytes and resolution refuses more than `MaxPathSteps` steps. Walks of
   untrusted values stop at `WalkLimits`; compilation of a hostile type stops at
   `Limits`.
-- Schemas and accessors retain metadata only. An accessor retains the map keys
-  of its own path, and nothing retains the values you pass. Synchronize your
-  own values; gowalker does not lock them.
+- Engines, schemas, caches and accessors retain metadata only. An accessor
+  retains the map keys of its own path, and nothing retains the values you
+  pass.
 
 ## Dependencies
 
 The standard library only, Go 1.27 or later. There are no external services.
+
+## Build and test
+
+From the repository root: `make test-gowalker` runs the race tests, `make lint`
+vets and lints every published module, and `make gowalker-release-check` builds the
+module from its release archive, runs its tests there, and runs the quick start
+above and every program in the [usage guide](docs/usage.md) against their
+printed output.
 
 ## Code map
 
@@ -242,14 +257,6 @@ The standard library only, Go 1.27 or later. There are no external services.
 | `errors.go` | `Error`, sentinels and `NameConflict` |
 | `path/` | Typed paths and their text grammar |
 
-## Guides
+## License
 
-- [Recipes](docs/usage.md): per-type metadata, naming conventions, nested
-  sections, elements in hand, inherited tags, self-decoding types, JSON map
-  keys, your own field rules, nil and missing values, writes, misspelt tag
-  keys, errors and value walks.
-- [API reference](docs/api.md): inputs, results, errors, ownership and limits.
-- [How it works](docs/architecture.md): what is compiled, cached and reused.
-- [Scope](docs/scope.md): what gowalker does and what your library does.
-- [Performance](docs/performance.md): reuse, allocations and measurements.
-- [Executable examples](example_test.go): examples checked by `go test`.
+[MIT](LICENSE).

@@ -1,4 +1,6 @@
-# API contracts
+# API reference
+
+[gowalker](../README.md) · [Guides](../README.md#guides)
 
 This reference explains accepted inputs, returned values, errors and ownership.
 Start with the [quick start](../README.md) or [usage examples](usage.md).
@@ -383,9 +385,6 @@ through skipped fields or below leaves retain raw structure; those relationships
 do not cause their named views to be expanded. Leaves stop named traversal; they
 can still be selected as terminals.
 
-The [examples](../example_test.go) demonstrate independent db-tag and config-style
-field rules. These are naming examples, not complete SQL or configuration adapters.
-
 ## JSON map keys
 
 Every shape carries the rule by which `encoding/json` reads a JSON object
@@ -712,5 +711,7 @@ root schemas, not total heap bytes; each root retains its full graph. See the
 
 The [executable examples](../example_test.go) show tagged columns, aliases and
 inlining, pointer/map allocation, interface writeback, read states and walking
-before mutation. Each has expected output checked by `go test`. See
-[performance](performance.md) for measured costs and reuse guidance.
+before mutation, and independent db-tag and config-style field rules: naming
+examples, not complete SQL or configuration adapters. Each has expected output
+checked by `go test`. See [performance](performance.md) for measured costs and
+reuse guidance.

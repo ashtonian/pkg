@@ -1,10 +1,15 @@
-# Scope and limits
+# Scope
+
+[gowalker](../README.md) · [Guides](../README.md#guides) · [API reference](api.md)
 
 Gowalker is for libraries whose users configure them with struct tags: it
 discovers fields, names them by your tag convention, caches what you derive per
 type, and reads or writes values. Use it when several operations need to agree
 on field names, nested locations and traversal. Your library defines what the
 tags and fields mean.
+
+Gowalker requires Go 1.27 and uses only the standard library. Its generic methods
+provide typed entry points; paths and assignments are still checked at runtime.
 
 ## Supported operations
 
@@ -78,6 +83,3 @@ Compilation, paths and walks have separate finite budgets. Engine caches retain
 a bounded number of roots, rather than a fixed number of bytes. See the
 [budget table](api.md#resource-budgets) for defaults and counting rules, and
 [performance](performance.md) for allocation measurements.
-
-Gowalker requires Go 1.27 and uses only the standard library. Its generic methods
-provide typed entry points; paths and assignments are still checked at runtime.

@@ -1,4 +1,6 @@
-# Performance and allocation costs
+# Performance
+
+[gowalker](../README.md) · [Guides](../README.md#guides) · [API reference](api.md)
 
 Reuse an engine per set of field rules, a `TypeCache` for your own per-type
 metadata, and an accessor per frequently used path. The one-call helpers (`Get`,
