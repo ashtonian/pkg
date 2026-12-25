@@ -4,9 +4,9 @@
 
 ## Test lanes
 
-The httpx tests are tagged, except the examples in `example_test.go` and
-`example_guides_test.go`, which carry none so that pkg.go.dev shows them:
-plain `go test ./...` runs only the examples. In the core module, use:
+The httpx tests are tagged, except the examples in each package's
+`example_test.go`, which carry none so that pkg.go.dev shows them: plain
+`go test ./...` runs only the examples. In the core module, use:
 
 ```sh
 GOWORK=off go build ./...
@@ -56,79 +56,85 @@ not an application throughput guarantee.
 
 ## Package layout
 
-`httpx` is one package, and each optional dependency is a module of its own.
+The root package builds clients and makes typed calls. Each layer is a
+package under it, and each optional dependency is a module of its own.
 
-- **Why one package.** `httpx` is on both sides of its layers. Below them it
-  holds what they share: `Origin`, `MetricsHook`, `CacheStore`, the sentinel
-  errors, body replay and release. Above them it holds `NewClient`, which
-  builds them in a fixed order. No package can be on both sides of another, so
-  a layer in a package of its own would take either `NewClient` or the shared
-  types out of `httpx` with it, and a caller would import a package for each
-  layer it configures to write one `NewClient` call.
-- **How the files are layered.** The shared files (`transport.go`,
-  `origin.go`, `originstate.go`, `errors.go`, `helpers.go`, `body.go`,
-  `cleanup.go`) hold what more than one layer needs. A layer's files use
-  those and each other. `client.go`, `standard.go` and `lifecycle.go` hold
-  every `NewClient` option and build each layer through its exported
-  constructor. A helper that two layers need goes in a shared file. A rule
-  that one layer owns and another follows stays with its owner: a token
-  refresh clears the retry layer's replay-safe declaration, and the cache's
-  QUERY support reads the typed helpers' media type key and content header
-  names.
+- **The root is above the layers.** It holds `NewClient`, `NewStandard` and
+  their options, the typed helpers, the codecs, problem details and QUERY. It
+  imports every layer and builds each through its exported constructor. No
+  layer imports the root.
+- **A layer package holds one layer.** Its transport, options, hook and
+  errors: `auth`, `breaker`, `cache`, `compress`, `limit`, `logging`,
+  `metrics`, `retry` and `transport`. A caller who configures a layer imports
+  its package: `httpx.WithRetry(retry.WithMaxAttempts(3))`.
+- **A layer declares the hook it calls.** `retry.Hook`, `cache.Hook`,
+  `breaker.Hook` and the others each list one layer's events. `metrics.Hook`
+  embeds them all, so the one value given to `WithMetrics` serves every
+  layer, and `metrics` is the only layer package that imports the others.
+- **What the layers share is below them.** `origin` is the exported key of
+  the per-origin layers. The rest is `internal`: `cfgerr` (configuration
+  errors), `httpbody` (cloning, draining, bounded reads, release when a body
+  is done), `replay` (a fresh body per attempt and the replay-safe
+  declaration), `originstate` (the bounded per-origin registry), `semantics`
+  (safe methods, header folding, media type keys), `credname` (which names
+  hold a credential) and `httpxtest` (test fixtures).
+- **Two rules cross between layers, through exported names.** A refused
+  destination is never retried or counted by the breaker, so `retry` and
+  `breaker` import `transport` for `transport.ErrDestinationRefused`; an
+  attempt timeout is a circuit failure, so `breaker` imports `retry` for
+  `retry.ErrAttemptTimeout`.
 - **What gets a module.** An implementation that brings a dependency: the
-  MessagePack and Protobuf codecs, the Brotli compressor and the OAuth2 token
-  source. The circuit breaker and the rate limiter stay in this module.
-  `github.com/sony/gobreaker/v2` and `golang.org/x/time/rate` import only the
-  standard library, and `NewClient` builds both layers, which it could not do
-  for a module that imports `httpx`.
+  MessagePack and Protobuf codecs, the Brotli compressor, the OAuth2 token
+  source and the Prometheus hook. The circuit breaker and the rate limiter
+  stay in this module. `github.com/sony/gobreaker/v2` and
+  `golang.org/x/time/rate` import only the standard library, and `NewClient`
+  builds both layers, which it could not do for a module that imports
+  `httpx`.
 
 ## Code map
 
 | File | Responsibility |
 |------|----------------|
-| `client.go` | `NewClient`, `Option` and every option but `WithLifecycle`, and the fixed layer order |
-| `standard.go` | `NewStandard`, `MustNewStandard` |
+| `doc.go` | Package documentation: the build order and the layer packages |
+| `client.go` | `NewClient`, `NewStandard`, `Option` and every option but `WithLifecycle`, the fixed layer order, `TransportStack` |
 | `lifecycle.go` | `Lifecycle`, `WithLifecycle`: what a build owns and how it is released |
-| `egress.go` | `EgressPolicy`, `WithEgressPolicy`, resolved-address enforcement |
-| `base.go` | `NewBaseTransport` and `BaseOption`s (timeout matrix, pooling) |
-| `transport.go` | Shared interfaces (`CacheStore`, `CachedResponse`, `MetricsHook`, `LoggingHook`, `AuthProvider`), `BaseMetricsHook`, content types, `RetryCause` |
-| `origin.go` | `Origin`, `ParseOrigin`, `OriginOf`, and the origin a request's authority names |
-| `originstate.go` | Bounded per-origin LRU registry behind the breaker and rate limiter |
-| `compression.go` | `CompressionTransport`, lazy decoding, gzip and zlib-deflate compressors |
-| `cache.go` | `CacheTransport`: keys, storage, revalidation, invalidation, `Cache-Status` |
-| `cache_store.go` | `CacheError`, storage observer and cancellable stripe admission |
-| `cachepolicy.go` | `Cache-Control` parsing, corrected age, freshness |
-| `memcache.go` | `MemoryCache`, the bounded LRU `CacheStore` |
-| `circuitbreaker.go` | `CircuitTransport`, `State`, per-origin gobreaker breakers |
-| `retry.go` | `RetryTransport`: safe-replay gate, backoff, `Retry-After` |
-| `hedging.go` | `HedgingTransport`, `AdaptiveHedgingTransport` |
-| `budget.go` | `RetryBudget`: the per-origin window that caps retries and hedges |
-| `resend.go` | `ResendCount`: the number each retry and hedge of a request carries |
-| `limiter.go` | `LimiterTransport` |
-| `ratelimit.go` | `RateLimitTransport` |
-| `token.go` | `TokenSource`, `RefreshingTokenSource`, shared refresh and shutdown |
-| `token_transport.go` | `TokenTransport`, origin-bound credentials and one 401 replay |
-| `auth.go` | `AuthTransport`, `AuthBinding` and the providers |
-| `metrics.go` | `MetricsTransport`, `CountingHook`, `LatencyHook`, `MultiHook` |
-| `logging.go` | `LoggingTransport`, redaction, `StructuredLoggingHook`, `LogEntry` |
-| `logging_slog.go` | `NewSlogLoggingHook`: the snapshots as `log/slog` entries |
-| `cache_flight.go` | Coalescing: the one origin request per key that others wait for, and the keys nobody waits for |
-| `cache_identity.go` | The cache's partition: which request headers are in the key, the keys an unsafe request invalidates, and `Set-Cookie` removal |
-| `cache_variants.go` | `Vary` variants: the index under a key, the choice of a variant, and its bound |
-| `credential_names.go` | Which header and query parameter names are a credential's: the word rule, the exact lists, and the bounded memory of header names already judged |
-| `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |
-| `query_cache.go` | `WithQueryCache`, `QueryCacheStore`, bounded request snapshots and query keys |
-| `accept_query.go` | `ParseAcceptQuery` and the Structured Field grammar for `QueryMediaRange` |
-| `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]` |
-| `request_body.go` | `Body`, `NewBody`, `NewFormBody` and the encoding of a helper's body by its type |
+| `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]`, `Body`, `NewBody`, `NewFormBody` |
+| `query.go` | `MethodQuery`, `Query[T]`, `CheckQueryRedirect`, `ParseAcceptQuery` |
+| `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, `WithResponseCodecs`, the bounded read |
 | `status.go` | `StatusError`, `WithAcceptedStatus` |
-| `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, bounded read, pointer-aware target |
-| `codec.go` | `Codec`, JSON and XML codecs, `EncodeRequest`, `DecodeResponse` |
-| `mediatype.go` | Media type keys: how a codec and a `Content-Type` are matched |
-| `body.go` | Body-lifetime release and `CloseIdleConnections` forwarding |
-| `helpers.go` | Request cloning, body replay (GetBody, or recorded as the first attempt sends it), drain-and-close, the bounded read, safe methods, and a header's values under any spelling of its name |
-| `pool.go` | `BufferPool` |
-| `errors.go` | Sentinels and `ErrInvalidConfig` wrapping |
-| `doc.go` | Package documentation |
-| `example_test.go` | Untagged examples of the constructors and helpers, shown on pkg.go.dev |
-| `example_guides_test.go` | Untagged examples whose lines the guides' Go blocks quote |
+| `problem.go` | `Problem`, `DecodeProblem`, `WithProblemErrors` |
+| `codec.go` | `Codec`, the JSON and XML codecs, `EncodeRequest`, `DecodeResponse`, media type matching |
+| `body.go` | `DrainAndClose`, `ReadAtMost` |
+| `moved.go` | The names the add-on modules call that now live in a layer package |
+| `example_test.go` | Untagged examples of the builders and helpers, which pkg.go.dev shows and the guides quote |
+| `transport/transport.go` | `transport.New` and its options: pool and timeout defaults |
+| `transport/egress.go` | `transport.EgressPolicy`, `transport.WithEgressPolicy`, resolved-address enforcement |
+| `retry/retry.go` | `retry.Transport`: the safe-replay gate, backoff, `Retry-After`, the attempt timeout |
+| `retry/hedging.go` | `retry.HedgingTransport`, `retry.AdaptiveHedgingTransport` |
+| `retry/budget.go` | `retry.Budget`: the per-origin window that caps retries and hedges |
+| `retry/resend.go` | `retry.ResendCount`: the number each retry and hedge of a request carries |
+| `cache/cache.go` | `cache.Transport`: lookup, storage, revalidation, invalidation, `Cache-Status` |
+| `cache/policy.go` | `Cache-Control` parsing, corrected age, freshness |
+| `cache/key.go` | The cache's partition: which request headers are in the key, what an unsafe request invalidates, and `cache.WithQuery`'s keys |
+| `cache/variants.go` | `Vary` variants: the index under a key, the choice of a variant, and its bound |
+| `cache/flight.go` | Coalescing: the one origin request per key that others wait for |
+| `cache/store.go` | `cache.Store`, `cache.Response`, `cache.Error`, and `cache.Memory`, the bounded LRU store |
+| `compress/compress.go` | `compress.Transport`, lazy decoding, the gzip and deflate compressors |
+| `compress/pool.go` | `compress.BufferPool` |
+| `auth/auth.go` | `auth.Transport`, `auth.Binding` and the providers |
+| `auth/token.go` | `auth.RefreshingTokenSource` and `auth.TokenTransport`: shared refresh, origin-bound tokens and one replay after a 401 |
+| `breaker/breaker.go` | `breaker.Transport`, `breaker.State`, a gobreaker breaker per origin |
+| `limit/concurrency.go` | `limit.ConcurrencyTransport` |
+| `limit/rate.go` | `limit.RateTransport`, a token bucket per origin |
+| `logging/logging.go` | `logging.Transport`, redaction, `logging.StructuredHook`, `logging.Entry` |
+| `logging/slog.go` | `logging.NewSlogHook`: the snapshots as `log/slog` entries |
+| `metrics/hook.go` | `metrics.Hook`, `metrics.BaseHook` |
+| `metrics/metrics.go` | `metrics.Transport`, `metrics.CountingHook`, `metrics.LatencyHook`, `metrics.MultiHook` |
+| `origin/origin.go` | `origin.Origin`, `origin.Parse`, `origin.Of`, and the origin a request's authority names |
+| `internal/cfgerr/cfgerr.go` | The error every invalid configuration wraps, `ErrInvalidConfig` |
+| `internal/credname/credname.go` | Which header and query parameter names are a credential's: the word rule, the exact lists, and the bounded memory of header names already judged |
+| `internal/httpbody/httpbody.go` | Request cloning, drain-and-close, the bounded read, body-lifetime release and `CloseIdleConnections` forwarding |
+| `internal/originstate/originstate.go` | The bounded per-origin LRU registry behind the breaker, the rate limiter and the retry budget |
+| `internal/replay/replay.go` | A request body replayed per attempt (GetBody, or recorded as the first attempt sends it) and the replay-safe declaration |
+| `internal/semantics/semantics.go` | Safe methods, a header's values under any spelling of its name, media type keys, and the QUERY content headers |
+| `internal/httpxtest/` | Fixtures the packages' tests share |

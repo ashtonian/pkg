@@ -16,6 +16,16 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/compress"
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
+	"github.com/ashtonian/pkg/httpx/limit"
+	"github.com/ashtonian/pkg/httpx/logging"
+	"github.com/ashtonian/pkg/httpx/metrics"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 )
 
 type testResponse struct {
@@ -23,7 +33,7 @@ type testResponse struct {
 	Message string `json:"message"`
 }
 
-// testLoggingHook implements LoggingHook for integration testing.
+// testLoggingHook implements logging.Hook for integration testing.
 type testLoggingHook struct {
 	mu        sync.Mutex
 	requests  int
@@ -111,52 +121,52 @@ func TestProductionStack(t *testing.T) {
 	}))
 	defer server.Close()
 
-	metricsHook := &httpx.CountingHook{}
+	metricsHook := &metrics.CountingHook{}
 	loggingHook := &testLoggingHook{}
 
 	// Build client using ALL transports with their With* option variants.
-	client := must(httpx.NewClient(
+	client := httpxtest.Must(httpx.NewClient(
 		// Base transport with connection tuning
 		httpx.WithBaseTransport(
-			httpx.WithMaxIdleConns(100),
-			httpx.WithMaxIdleConnsPerHost(10),
-			httpx.WithIdleConnTimeout(90*time.Second),
+			transport.WithMaxIdleConns(100),
+			transport.WithMaxIdleConnsPerHost(10),
+			transport.WithIdleConnTimeout(90*time.Second),
 		),
 		// Compression
 		httpx.WithCompression(),
 		// Cache with stale extensions
 		httpx.WithCache(nil,
-			httpx.WithStaleIfError(time.Minute),
-			httpx.WithStaleWhileRevalidate(10*time.Second),
-			httpx.WithCacheHook(metricsHook),
+			cache.WithStaleIfError(time.Minute),
+			cache.WithStaleWhileRevalidate(10*time.Second),
+			cache.WithHook(metricsHook),
 		),
 		// Retry with backoff, jitter, and specific status codes
 		httpx.WithRetry(
-			httpx.WithMaxAttempts(3),
-			httpx.WithBackoff(1*time.Millisecond, 100*time.Millisecond, 2.0),
-			httpx.WithJitter(0.1),
-			httpx.WithRetryOn(502, 503, 504, 429),
-			httpx.WithRetryHook(metricsHook),
+			retry.WithMaxAttempts(3),
+			retry.WithBackoff(1*time.Millisecond, 100*time.Millisecond, 2.0),
+			retry.WithJitter(0.1),
+			retry.WithRetryOn(502, 503, 504, 429),
+			retry.WithHook(metricsHook),
 		),
 		// Concurrency limiter with timeout
-		httpx.WithLimiter(3,
-			httpx.WithAcquireTimeout(5*time.Second),
+		httpx.WithConcurrencyLimit(3,
+			limit.WithAcquireTimeout(5*time.Second),
 		),
 		// Rate limiter (high limit so test isn't throttled, but exercises the transport)
-		httpx.WithRateLimit(1000, 100, httpx.WithWait()),
+		httpx.WithRateLimit(1000, 100, limit.WithWait()),
 		// Circuit breaker with full options
 		httpx.WithCircuitBreaker(
-			httpx.WithFailureThreshold(5),
-			httpx.WithSuccessThreshold(2),
-			httpx.WithOpenTimeout(time.Hour),
+			breaker.WithFailureThreshold(5),
+			breaker.WithSuccessThreshold(2),
+			breaker.WithOpenTimeout(time.Hour),
 		),
 		// Authentication
-		httpx.WithAuth(server.URL, httpx.NewBearerTokenProvider("test-token")),
+		httpx.WithAuth(server.URL, auth.NewBearer("test-token")),
 		// Metrics
 		httpx.WithMetrics(metricsHook),
 		// Logging with an extra redacted header
 		httpx.WithLogging(loggingHook,
-			httpx.WithSensitiveHeaders("X-Tenant-Secret"),
+			logging.WithSensitiveHeaders("X-Tenant-Secret"),
 		),
 		// Timeout
 		httpx.WithTimeout(30*time.Second),
@@ -250,7 +260,7 @@ func TestProductionStack(t *testing.T) {
 	var circuitOpened bool
 	for range 20 {
 		resp, err := client.Get(server.URL + "/circuit-test")
-		if errors.Is(err, httpx.ErrCircuitOpen) {
+		if errors.Is(err, breaker.ErrOpen) {
 			circuitOpened = true
 			break
 		}
@@ -318,7 +328,7 @@ func TestProductionStack(t *testing.T) {
 
 // TestCircuitBreakerIgnoresLocalThrottling verifies that rate limiting and
 // concurrency limiting errors do NOT trip the circuit breaker. This was a
-// bug where ErrRateLimited/ErrLimiterTimeout counted as circuit failures.
+// bug where limit.ErrRateLimited and limit.ErrAcquireTimeout counted as circuit failures.
 func TestCircuitBreakerIgnoresLocalThrottling(t *testing.T) {
 	var requestCount atomic.Int32
 
@@ -331,11 +341,11 @@ func TestCircuitBreakerIgnoresLocalThrottling(t *testing.T) {
 
 	// Rate limit: 1 request per second, burst of 1.
 	// Circuit breaker: opens after 3 failures.
-	client := must(httpx.NewClient(
+	client := httpxtest.Must(httpx.NewClient(
 		httpx.WithRateLimit(1, 1),
 		httpx.WithCircuitBreaker(
-			httpx.WithFailureThreshold(3),
-			httpx.WithOpenTimeout(time.Hour),
+			breaker.WithFailureThreshold(3),
+			breaker.WithOpenTimeout(time.Hour),
 		),
 	))
 
@@ -346,7 +356,7 @@ func TestCircuitBreakerIgnoresLocalThrottling(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Rapid-fire requests should get ErrRateLimited, NOT ErrCircuitOpen.
+	// Rapid-fire requests should get limit.ErrRateLimited, NOT breaker.ErrOpen.
 	rateLimited := 0
 	circuitOpened := false
 	for range 10 {
@@ -354,10 +364,10 @@ func TestCircuitBreakerIgnoresLocalThrottling(t *testing.T) {
 		if resp != nil {
 			resp.Body.Close()
 		}
-		if errors.Is(err, httpx.ErrRateLimited) {
+		if errors.Is(err, limit.ErrRateLimited) {
 			rateLimited++
 		}
-		if errors.Is(err, httpx.ErrCircuitOpen) {
+		if errors.Is(err, breaker.ErrOpen) {
 			circuitOpened = true
 		}
 	}
@@ -384,15 +394,15 @@ func TestRetryWithCircuitBreaker(t *testing.T) {
 	// Circuit opens after 2 failures. Retry allows up to 5 attempts.
 	// With circuit inside retry, each attempt hits the circuit.
 	// After 2 attempts fail, circuit opens, and remaining retries get
-	// ErrCircuitOpen which is not retryable → stops.
-	client := must(httpx.NewClient(
+	// breaker.ErrOpen which is not retryable → stops.
+	client := httpxtest.Must(httpx.NewClient(
 		httpx.WithRetry(
-			httpx.WithMaxAttempts(5),
-			httpx.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
+			retry.WithMaxAttempts(5),
+			retry.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
 		),
 		httpx.WithCircuitBreaker(
-			httpx.WithFailureThreshold(2),
-			httpx.WithOpenTimeout(time.Hour),
+			breaker.WithFailureThreshold(2),
+			breaker.WithOpenTimeout(time.Hour),
 		),
 	))
 
@@ -402,9 +412,9 @@ func TestRetryWithCircuitBreaker(t *testing.T) {
 	}
 
 	// Should have stopped after circuit opened (2 real requests + remaining
-	// retries short-circuited). The final error should be ErrCircuitOpen.
-	if !errors.Is(err, httpx.ErrCircuitOpen) {
-		t.Errorf("expected ErrCircuitOpen, got %v", err)
+	// retries short-circuited). The final error should be breaker.ErrOpen.
+	if !errors.Is(err, breaker.ErrOpen) {
+		t.Errorf("expected breaker.ErrOpen, got %v", err)
 	}
 
 	// Only 2 real requests should have reached the server.
@@ -435,20 +445,20 @@ func TestConstructorsComposeInTheCallersOrder(t *testing.T) {
 	}))
 	defer server.Close()
 
-	base := must(httpx.NewBaseTransport())
+	base := httpxtest.Must(transport.New())
 	defer base.CloseIdleConnections()
-	compressed := must(httpx.NewCompressionTransport(base))
-	cache := must(httpx.NewCacheTransport(compressed, nil))
-	defer func() { must(0, cache.Close()) }()
-	breaker := must(httpx.NewCircuitTransport(cache, httpx.WithFailureThreshold(5)))
-	retrying := must(httpx.NewRetryTransport(breaker,
-		httpx.WithMaxAttempts(3),
-		httpx.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
+	compressed := httpxtest.Must(compress.New(base))
+	caching := httpxtest.Must(cache.New(compressed, nil))
+	defer func() { httpxtest.Must(0, caching.Close()) }()
+	circuit := httpxtest.Must(breaker.New(caching, breaker.WithFailureThreshold(5)))
+	retrying := httpxtest.Must(retry.New(circuit,
+		retry.WithMaxAttempts(3),
+		retry.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
 	))
-	authed := must(httpx.NewAuthTransport(retrying,
-		httpx.AuthBinding{URL: server.URL, Provider: httpx.NewBearerTokenProvider("stack-token")},
+	authed := httpxtest.Must(auth.New(retrying,
+		auth.Binding{URL: server.URL, Provider: auth.NewBearer("stack-token")},
 	))
-	client := must(httpx.NewClient(httpx.WithTransport(authed), httpx.WithTimeout(30*time.Second)))
+	client := httpxtest.Must(httpx.NewClient(httpx.WithTransport(authed), httpx.WithTimeout(30*time.Second)))
 
 	// First request: 503 → retry → 200.
 	resp, err := client.Get(server.URL)
@@ -496,7 +506,7 @@ func TestHedgingIntegration(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := must(httpx.NewClient(
+	client := httpxtest.Must(httpx.NewClient(
 		httpx.WithHedging(time.Millisecond),
 	))
 
@@ -529,7 +539,7 @@ func TestConcurrentCacheReads(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := must(httpx.NewClient(
+	client := httpxtest.Must(httpx.NewClient(
 		httpx.WithCache(nil),
 	))
 
@@ -591,11 +601,11 @@ func TestCacheWithRetry(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := must(httpx.NewClient(
+	client := httpxtest.Must(httpx.NewClient(
 		httpx.WithCache(nil),
 		httpx.WithRetry(
-			httpx.WithMaxAttempts(3),
-			httpx.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
+			retry.WithMaxAttempts(3),
+			retry.WithBackoff(1*time.Millisecond, 10*time.Millisecond, 1.0),
 		),
 	))
 
@@ -627,7 +637,7 @@ func TestCacheWithRetry(t *testing.T) {
 }
 
 // TestLimiterWithTimeout verifies that the concurrency limiter returns
-// ErrLimiterTimeout when all slots are occupied and the timeout expires.
+// limit.ErrAcquireTimeout when all slots are occupied and the timeout expires.
 func TestLimiterWithTimeout(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -640,9 +650,9 @@ func TestLimiterWithTimeout(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 
-	client := must(httpx.NewClient(
-		httpx.WithLimiter(1,
-			httpx.WithAcquireTimeout(20*time.Millisecond),
+	client := httpxtest.Must(httpx.NewClient(
+		httpx.WithConcurrencyLimit(1,
+			limit.WithAcquireTimeout(20*time.Millisecond),
 		),
 	))
 
@@ -659,7 +669,7 @@ func TestLimiterWithTimeout(t *testing.T) {
 
 	// Second request: should timeout waiting for a slot.
 	_, err := client.Get(server.URL)
-	if !errors.Is(err, httpx.ErrLimiterTimeout) {
-		t.Errorf("expected ErrLimiterTimeout, got %v", err)
+	if !errors.Is(err, limit.ErrAcquireTimeout) {
+		t.Errorf("expected limit.ErrAcquireTimeout, got %v", err)
 	}
 }

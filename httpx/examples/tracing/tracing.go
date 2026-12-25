@@ -12,7 +12,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/retry"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
@@ -43,7 +43,7 @@ type resendCount struct {
 
 func (t resendCount) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
-	count := httpx.ResendCount(ctx)
+	count := retry.ResendCount(ctx)
 	if count > 0 {
 		span := trace.SpanFromContext(ctx)
 		span.SetAttributes(semconv.HTTPRequestResendCount(count))

@@ -14,7 +14,7 @@
       "exclusions": {
         "rules": [
           {
-            "path": "^httpx/logging\\.go$",
+            "path": "^httpx/logging/logging\\.go$",
             "linters": [
               "errorlint"
             ],

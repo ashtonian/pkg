@@ -2,22 +2,33 @@ package httpx_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/compress"
+	"github.com/ashtonian/pkg/httpx/metrics"
+	"github.com/ashtonian/pkg/httpx/retry"
 )
+
+// Each Go block in docs/ is a run of whole lines from an example in this
+// module, which make docs-check checks. A guide's code sits in a closure so
+// that it reads as it does in an application, returning its error.
 
 func ExampleNewClient() {
 	client, err := httpx.NewClient(
 		httpx.WithCompression(),
-		httpx.WithRetry(httpx.WithMaxAttempts(3)),
+		httpx.WithRetry(retry.WithMaxAttempts(3)),
 		httpx.WithCircuitBreaker(),
 		httpx.WithTimeout(30*time.Second),
 	)
@@ -44,21 +55,21 @@ func ExampleNewClient_full() {
 	client, err := httpx.NewClient(
 		httpx.WithCompression(),
 		httpx.WithCache(nil,
-			httpx.WithStaleIfError(5*time.Minute),
+			cache.WithStaleIfError(5*time.Minute),
 		),
 		httpx.WithLifecycle(&background),
 		httpx.WithRetry(
-			httpx.WithMaxAttempts(3),
-			httpx.WithBackoff(100*time.Millisecond, 5*time.Second, 2.0),
+			retry.WithMaxAttempts(3),
+			retry.WithBackoff(100*time.Millisecond, 5*time.Second, 2.0),
 		),
 		httpx.WithCircuitBreaker(
-			httpx.WithFailureThreshold(5),
-			httpx.WithOpenTimeout(30*time.Second),
+			breaker.WithFailureThreshold(5),
+			breaker.WithOpenTimeout(30*time.Second),
 		),
-		httpx.WithLimiter(10),
+		httpx.WithConcurrencyLimit(10),
 		httpx.WithRateLimit(100, 200),
-		httpx.WithAuth("https://api.example.com", httpx.NewBearerTokenProvider("my-token")),
-		httpx.WithMetrics(&httpx.CountingHook{}),
+		httpx.WithAuth("https://api.example.com", auth.NewBearer("my-token")),
+		httpx.WithMetrics(&metrics.CountingHook{}),
 		httpx.WithTimeout(30*time.Second),
 	)
 	if err != nil {
@@ -147,118 +158,10 @@ func ExampleDo() {
 	// Output: name: Charlie
 }
 
-func ExampleNewAuthTransport() {
-	echo := func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "auth=%q", r.Header.Get("Authorization"))
-	}
-	api := httptest.NewServer(http.HandlerFunc(echo))
-	defer api.Close()
-	other := httptest.NewServer(http.HandlerFunc(echo))
-	defer other.Close()
-
-	// The token is bound to the api server's origin only.
-	transport, err := httpx.NewAuthTransport(
-		api.Client().Transport,
-		httpx.AuthBinding{URL: api.URL, Provider: httpx.NewBearerTokenProvider("my-secret-token")},
-	)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	for _, u := range []string{api.URL, other.URL} {
-		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		var resp *http.Response
-		resp, err = client.Do(req)
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
-		closeErr := resp.Body.Close()
-		if readErr != nil {
-			fmt.Println(readErr)
-			return
-		}
-		if closeErr != nil {
-			fmt.Println(closeErr)
-			return
-		}
-		if resp.StatusCode != http.StatusOK {
-			fmt.Println("unexpected status:", resp.Status)
-			return
-		}
-		fmt.Println(string(body))
-	}
-
-	// Output:
-	// auth="Bearer my-secret-token"
-	// auth=""
-}
-
-func ExampleCountingHook() {
-	hook := &httpx.CountingHook{}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok")
-	}))
-	defer srv.Close()
-
-	client, err := httpx.NewClient(httpx.WithMetrics(hook), httpx.WithTimeout(5*time.Second))
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	defer client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	for range 3 {
-		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		var resp *http.Response
-		resp, err = client.Do(req)
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		_, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
-		closeErr := resp.Body.Close()
-		if readErr != nil {
-			fmt.Println(readErr)
-			return
-		}
-		if closeErr != nil {
-			fmt.Println(closeErr)
-			return
-		}
-		if resp.StatusCode != http.StatusOK {
-			fmt.Println("unexpected status:", resp.Status)
-			return
-		}
-	}
-
-	fmt.Printf("requests: %d\n", hook.Requests.Load())
-
-	// Output: requests: 3
-}
-
 func ExampleTransportStack() {
 	client, err := httpx.NewClient(
 		httpx.WithCompression(),
-		httpx.WithRetry(httpx.WithMaxAttempts(3)),
+		httpx.WithRetry(retry.WithMaxAttempts(3)),
 		httpx.WithCircuitBreaker(),
 		httpx.WithTimeout(5*time.Second),
 	)
@@ -402,281 +305,6 @@ func ExampleDrainAndClose() {
 	// Output: read "status line", drained 21 bytes, reached EOF: true
 }
 
-// A GET still unanswered after the delay is hedged with a second attempt;
-// the first response wins and the other attempt is cancelled.
-func ExampleNewHedgingTransport() {
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := requests.Add(1)
-		if n == 1 {
-			<-r.Context().Done() // The first attempt stalls until it is cancelled.
-			return
-		}
-		_, _ = fmt.Fprint(w, "hedge")
-	}))
-	defer srv.Close()
-
-	transport, err := httpx.NewHedgingTransport(http.DefaultTransport, 10*time.Millisecond)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
-	err = errors.Join(readErr, resp.Body.Close())
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Printf("%s won after %d requests\n", body, requests.Load())
-	// Output: hedge won after 2 requests
-}
-
-// After the threshold of consecutive failures the origin's breaker opens and
-// refuses requests without sending them.
-func ExampleNewCircuitTransport() {
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer srv.Close()
-
-	transport, err := httpx.NewCircuitTransport(http.DefaultTransport,
-		httpx.WithFailureThreshold(2),
-		httpx.WithOpenTimeout(time.Minute),
-	)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	for range 3 {
-		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		var resp *http.Response
-		resp, err = client.Do(req)
-		if errors.Is(err, httpx.ErrCircuitOpen) {
-			fmt.Println("refused: the circuit is open")
-			continue
-		}
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		err = resp.Body.Close()
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		fmt.Println("HTTP", resp.StatusCode)
-	}
-	fmt.Println("origin requests:", requests.Load())
-	// Output:
-	// HTTP 503
-	// HTTP 503
-	// refused: the circuit is open
-	// origin requests: 2
-}
-
-// The limiter holds a slot for each request until its response body is
-// closed; with every slot held, a request waits up to the acquire timeout.
-func ExampleNewLimiterTransport() {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprint(w, "ok")
-	}))
-	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	get := func(client *http.Client) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := client.Do(req)
-		return resp, err
-	}
-
-	limiter, err := httpx.NewLimiterTransport(http.DefaultTransport, 1,
-		httpx.WithAcquireTimeout(10*time.Millisecond),
-	)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	client := &http.Client{Transport: limiter, Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	held, err := get(client)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Println("in flight while the body is open:", limiter.InFlight(), "of", limiter.Capacity())
-	second, err := get(client)
-	if err == nil {
-		closeErr := second.Body.Close()
-		fmt.Println("second request was not limited:", second.StatusCode, closeErr)
-		return
-	}
-	fmt.Println("second request timed out:", errors.Is(err, httpx.ErrLimiterTimeout))
-	err = held.Body.Close()
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Println("in flight after Close:", limiter.InFlight())
-	// Output:
-	// in flight while the body is open: 1 of 1
-	// second request timed out: true
-	// in flight after Close: 0
-}
-
-// Over its origin's budget a request fails at once with ErrRateLimited;
-// WithWait makes it wait for a token instead.
-func ExampleNewRateLimitTransport() {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprint(w, "ok")
-	}))
-	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	status := func(client *http.Client) (int, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-		if err != nil {
-			return 0, err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return 0, err
-		}
-		err = resp.Body.Close()
-		return resp.StatusCode, err
-	}
-
-	// One request a minute per origin, with a burst of one.
-	limited, err := httpx.NewRateLimitTransport(http.DefaultTransport, 1.0/60, 1)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	client := &http.Client{Transport: limited, Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	first, err := status(client)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Println("first: HTTP", first)
-	_, err = status(client)
-	fmt.Println("second refused:", errors.Is(err, httpx.ErrRateLimited))
-	// Output:
-	// first: HTTP 200
-	// second refused: true
-}
-
-// A MemoryCache bounds the cache by entries and bytes; the cache transport
-// uses one with defaults when given a nil store.
-func ExampleNewMemoryCache() {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "max-age=60")
-		_, _ = fmt.Fprint(w, "cached")
-	}))
-	defer srv.Close()
-
-	store, err := httpx.NewMemoryCache(httpx.WithMaxEntries(1000), httpx.WithMaxBytes(32<<20))
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	cache, err := httpx.NewCacheTransport(http.DefaultTransport, store)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	client := &http.Client{Transport: cache, Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	_, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
-	err = errors.Join(readErr, resp.Body.Close(), cache.Close())
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Println("entries:", store.Len(), "holding bytes:", store.Bytes() > 0)
-	// Output: entries: 1 holding bytes: true
-}
-
-// LatencyHook keeps running aggregates and a bounded window of recent
-// samples; its zero value keeps DefaultLatencyWindow samples.
-func ExampleLatencyHook() {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprint(w, "ok")
-	}))
-	defer srv.Close()
-
-	hook := &httpx.LatencyHook{}
-	client, err := httpx.NewClient(httpx.WithMetrics(hook), httpx.WithTimeout(5*time.Second))
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	defer client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	for range 3 {
-		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		var resp *http.Response
-		resp, err = client.Do(req)
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		err = resp.Body.Close()
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-	}
-	fmt.Println("recorded:", hook.Count(), "recent:", len(hook.Recent()), "max >= min:", hook.Max() >= hook.Min())
-	// Output: recorded: 3 recent: 3 max >= min: true
-}
-
 // CheckQueryRedirect replays a QUERY and its body across a redirect only
 // within the same origin; a redirect elsewhere returns the 3xx response.
 func ExampleCheckQueryRedirect() {
@@ -729,4 +357,364 @@ func ExampleCheckQueryRedirect() {
 	// Output:
 	// /moved: HTTP 200 "QUERY {\"status\":\"active\"}"
 	// /elsewhere: HTTP 307 ""
+}
+
+// A builder that constructs a cache hands it to a Lifecycle, whose Close
+// stops the cache's background revalidations at shutdown.
+func ExampleLifecycle() {
+	type Item struct {
+		Name string `json:"name"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=1, stale-while-revalidate=60")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"name":"cached for a second, then refreshed in the background"}`)
+	}))
+	defer server.Close()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) (err error) {
+		var background httpx.Lifecycle
+		client, err := httpx.NewStandard(
+			httpx.WithCache(nil, cache.WithStaleWhileRevalidate(time.Minute)),
+			httpx.WithLifecycle(&background),
+		)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, background.Close()) }()
+
+		item, _, err := httpx.Get[Item](ctx, client, endpoint)
+		if err != nil {
+			return err
+		}
+		fmt.Println(item.Name)
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: cached for a second, then refreshed in the background
+}
+
+// Each constructor wraps the transport before it, so the order is the
+// caller's: the cache is outermost here, and a hit skips retry and
+// compression. NewClient puts the stack on a client.
+func ExampleNewClient_customOrder() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=60")
+		_, _ = fmt.Fprint(w, "through the layers")
+	}))
+	defer server.Close()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) (err error) {
+		compressed, err := compress.New(http.DefaultTransport)
+		if err != nil {
+			return err
+		}
+		retrying, err := retry.New(compressed, retry.WithMaxAttempts(3))
+		if err != nil {
+			return err
+		}
+		caching, err := cache.New(retrying, nil)
+		if err != nil {
+			return err
+		}
+		// The cache is this code's to close: a Lifecycle owns only what
+		// NewClient builds.
+		defer func() { err = errors.Join(err, caching.Close()) }()
+		client, err := httpx.NewClient(
+			httpx.WithTransport(caching),
+			httpx.WithTimeout(10*time.Second),
+		)
+		if err != nil {
+			return err
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
+		err = errors.Join(readErr, resp.Body.Close())
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s: %s\n", body, resp.Header.Get("Cache-Status"))
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: through the layers: httpx; fwd=miss; stored
+}
+
+// A plain client.Do checks the status, then bounds what it buffers.
+func ExampleReadAtMost() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "a bounded body")
+	}))
+	defer server.Close()
+	client := server.Client()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("GET %s: HTTP %d", endpoint, resp.StatusCode)
+			return err
+		}
+		body, err := httpx.ReadAtMost(resp.Body, 1<<20)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s\n", body)
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: a bounded body
+}
+
+// Query sends its body as JSON with the QUERY method and decodes the reply.
+func ExampleQuery() {
+	type Item struct {
+		ID int `json:"id"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var filter map[string]string
+		err := json.NewDecoder(r.Body).Decode(&filter)
+		if r.Method != httpx.MethodQuery || err != nil || filter["status"] != "active" {
+			http.Error(w, "bad query", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `[{"id":1},{"id":2}]`)
+	}))
+	defer server.Close()
+	client := server.Client()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) error {
+		items, _, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
+		if err != nil {
+			err = fmt.Errorf("querying active items: %w", err)
+			return err
+		}
+		fmt.Println(len(items), "active items")
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: 2 active items
+}
+
+// NewBody sends a representation that is not JSON with its media type, and
+// a retry replays it.
+func ExampleNewBody() {
+	type ImportResult struct {
+		Rows int `json:"rows"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		contentType := r.Header.Get("Content-Type")
+		if contentType != "text/csv" {
+			http.Error(w, "want text/csv", http.StatusUnsupportedMediaType)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		rows := strings.Count(string(body), "\n") - 1 // Less the header row.
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"rows":%d}`, rows)
+	}))
+	defer server.Close()
+	client := server.Client()
+	importURL := server.URL
+
+	run := func(ctx context.Context) error {
+		upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
+		result, _, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
+		if err != nil {
+			err = fmt.Errorf("importing rows: %w", err)
+			return err
+		}
+		fmt.Println(result.Rows, "row imported")
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: 1 row imported
+}
+
+// NewFormBody sends URL-encoded form values, and a retry replays them.
+func ExampleNewFormBody() {
+	type Token struct {
+		AccessToken string `json:"access_token"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		grant := r.PostFormValue("grant_type")
+		if grant != "client_credentials" {
+			http.Error(w, "unsupported grant", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"for %s"}`, r.PostFormValue("scope"))
+	}))
+	defer server.Close()
+	client := server.Client()
+	tokenURL := server.URL
+
+	run := func(ctx context.Context) error {
+		form := httpx.NewFormBody(url.Values{
+			"grant_type": {"client_credentials"},
+			"scope":      {"orders:read"},
+		})
+		token, _, err := httpx.Post[Token](ctx, client, tokenURL, form)
+		if err != nil {
+			err = fmt.Errorf("requesting a token: %w", err)
+			return err
+		}
+		fmt.Println(token.AccessToken)
+		return nil
+	}
+	err := run(context.Background())
+	if err != nil {
+		fmt.Println(err)
+	}
+	// Output: for orders:read
+}
+
+// A response in a media type outside the selection fails with ErrNoCodec.
+func ExampleWithResponseCodecs() {
+	type Item struct {
+		Name string `json:"name" xml:"Name"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = fmt.Fprint(w, "<Item><Name>xml</Name></Item>")
+	}))
+	defer server.Close()
+	client := server.Client()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) error {
+		jsonOnly := httpx.WithResponseCodecs(httpx.JSON)
+		item, _, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
+		if err != nil {
+			return err
+		}
+		fmt.Println(item.Name)
+		return nil
+	}
+	err := run(context.Background())
+	fmt.Println(errors.Is(err, httpx.ErrNoCodec))
+	// Output: true
+}
+
+// A status outside 2xx is a *StatusError. WithAcceptedStatus names the ones
+// the caller handles itself.
+func ExampleWithAcceptedStatus() {
+	type Item struct {
+		Name string `json:"name"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/items/2" {
+			http.Error(w, "database down", http.StatusInternalServerError)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	client := server.Client()
+
+	find := func(ctx context.Context, endpoint string) error {
+		item, resp, err := httpx.Get[Item](ctx, client, endpoint,
+			httpx.WithAcceptedStatus(http.StatusNotFound))
+		statusErr, isStatus := errors.AsType[*httpx.StatusError](err)
+		if isStatus && statusErr.StatusCode >= http.StatusInternalServerError {
+			err = fmt.Errorf("item service is down: %w", err)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			fmt.Println("no such item")
+			return nil
+		}
+		fmt.Println(item.Name)
+		return nil
+	}
+	for _, path := range []string{"/items/1", "/items/2"} {
+		err := find(context.Background(), server.URL+path)
+		if err != nil {
+			fmt.Println(err)
+		}
+	}
+	// Output:
+	// no such item
+	// item service is down: httpx: GET: HTTP 500 Internal Server Error
+}
+
+// WithProblemErrors decodes an RFC 9457 problem response into the *Problem
+// its *StatusError wraps, whose extension members decode on request.
+func ExampleWithProblemErrors() {
+	type Item struct {
+		Name string `json:"name"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = fmt.Fprint(w, `{"title":"Item is locked","status":409,"code":"locked"}`)
+	}))
+	defer server.Close()
+	client := server.Client()
+	endpoint := server.URL
+
+	run := func(ctx context.Context) error {
+		item, _, err := httpx.Get[Item](ctx, client, endpoint,
+			httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
+		problem, isProblem := errors.AsType[*httpx.Problem](err)
+		if isProblem {
+			var code string
+			decodeErr := problem.Extension("code", &code)
+			if decodeErr != nil {
+				return decodeErr
+			}
+			err = fmt.Errorf("getting item: %s (code %s): %w", problem.Title, code, err)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Println(item.Name)
+		return nil
+	}
+	err := run(context.Background())
+	fmt.Println(err)
+	// Output: getting item: Item is locked (code locked): httpx: GET: HTTP 409 Conflict
 }

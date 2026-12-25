@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
+	"github.com/ashtonian/pkg/httpx/internal/httpbody"
 )
 
 // DefaultMaxResponseBytes bounds how much of a response body the decoding
@@ -48,43 +51,43 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 		opt(&c)
 	}
 	if c.maxBytes < 1 {
-		err := invalidConfig("decode: WithMaxResponseBytes must be >= 1, got %d", c.maxBytes)
+		err := cfgerr.Invalid("decode: WithMaxResponseBytes must be >= 1, got %d", c.maxBytes)
 		return c, err
 	}
 	for i, value := range c.problemMediaTypes {
 		mediaType, parameters, err := mime.ParseMediaType(value)
 		_, subtype, hasSubtype := strings.Cut(mediaType, "/")
 		if err != nil || !hasSubtype || subtype == "" || strings.Contains(mediaType, "*") || len(parameters) != 0 || (mediaType != ContentTypeJSON && !strings.HasSuffix(mediaType, "+json")) {
-			err = invalidConfig("decode: problem media type must be a JSON media type without parameters")
+			err = cfgerr.Invalid("decode: problem media type must be a JSON media type without parameters")
 			return c, err
 		}
 		c.problemMediaTypes[i] = mediaType
 	}
 	for _, code := range c.acceptedStatuses {
 		if code < 300 || code > 999 {
-			err := invalidConfig("decode: WithAcceptedStatus takes statuses from 300 up, got %d", code)
+			err := cfgerr.Invalid("decode: WithAcceptedStatus takes statuses from 300 up, got %d", code)
 			return c, err
 		}
 	}
 	if c.selectsCodecs {
 		if len(c.responseCodecs) == 0 {
-			err := invalidConfig("decode: WithResponseCodecs needs at least one codec")
+			err := cfgerr.Invalid("decode: WithResponseCodecs needs at least one codec")
 			return c, err
 		}
 		c.selected = make([]selectedCodec, 0, len(c.responseCodecs))
 		for _, codec := range c.responseCodecs {
 			if codec == nil {
-				err := invalidConfig("decode: WithResponseCodecs with a nil codec")
+				err := cfgerr.Invalid("decode: WithResponseCodecs with a nil codec")
 				return c, err
 			}
 			key, err := codecKey(codec)
 			if err != nil {
-				err = invalidConfig("decode: WithResponseCodecs: %v", err)
+				err = cfgerr.Invalid("decode: WithResponseCodecs: %v", err)
 				return c, err
 			}
 			_, taken := c.exactCodec(key)
 			if taken {
-				err = invalidConfig("decode: WithResponseCodecs names %s twice", key)
+				err = cfgerr.Invalid("decode: WithResponseCodecs names %s twice", key)
 				return c, err
 			}
 			c.selected = append(c.selected, selectedCodec{key: key, codec: codec})
@@ -172,35 +175,15 @@ func (c *decodeConfig) accept() string {
 	return accept
 }
 
-// ReadAtMost reads r to its end when it holds at most limit bytes. A larger
-// input fails with ErrResponseTooLarge rather than returning a prefix, so a
-// truncated representation is never mistaken for a whole one. limit must be
-// at least 1.
-func ReadAtMost(r io.Reader, limit int64) ([]byte, error) {
-	if limit < 1 {
-		err := invalidConfig("ReadAtMost: limit must be >= 1, got %d", limit)
-		return nil, err
-	}
-	data, complete, err := readUpTo(r, limit)
-	if err != nil {
-		return nil, err
-	}
-	if !complete {
-		err = tooLarge(limit)
-		return nil, err
-	}
-	return data, nil
-}
-
 // readBody reads resp.Body up to limit bytes for a caller that made the
 // request itself and owns the response. It finishes a body it read, or one
 // whose read failed. A larger body it leaves to the caller: it returns
 // ErrResponseTooLarge, and resp.Body still reads the whole body from the
 // start and must be closed.
 func readBody(resp *http.Response, limit int64) ([]byte, error) {
-	data, complete, err := readUpTo(resp.Body, limit)
+	data, complete, err := httpbody.ReadUpTo(resp.Body, limit)
 	if err == nil && !complete {
-		resp.Body = prefixedBody{Reader: io.MultiReader(bytes.NewReader(data), resp.Body), Closer: resp.Body}
+		resp.Body = httpbody.Prefixed{Reader: io.MultiReader(bytes.NewReader(data), resp.Body), Closer: resp.Body}
 		err = tooLarge(limit)
 		return nil, err
 	}
@@ -231,7 +214,7 @@ func receiveBody(resp *http.Response, limit int64) receivedBody {
 		finishBody(resp, nil, nil)
 		return receivedBody{}
 	}
-	data, complete, err := readUpTo(resp.Body, limit)
+	data, complete, err := httpbody.ReadUpTo(resp.Body, limit)
 	if err == nil && !complete {
 		data = data[:limit]
 		err = tooLarge(limit)
@@ -247,7 +230,7 @@ func receiveBody(resp *http.Response, limit int64) receivedBody {
 func finishBody(resp *http.Response, data []byte, err error) {
 	_ = resp.Body.Close() // a close error cannot change what was received
 	if err != nil {
-		resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(data), errReader{err}))
+		resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(data), httpbody.ErrReader{Err: err}))
 		return
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(data))

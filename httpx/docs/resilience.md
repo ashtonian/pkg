@@ -7,9 +7,9 @@
 Wrap your transport to add retries to an ordinary `http.Client`:
 
 ```go
-transport, err := httpx.NewRetryTransport(http.DefaultTransport,
-	httpx.WithMaxAttempts(3),
-	httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
+transport, err := retry.New(http.DefaultTransport,
+	retry.WithMaxAttempts(3),
+	retry.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
 )
 if err != nil {
 	return err
@@ -18,31 +18,31 @@ client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
 ```
 
-`NewRetryTransport` defaults to three total attempts. The default statuses are
+`retry.New` defaults to three total attempts. The default statuses are
 429, 502, 503 and 504. Transient network errors retry too: a refused, reset or
 aborted connection, a broken pipe, EOF, and a dial, TLS handshake, response
 header or [attempt](#attempt-timeouts) timeout. The caller's cancellation, its
-deadline and `http.Client.Timeout` stop retries. `WithRetryOn(codes...)` and
-`WithRetryIf(fn)` are alternatives that set the same predicate, so the last
-one given applies: `WithRetryOn` replaces the default statuses and keeps
-retrying transient network errors, and `WithRetryIf` replaces the whole
+deadline and `http.Client.Timeout` stop retries. `retry.WithRetryOn(codes...)` and
+`retry.WithRetryIf(fn)` are alternatives that set the same predicate, so the last
+one given applies: `retry.WithRetryOn` replaces the default statuses and keeps
+retrying transient network errors, and `retry.WithRetryIf` replaces the whole
 predicate. Safe replay
 and body availability still apply to either.
-`ErrDestinationRefused` is never retried, including with a custom predicate.
+`transport.ErrDestinationRefused` is never retried, including with a custom predicate.
 
 Automatic replay is allowed for GET, HEAD, OPTIONS, TRACE, QUERY, PUT and DELETE,
 a request carrying `Idempotency-Key`, or a request whose context declares it
 replay-safe. POST/PATCH without either are sent once unless you explicitly
-select `WithRetryNonIdempotent`, which covers every request through the
+select `retry.WithNonIdempotent`, which covers every request through the
 transport. A key is only safe when the server actually deduplicates it;
 httpx cannot make an arbitrary write idempotent.
 
-`WithReplaySafe(ctx)` declares one request safe to replay, for a POST whose
+`retry.WithReplaySafe(ctx)` declares one request safe to replay, for a POST whose
 repetition the server makes harmless, such as a search or list sent as a
 body because its criteria do not fit in a URL:
 
 ```go
-req, err := http.NewRequestWithContext(httpx.WithReplaySafe(ctx), http.MethodPost, searchURL, body)
+req, err := http.NewRequestWithContext(retry.WithReplaySafe(ctx), http.MethodPost, searchURL, body)
 ```
 
 The declaration is a context value, so it holds for every request made with
@@ -60,7 +60,7 @@ streams, and `GetBody` cannot reproduce those updates for a retry or hedge.
 
 Otherwise retry records bytes as sent. Replay requires a clean `io.EOF` and
 a match for any positive `Content-Length`. A wrapped EOF counts as a read
-error. `WithMaxReplayBytes` (1 MiB) limits only the recording.
+error. `retry.WithMaxReplayBytes` (1 MiB) limits only the recording.
 
 Backoff is exponential with jitter above or below the computed delay, capped
 by the maximum wait. A valid `Retry-After` is the least the next attempt
@@ -80,12 +80,12 @@ A retry needs time left to run in. `NewStandard` gives each attempt 9 seconds to
 be answered, so three attempts and their backoff fit in its 30-second client
 timeout, and a server that accepts a request and never answers is retried.
 
-`NewClient` with `WithRetry`, `NewRetryTransport` and the preset chains set no
-such bound. There only the base transport limits an attempt: `NewBaseTransport`
+`NewClient` with `WithRetry`, `retry.New` and the preset chains set no
+such bound. There only the base transport limits an attempt: `transport.New`
 allows 30 seconds to dial, 10 for the TLS handshake and 30 for the response
 headers. With a client timeout of 30 seconds, `NewClient`'s default, a stalled
 server uses the whole budget on the first attempt, and only failures that come
-back quickly are retried. Set `WithAttemptTimeout` to give each attempt a share.
+back quickly are retried. Set `retry.WithAttemptTimeout` to give each attempt a share.
 
 An attempt that needs longer than the bound fails, so choose it from the slowest
 answer you accept. For a slow endpoint or a large upload raise both timeouts,
@@ -94,23 +94,23 @@ since a longer `WithTimeout` alone does not lengthen the attempts:
 ```go
 client, err := httpx.NewStandard(
 	httpx.WithTimeout(90*time.Second),
-	httpx.WithRetry(httpx.WithAttemptTimeout(25*time.Second)),
+	httpx.WithRetry(retry.WithAttemptTimeout(25*time.Second)),
 )
 ```
 
-`WithRetry(WithAttemptTimeout(0))` removes `NewStandard`'s bound, for a long poll
+`WithRetry(retry.WithAttemptTimeout(0))` removes `NewStandard`'s bound, for a long poll
 for instance.
 
 - **What it covers.** Everything from sending the attempt until its response
   headers arrive: the connection, uploading the request body, and waits in the
-  layers inside the retry for a limiter slot or a rate token under `WithWait`.
+  layers inside the retry for a limiter slot or a rate token under `limit.WithWait`.
   Reading the response body is not bounded.
 - **Which requests.** Every attempt, including the only one of a request that
   may not be replayed.
 - **When it runs out.** The attempt is cancelled and retried like any other
-  timeout, reported as `RetryCauseTimeout`, and counted by a circuit breaker
+  timeout, reported as `retry.CauseTimeout`, and counted by a circuit breaker
   inside the retry as the origin's failure. If it was the last, the error
-  matches `ErrAttemptTimeout`, names the attempt, and is a `net.Error` whose
+  matches `retry.ErrAttemptTimeout`, names the attempt, and is a `net.Error` whose
   `Timeout()` is true.
 
 ## Retry budgets
@@ -118,11 +118,11 @@ for instance.
 The attempt limit bounds one request. It does not bound a client: when an
 origin starts failing, every request retries, and at three attempts the origin
 is sent up to three times its normal load when it can least take it. A
-`RetryBudget` caps what retries and hedges add, as a share of the requests
+`retry.Budget` caps what retries and hedges add, as a share of the requests
 the caller makes.
 
 ```go
-budget, err := httpx.NewRetryBudget(0.2, 10)
+budget, err := retry.NewBudget(0.2, 10)
 if err != nil {
 	return err
 }
@@ -134,7 +134,7 @@ client, err := httpx.NewClient(
 ```
 
 - **What it allows.** For each origin, over a window of ten seconds
-  (`WithBudgetWindow`): `retries + hedges <= ratio × requests + minPerSecond ×
+  (`retry.WithBudgetWindow`): `retries + hedges <= ratio × requests + minPerSecond ×
   window`. At `0.2, 10` that is one retry for every five requests, and a
   hundred more per window so a client that sends little can still retry.
 - **What counts.** A request counts once, when the outermost layer holding
@@ -144,15 +144,15 @@ client, err := httpx.NewClient(
   attempt's response or error, as when the attempts run out. A hedge is not
   sent and the call goes on with the attempts already out. There is no new
   error. The metrics hook receives `OnRetryBudgetExhausted` or
-  `OnHedgeBudgetExhausted`, which `CountingHook` counts.
+  `OnHedgeBudgetExhausted`, which `metrics.CountingHook` counts.
 - **What is checked first.** The attempt limit, the replay rules,
   `Retry-After` and the deadline. A retry they stop spends nothing.
 - **Scope.** Each origin has its own count, so one that fails cannot spend
   what requests to the others allow. Counts are kept for 1024 origins
-  (`WithBudgetMaxOrigins`); beyond that the least recently used is dropped and
+  (`retry.WithBudgetMaxOrigins`); beyond that the least recently used is dropped and
   starts again with its minimum. Each count is ten integers.
 - **Sharing.** `WithBudget` hands one budget to the client's retry and hedging
-  layers. `WithRetryBudget` and `WithHedgingBudget` set it per layer, for
+  layers. `retry.WithBudget` and `retry.WithHedgingBudget` set it per layer, for
   separate budgets or a transport built by hand. Several clients may share
   one budget; then they share each origin's count.
 - **Default.** Off, in `NewClient` and `NewStandard`.
@@ -181,12 +181,12 @@ unless `WithAcceptedStatus` names it (see
 | Situation | Layer behavior and caller responsibility |
 |---|---|
 | Transient connection failure, or a dial, TLS handshake or response header timeout | Retry when the method/key and body permit replay. After the attempt budget, the last transport error remains available through `errors.Is` / `errors.As`. |
-| Attempt outlasts `WithAttemptTimeout` | Retry the same way. After the attempt budget, return `ErrAttemptTimeout`. Check the origin's latency, and that the bound is longer than its slowest acceptable answer. |
+| Attempt outlasts `retry.WithAttemptTimeout` | Retry the same way. After the attempt budget, return `retry.ErrAttemptTimeout`. Check the origin's latency, and that the bound is longer than its slowest acceptable answer. |
 | HTTP 429, 502, 503 or 504 | Retry within the attempt, backoff and deadline budgets. If the budget is exhausted or `Retry-After` is too long, return the last response; inspect its status and close its body. |
-| HTTP 400, 401, 403, 404, 500 or another status outside the retry set | Return the response without retry by default. Configure `WithRetryOn` / `WithRetryIf` when the API's contract calls for different behavior; automatic 401 repair is available through the separate `TokenTransport`; business errors stay with the application. |
-| Egress refusal | Return `ErrDestinationRefused` without retry or circuit failure accounting, including with custom classifiers. Review the destination and operator-owned trust prefixes. |
-| Open circuit | Reject before calling the origin with `ErrCircuitOpen`; admit recovery probes after the configured interval. A cache outside the breaker can still serve usable entries. |
-| Local rate or concurrency refusal | Return `ErrRateLimited` or `ErrLimiterTimeout`. These are not retried by default and do not count as origin failures in the recommended order. An outer cache may serve a permitted stale-if-error response instead. |
+| HTTP 400, 401, 403, 404, 500 or another status outside the retry set | Return the response without retry by default. Configure `retry.WithRetryOn` / `retry.WithRetryIf` when the API's contract calls for different behavior; automatic 401 repair is available through the separate `auth.TokenTransport`; business errors stay with the application. |
+| Egress refusal | Return `transport.ErrDestinationRefused` without retry or circuit failure accounting, including with custom classifiers. Review the destination and operator-owned trust prefixes. |
+| Open circuit | Reject before calling the origin with `breaker.ErrOpen`; admit recovery probes after the configured interval. A cache outside the breaker can still serve usable entries. |
+| Local rate or concurrency refusal | Return `limit.ErrRateLimited` or `limit.ErrAcquireTimeout`. These are not retried by default and do not count as origin failures in the recommended order. An outer cache may serve a permitted stale-if-error response instead. |
 | Cancellation or expired request budget | Stop retry waits and admission waits, and return the error of the attempt it ended. Context errors retain `context.Canceled` / `context.DeadlineExceeded` for `errors.Is`. |
 | Inner transport error or 5xx with a previously cached response | `stale-if-error` may serve that representation when its cache policy permits, including after an open-circuit/local admission error. Caller cancellation and expired deadlines remain errors. `Cache-Status` identifies fallback; `no-cache` and `must-revalidate` prohibit stale use, and the request's `max-age` / `min-fresh` still apply ([precedence](caching.md#request-freshness-and-stale-permissions)). |
 | Failure while reading/decompressing/decoding the body | Surface it to the body reader or typed helper. Retry operates on the round trip and does not restart a response after body consumption begins. |
@@ -208,11 +208,11 @@ where your own transport fits and how layer order affects those policies.
 
 ## Circuit breakers
 
-Add `NewCircuitTransport` for a persistently failing upstream. Each
+Add `breaker.New` for a persistently failing upstream. Each
 scheme/host/port has its own breaker. Five consecutive failures open it by
 default; after 30 seconds it admits two half-open probes, and two successes
 close it. Go errors returned by the wrapped transport and 5xx responses are
-failures by default. Caller cancellation and `ErrDestinationRefused` are
+failures by default. Caller cancellation and `transport.ErrDestinationRefused` are
 excluded before any custom classifier; deadline expiration
 counts as a failure. Rate/concurrency rejection is kept outside the breaker
 by the recommended layer order; a stack built in a different order can
@@ -223,11 +223,11 @@ returning origin with a closed circuit; it is not a durable failure history
 or a strict admission budget under adversarial origin churn. A single
 client calling one unstable origin will not open another origin's circuit.
 
-Use `TransportStack` to locate `*CircuitTransport` for `State(origin)` or
+Use `TransportStack` to locate `*breaker.Transport` for `breaker.State(origin)` or
 `Reset(origin)`. A metrics hook receives each state change through
 `OnCircuitStateChange`, in the order the changes happened. It runs on the
 request that caused the change, after the change and outside the breaker's
-lock: it may call `State` and `Reset`, and a slow hook holds that one request
+lock: it may call `breaker.State` and `Reset`, and a slow hook holds that one request
 and no other. Thresholds must fit an unsigned 32-bit counter, from 1 through
 `math.MaxUint32`.
 
@@ -235,15 +235,15 @@ and no other. Thresholds must fit an unsigned 32-bit counter, from 1 through
 
 | Limit | Controls | Release/refill |
 |---|---|---|
-| `NewRateLimitTransport(base, rps, burst)` | Attempts per second, per origin | Tokens refill over time; default is immediate `ErrRateLimited` |
-| `NewRateLimitTransport(..., WithWait())` | The same rate, with bounded waiting | Wait uses the request context; a wait past the deadline is rejected |
-| `NewLimiterTransport(base, n)` | In-flight attempts across the transport | Slot releases on response EOF, read error or Close |
-| `WithMaxConnsPerHost(n)` | Transport connections per host | Connections may carry several HTTP/2 requests |
+| `limit.NewRate(base, rps, burst)` | Attempts per second, per origin | Tokens refill over time; default is immediate `limit.ErrRateLimited` |
+| `limit.NewRate(..., limit.WithWait())` | The same rate, with bounded waiting | Wait uses the request context; a wait past the deadline is rejected |
+| `limit.NewConcurrency(base, n)` | In-flight attempts across the transport | Slot releases on response EOF, read error or Close |
+| `transport.WithMaxConnsPerHost(n)` | Transport connections per host | Connections may carry several HTTP/2 requests |
 
 Rate buckets and concurrency slots belong to each transport instance. They
 do not coordinate quotas across clients or processes. The rate limiter
 retains at most 1024 origins by default; an evicted origin starts with a full
-bucket on its next request. Set `WithMaxBuckets` for your origin count.
+bucket on its next request. Set `limit.WithMaxBuckets` for your origin count.
 
 Put limits inside retry and hedging so each new attempt spends a token and
 a slot. Put them outside the breaker so local refusal is not an upstream
@@ -253,11 +253,11 @@ this order; explicit chains choose their own. See [composition](composition.md).
 
 ## Hedging
 
-`NewHedgingTransport` can improve tail latency when reads sometimes stall while spare
+`retry.NewHedging` can improve tail latency when reads sometimes stall while spare
 upstream capacity exists. Measure the tail before choosing a delay. It
 starts an extra request after the delay, up to two concurrent attempts by
 default. It is off by default and only GET is eligible unless you change
-`WithHedgeIf`. A body-bearing request needs `GetBody` so concurrent attempts
+`retry.WithHedgeIf`. A body-bearing request needs `GetBody` so concurrent attempts
 never share the same stream.
 
 The first response wins, including an HTTP error status. The other attempts
@@ -268,11 +268,11 @@ count suggests. A hedge is extra load of the same kind as a retry, and an
 origin that slows down is hedged the most: give the hedging layer a
 [retry budget](#retry-budgets) to cap it.
 
-Changing `WithHedgeIf` makes the application responsible for replay safety.
+Changing `retry.WithHedgeIf` makes the application responsible for replay safety.
 Hedging does not apply retry's idempotent-method/idempotency-key gate to a
 custom predicate; a replayable body alone does not make a write safe.
 
-`NewAdaptiveHedgingTransport` derives the delay from a bounded latency
+`retry.NewAdaptiveHedging` derives the delay from a bounded latency
 sample window. It is available as an individual transport; choose it only
 when its observed latency distribution is appropriate for your workload.
 The window holds the latencies of the requests the delay controls: those

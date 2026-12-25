@@ -12,6 +12,8 @@ import (
 
 	"github.com/ashtonian/pkg/httpx"
 	"github.com/ashtonian/pkg/httpx/examples/tracing"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -33,7 +35,7 @@ func Example() {
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 
 	run := func(ctx context.Context) error {
-		base, err := httpx.NewBaseTransport()
+		base, err := transport.New()
 		if err != nil {
 			return err
 		}
@@ -46,7 +48,7 @@ func Example() {
 		}
 		client, err := httpx.NewClient(
 			httpx.WithTransport(traced),
-			httpx.WithRetry(httpx.WithMaxAttempts(3), httpx.WithBackoff(time.Millisecond, time.Millisecond, 1)),
+			httpx.WithRetry(retry.WithMaxAttempts(3), retry.WithBackoff(time.Millisecond, time.Millisecond, 1)),
 		)
 		if err != nil {
 			return err

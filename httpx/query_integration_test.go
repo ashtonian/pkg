@@ -14,11 +14,17 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/internal/httpbody"
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
+	"github.com/ashtonian/pkg/httpx/retry"
 )
 
 func queryRequest(t *testing.T, method, target, body string) *http.Request {
 	t.Helper()
-	req := must(http.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body)))
+	req := httpxtest.Must(http.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body)))
 	if body != "" {
 		req.Header.Set("Content-Type", ContentTypeJSON)
 	}
@@ -60,7 +66,7 @@ func TestQueryRedirects(t *testing.T) {
 		w.WriteHeader(code)
 	}))
 	defer server.Close()
-	client := must(NewClient())
+	client := httpxtest.Must(NewClient())
 	defer client.CloseIdleConnections()
 	for _, code := range []string{"301", "302", "303", "307", "308"} {
 		t.Run(code, func(t *testing.T) {
@@ -105,7 +111,7 @@ func TestQueryRetryAndSafeCacheBypass(t *testing.T) {
 	defer server.Close()
 	var life Lifecycle
 	defer func() { _ = life.Close() }()
-	client := must(NewStandard(WithLifecycle(&life), WithCache(nil), WithRetry(WithMaxAttempts(2), WithBackoff(time.Millisecond, time.Millisecond, 1))))
+	client := httpxtest.Must(NewStandard(WithLifecycle(&life), WithCache(nil), WithRetry(retry.WithMaxAttempts(2), retry.WithBackoff(time.Millisecond, time.Millisecond, 1))))
 	get := func() {
 		queryResult(t, client, queryRequest(t, http.MethodGet, server.URL, ""), http.StatusOK)
 	}
@@ -146,13 +152,13 @@ func TestQueryHelperAndTokenReplay(t *testing.T) {
 		_, _ = fmt.Fprint(w, `[42]`)
 	}))
 	defer server.Close()
-	source := must(NewTokenSource("stale", time.Time{}, func(context.Context) (string, time.Time, error) {
+	source := httpxtest.Must(auth.NewTokenSource("stale", time.Time{}, func(context.Context) (string, time.Time, error) {
 		return "fresh", time.Time{}, nil
 	}))
 	defer func() { _ = source.Close() }()
 	var life Lifecycle
 	defer func() { _ = life.Close() }()
-	client := must(NewStandard(WithLifecycle(&life), WithTokenAuth(server.URL, source), WithCache(nil, WithQueryCache(64))))
+	client := httpxtest.Must(NewStandard(WithLifecycle(&life), WithTokenAuth(server.URL, source), WithCache(nil, cache.WithQuery(64))))
 	for _, in := range []any{map[string]int{"id": 42}, strings.NewReader(`{"id":42}`)} {
 		got, resp, err := Query[[]int](t.Context(), client, server.URL, in)
 		if err != nil {
@@ -196,7 +202,7 @@ func TestQueryRedirectRefusals(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := must(NewClient())
+	client := httpxtest.Must(NewClient())
 	defer client.CloseIdleConnections()
 	req := queryRequest(t, MethodQuery, server.URL, "{}")
 	req.GetBody = nil
@@ -237,11 +243,11 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "%s %s", r.Method, data)
 	}))
 	defer server.Close()
-	store := must(NewMemoryCache())
+	store := httpxtest.Must(cache.NewMemory())
 	newClient := func() *http.Client {
 		var life Lifecycle
 		t.Cleanup(func() { _ = life.Close() })
-		client := must(NewClient(WithLifecycle(&life), WithCache(store, WithQueryCache(64), WithCacheIdentityHeaders("X-Tenant", "X-Policy"))))
+		client := httpxtest.Must(NewClient(WithLifecycle(&life), WithCache(store, cache.WithQuery(64), cache.WithIdentityHeaders("X-Tenant", "X-Policy"))))
 		return client
 	}
 	client := newClient()
@@ -301,7 +307,7 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 	// GET-only writers share the same invalidation contract.
 	var life Lifecycle
 	defer func() { _ = life.Close() }()
-	writer := must(NewClient(WithLifecycle(&life), WithCache(store)))
+	writer := httpxtest.Must(NewClient(WithLifecycle(&life), WithCache(store)))
 	queryResult(t, writer, queryRequest(t, http.MethodPost, target, "{}"), http.StatusCreated)
 	check("GET", "", "", "", "", miss)
 	check("QUERY", a, "", "", "", miss)
@@ -356,7 +362,7 @@ func TestQueryConcurrentRevalidation(t *testing.T) {
 			defer server.Close()
 			var life Lifecycle
 			defer func() { _ = life.Close() }()
-			client := must(NewClient(WithLifecycle(&life), WithCache(nil, WithQueryCache(8))))
+			client := httpxtest.Must(NewClient(WithLifecycle(&life), WithCache(nil, cache.WithQuery(8))))
 			request := func(body, directive string) *http.Request {
 				req := queryRequest(t, MethodQuery, server.URL, body)
 				req.Header.Set("Cache-Control", directive)
@@ -413,12 +419,12 @@ func TestQueryIncompleteStreamIsNotReplayed(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-	client := must(NewClient(WithRetry(WithMaxAttempts(2), WithBackoff(time.Millisecond, time.Millisecond, 1))))
+	client := httpxtest.Must(NewClient(WithRetry(retry.WithMaxAttempts(2), retry.WithBackoff(time.Millisecond, time.Millisecond, 1))))
 	defer client.CloseIdleConnections()
 
 	readErr := fmt.Errorf("reading remaining filter: %w", io.EOF)
-	body := io.MultiReader(strings.NewReader("1"), errReader{readErr})
-	req := must(http.NewRequestWithContext(t.Context(), MethodQuery, server.URL, body))
+	body := io.MultiReader(strings.NewReader("1"), httpbody.ErrReader{Err: readErr})
+	req := httpxtest.Must(http.NewRequestWithContext(t.Context(), MethodQuery, server.URL, body))
 	req.Header.Set("Content-Type", ContentTypeJSON)
 	resp, err := client.Do(req)
 	if resp != nil {
@@ -431,20 +437,20 @@ func TestQueryIncompleteStreamIsNotReplayed(t *testing.T) {
 }
 
 // Embedding promotes new methods even for GET-only adapters.
-type namespacedCache struct{ *MemoryCache }
+type namespacedCache struct{ *cache.Memory }
 
-func (c namespacedCache) Get(ctx context.Context, key string) (*CachedResponse, bool, error) {
-	value, ok, err := c.MemoryCache.Get(ctx, "prefix:"+key)
+func (c namespacedCache) Get(ctx context.Context, key string) (*cache.Response, bool, error) {
+	value, ok, err := c.Memory.Get(ctx, "prefix:"+key)
 	return value, ok, err
 }
 
-func (c namespacedCache) Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error {
-	err := c.MemoryCache.Set(ctx, "prefix:"+key, value, ttl)
+func (c namespacedCache) Set(ctx context.Context, key string, value *cache.Response, ttl time.Duration) error {
+	err := c.Memory.Set(ctx, "prefix:"+key, value, ttl)
 	return err
 }
 
 func (c namespacedCache) Delete(ctx context.Context, key string) error {
-	err := c.MemoryCache.Delete(ctx, "prefix:"+key)
+	err := c.Memory.Delete(ctx, "prefix:"+key)
 	return err
 }
 
@@ -462,8 +468,8 @@ func TestQueryDisabledPreservesCacheAdapter(t *testing.T) {
 	defer server.Close()
 	var life Lifecycle
 	defer func() { _ = life.Close() }()
-	store := namespacedCache{must(NewMemoryCache())}
-	client := must(NewClient(WithLifecycle(&life), WithCache(store)))
+	store := namespacedCache{httpxtest.Must(cache.NewMemory())}
+	client := httpxtest.Must(NewClient(WithLifecycle(&life), WithCache(store)))
 	queryResult(t, client, queryRequest(t, http.MethodGet, server.URL, ""), 200)
 	queryResult(t, client, queryRequest(t, http.MethodPost, server.URL, ""), 204)
 	got := queryResult(t, client, queryRequest(t, http.MethodGet, server.URL, ""), 200)
@@ -517,7 +523,7 @@ func TestQueryRevalidationValidators(t *testing.T) {
 			defer server.Close()
 			var life Lifecycle
 			defer func() { _ = life.Close() }()
-			client := must(NewClient(WithLifecycle(&life), WithCache(nil, WithQueryCache(8))))
+			client := httpxtest.Must(NewClient(WithLifecycle(&life), WithCache(nil, cache.WithQuery(8))))
 			request := func(directive string, status int) {
 				t.Helper()
 				req := queryRequest(t, MethodQuery, server.URL, "1")
@@ -575,15 +581,15 @@ func TestQueryTrailers(t *testing.T) {
 			var client *http.Client
 			if tt.status == http.StatusNoContent {
 				req.GetBody = nil
-				client = must(NewClient(WithRetry(WithMaxAttempts(2))))
+				client = httpxtest.Must(NewClient(WithRetry(retry.WithMaxAttempts(2))))
 			} else {
-				source := must(NewTokenSource("token", time.Time{}, func(context.Context) (string, time.Time, error) {
+				source := httpxtest.Must(auth.NewTokenSource("token", time.Time{}, func(context.Context) (string, time.Time, error) {
 					t.Error("refreshed a request with trailers")
 					return "fresh", time.Time{}, nil
 				}))
 				defer func() { _ = source.Close() }()
-				client = must(NewStandard(WithTokenAuth(server.URL, source),
-					WithHedging(time.Second, WithHedgeIf(func(*http.Request) bool { return true }))))
+				client = httpxtest.Must(NewStandard(WithTokenAuth(server.URL, source),
+					WithHedging(time.Second, retry.WithHedgeIf(func(*http.Request) bool { return true }))))
 			}
 			defer client.CloseIdleConnections()
 			queryResult(t, client, req, tt.status)

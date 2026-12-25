@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/retry"
 	"github.com/go-resty/resty/v2"
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/sony/gobreaker"
@@ -71,8 +73,8 @@ func BenchmarkRetry(b *testing.B) {
 		server := okServer(b)
 		client := must(httpx.NewClient(
 			httpx.WithRetry(
-				httpx.WithMaxAttempts(3),
-				httpx.WithBackoff(100*time.Millisecond, time.Second, 2.0),
+				retry.WithMaxAttempts(3),
+				retry.WithBackoff(100*time.Millisecond, time.Second, 2.0),
 			),
 		))
 		b.ReportAllocs()
@@ -138,9 +140,9 @@ func BenchmarkCircuitBreaker(b *testing.B) {
 		b.Run("httpx", func(b *testing.B) {
 			client := must(httpx.NewClient(
 				httpx.WithCircuitBreaker(
-					httpx.WithFailureThreshold(5),
-					httpx.WithSuccessThreshold(2),
-					httpx.WithOpenTimeout(30*time.Second),
+					breaker.WithFailureThreshold(5),
+					breaker.WithSuccessThreshold(2),
+					breaker.WithOpenTimeout(30*time.Second),
 				),
 			))
 			b.ReportAllocs()
@@ -190,11 +192,11 @@ func BenchmarkCircuitBreaker(b *testing.B) {
 			base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
 			})
-			transport := must(httpx.NewCircuitTransport(base,
-				httpx.WithFailureThreshold(1), httpx.WithOpenTimeout(time.Hour),
+			circuit := must(breaker.New(base,
+				breaker.WithFailureThreshold(1), breaker.WithOpenTimeout(time.Hour),
 			))
 			req := must(http.NewRequest(http.MethodGet, "http://benchmark.invalid", nil))
-			resp, err := transport.RoundTrip(req)
+			resp, err := circuit.RoundTrip(req)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -203,8 +205,8 @@ func BenchmarkCircuitBreaker(b *testing.B) {
 			b.ResetTimer()
 			for range b.N {
 				req := must(http.NewRequest(http.MethodGet, "http://benchmark.invalid", nil))
-				_, err := transport.RoundTrip(req)
-				if !errors.Is(err, httpx.ErrCircuitOpen) {
+				_, err := circuit.RoundTrip(req)
+				if !errors.Is(err, breaker.ErrOpen) {
 					b.Fatal("expected circuit to be open")
 				}
 			}
@@ -250,10 +252,10 @@ func BenchmarkFullClient(b *testing.B) {
 		client := must(httpx.NewClient(
 			httpx.WithCompression(),
 			httpx.WithRetry(
-				httpx.WithMaxAttempts(3),
-				httpx.WithBackoff(100*time.Millisecond, time.Second, 2.0),
+				retry.WithMaxAttempts(3),
+				retry.WithBackoff(100*time.Millisecond, time.Second, 2.0),
 			),
-			httpx.WithCircuitBreaker(httpx.WithFailureThreshold(5)),
+			httpx.WithCircuitBreaker(breaker.WithFailureThreshold(5)),
 			httpx.WithMetrics(nil),
 			httpx.WithTimeout(30*time.Second),
 		))
@@ -374,7 +376,7 @@ func BenchmarkAllocation(b *testing.B) {
 			client := must(httpx.NewClient(
 				httpx.WithCompression(),
 				httpx.WithCircuitBreaker(),
-				httpx.WithRetry(httpx.WithMaxAttempts(3)),
+				httpx.WithRetry(retry.WithMaxAttempts(3)),
 			))
 			client.CloseIdleConnections()
 		}

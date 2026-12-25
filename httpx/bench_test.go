@@ -13,6 +13,15 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/compress"
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
+	"github.com/ashtonian/pkg/httpx/logging"
+	"github.com/ashtonian/pkg/httpx/metrics"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 )
 
 // benchServer returns a test server that handles all transport needs:
@@ -66,7 +75,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Base", func(b *testing.B) {
 		server := benchServer(b)
-		client := &http.Client{Transport: must(httpx.NewBaseTransport())}
+		client := &http.Client{Transport: httpxtest.Must(transport.New())}
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -76,7 +85,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Compression", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithCompression()))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithCompression()))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -86,7 +95,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Cache_Hit", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithCache(nil)))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithCache(nil)))
 		resp, _ := client.Get(server.URL)
 		resp.Body.Close()
 		b.ReportAllocs()
@@ -98,7 +107,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Cache_Miss", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithCache(nil)))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithCache(nil)))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := range b.N {
@@ -113,7 +122,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Retry_NoRetry", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithRetry(httpx.WithMaxAttempts(3))))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithRetry(retry.WithMaxAttempts(3))))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -123,7 +132,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("CircuitBreaker_Closed", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithCircuitBreaker()))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithCircuitBreaker()))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -136,9 +145,9 @@ func BenchmarkTransport(b *testing.B) {
 			err := errors.New("down")
 			return nil, err
 		})
-		transport := must(httpx.NewCircuitTransport(down, httpx.WithFailureThreshold(1)))
+		circuit := httpxtest.Must(breaker.New(down, breaker.WithFailureThreshold(1)))
 		trip, _ := http.NewRequest(http.MethodGet, "http://example.com", nil)
-		resp, err := transport.RoundTrip(trip)
+		resp, err := circuit.RoundTrip(trip)
 		if resp != nil {
 			closeErr := resp.Body.Close()
 			if closeErr != nil {
@@ -152,14 +161,14 @@ func BenchmarkTransport(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			req, _ := http.NewRequest(http.MethodGet, "http://example.com", nil)
-			resp, err = transport.RoundTrip(req)
+			resp, err = circuit.RoundTrip(req)
 			if resp != nil {
 				closeErr := resp.Body.Close()
 				if closeErr != nil {
 					b.Error(closeErr)
 				}
 			}
-			if !errors.Is(err, httpx.ErrCircuitOpen) {
+			if !errors.Is(err, breaker.ErrOpen) {
 				b.Fatal("expected circuit to be open")
 			}
 		}
@@ -167,7 +176,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Limiter", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithLimiter(100)))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithConcurrencyLimit(100)))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -177,7 +186,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("RateLimit", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithRateLimit(1000000, 1000000)))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithRateLimit(1000000, 1000000)))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -187,7 +196,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Auth", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithAuth(server.URL, httpx.NewBearerTokenProvider("token"))))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithAuth(server.URL, auth.NewBearer("token"))))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -197,7 +206,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Metrics", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithMetrics(&httpx.CountingHook{})))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithMetrics(&metrics.CountingHook{})))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -207,7 +216,7 @@ func BenchmarkTransport(b *testing.B) {
 
 	b.Run("Logging", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(httpx.WithLogging(&httpx.StructuredLoggingHook{})))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithLogging(&logging.StructuredHook{})))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -218,7 +227,7 @@ func BenchmarkTransport(b *testing.B) {
 	b.Run("Hedging", func(b *testing.B) {
 		server := benchServer(b)
 		// Delay longer than response time — measures goroutine+channel overhead without firing a hedge.
-		client := must(httpx.NewClient(httpx.WithHedging(10 * time.Second)))
+		client := httpxtest.Must(httpx.NewClient(httpx.WithHedging(10 * time.Second)))
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -231,13 +240,13 @@ func BenchmarkTransport(b *testing.B) {
 func BenchmarkFullStack(b *testing.B) {
 	b.Run("AllTransports", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(
+		client := httpxtest.Must(httpx.NewClient(
 			httpx.WithCompression(),
-			httpx.WithRetry(httpx.WithMaxAttempts(3)),
+			httpx.WithRetry(retry.WithMaxAttempts(3)),
 			httpx.WithCircuitBreaker(),
-			httpx.WithAuth(server.URL, httpx.NewBearerTokenProvider("token")),
-			httpx.WithMetrics(&httpx.CountingHook{}),
-			httpx.WithLogging(&httpx.StructuredLoggingHook{}),
+			httpx.WithAuth(server.URL, auth.NewBearer("token")),
+			httpx.WithMetrics(&metrics.CountingHook{}),
+			httpx.WithLogging(&logging.StructuredHook{}),
 			httpx.WithTimeout(30*time.Second),
 		))
 		b.ReportAllocs()
@@ -249,13 +258,13 @@ func BenchmarkFullStack(b *testing.B) {
 
 	b.Run("CacheHit", func(b *testing.B) {
 		server := benchServer(b)
-		client := must(httpx.NewClient(
+		client := httpxtest.Must(httpx.NewClient(
 			httpx.WithCompression(),
 			httpx.WithCache(nil),
-			httpx.WithRetry(httpx.WithMaxAttempts(3)),
+			httpx.WithRetry(retry.WithMaxAttempts(3)),
 			httpx.WithCircuitBreaker(),
-			httpx.WithAuth(server.URL, httpx.NewBearerTokenProvider("token")),
-			httpx.WithMetrics(&httpx.CountingHook{}),
+			httpx.WithAuth(server.URL, auth.NewBearer("token")),
+			httpx.WithMetrics(&metrics.CountingHook{}),
 			httpx.WithTimeout(30*time.Second),
 		))
 		resp, _ := client.Get(server.URL)
@@ -271,7 +280,7 @@ func BenchmarkFullStack(b *testing.B) {
 // BenchmarkInternal measures internal component performance.
 func BenchmarkInternal(b *testing.B) {
 	b.Run("BufferPool", func(b *testing.B) {
-		pool := must(httpx.NewBufferPool(32 * 1024))
+		pool := httpxtest.Must(compress.NewBufferPool(32 * 1024))
 		data := bytes.Repeat([]byte("x"), 1024)
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -283,7 +292,7 @@ func BenchmarkInternal(b *testing.B) {
 	})
 
 	b.Run("BufferPool_Parallel", func(b *testing.B) {
-		pool := must(httpx.NewBufferPool(32 * 1024))
+		pool := httpxtest.Must(compress.NewBufferPool(32 * 1024))
 		data := bytes.Repeat([]byte("x"), 1024)
 		b.ReportAllocs()
 		b.RunParallel(func(pb *testing.PB) {
@@ -335,15 +344,15 @@ func BenchmarkInternal(b *testing.B) {
 	})
 
 	b.Run("MemoryCache_Get", func(b *testing.B) {
-		cache := must(httpx.NewMemoryCache())
-		err := cache.Set(b.Context(), "key", &httpx.CachedResponse{StatusCode: 200, Body: []byte("test")}, time.Hour)
+		memory := httpxtest.Must(cache.NewMemory())
+		err := memory.Set(b.Context(), "key", &cache.Response{StatusCode: 200, Body: []byte("test")}, time.Hour)
 		if err != nil {
 			b.Fatal(err)
 		}
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			_, _, err = cache.Get(b.Context(), "key")
+			_, _, err = memory.Get(b.Context(), "key")
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -351,12 +360,12 @@ func BenchmarkInternal(b *testing.B) {
 	})
 
 	b.Run("MemoryCache_Set", func(b *testing.B) {
-		cache := must(httpx.NewMemoryCache())
-		resp := &httpx.CachedResponse{StatusCode: 200, Body: []byte("test")}
+		memory := httpxtest.Must(cache.NewMemory())
+		resp := &cache.Response{StatusCode: 200, Body: []byte("test")}
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			err := cache.Set(b.Context(), "key", resp, time.Hour)
+			err := memory.Set(b.Context(), "key", resp, time.Hour)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -364,21 +373,21 @@ func BenchmarkInternal(b *testing.B) {
 	})
 
 	b.Run("MemoryCache_Parallel", func(b *testing.B) {
-		cache := must(httpx.NewMemoryCache())
-		resp := &httpx.CachedResponse{StatusCode: 200, Body: []byte("test")}
+		memory := httpxtest.Must(cache.NewMemory())
+		resp := &cache.Response{StatusCode: 200, Body: []byte("test")}
 		b.ReportAllocs()
 		b.RunParallel(func(pb *testing.PB) {
 			i := 0
 			for pb.Next() {
 				key := fmt.Sprintf("key-%d", i%100)
 				if i%2 == 0 {
-					err := cache.Set(b.Context(), key, resp, time.Hour)
+					err := memory.Set(b.Context(), key, resp, time.Hour)
 					if err != nil {
 						b.Error(err)
 						return
 					}
 				} else {
-					_, _, err := cache.Get(b.Context(), key)
+					_, _, err := memory.Get(b.Context(), key)
 					if err != nil {
 						b.Error(err)
 						return

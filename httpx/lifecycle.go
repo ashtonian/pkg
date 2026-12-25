@@ -5,17 +5,21 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
+	"github.com/ashtonian/pkg/httpx/internal/httpbody"
 )
 
 // Lifecycle releases what [NewClient], [NewStandard] and [MustNewStandard]
 // construct when given [WithLifecycle].
 //
-// A build registers only what it constructs: the CacheTransport its cache
+// A build registers only what it constructs: the cache.Transport its cache
 // layer builds, and the base *http.Transport it builds when the caller supplies
 // none. It never registers what the caller supplied or what it can merely reach
-// through Unwrap: a WithTransport base, a CacheStore, a TokenSource, an
-// AuthProvider or a hook. A transport the caller builds with a constructor,
-// [NewCacheTransport] included, is the caller's to close.
+// through Unwrap: a WithTransport base, a cache.Store, a auth.TokenSource, an
+// auth.Provider or a hook. A transport the caller builds with a constructor,
+// [cache.New] included, is the caller's to close.
 //
 // The zero value is ready to use, and one Lifecycle may own several clients.
 // Close it once their callers have stopped; the clients still answer later
@@ -67,7 +71,7 @@ func (l *Lifecycle) register(b *buildOwner) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
-		err := invalidConfig("lifecycle is closed")
+		err := cfgerr.Invalid("lifecycle is closed")
 		return err
 	}
 	l.builds = append(l.builds, b)
@@ -76,13 +80,13 @@ func (l *Lifecycle) register(b *buildOwner) error {
 
 // buildOwner is what one build constructed and owns.
 type buildOwner struct {
-	cache *CacheTransport       // nil when the build has no cache layer
-	base  idleConnectionsCloser // nil when the caller supplied the base
+	cache *cache.Transport               // nil when the build has no cache layer
+	base  httpbody.IdleConnectionsCloser // nil when the caller supplied the base
 }
 
 // ownBase records the base transport the build constructed.
 func (o *buildOwner) ownBase(rt http.RoundTripper) {
-	c, ok := rt.(idleConnectionsCloser)
+	c, ok := rt.(httpbody.IdleConnectionsCloser)
 	if ok {
 		o.base = c
 	}

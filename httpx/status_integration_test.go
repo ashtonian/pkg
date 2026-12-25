@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
+	"github.com/ashtonian/pkg/httpx/limit"
 )
 
 // respondWith serves one fixed response to every request.
@@ -271,12 +273,12 @@ func TestDroppedResponsesReleaseTheLimiter(t *testing.T) {
 				_, _ = io.WriteString(w, tt.body)
 			}))
 			defer srv.Close()
-			client := must(httpx.NewClient(httpx.WithLimiter(1, httpx.WithAcquireTimeout(5*time.Second))))
+			client := httpxtest.Must(httpx.NewClient(httpx.WithConcurrencyLimit(1, limit.WithAcquireTimeout(5*time.Second))))
 			defer client.CloseIdleConnections()
 
 			for i := range 3 {
 				err := tt.do(client, srv.URL, tt.opts...)
-				if errors.Is(err, httpx.ErrLimiterTimeout) {
+				if errors.Is(err, limit.ErrAcquireTimeout) {
 					t.Fatalf("call %d: the response before it still holds the limiter's slot", i)
 				}
 			}

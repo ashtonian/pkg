@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -76,7 +79,7 @@ func tracedClient(t *testing.T, opts ...httpx.Option) (*http.Client, trace.Trace
 		}
 	})
 
-	base, err := httpx.NewBaseTransport()
+	base, err := transport.New()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +151,7 @@ func resendCountOf(span tracetest.SpanStub) (int64, bool) {
 func TestEachAttemptIsItsOwnClientSpan(t *testing.T) {
 	o := newOrigin(t, 2)
 	client, tracer, exporter := tracedClient(t,
-		httpx.WithRetry(httpx.WithMaxAttempts(3), httpx.WithBackoff(time.Millisecond, time.Millisecond, 1)))
+		httpx.WithRetry(retry.WithMaxAttempts(3), retry.WithBackoff(time.Millisecond, time.Millisecond, 1)))
 
 	ctx, operation := tracer.Start(t.Context(), "operation")
 	status := get(ctx, t, client, o.server.URL)
@@ -182,7 +185,7 @@ func TestEachAttemptIsItsOwnClientSpan(t *testing.T) {
 
 func TestACacheHitHasNoSpan(t *testing.T) {
 	o := newOrigin(t, 0)
-	store, err := httpx.NewMemoryCache()
+	store, err := cache.NewMemory()
 	if err != nil {
 		t.Fatal(err)
 	}

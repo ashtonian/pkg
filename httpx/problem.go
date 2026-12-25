@@ -10,6 +10,9 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
+	"github.com/ashtonian/pkg/httpx/internal/semantics"
 )
 
 // ContentTypeProblemJSON is the RFC 9457 JSON problem-details media type.
@@ -279,7 +282,7 @@ func DecodeProblem(resp *http.Response, opts ...DecodeOption) (*Problem, error) 
 
 func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 	if resp == nil {
-		err := invalidConfig("DecodeProblem: response is nil")
+		err := cfgerr.Invalid("DecodeProblem: response is nil")
 		return nil, err
 	}
 	mediaType, err := cfg.problemMediaType(resp.Header)
@@ -300,7 +303,7 @@ func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 // problemMediaType returns a response's media type when this call accepts it
 // as problem details, and ErrNotProblem when it does not.
 func (c *decodeConfig) problemMediaType(header http.Header) (string, error) {
-	mediaType, err := mediaTypeKey(header.Get("Content-Type"))
+	mediaType, err := semantics.MediaTypeKey(header.Get("Content-Type"))
 	if err != nil {
 		return "", ErrNotProblem
 	}

@@ -13,9 +13,9 @@ base := existing.Transport
 if base == nil {
 	base = http.DefaultTransport
 }
-retrying, err := httpx.NewRetryTransport(base,
-	httpx.WithMaxAttempts(3),
-	httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
+retrying, err := retry.New(base,
+	retry.WithMaxAttempts(3),
+	retry.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
 )
 if err != nil {
 	return err
@@ -39,23 +39,23 @@ one is the base of the next. The first one built is innermost; the last sees
 the request first:
 
 ```go
-compressed, err := httpx.NewCompressionTransport(http.DefaultTransport)
+compressed, err := compress.New(http.DefaultTransport)
 if err != nil {
 	return err
 }
-retrying, err := httpx.NewRetryTransport(compressed, httpx.WithMaxAttempts(3))
+retrying, err := retry.New(compressed, retry.WithMaxAttempts(3))
 if err != nil {
 	return err
 }
-cache, err := httpx.NewCacheTransport(retrying, nil)
+caching, err := cache.New(retrying, nil)
 if err != nil {
 	return err
 }
 // The cache is this code's to close: a Lifecycle owns only what
 // NewClient builds.
-defer func() { err = errors.Join(err, cache.Close()) }()
+defer func() { err = errors.Join(err, caching.Close()) }()
 client, err := httpx.NewClient(
-	httpx.WithTransport(cache),
+	httpx.WithTransport(caching),
 	httpx.WithTimeout(10*time.Second),
 )
 ```
@@ -63,7 +63,7 @@ client, err := httpx.NewClient(
 The request travels through cache → retry → compression → your transport.
 A fresh hit skips the network; revalidation passes through retry and
 compression; the cache retains the decoded response. Keeping the cache
-handle makes `cache.Close()` explicit at shutdown.
+handle makes `caching.Close()` explicit at shutdown.
 
 `NewClient` with `WithTransport` and no layer options puts the stack on a new
 client as it is: it sets the timeout, 30 seconds unless `WithTimeout` says
@@ -119,7 +119,7 @@ that client through the same token source.
 With `NewClient` or `NewStandard`, `WithTransport(rt)` replaces the base while
 retaining the configured outer layers. It overrides `WithBaseTransport`;
 the injected transport owns its pool/TLS/proxy behavior. Combining it with a
-base `WithEgressPolicy` is rejected because that policy cannot protect an
+base `transport.WithEgressPolicy` is rejected because that policy cannot protect an
 unrelated transport. Construct a guarded base first, then inject it. These constructors
 create a new client; use the pattern above to preserve an existing client's
 settings.
@@ -136,9 +136,9 @@ at shutdown:
 | Cache from `WithCache` | The build | `Lifecycle.Close`: cancels its refreshes and waits for them |
 | Base the builder constructs (no `WithTransport`) | The build | `Lifecycle.Close`: closes its idle connections, after the cache |
 | Base passed to `WithTransport` | Caller | Caller; `client.CloseIdleConnections()` still reaches it |
-| `CacheStore` passed to `WithCache` | Caller | Caller |
-| `TokenSource` or `AuthProvider` | Caller (borrowed) | Its owner, for example `RefreshingTokenSource.Close()` |
-| A transport from a `New*Transport` constructor, `NewCacheTransport` included | Caller | Its own `Close`, if it has one |
+| `cache.Store` passed to `WithCache` | Caller | Caller |
+| `auth.TokenSource` or `auth.Provider` | Caller (borrowed) | Its owner, for example `auth.RefreshingTokenSource.Close()` |
+| A transport from a `New*Transport` constructor, `cache.New` included | Caller | Its own `Close`, if it has one |
 
 Ownership follows construction, not reachability: a `Lifecycle` never closes a
 layer it can only reach through `Unwrap`. One `Lifecycle` can own several
@@ -149,7 +149,7 @@ clients' callers stop: the clients still answer requests, but their caches no
 longer refresh in the background.
 
 Token transports borrow sources: their owner calls
-`RefreshingTokenSource.Close()` once after stopping callers, including when
+`auth.RefreshingTokenSource.Close()` once after stopping callers, including when
 several clients share the source. Custom decorators should forward idle close
 too, respect context cancellation, close request bodies on rejection, and
 preserve response body interfaces when supporting protocol upgrades. A
@@ -159,5 +159,5 @@ finishing.
 `TransportStack(client)` inspects layers outermost first. `NewClient`
 hands a configured metrics hook to every layer it builds; a stack built from
 constructors passes the hook to each layer's own option, such as
-`WithRetryHook` and `WithCacheHook`. Per-layer hooks override client-wide
+`retry.WithHook` and `cache.WithHook`. Per-layer hooks override client-wide
 forwarding.
