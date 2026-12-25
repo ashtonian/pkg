@@ -312,7 +312,7 @@ func TestShownKey(t *testing.T) {
 
 // Every variable the service reads is in the README's table.
 func TestREADMEConfigTableNamesEveryVariable(t *testing.T) {
-	readme, err := os.ReadFile("../README.md")
+	readme, err := os.ReadFile("README.md")
 	require.NoError(t, err)
 	usage, err := inspect.Usage[BootConfig]("SETTINGS")
 	require.NoError(t, err)
