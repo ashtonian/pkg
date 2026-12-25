@@ -9,9 +9,8 @@ On this page: [constructors](#transport-constructors) · options for the
 [hedging](#hedging), [concurrency limiter](#concurrency-limiter),
 [rate limit](#rate-limit), [auth](#auth),
 [bearer refresh](#automatic-bearer-refresh),
-[metrics and logging](#metrics-and-logging),
-[decoding helpers](#decoding-helpers) and
-[response cleanup](#response-cleanup) · [errors](#errors) ·
+[metrics and logging](#metrics-and-logging) and
+[decoding helpers](#decoding-helpers) · [errors](#errors) ·
 [API](#api-reference)
 
 ## Transport constructors
@@ -44,7 +43,12 @@ transports. See [composition](composition.md) for ordering and shutdown.
 
 ## Configuration
 
-Constructors validate durations, counts, levels, thresholds and required providers, returning errors that wrap `ErrInvalidConfig`. Transport constructors reject a base that is nil or an interface holding a nil pointer; `NewClient` and `NewStandard` construct the default base transport when `WithTransport` is not given. Logging and metrics hooks may be nil to disable their output. `MustNewStandard` panics instead and is meant only for literal options.
+Every constructor validates its options and returns an error that wraps
+`ErrInvalidConfig`: durations, counts, levels, thresholds, required providers,
+and a base that is nil or an interface holding a nil pointer. `NewClient` and
+`NewStandard` construct the default base transport when `WithTransport` is not
+given. A nil logging or metrics hook disables that output. `MustNewStandard`
+panics instead of returning the error and is meant only for literal options.
 
 ### Client
 
@@ -99,14 +103,11 @@ leave the first call out or set each option again.
 | `transport.WithWriteBufferSize(n)` / `transport.WithReadBufferSize(n)` | `int` | 0 (4 KiB) | Connection buffer sizes |
 
 The base transport honors `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` unless
-`transport.WithEgressPolicy` disables proxies. Like `http.DefaultTransport`, it asks for
-and decodes gzip when a request names no `Accept-Encoding`; with
-`WithCompression`, `compress.Transport` owns negotiation: it names one on
-every request but a HEAD or Range request, which neither adds one to.
-`transport.Option` is opaque: use named options or `transport.WithTransportSettings`, including
-for arbitrary standard-library fields. `transport.WithDialer` copies the dialer at
-construction and composes its resolver/control hook with the egress policy
-regardless of option order. See [egress policy](egress.md).
+`transport.WithEgressPolicy` disables proxies. `transport.Option` is opaque: use
+named options or `transport.WithTransportSettings`, including for arbitrary
+standard-library fields. [Compression](compression.md) covers the gzip the base
+negotiates by itself, and [egress policy](egress.md) the policy and how a custom
+dialer composes with it.
 
 ### Compression
 
@@ -118,7 +119,8 @@ regardless of option order. See [egress policy](egress.md).
 | `compress.WithCompressor(name, c)` | `string`, `compress.Compressor` | none | This transport's implementation of an encoding: one it does not have built in, such as `compress/brotli`'s for `br`, or its own in place of gzip or deflate; nil is rejected. Advertised ahead of gzip and deflate unless `compress.WithEncodings` sets the list |
 | `compress.WithPool(pool)` | `*compress.BufferPool` | a pool of this transport's own, of 32 KiB buffers | Buffers for `compress.Transport.Compress`; give several transports one pool to share it. Nil is rejected |
 
-The options compose in any order. A transport's own implementation (`compress.WithCompressor` or a level option; for one encoding the last of these wins) is used wherever `compress.WithEncodings` appears. Encoding names compare case-insensitively, as content codings do (RFC 9110 §8.4.1). `deflate` is the zlib format (RFC 9110 §8.4.1.2); a body without a zlib header decodes as raw DEFLATE. Decoding starts on the first body read; HEAD, 1xx, 204, 205 and 304 responses pass through untouched. Range requests receive no automatic `Accept-Encoding`; 206 or `Content-Range` responses preserve encoded bytes and headers. A complete 200 response to a range request is decoded normally. Request bodies are compressed only when the caller explicitly uses `Compress` and sets the corresponding request headers.
+[Compression](compression.md) covers how the options combine, when a body is
+decoded and which responses stay encoded.
 
 ### Cache
 
@@ -139,19 +141,11 @@ The options compose in any order. A transport's own implementation (`compress.Wi
 | `cache.WithMaxEntries(n)` (`cache.NewMemory`) | `int` | `cache.DefaultMemoryMaxEntries` (1024) | Entry cap; least recently used evicted first |
 | `cache.WithMaxBytes(n)` (`cache.NewMemory`) | `int64` | `cache.DefaultMemoryMaxBytes` (64 MiB) | Byte cap over bodies, headers and keys |
 
-Cache keys use the effective URL without its fragment (including `Request.Host`), plus hashed
-credential headers, found by the [words of their names](observability.md#credential-names),
-and configured identity headers. Invalidation applies within the
-[caller's partitions](caching.md#invalidation); coalescing and invalidation coordination are local to one
-`cache.Transport` instance.
-
-The cache keeps `Vary` variants side by side for GET and opt-in QUERY.
-`only-if-cached` returns a usable entry or 504 without contacting the origin.
-See [HTTP policy](caching.md#supported-http-policy) for eligibility, freshness
-and invalidation.
-`cache.Store` receives context and returns errors on every operation. Failed
-storage maintenance preserves received responses; uncertain mutations disable
-the affected coordination stripe. See [storage failures](caching.md#storage-failures).
+[Caching](caching.md) covers the [cache key](caching.md#identity-and-authority),
+the [HTTP policy](caching.md#supported-http-policy),
+[invalidation](caching.md#invalidation), the
+[store contract](caching.md#background-work-and-stores) and
+[storage failures](caching.md#storage-failures).
 
 ### Retry
 
@@ -168,14 +162,10 @@ the affected coordination stripe. See [storage failures](caching.md#storage-fail
 | `retry.WithHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnRetry`, with the retry's cause, and `OnRetryBudgetExhausted` |
 | `retry.WithBudget(budget)` | `*retry.Budget` | the `WithBudget` budget, else none | Every retry spends from the [retry budget](#retry-budget); one it does not allow is not sent |
 
-[Replay](resilience.md#retries) requires a replayable body and an idempotent method
-(GET, HEAD, OPTIONS, TRACE, QUERY, PUT, DELETE), `Idempotency-Key`,
-`retry.WithReplaySafe(ctx)` or `retry.WithNonIdempotent`. The server must deduplicate
-writes. `retry.WithMaxReplayBytes` limits recording only. `GetBody` supplies fresh
-bodies independently. Cancellation requires a context-aware transport.
-
-With rate/concurrency layers inside retry, an attempt can fail admission with `limit.ErrRateLimited` / `limit.ErrAcquireTimeout`; neither is retried by the default predicate. `limit.WithWait` permits rate-token waiting; the concurrency limiter already waits, bounded by context and optional `limit.WithAcquireTimeout`. A `Retry-After` longer than the max wait, or a wait past the request deadline, returns the last result unretried. Caller cancellation, deadlines and `transport.ErrDestinationRefused` are never retried,
-even when a custom predicate requests replay.
+[Retries](resilience.md#retries) covers which requests may be replayed, the wait
+between attempts and what is never retried;
+[failure handling](resilience.md#failure-handling-and-failover) covers a
+limiter's refusal inside a retry.
 
 ### Circuit breaker
 
@@ -188,7 +178,8 @@ even when a custom predicate requests replay.
 | `breaker.WithMaxBreakers(n)` | `int` | `breaker.DefaultMaxBreakers` (1024) | Origins that keep a breaker; the least recently used is dropped and restarts closed. A request the dropped breaker admitted still completes but reports no transitions, so the cap bounds origins retained, not requests in flight |
 | `breaker.WithHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnCircuitStateChange` for each transition, also for `Reset` and dropping a non-closed breaker. Changes arrive in order, after the change and outside the breaker's lock, so the hook may call `breaker.State` and `Reset` |
 
-One `gobreaker` two-step breaker per origin (scheme, host, port): an outcome admitted under an earlier state is ignored, a caller deadline expiring counts as a failure, and `breaker.State(origin)` / `Reset(origin)` inspect and clear it.
+[Circuit breakers](resilience.md#circuit-breakers) covers what counts as a
+failure and how an origin recovers.
 
 ### Retry budget
 
@@ -215,7 +206,8 @@ window, `retries + hedges <= ratio × requests + minPerSecond × window`. See
 | `retry.WithHedgingBudget(budget)` | `*retry.Budget` | the `WithBudget` budget, else none | Every hedge spends from the [retry budget](#retry-budget); one it does not allow is not sent |
 | `percentile` (adaptive argument) | `float64` | — (required, in (0, 1]) | Percentile of the latencies of the last 1000 hedged requests that got a response: the sample at 0-based index ⌊percentile·n⌋ of the n sorted, the largest at 1. Starts at 100 ms; from the tenth sample it is recomputed with each sample up to the 64th, then every 64 |
 
-The first response wins and keeps its context until its body is done; the other attempts are cancelled and their bodies drained and closed. A hedge runs beside the first attempt, so it needs its own copy of the body: a request body without `GetBody` is sent once, unhedged.
+[Hedging](resilience.md#hedging) covers which attempt wins, what happens to the
+others and which requests are hedged.
 
 ### Concurrency limiter
 
@@ -225,7 +217,8 @@ The first response wins and keeps its context until its body is done; the other 
 | `limit.WithAcquireTimeout(d)` | `time.Duration` | 0 (wait for the request context) | Fail with `limit.ErrAcquireTimeout` after `d` without a slot |
 | `limit.WithConcurrencyHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnLimiterBlocked` when a request has to wait for a slot |
 
-A slot is held until the response body reaches EOF, returns a read error or is closed. The cap applies to this transport instance; close bodies to free slots.
+[Rate versus concurrency](resilience.md#rate-versus-concurrency) covers when a
+slot is released and what the cap spans.
 
 ### Rate limit
 
@@ -247,14 +240,14 @@ A slot is held until the response body reaches EOF, returns a read error or is c
 | `auth.NewChain(providers...)` | Every provider in order |
 | `auth.ProviderFunc(fn)` | Whatever `fn` sets |
 
-A provider runs only when both the request URL's origin and its effective `Host` match the binding (scheme, host and port). Caller-supplied URLs at that origin receive credentials; other origins, including redirect destinations, do not receive that provider's additions. Existing caller headers are passed through, not scrubbed. Bindings do not authorize destinations or implement token refresh on 401. `origin.Parse` rejects URLs with userinfo, non-HTTP schemes and relative URLs. See [credential boundaries](authentication.md#origin-bound-credentials).
+A provider's credential goes only to requests whose origin and effective
+`Host` match its binding: see
+[origin-bound credentials](authentication.md#origin-bound-credentials).
 
 ### Automatic bearer refresh
 
 `auth.NewTokenSource(token, expiry, refresh, opts...)` returns a
-`*auth.RefreshingTokenSource`. Empty tokens acquire on first use by default; zero expiry is
-unknown. The callback receives a bounded context and must honor cancellation.
-`auth.TokenTransport` borrows its sources; their owner calls `Close`.
+`*auth.RefreshingTokenSource`, which these options configure.
 
 | Option | Type | Default | Description |
 |---|---|---|---|
@@ -264,16 +257,8 @@ unknown. The callback receives a bounded context and must honor cancellation.
 | `auth.WithTokenClock(now)` | `func() time.Time` | `time.Now` | Clock for expiry and margin; nil is rejected |
 | `auth.WithOnRefresh(fn)` | `func(context.Context, error)` | nil | Observe each completed callback before waiters resume; quick and non-reentrant; error text excludes secrets |
 
-`auth.RefreshFunc` returns `(token string, expiry time.Time, err error)`. A nonempty
-token returned with an error is retained, while the error reaches the current
-waiters; this preserves rotated credentials after persistence failure.
-`auth.TokenSource` requires concurrent, context-aware `Token` and `Refresh` methods.
-`Token` may return empty before acquisition; successful `Refresh` must be nonempty.
-`auth.TokenBinding.InitialAuth` optionally supplies a borrowed concurrent `auth.Provider`
-while `Token` returns empty without error. Its credentials obey origin/authority
-binding and are excluded from bearer replay.
-The supplied source serializes callbacks and cancels shared work when every
-waiter leaves. See [authentication](authentication.md) for replay and ownership.
+[Bearer tokens that expire](authentication.md#bearer-tokens-that-expire) covers
+acquisition, concurrent refresh, replay after a 401 and who closes a source.
 
 ### Metrics and logging
 
@@ -290,7 +275,8 @@ waiter leaves. See [authentication](authentication.md) for replay and ownership.
 | `logging.WithLoggedQueryParams(names...)` | `...string` | none | Query parameters shown although their name has a credential word; one that is always redacted stays so |
 | `logging.WithURLRedactor(fn)` | `func(url.URL) (url.URL, error)` | none (paths visible) | Detached URL policy for request/header/error URLs; edit `Path`, with `RawPath` discarded and credential redaction enforced before/after. Error, panic, opaque input or invalid output redacts the whole URL; explicit nil is invalid |
 
-For a stack built from the transport constructors, pass each layer its own hook option: only `NewClient` hands the client hook to the layers.
+[Metrics](observability.md#metrics) covers the events and the hooks of a stack
+built from the transport constructors.
 
 The [metrics/prometheus](../metrics/prometheus/README.md) module supplies a `metrics.Hook` that exports every event to a Prometheus registry: `prometheus.New(registerer, clientName, opts...)`. Its README has the option, metric and label tables.
 
@@ -304,27 +290,10 @@ The [metrics/prometheus](../metrics/prometheus/README.md) module supplies a `met
 | `WithProblemMediaTypes(types...)` | `...string` | `application/problem+json` always accepted | Additional exact JSON media types for problem decoding; no wildcards or parameters; does not itself enable typed problem errors. A `+json` type is a problem type; an `application/json` document is a problem only when its `type` is an absolute URI or its `title` is a string beside an integer HTTP `status`, else `ErrNotProblem` with the body replayable |
 | `WithResponseCodecs(codecs...)` | `...Codec` | JSON and XML | The codecs a typed request helper advertises in its automatic `Accept`, in this order, and may decode a success with, `+json` and `+xml` types included; other media types return `ErrNoCodec`. Repeated options add; empty, nil or duplicate media types are `ErrInvalidConfig`. `DecodeResponse` and `DecodeProblem` ignore it |
 
-Typed request helpers decode a 2xx representation; HEAD, 204 and 205 return zero `T` and a nil error. Any other status is a `*StatusError` returned with the response, unless `WithAcceptedStatus` names it. The helpers and `Delete` read the body up to `WithMaxResponseBytes` and close it whatever the outcome; `resp.Body` replays what was read, ending in `ErrResponseTooLarge` after a larger body and in the read's own error after a failed read. `DecodeResponse` instead decodes the supplied body with the supplied codec regardless of status or content type; the caller chooses when to call it, and after `ErrResponseTooLarge` the response still reads the whole body and must be closed. `T` decodes through a `*T`, as `DecodeResponse(resp, codec, &v)` does: JSON `null` leaves a pointer `T` nil, and the protobuf codec allocates the message for `Do[*pb.Msg]`. Response media types match case-insensitively, ignoring parameters; one without a codec of its own decodes with the `application/json` codec when it is a `+json` type or `text/json`, and with the `application/xml` codec when it is a `+xml` type or `text/xml`. The automatic `Accept` is set on a copy of the request, never on the caller's. `Post` / `Put` / `Patch` encode an ordinary value as JSON, `url.Values` or `NewFormBody(values)` as a form, and send a `NewBody(contentType, reader)` body as is with that `Content-Type` and any other `io.Reader` as is without one; nil or a nil pointer sends no body, and a `[]byte` is `ErrInvalidConfig` (see [request bodies](typed-calls.md#request-bodies)).
-
-`DecodeProblem` accepts selected problem media types regardless of status and
-uses the same bounded body read. `Problem` contains the five RFC 9457 members
-and raw JSON `Extensions`; its `Extension(name, target)` method decodes a member
-explicitly. `Status` never overrides `resp.StatusCode`. Use `errors.As` to
-reach the problem a `*StatusError` wraps. See [problem details](typed-calls.md#problem-details)
-for media selection, URI resolution, body ownership and privacy.
-
-### Response cleanup
-
-`DrainAndClose(ctx context.Context, body io.ReadCloser, maxDrainBytes int64) CleanupResult`
-explicitly transfers one body's cleanup ownership. The byte budget has no
-default: zero closes without reading; negative values record `ErrInvalidConfig`
-and still close. The budget applies only to bytes currently exposed by the
-body. `CleanupResult` contains `BytesDrained int64`, `EOF bool`, `DrainErr error`
-and `CloseErr error`; reaching the budget without an `io.EOF` read does not prove
-completion. Nil/typed-nil bodies and `http.NoBody` are known empty. The result
-does not implement `error` or decide protocol acceptance. See
-[bounded response cleanup](requests.md#bounded-response-cleanup) for error,
-cancellation, privacy and single-owner lifecycle semantics.
+[Typed calls](typed-calls.md) covers statuses, body ownership, request bodies,
+decode targets and codec selection;
+[problem details](typed-calls.md#problem-details) covers `DecodeProblem` and
+`Problem`.
 
 ## Errors
 
@@ -348,9 +317,10 @@ httpx defines sentinels, not E-codes; match them with `errors.Is`.
 | `ErrProblemExtensionNotFound` | `Problem.Extension` | Handle an absent optional member |
 | `ErrInvalidAcceptQuery` | `ParseAcceptQuery` | The server's `Accept-Query` field is malformed; fall back to the query formats its documentation names |
 
-None of these sentinels is retried by the default retry predicate. A later
-application request may succeed after a circuit or local budget recovers;
-that is separate from retrying the current call.
+The default retry predicate retries none of these but an attempt timeout,
+which reaches the caller as `retry.ErrAttemptTimeout` only when it ends the
+last attempt. A later request may succeed once a circuit or a local budget
+recovers; that is separate from retrying the current call.
 
 ## API reference
 
@@ -377,7 +347,7 @@ that is separate from retrying the current call.
 - `NewBody(contentType, reader) Body` — a `Post` / `Put` / `Patch` body sent unencoded with its `Content-Type`; `NewFormBody(values) Body` — a URL-encoded form
 - `DecodeResponse(resp, codec, v, opts...) error`, `EncodeRequest(req, codec, v) error` — sets `Body`, `GetBody` and `ContentLength` together and closes the body it replaces
 - `DecodeProblem(resp, opts...) (*Problem, error)` — bounded problem-details decoding with raw extensions; `(*Problem).Extension(name, v) error` — typed extension access
-- `DrainAndClose(ctx, body, maxDrainBytes) CleanupResult` — bounded remaining-body cleanup and separate drain/close observations
+- `DrainAndClose(ctx, body, maxDrainBytes) CleanupResult` — [bounded cleanup](requests.md#bounded-response-cleanup) of a remaining body, with separate drain and close observations
 - `retry.WithReplaySafe(ctx) context.Context` — declares the requests made with the context safe for `retry.Transport` to replay whatever their method (see [retry](#retry))
 - `retry.ResendCount(ctx) int` — which resend of its request a context belongs to: 0 for the first send, then the next number for each retry and hedge. For a transport below those layers; see [tracing](observability.md#tracing)
 - `origin.Parse(url) (origin.Origin, error)`, `origin.Of(*url.URL) origin.Origin`
@@ -409,7 +379,7 @@ that is separate from retrying the current call.
 |-----------|---------|--------------|
 | `cache.Store` | `Get(ctx, key) (*cache.Response, bool, error)`, `Set(ctx, key, value, ttl) error`, `Delete(ctx, key) error` | Back the cache with context-aware storage; values are immutable |
 | `cache.QueryStore` | `cache.Store` plus `SetQuery(ctx, target, key, value, ttl) error` and `DeleteEntry(ctx, key) error` | [Revalidate one entry or invalidate a target](caching.md#query-responses) |
-| `auth.TokenSource` | `Token(ctx) (string, time.Time, error)`, `Refresh(ctx, stale) (string, time.Time, error)` | Supply and coalesce bearer credentials with cancellable waits |
+| `auth.TokenSource` | `Token(ctx) (string, time.Time, error)`, `Refresh(ctx, stale) (string, time.Time, error)` | Supply bearer credentials from a source of your own: safe for concurrent callers, honoring cancellation and coalescing refreshes of one stale token. `Token` may return an empty token before acquisition; a successful `Refresh` returns a nonempty one |
 | `compress.Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |
 | `auth.Provider` | `AddAuth(*http.Request) error` | Add a credential scheme |

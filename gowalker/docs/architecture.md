@@ -116,11 +116,8 @@ that holds one; it keeps each node's outcome. Each struct is resolved once and
 each is checked at most once per kind of reach.
 
 A **leaf** is a value that named paths and walkers may select but do not descend
-into. `FieldRule.Atomic` makes one field a leaf; `WithAtomicType` makes every use
-of an exact type a leaf, and `WithAtomicImplementers` every type implementing
-one of the given interfaces. Here, “atomic” describes traversal, not synchronization
-or a database transaction. Raw type relationships remain available, and still
-count toward compilation limits.
+into; [Leaves](api.md#leaves) lists the ways to make one. Raw type
+relationships remain available, and still count toward compilation limits.
 
 Each node also records its JSON map-key rule when it is built (`json.go`):
 whether `encoding/json` refuses the type as a key, reads and writes it by its
@@ -129,7 +126,8 @@ pointers and `any`. The rule depends on the type alone, not the engine, and
 costs a few method-set checks per node, once, at compilation.
 
 Compilation checks all reachable visible fields, even if a caller later reads
-only one. The `WithTaggedFields` preset marks each selected column as a leaf
+only one. The `WithTaggedFields` preset marks each selected column as a leaf,
+unless `NestedFields()` asks otherwise,
 because its internal fields are irrelevant to column naming. This prevents tags
 inside a payload from participating in the row's column names.
 
@@ -154,11 +152,9 @@ tracking, pointer-cycle detection, writeback slots), since a finite chain of
 pointer types cannot revisit a pointer and a settable root keeps every location
 on it addressable. The results, states and errors are the general path's.
 
-Reads follow intermediate pointers and interfaces, check nils and bounds, and
-return a `Value`. A reached terminal keeps its declared type: a `*Row` field
-returns a pointer, and an `any` field returns an interface location. An explicit
-`path.Deref()` selects what either holds. An absent map entry or nil ancestor
-returns `Missing`; a reached nil terminal returns `Nil`.
+Reads follow the route, check nils and bounds, and return a `Value`.
+[Paths](api.md#paths) states what a terminal holds, and
+[results and errors](api.md#results-and-errors) the `Missing` and `Nil` states.
 
 Writes use the same routes. Some locations are directly settable; a struct held
 in a map needs a copy followed by `SetMapIndex`, while a struct held in an
@@ -168,12 +164,8 @@ interface needs replacement of that interface's contents. A write:
 2. Prepares any explicitly requested pointer/map allocations and necessary copies.
 3. Writes the terminal and attaches prepared owners after all checks pass.
 
-An error returned by the core leaves the value and optional allocations
-unchanged. When a path traverses an existing pointer, map or slice, writes
-update its shared storage in place. Assigning a terminal pointer, map or slice
-can replace that reference, as ordinary Go assignment does. This guarantee
-covers one `Set` call. User callback side effects and concurrent modifications
-are outside that guarantee.
+The [write contract](api.md#writes) states what an error leaves unchanged and
+how aliases see a write.
 
 `Locate` runs the same preparation and attaches the prepared allocations
 without writing a terminal. It refuses a location inside a writeback copy, since
@@ -181,24 +173,11 @@ nothing would attach a write made through it after the call returns.
 
 ## Walking
 
-A type walk visits the visible type graph. It reports `Reference` when a type
-is already on the current ancestor route. Collection elements have a type edge,
-not a fabricated key or index. With `WithDeclaredView`, it follows each
-struct's declared view instead: named fields by their own handles, and inline
-owners by an `InlineEdge` into their types, empty ones included, so a library
-can check annotations on the declarations themselves along each route that
-reaches them.
-
-A value walk visits actual locations and returns concrete paths that can later
-be resolved. It reports `Cycle` for an active ancestor reached again. Shared
-values on separate branches are visited at each path. Nil values have no
-fabricated descendants. Fields follow declaration order, lists follow index
-order, and string-keyed maps are sorted; other map keys need an explicit order
-or unordered mode.
-
-Visitors can continue, prune children or stop. Walks have finite limits and can
-include leave events. Collect paths before making structural changes to a value;
-see the [walking contract](api.md#type-and-value-walking).
+A type walk visits the visible type graph, or each struct's declared view with
+`WithDeclaredView`. A value walk visits actual locations and returns concrete
+paths that can later be resolved. The
+[walking contract](api.md#type-and-value-walking) gives the events each
+reports, their order, the visitor's controls and the limits.
 
 ## Caches and ownership
 
@@ -207,18 +186,14 @@ The package-level functions share one unexported default engine, so repeated
 that wants other rules creates its own engine instead of changing a process-wide
 setting other libraries depend on.
 
-An engine caches up to 256 root schemas by default. Completed schemas are
-published under a lock and read without one; concurrent cold requests can build independently before
-converging on the cached result. Recursive compilation never waits on an
-unfinished cache entry. At capacity, existing entries remain cached and new
-roots compile without being retained. The limit counts roots, not bytes.
-`WithUnboundedCache` removes it.
+An engine caches root schemas up to its [capacity](api.md#resource-budgets).
+Completed schemas are published under a lock and read without one; concurrent
+cold requests can build independently before converging on the cached result.
+Recursive compilation never waits on an unfinished cache entry.
 
-A `TypeCache` keeps your build function's result, or error, per exact type,
-bounded by its engine's capacity, or unbounded with the engine. Both count the
-results they could not keep (`CacheStats`). Like the engine, it publishes
-completed results under a lock and never waits on an unfinished entry, so a
-build function may request other types.
+A `TypeCache` ([per-type metadata](api.md#per-type-metadata)) publishes the same
+way: completed results under a lock, never waiting on an unfinished entry, so
+a build function may request other types.
 
 `Schema.AccessField` caches accessors for its root's visible and unnamed
 fields. `Schema.At` gives a node of the compiled graph a schema of its own,

@@ -22,7 +22,9 @@ defer client.CloseIdleConnections()
 429, 502, 503 and 504. Transient network errors retry too: a refused, reset or
 aborted connection, a broken pipe, EOF, and a dial, TLS handshake, response
 header or [attempt](#attempt-timeouts) timeout. The caller's cancellation, its
-deadline and `http.Client.Timeout` stop retries. `retry.WithRetryOn(codes...)` and
+deadline and `http.Client.Timeout` stop retries, whatever the predicate
+returns; ending an attempt takes a base transport that honors the request's
+context, as Go's does. `retry.WithRetryOn(codes...)` and
 `retry.WithRetryIf(fn)` are alternatives that set the same predicate, so the last
 one given applies: `retry.WithRetryOn` replaces the default statuses and keeps
 retrying transient network errors, and `retry.WithRetryIf` replaces the whole
@@ -213,7 +215,8 @@ default; after 30 seconds it admits two half-open probes, and two successes
 close it. Go errors returned by the wrapped transport and 5xx responses are
 failures by default. Caller cancellation and `transport.ErrDestinationRefused` are
 excluded before any custom classifier; deadline expiration
-counts as a failure. Rate/concurrency rejection is kept outside the breaker
+counts as a failure. An outcome that arrives after its breaker changed state is
+ignored. Rate/concurrency rejection is kept outside the breaker
 by the recommended layer order; a stack built in a different order can
 count local refusals as failures.
 
@@ -262,9 +265,9 @@ and no other. Thresholds must fit an unsigned 32-bit counter, from 1 through
 limited, err := limit.NewRate(http.DefaultTransport, 1.0/60, 1)
 ```
 
-A limiter holds each slot until the response body is closed;
-`limit.WithAcquireTimeout` bounds the wait for one with
-`limit.ErrAcquireTimeout`.
+A limiter holds each slot until the response body is closed. A request waits
+for one until its context ends; `limit.WithAcquireTimeout` bounds that wait
+with `limit.ErrAcquireTimeout`.
 
 ```go
 limiter, err := limit.NewConcurrency(http.DefaultTransport, 1,
@@ -290,14 +293,14 @@ upstream capacity exists. Measure the tail before choosing a delay. It
 starts an extra request after the delay, up to two concurrent attempts by
 default. It is off by default and only GET is eligible unless you change
 `retry.WithHedgeIf`. A body-bearing request needs `GetBody` so concurrent attempts
-never share the same stream.
+never share the same stream: one without it is sent once, unhedged.
 
 ```go
 transport, err := retry.NewHedging(http.DefaultTransport, 10*time.Millisecond)
 ```
 
 The first response wins, including an HTTP error status. The other attempts
-are cancelled and their responses closed. The winner remains readable until
+are cancelled, and a response one still returns is drained and closed. The winner remains readable until
 its body is finished. With retry enabled inside hedging, each hedge runs its
 own retry sequence; capacity may be consumed faster than a logical-call
 count suggests. A hedge is extra load of the same kind as a retry, and an
