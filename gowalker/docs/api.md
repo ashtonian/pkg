@@ -598,7 +598,8 @@ Preparation follows the complete route, checks access/bounds/assignment, and
 constructs any required detached allocations or shallow struct/array owners.
 Only then does the terminal write commit and attach owners. A core-generated
 error leaves values, reference identities and optional allocations unchanged.
-Panics or side effects in consumer rule callbacks are caller behavior.
+Panics or side effects in consumer rule callbacks are caller behavior, and so
+is a concurrent change to the value.
 
 Map-held structs and boxed interface values receive writeback. Writing below an
 existing pointer, map or slice updates its shared storage in place, so aliases
