@@ -1,13 +1,6 @@
 # Reference and operations
 
-[Documentation](README.md) · [Quick start](../README.md#quick-start) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
-
-- [Errors](#errors)
-- [Checked inspection](#checked-inspection)
-- [Observability](#observability)
-- [Types you will read](#types-you-will-read)
-- [Testing](#testing)
-- [Options](#options)
+[config](../README.md) · [Guides](../README.md#guides) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
 
 ## Errors
 
@@ -52,33 +45,6 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 
 The package's own errors never quote a value meant for a sensitive field. A decode failure on one is reported by field, type and at most the kind of value given (a number where a string belongs); a validation failure on one omits the rule's operand (`eq=...`); a parse failure is reported by file and line, with the cause when it is a second YAML document or a suffix with no parser, and the parser's message — which can quote the file — kept only in `ParseError.Err`; and type names leave out struct tags, which can hold a default or an example. Errors your own providers, hooks and validators return pass through unchanged, so keep values out of them.
 
-## Checked inspection
-
-Use these forms when callers need to distinguish an empty result from an invalid
-schema. Schema errors support `errors.Is(err, config.ErrSchema)`; malformed keys wrap `ErrKey`.
-
-| Function | Returns | Failure behavior |
-|---|---|---|
-| `FieldsChecked[T]()` | `([]Field, error)` in declaration order | Rejects a root that is no struct, a pointer to one included, and invalid or ambiguous keys |
-| `MatchFields(&cfg, targets)` | `([]Field, error)` in target order | Matches addresses in one traversal; empty Path means no match; ambiguous addresses are ErrKey |
-| `inspect.RedactedMapChecked(cfg)` | `(map[string]string, error)` with text values keyed by path | Returns nil on structural errors and misspelt tag keys, including reached dynamic types |
-| `inspect.Usage[T](prefixes...)` | `([]inspect.UsageEntry, error)` with safe printable metadata | Reports the schema errors a load reports; keeps raw struct tags only in the non-JSON Field member |
-| `ParseKey(text)` | `(Key, error)` | Reports malformed keys with ErrKey |
-| `CanonicalKey[T](key)` | `(string, error)`: the key as this package prints it, aliases, case and map-key quoting resolved | An Unknown `*KeyError` (ErrKey) for a key that does not parse or is not concrete, its message saying which (`key "pool[x]" does not parse: …`, `key extra[*] is not concrete`), or that names nothing T reads; `ErrSchema` for a declaration a load refuses, its `validate` tags aside |
-| `Key.Within(p)` | `bool`: the key is `p` or beneath it | — |
-| `inspect.Tree(cfg)`, `inspect.TreeFunc(cfg, leaf)` | `(map[string]any, error)` with raw or policy-transformed values | Returns no partial tree on schema/scalar/text-marshaling errors |
-| `inspect.RedactedTreeChecked(cfg)` | `(map[string]any, error)` with nested redacted values | Returns nil on structural errors and misspelt tag keys; no partial tree |
-
-Each function checks the declarations its result depends on — see
-[declaration checks](inspection.md#declaration-checks). The redacting and raw
-forms inspect metadata without decoding default or example tags; `inspect.Usage`
-validates tags as a load does and decodes defaults when a `Defaulter` sets
-some.
-`Fields`, `inspect.RedactedMap` and `inspect.RedactedTree` return their result alone, nil on
-failure. `inspect.PrintRedacted` returns structural errors
-before writing output. See [inspection errors](inspection.md#inspection-errors)
-for examples and tag-validation boundaries.
-
 ## Observability
 
 A load logs through `WithLogger`, and nothing without it: its error and `Snapshot` carry what a program acts on. A reloader logs its events through the logger `reload.New` and `reload.NewFunc` take, which they require, since a reload that fails in the background is reported nowhere else but `reload.WithOnError` and `Stats()`. The loads it runs log to the loader's own logger. For silence, pass `slog.New(slog.DiscardHandler)`. The package never uses `slog.Default()` and imports no metrics library. Messages are fixed strings; what varies is in attributes. Reload events come only from `Run`: a manual `Reload` returns its outcome and logs neither its result nor its error.
@@ -120,7 +86,7 @@ The file watch. The first three mean file changes may not reload; poll and signa
 | Warn | `closing config file watcher` | Releasing the watcher at `Stop` or when `Run` returned failed: `error`. Nothing reloads after it either way; a repeat across restarts points at the host's descriptor limits. |
 | Debug | `config file symlink target changed` | `old_target`, `new_target`: a symlink on a watched path was re-pointed, as a Kubernetes volume update does. |
 
-`Snapshot()` and `Stats()` are cheap and lock-free, so export them with function metrics read at each scrape, as the cookbook's [service](../examples/cookbook/README.md#a-whole-service) does on `GET /metrics`:
+`Snapshot()` and `Stats()` are cheap and lock-free, so export them with function metrics read at each scrape, as the cookbook's [service](../examples/cookbook/service/README.md) does on `GET /metrics`:
 
 <!-- excerpt: ../examples/cookbook/service/main.go -->
 
@@ -186,12 +152,29 @@ Interfaces you implement:
 | Interface | Implement it to |
 |---|---|
 | `Validatable` | Add a rule no tag can state, in `Validate() error`; see [validation](schema.md#validation). |
-| `Defaulter` | Set defaults that depend on where a type is used, in `SetDefaults()`; see [code defaults](sources.md#code-defaults). |
+| `Defaulter` | Set defaults that depend on where a type is used, in `SetDefaults()`; see [code defaults](schema.md#defaults-in-code). |
 | `ForeignTagDeclarer` | List the tag keys another library reads on a type, in `ForeignTagKeys() []string`, so the misspelt-tag check accepts them. |
 | `ContextProvider` | Stop a remote provider's read when the load is cancelled: `ReadContext` and `ReadBytesContext` get the load's context. |
 | `OriginProvider` | Name the source behind each key a provider returns, as kongprovider names each flag: `ReadWithOrigins` returns the data and a `Source` per key. |
 
 `KeyOfValue(cfg, field)` is `KeyOf` for a field known by reflection, such as a flag's target.
+
+## Reflection metadata
+
+Config uses [gowalker](https://pkg.go.dev/github.com/ashtonian/pkg/gowalker)
+for struct discovery, naming collisions, inline field routes and cached field
+access. A config type is compiled once: its sections, list elements and map
+entries are nodes of that compiled graph, whose field accessors read a section
+or element in hand, and the reload-class check walks the same graph's
+declarations, squashed sections included. Config retains its own decoding,
+redaction, validation and source precedence rules. Structural inspection and load-time tag validation are
+separate: diagnostics can print live values without decoding their examples.
+Each keeps a metadata cache that holds every type it sees for the life of the
+process, and neither cache retains configuration values.
+
+The metadata (field routes, the key graph, tag checks) grows with the config
+types a program loads, inspects or prints, which is a fixed set unless the
+program builds types at run time with `reflect.StructOf`.
 
 ## Testing
 
@@ -222,7 +205,7 @@ Load options (`Option`):
 | `WithFile(path)`, `WithFiles(paths...)` | none | Optional config files, merged in order. |
 | `WithRequiredFile(path)`, `WithRequiredFiles(paths...)` | none | Required config files. |
 | `WithFileParser(suffix, p)` | `.yaml`, `.yml`: YAML; `.json`: JSON; others: YAML | The koanf parser for files whose names end in `suffix`; the longest matching suffix wins, `""` matches every file, and a nil parser removes one. YAML is one document per file, and [a key with nothing after it](sources.md#empty-yaml-values) is not set. |
-| `WithEnvPrefix(prefix)` | environment not read | Read `PREFIX_*` variables, an empty one as not set; `WithEnvPrefixes(prefix)`. |
+| `WithEnvPrefix(prefix)` | environment not read | Read `PREFIX_*` variables, an empty one as not set; the same as `WithEnvPrefixes(prefix)`. |
 | `WithEnvPrefixes(prefixes...)` | environment not read | Read each prefix's variables as one layer, most specific first; for each key the first prefix that sets it wins, then its `env` tag. Empty and repeated prefixes are left out; last call wins. |
 | `WithEnviron(fn)` | `os.Environ` | Where variables come from. |
 | `WithKnownVariables(names...)` | none | Claim exact names read by the application; repeated calls accumulate. |
@@ -231,7 +214,7 @@ Load options (`Option`):
 | `WithDefaults(map)` | none | Defaults by dotted path, above the code defaults (`SetDefaults`) and tags; repeated calls merge. |
 | `WithBaseProvider(p, parser, opts...)` | none | A provider below the files. `parser` is nil for one that returns keys; `YAMLParser()` reads one that returns YAML as a `.yaml` file is read. |
 | `WithOverrideProvider(p, parser, opts...)` | none | A provider above the environment. |
-| `WithBaseEntries(read, opts...)`, `WithOverrideEntries(read, opts...)` | none | Stored entries keyed in the key grammar, read with the load's context on every load, among the base or override providers in the order added. An entry whose key does not parse or holds `[*]` cannot be set, and is never an unknown key ([stored entries](sources.md#stored-entries)). |
+| `WithBaseEntries(read, opts...)`, `WithOverrideEntries(read, opts...)` | none | Stored entries keyed in the key grammar, read with the load's context on every load, among the base or override providers in the order added. An entry whose key does not parse or holds `[*]` cannot be set, and is never an unknown key ([stored entries](stored-settings.md#stored-entries)). |
 | `WithDecodeHook(h)` | none | A mapstructure decode hook, run before the built-in ones. |
 | `WithUnknownKeys(fn)` | unknown keys and variables fail | Decide what unknown keys and variables do: report, accept, or fail. [Top-level `x-` keys](schema.md#top-level-x--keys) are not unknown. |
 | `WithAllowUnknownKeys()` | unknown keys fail | Accept keys no field decodes, silently. |
@@ -251,9 +234,9 @@ Provider source options (`SourceOption`):
 | `WithInvalidEntries(report)` | fail on invalid entries | Withhold each entry that fails, in the configuration every source makes and beside the entries it does not fail at, at a key it sets or at a key holding a value of it the merge keeps (a list grown past its `max`); decode failures and field rules only, before secrets, hooks and `Validate`. A failure at no key or under a higher source not using the option withholds nothing. At most 2k+1 judgements for k entries blamed. Retain lower sources; report sorted keys/errors on every load, once every source is read. Unknown keys remain reportable. |
 | `WithUnknownEntries(report)` | the load's handler; unknown keys fail | Send the keys this source sets that no field reads to report instead of `WithUnknownKeys`: nil goes on, an error fails with `ErrValidation`, a nil report accepts them. A key is claimed only when every source that set any part of it uses the option (overridden ones included) and no default is there; the highest of them reports it. Otherwise it stays the load's. |
 
-`Defaulter`, `CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits` and the
-entry options are described in
-[sources and precedence](sources.md#validating-stored-entries). `RedactText` uses the diagnostic
+`Defaulter` is described in [defaults in code](schema.md#defaults-in-code);
+`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits` and the entry options
+in [stored settings](stored-settings.md). `RedactText` uses the diagnostic
 [credential-shape policy](inspection.md#printing-and-usage).
 
 Reload options (`reload.Option`):

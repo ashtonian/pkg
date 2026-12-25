@@ -1,15 +1,6 @@
-# Inspecting a config
+# Inspection and output
 
-[Documentation](README.md) · [Quick start](../README.md#quick-start) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
-
-- [Fields and struct tags](#fields-and-struct-tags)
-- [Printing and usage](#printing-and-usage)
-- [Canonical keys](#canonical-keys)
-- [Raw and policy-controlled trees](#raw-and-policy-controlled-trees)
-- [Diffs](#diffs)
-- [Where a value came from](#where-a-value-came-from)
-- [Config files from code](#config-files-from-code)
-- [JSON Schema](#json-schema)
+[config](../README.md) · [Guides](../README.md#guides) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
 
 ## Fields and struct tags
 
@@ -67,7 +58,7 @@ stored in the global metadata cache.
 `sensitive`/`secret` tags and sensitive parents protect their values.
 Field names and map keys with a credential word among their words — `APIKey`,
 `db_password`, but not `Keyspace` (see
-[credential names](schema.md#defining-a-config)) — also redact text-capable
+[credential names](schema.md)) — also redact text-capable
 types, including strings, bytes, maps, interfaces and text decoders. Numeric counters, booleans and
 durations do not redact from their names alone. `sensitive:"false"` exempts
 a text field such as `key_prefix` from name inference; it cannot override
@@ -151,7 +142,7 @@ which [kongprovider](../kongprovider/README.md) computes from a Kong CLI.
 JSON and the environment template are unaffected; `inspect.Usage` gives a program
 each entry to extend them.
 
-## Canonical keys
+## Keys as printed
 
 `ParseKey` applied to `named["a.b"].port` returns field, quoted-key and field
 segments. `Key.String()` preserves that canonical spelling; `Key.Fields()`
@@ -167,7 +158,7 @@ when it cannot (`extra.x`, `extra.l[0].y`, `extra["a.b"]`). A map the type
 declares keeps its entries quoted above the interface its values are
 (`tags["t"].u` for `Tags map[string]any`). Printing, `Diff`, reload changes,
 validation failures and refused values all name such keys this way, as
-`CanonicalKey` does.
+`CanonicalKey` does; see [canonical keys](stored-settings.md#canonical-keys).
 
 ## Raw and policy-controlled trees
 
@@ -222,6 +213,24 @@ Lists compare by index and maps by key; a section that appears, disappears or tu
 ## Where a value came from
 
 `LoadSnapshot` loads like `Load` and records each key's origin; a `Loader` with `WithProvenance()`, and so a reloader built on one, records it on every load. `inspect.PrintExplain` prints it:
+
+```go
+snap, err := config.LoadSnapshot[AppConfig](context.Background(),
+	config.WithEnvPrefix("APP"),
+	config.WithEnviron(func() []string {
+		environ := []string{"APP_PORT=9000", "APP_DB_PASSWORD=s3cret"}
+		return environ
+	}),
+	config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
+		c.LogLevel = strings.ToUpper(c.LogLevel)
+		return nil
+	}),
+)
+```
+
+```go
+err = inspect.PrintExplain(snap.Config, snap.Provenance, inspect.WithWriter(os.Stdout))
+```
 
 ```txt
 KEY          VALUE       SOURCE
@@ -282,19 +291,39 @@ these value operands for sensitive fields.
 
 ## Inspection errors
 
-`FieldsChecked[T]()` returns `([]Field, error)` and reports invalid or ambiguous
-keys with `ErrSchema`. For example, fields tagged `config:"Port"` and
-`config:"PORT"` conflict because matching ignores case. `Fields[T]()` keeps its
-slice-only signature and returns nil for an invalid schema; use the checked
-form when building integrations. Loading uses the checked catalog; the Kong bridge validates metadata while
+Use these forms when callers need to distinguish an empty result from an invalid
+schema. Schema errors support `errors.Is(err, config.ErrSchema)`; malformed keys wrap `ErrKey`.
+
+| Function | Returns | Failure behavior |
+|---|---|---|
+| `FieldsChecked[T]()` | `([]Field, error)` in declaration order | Rejects a root that is no struct, a pointer to one included, and invalid or ambiguous keys |
+| `MatchFields(&cfg, targets)` | `([]Field, error)` in target order | Matches addresses in one traversal; empty Path means no match; ambiguous addresses are ErrKey |
+| `inspect.RedactedMapChecked(cfg)` | `(map[string]string, error)` with text values keyed by path | Returns nil on structural errors and misspelt tag keys, including reached dynamic types |
+| `inspect.Usage[T](prefixes...)` | `([]inspect.UsageEntry, error)` with safe printable metadata | Reports the schema errors a load reports; keeps raw struct tags only in the non-JSON Field member |
+| `ParseKey(text)` | `(Key, error)` | Reports malformed keys with ErrKey |
+| `CanonicalKey[T](key)` | `(string, error)`: the key as this package prints it, aliases, case and map-key quoting resolved | An Unknown `*KeyError` (ErrKey) for a key that does not parse or is not concrete, its message saying which (`key "pool[x]" does not parse: …`, `key extra[*] is not concrete`), or that names nothing T reads; `ErrSchema` for a declaration a load refuses, its `validate` tags aside |
+| `Key.Within(p)` | `bool`: the key is `p` or beneath it | — |
+| `inspect.Tree(cfg)`, `inspect.TreeFunc(cfg, leaf)` | `(map[string]any, error)` with raw or policy-transformed values | Returns no partial tree on schema/scalar/text-marshaling errors |
+| `inspect.RedactedTreeChecked(cfg)` | `(map[string]any, error)` with nested redacted values | Returns nil on structural errors and misspelt tag keys; no partial tree |
+
+Each function checks the declarations its result depends on — see
+[declaration checks](#declaration-checks). The redacting and raw
+forms inspect metadata without decoding default or example tags; `inspect.Usage`
+validates tags as a load does and decodes defaults when a `Defaulter` sets
+some.
+`Fields`, `inspect.RedactedMap` and `inspect.RedactedTree` return their result alone, nil on
+failure. `inspect.PrintRedacted` and `inspect.PrintEnv` return structural errors
+before writing output.
+
+Fields tagged `config:"Port"` and `config:"PORT"`, for example, conflict
+because matching ignores case: `FieldsChecked[T]()` reports that with
+`ErrSchema`, where `Fields[T]()` returns nil. Use the checked form when
+building integrations. Loading uses the checked catalog; the Kong bridge validates metadata while
 matching its flag targets in one traversal.
 
-`inspect.RedactedMapChecked(cfg)` returns `(map[string]string, error)`;
-`inspect.RedactedTreeChecked(cfg)` returns `(map[string]any, error)`. Both return nil
-and `ErrSchema` if a reached type has invalid keys or a misspelt tag key,
-including dynamic values inside interfaces. They never return partial
-results. The original `inspect.RedactedMap` and `inspect.RedactedTree` return nil on that
-error. `inspect.PrintRedacted` and `inspect.PrintEnv` report it before writing any output.
+`inspect.RedactedMapChecked` and `inspect.RedactedTreeChecked` return nil and
+`ErrSchema` if a reached type has invalid keys or a misspelt tag key, dynamic
+values inside interfaces included, and never a partial result.
 
 ### Declaration checks
 

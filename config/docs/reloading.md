@@ -1,12 +1,6 @@
 # Hot reload
 
-[Documentation](README.md) · [Quick start](../README.md#quick-start) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
-
-- [Applying changes](#applying-changes)
-- [Declared reload classes](#declared-reload-classes)
-- [File watching and Kubernetes](#file-watching-and-kubernetes)
-- [A reload endpoint](#a-reload-endpoint)
-- [Reloading without a reloader](#reloading-without-a-reloader)
+[config](../README.md) · [Guides](../README.md#guides) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
 
 The reloader is the package `config/reload`. It takes a `Loader`, which holds the sources and options to load with, and options of its own.
 

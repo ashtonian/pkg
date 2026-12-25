@@ -1,11 +1,6 @@
-# Defining a config
+# Schema and validation
 
-[Documentation](README.md) · [Quick start](../README.md#quick-start) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
-
-- [Defaults in code](#defaults-in-code)
-- [Decoding and unknown keys](#decoding-and-unknown-keys)
-- [Post-load hooks](#post-load-hooks)
-- [Validation](#validation)
+[config](../README.md) · [Guides](../README.md#guides) · [Go API](https://pkg.go.dev/github.com/ashtonian/pkg/config)
 
 A config is a plain struct, and its tags are the whole schema: they say how each field is keyed, defaulted, validated, described and protected, and every part of the package reads them.
 
@@ -104,7 +99,56 @@ func (c *Caches) SetDefaults() {
 }
 ```
 
-`SetDefaults` runs on a value that already holds the tag defaults, so it changes only the fields it sets, and every source overrides it. Usage tables, the JSON Schema, starter files and key checks all show the defaults it sets. See [code defaults](sources.md#code-defaults) for the order of the calls, collections, pointer sections and embedding.
+`SetDefaults` runs on a value that already holds the tag defaults, so it changes only the fields it sets, and every source overrides it. Usage tables, the JSON Schema, starter files and key checks all show the defaults it sets. [Nested and overriding defaults](#nested-and-overriding-defaults) covers the order of the calls, collections, pointer sections and embedding.
+
+### Nested and overriding defaults
+
+```go
+type QueueConfig struct {
+	Channel string `config:"channel"`
+	Topic   string `config:"topic"`
+	Retries int    `config:"retries" default:"3"`
+}
+
+func (q *QueueConfig) SetDefaults() {
+	q.Channel = "default"
+	q.Topic = "events"
+}
+
+type Broker struct {
+	Host string `config:"host"`
+	User string `config:"user" default:"guest"`
+}
+
+type Brokers struct {
+	Primary   Broker `config:"primary"`
+	Secondary Broker `config:"secondary"`
+}
+
+// Only the primary broker has a default host.
+func (b *Brokers) SetDefaults() { b.Primary.Host = "tcp://localhost:1883" }
+
+type Worker struct {
+	Queue   QueueConfig `config:"queue"`
+	Brokers Brokers     `config:"brokers"`
+}
+
+// The worker's own channel and topic; every other queue field keeps its tag.
+func (w *Worker) SetDefaults() {
+	w.Queue.Channel = "worker"
+	w.Queue.Topic = "jobs"
+}
+```
+
+A load fills a fresh value with the default tags, then calls `SetDefaults` on every `Defaulter` in it, innermost first, so `Worker`'s overrides what `QueueConfig.SetDefaults` sets, and `queue.retries` keeps its tag's `3`. What the calls change is the code-defaults layer: above the tags, below `WithDefaults`, providers, files, the environment and flags. A field `SetDefaults` leaves alone keeps its tag — `brokers.primary.user` is still `guest`. Provenance names the layer `code_defaults`. Because the values are typed Go, a misspelled field or a value of the wrong type fails to compile rather than to load.
+
+- **Pointer sections.** A nil pointer section whose type sets defaults is allocated for its `SetDefaults` and kept only if it then holds anything. Setting a section to `nil` in `SetDefaults` turns off what its tags would set, as a source's written `null` does.
+- **Collections.** A map's or list's element type that is a `Defaulter` runs for every entry a source creates. The entry holds what the source wrote, then, for the fields it left out, what the element's `SetDefaults` sets, then the element's tags: a file's `routes: {a: {timeout: 1s}}` keeps its timeout and takes the rest from `Route`. A map or list `SetDefaults` itself sets merges like a source's: map entries one by one, a list whole, its elements taking their element defaults. A map keyed by a predeclared integer type, and a map keyed by `string` that drops an entry the field's `default` tag sets (`Labels` tagged `default:"a=1,b=2"` set to `{c: 3}`), replace the tag's map whole, as a typed map from `WithDefaults` does, and a higher source merges into them the same way: a file's `labels: {d: 4}` then loads `{c: 3, d: 4}`. A map keyed by a named integer type, and one keyed by a named string type that drops such an entry, replace the tag's map too, and a higher source replaces them whole, as it replaces such a map from `WithDefaults`.
+- **Embedding.** An embedded struct's `SetDefaults` is promoted as Go promotes methods: it runs as the enclosing struct's, unless the enclosing struct declares its own, which then calls the embedded one when it should run. Two embedded `Defaulter`s whose methods collide promote neither and fail with `ErrSchema`, as does a `SetDefaults` with a value receiver, which could change nothing.
+- **Values with unexported state.** A `netip.Prefix`, `[]netip.Addr` or `map[string]netip.Prefix` that `SetDefaults` sets loads as set, like a typed value from any source ([any koanf provider](sources.md#any-koanf-provider)).
+- **Determinism.** `SetDefaults` must be deterministic and do no I/O: it runs at every load and reload, and for `inspect.Usage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `CheckKey` and `DecodeKey`, which all show and use these defaults. A sensitive field's default stays withheld from every one of them.
+
+Caller `WithDefaults` still supplies runtime profiles — values the program knows only when it starts — above the code defaults.
 
 ## Decoding and unknown keys
 
@@ -202,7 +246,7 @@ warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.
 keys no field of main.AppConfig decodes: server.prot (did you mean server.port?); environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
 ```
 
-Or accept some and fail on the rest, by returning a copy of `unknown` without the keys you expect, such as a setting you removed but deployed files still carry; another program's keys are better claimed with [`WithKeysOf`](#a-file-shared-with-another-program). Keys and variables are named, never their values. Diagnostics for keys inside a sensitive map, list or interface name only the enclosing field; this also applies to alias warnings and to a `*KeyError`, whose `Key`, message and `Err` text all stop there and leave out any reason that would name what lies inside. `WithAllowUnknownKeys()` accepts everything silently. A field typed `any` or `map[string]any` accepts everything beneath its key while the rest of the config stays strict. To accept what one source sets — a settings store that keeps rows for removed fields — and keep every other source strict, give that source `WithUnknownEntries` ([sources and precedence](sources.md#unknown-keys-of-one-source)): the keys it claims go to its own callback, and the handler sees only the rest.
+Or accept some and fail on the rest, by returning a copy of `unknown` without the keys you expect, such as a setting you removed but deployed files still carry; another program's keys are better claimed with [`WithKeysOf`](#a-file-shared-with-another-program). Keys and variables are named, never their values. Diagnostics for keys inside a sensitive map, list or interface name only the enclosing field; this also applies to alias warnings and to a `*KeyError`, whose `Key`, message and `Err` text all stop there and leave out any reason that would name what lies inside. `WithAllowUnknownKeys()` accepts everything silently. A field typed `any` or `map[string]any` accepts everything beneath its key while the rest of the config stays strict. To accept what one source sets — a settings store that keeps rows for removed fields — and keep every other source strict, give that source `WithUnknownEntries` ([stored settings](stored-settings.md#unknown-keys-of-one-source)): the keys it claims go to its own callback, and the handler sees only the rest.
 
 A successful `LoadSnapshot` or reloader publication retains its accepted report
 in `Snapshot.UnknownKeys`, the keys `WithUnknownEntries` sources accepted
