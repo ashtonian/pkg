@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/ashtonian/pkg/compare/gowalker/v0.11.0...gowalker/v0.11.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **gowalker:** follow the building Go's encoding/json where Go 1.28 changes it ([#747](https://github.com/ashtonian/pkg/issues/747)) ([61a3fd8](https://github.com/ashtonian/pkg/commit/61a3fd8625ade8287b6875c00e390a416e71d724)), refs [#745](https://github.com/ashtonian/pkg/issues/745)
+
 ## [0.11.0](https://github.com/ashtonian/pkg/compare/gowalker/v0.10.2...gowalker/v0.11.0) (2026-12-24)
 
 
