@@ -128,10 +128,16 @@ An absent field returns `nil, nil`. Any malformed item returns
 
 Builders install `CheckQueryRedirect`. For QUERY, typed helpers use it
 unless the client supplies a policy. Transport wrappers leave redirects
-to the client. Set `client.CheckRedirect = httpx.CheckQueryRedirect`
-before first use to prevent Go converting 301 and 302 to GET.
+to the client. On a client you build yourself, set
+`client.CheckRedirect = httpx.CheckQueryRedirect` before first use. Without a
+policy, `net/http` follows the redirect to any origin, and what it sends after a
+301 or 302 depends on the Go that builds the program:
 
-301, 302, 307 and 308 replay QUERY only within the same origin and authority.
+- **Before Go 1.28**, a GET without the body, so the query is lost.
+- **From Go 1.28**, the QUERY and its body, as every Go does after a 307 or 308.
+
+With the check, every Go behaves the same: 301, 302, 307 and 308 replay QUERY
+only within the same origin and authority.
 Trailers or missing `GetBody` stop replay. A 303 selects GET without content.
 Replay errors propagate. The limit is ten requests.
 

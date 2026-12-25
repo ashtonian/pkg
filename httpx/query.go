@@ -48,7 +48,8 @@ func CheckQueryRedirect(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 
-	// After a 301 or 302, net/http drops the body even on later 307s and 308s.
+	// Before Go 1.28, net/http drops the body after a 301 or 302, and on any 307
+	// or 308 that follows. From Go 1.28 it has set the body by now.
 	if req.Body == nil && prev.Body != nil && prev.Body != http.NoBody {
 		if prev.GetBody == nil {
 			return http.ErrUseLastResponse
