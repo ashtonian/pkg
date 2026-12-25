@@ -1,17 +1,22 @@
 # Maintaining
 
-CI, artifacts and releases. [CONTRIBUTING.md](CONTRIBUTING.md) covers the development loop,
-commits and documentation checks.
+CI, dependency updates, releases and the tool configuration in the root.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the development loop, tests, lint, commits and
+documentation checks.
 
 ## CI
 
-GitHub Actions runs workflows here only for the repository owner. The repository's Actions policy "Owner-only workflow execution" (Settings, Actions, Policies; `gh api repos/ashtonian/pkg/actions/policies`) enforces it: its only allowed actor is the owner, and its allowed events are `push`, `pull_request`, `workflow_dispatch`, `schedule`, `release`, `workflow_call` and `workflow_run`. A run another actor starts ends in `startup_failure` with `Actor is not allowed to trigger Actions workflows`; a workflow on any other event ends in `startup_failure` with `Event '<event>' is not allowed to trigger Actions workflows`, so a workflow change that adds an event adds it to the policy first. A pull request a bot opens, such as Dependabot's or the release PR, therefore runs nothing by itself. The owner runs a Dependabot pull request's checks by pushing to it ([Dependency updates](CONTRIBUTING.md#dependency-updates)), and `make release-merge` runs CI on the release PR's merge commit by pushing it to a staging branch ([Merging a release](#merging-a-release)). `gh workflow run ci.yml -R ashtonian/pkg --ref <branch>` checks any branch in full.
+### Who can run it
+
+GitHub Actions runs workflows here only for the repository owner. The repository's Actions policy "Owner-only workflow execution" (Settings, Actions, Policies; `gh api repos/ashtonian/pkg/actions/policies`) enforces it: its only allowed actor is the owner, and its allowed events are `push`, `pull_request`, `workflow_dispatch`, `schedule`, `release`, `workflow_call` and `workflow_run`. A run another actor starts ends in `startup_failure` with `Actor is not allowed to trigger Actions workflows`; a workflow on any other event ends in `startup_failure` with `Event '<event>' is not allowed to trigger Actions workflows`, so a workflow change that adds an event adds it to the policy first. A pull request a bot opens, such as Dependabot's or the release PR, therefore runs nothing by itself. The owner runs a Dependabot pull request's checks by pushing to it ([Dependency updates](#dependency-updates)), and `make release-merge` runs CI on the release PR's merge commit by pushing it to a staging branch ([Merging a release](#merging-a-release)). `gh workflow run ci.yml -R ashtonian/pkg --ref <branch>` checks any branch in full.
 
 A ruleset on `main` requires one check, `Preserve complete validation coverage`, from GitHub Actions, and has no bypass actors: `main` takes only a commit or a pull request whose check passed, the owner's included (`gh api repos/ashtonian/pkg/rules/branches/main` prints the rule). `ci.yml`'s `accepted` job reports it on every pull request, dispatch and staged release merge. It runs whatever the other jobs did, because GitHub counts a required check whose job was skipped as passed, and fails unless the change scope passed and no other job failed or was cancelled. A job the scope left out counts as passed, and so does `test-darwin` under `MACOS_CI=off`.
 
 - **`Preserve complete validation coverage` stays `Expected` on a pull request**: no run that counts has started on its head. GitHub counts no dispatched run's checks toward a pull request's required check. On a bot's pull request, or after another account's push, the owner pushes to the branch.
 - **It fails with `A job this run needs failed, was cancelled or did not run`**: open the run. When a job failed, fix it or rerun it. When `CI change scope` was skipped, its gate does not admit the pull request: it takes only a branch of this repository that the owner or Dependabot opened. Once an outside contribution is reviewed, push its commits to a branch here and open a pull request from that.
 - **A push to `main` is refused with `Required status check "Preserve complete validation coverage" is expected`**: the commit has no passing check. Open a pull request.
+
+### What a change runs
 
 CI runs what a change reaches. Its change-scope job runs go-ci-actions `scope`, configured
 in `ci.yml`. A pull request is measured from the base its merge commit merges into, and a
@@ -39,7 +44,7 @@ unvalidated. The scope lists the workspace's packages with
 
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, `MAINTAINING.md`, the root `README.md`,
 changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs` (but
-`config/docs/schema.md` and `httpx/docs/security-observability.md`, whose lists of credential
+`config/docs/schema.md` and `httpx/docs/observability.md`, whose lists of credential
 words a test compares with the code), the
 release-please manifest and configuration, the release scripts, the script that starts a
 test server's container (`tools/service-up.sh`, which `tools/test_ci_service_up.py` checks), the lint toolchain's inputs, and
@@ -53,6 +58,8 @@ run), a delta the scope cannot compute, and a package `go list` cannot load. Ren
 include both paths. When a job you expected is skipped, or ran unexpectedly, read the scope
 step's log: each job's line names the file or package that selected it, and `reason` and
 `go-reason` say what the change was measured from and why the Go scope widened.
+
+### Jobs
 
 Release checks run per module: each reads only its module's tree, its own script and the
 archive tooling, so a change runs the checks of the modules it touches (the cookbook's with
@@ -97,7 +104,7 @@ or not, so a change to any of them runs it. The suites run once each:
 - The cookbook's tests that need a server run in their own job (`cookbook-integration`): both
   database recipes on SQLite and PostgreSQL 19, the Vault recipe on a Vault dev server and
   the AWS recipe on moto. The recipes run on real servers without a service container in the
-  modules job, which runs on every change.
+  modules job, which runs for every change that selects a release check.
 - Unit tests replay passing results across runs and runners: setup gives every tracked file
   an mtime derived from its content, so `go test`'s cache key matches between checkouts and
   the shared build cache answers. A change reruns the packages it reaches and their importers;
@@ -107,6 +114,8 @@ or not, so a change to any of them runs it. The suites run once each:
   the dependency versions its go.mod requires. Their fresh consumers build with `-trimpath`,
   which keeps the scratch module cache's random path out of build-cache keys, so the
   dependencies come from the shared build cache; the job logs a cache summary per go command.
+
+### Reusing a passing run
 
 A single merge onto `main` reuses the passing jobs of the run that checked it (go-ci-actions
 `acceptance`). That run records a receipt naming the run, the commit it checked out, the
@@ -126,17 +135,23 @@ packages or release checks the push needs of it, and the PR run's selection, mea
 that older commit, covers the push's. Anything else, including a squash or rebase merge, a
 direct push, a rerun, or missing evidence, runs the push's scoped jobs.
 
+### Concurrency
+
 A newer run of the same PR cancels the older one. A run on `main` is never cancelled once
 it has started: each push is measured from the last green run, so a cancelled one would hold
 the next push's base back. A push's run still waiting behind another's is replaced by the
 next push's run, which covers both. A dispatched run has a concurrency group of its own and is
 never replaced ([CI on main](#ci-on-main)).
 
-One check runs apart from `ci.yml`: the `release notes` workflow ([Releases](#releases))
+### The release notes check
+
+One check runs apart from `ci.yml`: the `release notes` workflow ([Commits](CONTRIBUTING.md#commits))
 reads a pull request's commits and description rather than its tree. It runs on every pull
 request and again on each edit of the description, which reruns nothing else; no push runs
 it, so `ci.yml`'s scope never selects it and acceptance neither records nor requires it
 (`tools/test_ci_release_notes.py` holds both).
+
+### Nightly
 
 The `nightly` workflow runs `ci.yml` on main's current commit once a day, and on
 `gh workflow run nightly.yml -R ashtonian/pkg`: every suite and release check at full scope,
@@ -154,6 +169,8 @@ step's make target and fix it on a branch.
 GitHub turns off a public repository's schedules after 60 days without activity; turn the
 workflow back on from the Actions tab.
 
+### Go's next release
+
 The `go next` workflow (`go-next.yml`) runs `ci.yml` once a day, and on
 `gh workflow run go-next.yml -R ashtonian/pkg`, on the newest beta or release candidate of
 Go's next release: the run on another Go release described above, with the version from
@@ -169,6 +186,56 @@ a branch before `stable` moves to that release.
 ### CI artifacts
 
 Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.17.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Run summaries give each receipt's S3 URI and digest; fetch one with the shared download action or authenticated S3 access.
+
+## Dependency updates
+
+Dependabot (`.github/dependabot.yml`) opens one grouped pull request a week per ecosystem,
+for releases at least seven days old:
+
+| Ecosystem | Directories | Commit prefix |
+|---|---|---|
+| Go modules | Every module in the repository, published or not: the modules `make docs-check` reads | `chore(deps)` |
+| GitHub Actions | The workflows. The owner's own actions skip the cooldown | `ci` |
+
+The configuration names every directory, and
+`tools/test_ci_dependabot.py`, which the change-scope job runs, derives each list from the
+tracked tree: it fails when a module or composite action is missing, or when a
+listed directory holds none. A change that adds one adds its directory there.
+
+A Dependabot pull request runs nothing by itself: the Actions policy refuses every run
+Dependabot starts. That is deliberate: CI runs on self-hosted runners with the repository's
+secrets, and a dependency update is code from outside the repository. The owner's push to its
+branch is what runs CI, since `ci.yml` and `release-notes.yml` admit a pull request Dependabot
+opened once the owner is the actor. A dispatched run on the branch is no substitute: its checks
+can pass on the head commit while the pull request stays blocked. For each one:
+
+1. Review the diff: the requirement and lockfile or `go.sum` changes, and the linked
+   release notes. A new dependency, or a module path that changed, needs more care than a
+   version bump.
+2. Merge `main` into the branch with a signed merge commit and push it. The push runs CI and
+   the commit check on the pull request, as on any of the owner's.
+
+   ```bash
+   gh pr checkout <number> -R ashtonian/pkg
+   git fetch origin main
+   git merge -S --no-edit origin/main
+   git push
+   ```
+
+   When the branch already contains `main`, the merge makes no commit and there is nothing to
+   push: wait for `main` to move, or push an empty signed commit,
+   `git commit --allow-empty -S -m "chore: run CI on the dependency update"`.
+3. Once `Preserve complete validation coverage` passes, merge with a signed merge commit:
+   `gh pr merge <number> --merge --subject "<title> (#<number>)" --body ""`. The push reuses the
+   pull request run's passing jobs as [Reusing a passing run](#reusing-a-passing-run)
+   describes. Dependabot's `chore(deps): …` commits release nothing, as
+   [Commits](CONTRIBUTING.md#commits) describes.
+
+Dependabot stops rebasing a pull request once someone else has pushed to it, so keeping the
+branch current is the owner's from then on. A push of Dependabot's, such as the one
+`@dependabot recreate` makes, runs nothing: repeat step 2. An update to go-ci-actions moves every
+pin of one of its actions together; the release targets then fetch the release tools at the new
+pin.
 
 ## Releases
 
@@ -217,11 +284,10 @@ go-ci-actions' guide covers [the staged merge](https://github.com/ashtonian/go-c
 
 release-please runs with the job's `GITHUB_TOKEN`, as `github-actions[bot]`. To run it as another account, set the `RELEASE_PLEASE_TOKEN` secret and, in the same change, name the account in the `RELEASE_PLEASE_AUTHOR` repository variable, which the checks compare the release PR's commits with. Use a GitHub App's account (`<app-slug>[bot]`), which no one signs in as, rather than a user's. An installation token lasts an hour, so the `release-please` and `release-pr` jobs would mint it from the App's key in place of the secret.
 
-
 ### Module archives
 
 Published modules contain no local replacements, and a module requires released versions of
-the others ([Development](CONTRIBUTING.md#development)). Validate candidate archives with
+the others ([Modules](CONTRIBUTING.md#modules)). Validate candidate archives with
 `make release-check`, or one module's check: `native-release-check` (process, state and
 onepassword), `gowalker-release-check`, `httpx-release-check`, and the standalone builds
 `config-release-check` and `kongprovider-release-check`. Verify public-proxy installation after
@@ -251,6 +317,8 @@ checkout of main or local check can make that request between the merge and the 
 | `release-sums` | `release-please`, whatever its result | Checks the `go.work.sum` of each release commit the push brought or release-please tagged ([Releases](#releases)) |
 | `ci` | `release-please`, `release-sums` | Runs `ci.yml` on the push |
 
+#### The release-pr workflow
+
 Once a push's `release-please` run has completed, whatever it concluded, the `release-pr`
 workflow (`.github/workflows/release-pr.yml`, `on: workflow_run`) opens or rebuilds the
 release PR on main's head ([Merging a release](#merging-a-release)),
@@ -278,6 +346,8 @@ same releases, and release-please fails the second (`DuplicateReleaseError`), sk
 push's `ci`. actionlint does not know the `queue` key yet
 ([rhysd/actionlint#654](https://github.com/rhysd/actionlint/pull/654)):
 `.github/actionlint.yaml` ignores that one message in `release-please.yml` alone.
+
+#### Module proxy settings
 
 Every `ci.yml` run sets `GOPRIVATE` to `github.com/ashtonian/pkg`, the path every module of
 the repository is below. Its jobs therefore fetch the repository's own modules straight from
@@ -310,6 +380,8 @@ sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` o
 besides, and that no workflow reads a commit's subject; `tools/test_ci_job_gates.py` holds
 when each job runs.
 
+#### Troubleshooting
+
 - **The `release-please` run shows `ci` skipped**: the `release-please` or `release-sums`
   job failed. For `release-please`, fix the cause and rerun the run's failed jobs; `ci`
   follows. For `release-sums`, commit the `go.work.sum` lines its log names; the fix's own
@@ -328,3 +400,27 @@ when each job runs.
 - **`fatal: could not read Username for 'https://github.com'`**: anonymous `git` cannot
   fetch the repository, which happens only if it is no longer public. The direct fetch then
   needs git credentials for `https://github.com/ashtonian/pkg` in `ci.yml`'s jobs.
+
+## Tool configuration in the root
+
+Five of the files tracked in the repository root configure a tool. They stay there, and
+this is what fixes each one's place:
+
+- **`.lint-toolchain.lock.json` and `.lint-overlay.json`.** The lint toolchain reads both
+  from the top of the checkout, writes the configuration it composes from them beside
+  them as `.lint-toolchain.generated.json`, which `.gitignore` names, and refuses to run
+  golangci-lint with any other file. They can move only once a toolchain release takes a
+  directory.
+- **`release-please-config.json` and `.release-please-manifest.json`.** The release-please
+  action and the release checks take both paths as arguments, so the names are this
+  repository's to choose. The release tooling finds where each module's changes start
+  from the two files' history, which it reads by path without following a rename. After a
+  move it would see neither file before the commit that moved them, and what that does
+  to a release pull request has not been tried.
+- **`.doccheck.json`.** `make docs-check` passes its path, so nothing outside the
+  repository holds it in the root. It stays so that tool configuration is in one place
+  and not split between the root and a directory.
+
+A directory for them would be a new one, such as `.config/`. Under `.github/` every
+change to them would run every CI job, since `ci.yml` lists `.github/**` as shared, and
+the manifest changes in every release pull request.

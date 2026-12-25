@@ -26,6 +26,8 @@ writing, every write and `SyncRoot` return an error matching
 so does `LockFile`. Reads, digests and validation make no platform-specific
 call. The module is pre-1.0: a minor version may change its API.
 
+## Install
+
 ```bash
 go get github.com/ashtonian/pkg/state
 ```
@@ -63,7 +65,7 @@ func main() {
 prepared
 ```
 
-## Features
+## Usage
 
 ### Write through a directory handle
 
@@ -178,11 +180,9 @@ returns nothing to use: discard `target`.
 
 ## Documentation
 
-| Task | Where |
-|---|---|
-| Every exported identifier, with examples | [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/state) |
+- [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/state): every exported identifier, with examples.
 
-## Limits
+## Configuration
 
 The module has no configuration, environment variables or global state. Each
 call takes its own bounds:

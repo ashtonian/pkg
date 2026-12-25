@@ -20,6 +20,8 @@ Requires Go 1.27 or later, on Linux or macOS; elsewhere `Run` fails with
 `ErrUnsupportedPlatform`. The module is pre-1.0: a minor version may change
 its API.
 
+## Install
+
 ```bash
 go get github.com/ashtonian/pkg/process
 ```
@@ -51,7 +53,7 @@ func main() {
 ready
 ```
 
-## Features
+## Usage
 
 ### Bound a command
 
@@ -122,10 +124,8 @@ if isExit {
 
 ## Documentation
 
-| Task | Where |
-|---|---|
-| Every exported identifier, with examples | [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/process) |
-| Read 1Password through `op` with this supervisor | [onepassword](../onepassword/README.md) |
+- [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/process): every exported identifier, with examples.
+- [onepassword](../onepassword/README.md): read 1Password through `op` with this supervisor.
 
 ## Configuration
 

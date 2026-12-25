@@ -15,6 +15,8 @@ items or single secrets without shelling out to `op` themselves.
 Requires Go 1.27 or later, and Linux or macOS for native use. The module is
 pre-1.0: a minor version may change its API.
 
+## Install
+
 ```bash
 go get github.com/ashtonian/pkg/onepassword
 ```
@@ -54,7 +56,7 @@ func main() {
 example
 ```
 
-## Features
+## Usage
 
 ### Run the real op CLI
 
@@ -138,12 +140,10 @@ incomplete or changed observations fail with their own message.
 
 ## Documentation
 
-| Task | Where |
-|---|---|
-| Every exported identifier, with examples | [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/onepassword) |
-| Run commands with deadlines and output caps | [process](../process/README.md) |
-| `op item` commands | [1Password CLI item reference](https://www.1password.dev/cli/reference/management-commands/item) |
-| `op://` references | [Secret references](https://developer.1password.com/docs/cli/secret-references/) |
+- [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/onepassword): every exported identifier, with examples.
+- [process](../process/README.md): run commands with deadlines and output caps.
+- [1Password CLI item reference](https://www.1password.dev/cli/reference/management-commands/item): `op item` commands.
+- [Secret references](https://developer.1password.com/docs/cli/secret-references/): `op://` references.
 
 ## Configuration
 
