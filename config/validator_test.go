@@ -2,13 +2,16 @@ package config
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/go-playground/validator/v10"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type keysWithoutDiveCfg struct {
@@ -548,4 +551,477 @@ func TestDefaultValidator_CallerMethodPanicsAreTheirs(t *testing.T) {
 	assert.PanicsWithValue(t, "caller method", func() {
 		_, _ = Decode[callerMethodCfg](t.Context(), map[string]any{"value": map[string]any{"n": 1}})
 	})
+}
+
+type paramsLimits struct {
+	Low  int `config:"low"`
+	High int `config:"high" validate:"gtefield=Low"`
+}
+
+type paramsShared struct {
+	Mode string `config:"mode"`
+}
+
+type paramsCfg struct {
+	paramsShared `config:",squash"`
+
+	MinWait time.Duration `config:"min_wait"`
+	MaxWait time.Duration `config:"max_wait" validate:"gtefield=MinWait"`
+
+	Store struct {
+		Type   string `config:"type"`
+		Bucket string `config:"bucket" validate:"required_if=Type s3"`
+		Region string `config:"region" validate:"required_unless=Type local"`
+		Owner  string `config:"owner" validate:"required_with=Bucket Region"`
+		Notes  string `config:"notes" validate:"excluded_with_all=Bucket Region"`
+	} `config:"store"`
+
+	Limits paramsLimits   `config:"limits"`
+	Pools  []paramsLimits `config:"pools" validate:"dive"`
+	Cap    int            `config:"cap" validate:"ltecsfield=Limits.High"`
+	Label  string         `config:"label" validate:"fieldcontains=Mode"`
+	Proxy  string         `config:"proxy" validate:"required_if=Mode 'via proxy'"`
+	Unseen string         `config:"unseen" validate:"eqfield=Missing"`
+
+	Secret  string `config:"secret" sensitive:"true"`
+	Backup  string `config:"backup" validate:"required_if=Secret open"`
+	Mirror  string `config:"mirror" validate:"nefield=Secret"`
+	Contact string `config:"contact" validate:"required_without_all=Secret Mode"`
+}
+
+// A summary names the fields a cross-field rule refers to by key, as it
+// names the field that failed. A rule that compares against a sensitive
+// field's value shows no param.
+func TestValidation_NamesCrossFieldParamsByKey(t *testing.T) {
+	values := map[string]any{
+		"mode":     "via proxy",
+		"min_wait": "2s",
+		"max_wait": "1s",
+		"store":    map[string]any{"type": "s3", "notes": "n", "bucket": "", "region": "", "owner": ""},
+		"limits":   map[string]any{"low": 5, "high": 1},
+		"pools":    []map[string]any{{"low": 3, "high": 2}},
+		"cap":      9,
+		"label":    "plain",
+		"unseen":   "x",
+		"secret":   "open",
+		"mirror":   "open",
+		"backup":   "",
+		"contact":  "",
+		"proxy":    "",
+	}
+	_, err := Load[paramsCfg](t.Context(), WithDefaults(values))
+	require.Error(t, err)
+	for _, want := range []string{
+		"max_wait(gtefield=min_wait)",
+		"store.bucket(required_if=store.type s3)",
+		"store.region(required_unless=store.type local)",
+		"limits.high(gtefield=limits.low)",
+		"pools[0].high(gtefield=pools[0].low)",
+		"cap(ltecsfield=limits.high)",
+		"label(fieldcontains=mode)",
+		"proxy(required_if=mode 'via proxy')",
+		"unseen(eqfield=Missing)",
+		"backup(required_if)",
+		"mirror(nefield=secret)",
+	} {
+		assert.Contains(t, err.Error(), want)
+	}
+	assert.NotContains(t, err.Error(), "open")
+}
+
+// Lists of fields name every field by key.
+func TestValidation_NamesFieldListParamsByKey(t *testing.T) {
+	values := map[string]any{"store": map[string]any{"bucket": "b", "region": "r", "notes": "n"}}
+	_, err := Load[paramsCfg](t.Context(), WithDefaults(values), WithPostLoad(func(_ context.Context, c *paramsCfg) error {
+		c.Mode, c.Secret, c.Contact = "", "", ""
+		return nil
+	}))
+	require.Error(t, err)
+	for _, want := range []string{
+		"store.owner(required_with=store.bucket store.region)",
+		"store.notes(excluded_with_all=store.bucket store.region)",
+		"contact(required_without_all=secret mode)",
+	} {
+		assert.Contains(t, err.Error(), want)
+	}
+}
+
+type rootSection struct {
+	Port int `config:"port" validate:"min=1"`
+}
+
+// unnamedRoot has no type name, so the validator's namespaces for it start
+// at the field: DB.Port, not unnamedRoot.DB.Port.
+type unnamedRoot = struct {
+	Port    int          `config:"port"`
+	Min     int          `config:"min"`
+	Max     int          `config:"max" validate:"gtefield=Min"`
+	DB      rootSection  `config:"db"`
+	Section *diveSection `config:"section"`
+}
+
+// genericRoot's type name holds its type argument's: genericRoot[time.Duration].
+type genericRoot[T any] struct {
+	Value T           `config:"value"`
+	Port  int         `config:"port"`
+	DB    rootSection `config:"db"`
+}
+
+// A failure is named by its own key under a root type of any name: one with
+// none, and a generic one whose name holds a qualified type argument. A
+// root field sharing the failed field's name is not the one named.
+func TestValidation_NamesFieldsUnderAnyRootTypeName(t *testing.T) {
+	_, err := Load[unnamedRoot](t.Context(), WithDefaults(map[string]any{
+		"port": 5, "min": 3, "max": 1, "db": map[string]any{"port": 0},
+	}))
+	require.ErrorIs(t, err, ErrValidation)
+	assert.Contains(t, err.Error(), "configuration validation failed: max(gtefield=min), db.port(min=1)")
+
+	_, err = Load[genericRoot[time.Duration]](t.Context(), WithDefaults(map[string]any{
+		"port": 5, "db": map[string]any{"port": 0},
+	}))
+	require.ErrorIs(t, err, ErrValidation)
+	assert.Contains(t, err.Error(), "configuration validation failed: db.port(min=1)")
+
+	_, err = Load[unnamedRoot](t.Context(), WithDefaults(map[string]any{
+		"max": 1, "db": map[string]any{"port": 1}, "section": map[string]any{"count": 1},
+	}))
+	require.ErrorIs(t, err, ErrSchema)
+	assert.Contains(t, err.Error(), "does not apply to its field at section.count: dive error!")
+}
+
+// selfPointer points at itself: its chain of pointers ends nowhere.
+type selfPointer *selfPointer
+
+type cycNode struct {
+	Name     string              `config:"name"`
+	Next     *cycNode            `config:"next"`
+	Prev     *cycNode            `config:"prev"`
+	Children map[string]*cycNode `config:"children" validate:"dive"`
+}
+
+type cycSection struct {
+	Port int         `config:"port"`
+	Back *cycSection `config:"back"`
+}
+
+type cycCfg struct {
+	Name    string      `config:"name"`
+	Section *cycSection `config:"section"`
+	Self    selfPointer `config:"-"`
+	Any     any         `config:"-"`
+	Chain   *cycNode    `config:"-"`
+	Tree    *cycNode    `config:"-"`
+	Parent  *cycCfg     `config:"-"`
+	Valued  cycValuer   `config:"-"`
+}
+
+// cycValuer is validated as the node it returns.
+type cycValuer struct{ node *cycNode }
+
+func (v cycValuer) ValidatorValue() any { return v.node }
+
+// A value holding a cycle on a path the default validator walks would keep
+// it walking forever — spinning on a pointer that holds its own address,
+// or recursing through a struct graph until the stack overflows and the
+// process dies. The load refuses it with ErrValidation, naming the field
+// where the cycle closes and the field it leads back to, and never the
+// value.
+func TestValidation_RefusesAValueHoldingACycle(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*cycCfg)
+		want string
+	}{
+		{"pointer holding its own address", func(c *cycCfg) {
+			var p selfPointer
+			p = &p
+			c.Self = p
+		}, "Self holds a cycle back to Self"},
+		{"interface holding a pointer to itself", func(c *cycCfg) {
+			var a any
+			a = &a
+			c.Any = a
+		}, "Any holds a cycle back to Any"},
+		{"doubly linked structs", func(c *cycCfg) {
+			a, b := &cycNode{Name: "a"}, &cycNode{Name: "b"}
+			a.Next, b.Prev = b, a
+			c.Chain = a
+		}, "Chain.next.prev holds a cycle back to Chain"},
+		{"map entry under a dive", func(c *cycCfg) {
+			n := &cycNode{Name: "root"}
+			n.Children = map[string]*cycNode{"self": n}
+			c.Tree = n
+		}, "Tree.children[self] holds a cycle back to Tree"},
+		{"keyed section", func(c *cycCfg) {
+			c.Section = &cycSection{Port: 1}
+			c.Section.Back = c.Section
+		}, "section.back holds a cycle back to section"},
+		{"the config itself", func(c *cycCfg) { c.Parent = c }, "Parent holds a cycle back to $"},
+		{"a validator value", func(c *cycCfg) {
+			n := &cycNode{Name: "v"}
+			n.Next = n
+			c.Valued = cycValuer{node: n}
+		}, "Valued.next holds a cycle back to Valued"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load[cycCfg](t.Context(), WithPostLoad(func(_ context.Context, c *cycCfg) error {
+				tc.set(c)
+				return nil
+			}))
+			require.ErrorIs(t, err, ErrValidation)
+			require.NotErrorIs(t, err, ErrSchema)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.NotContains(t, err.Error(), "0x", "no address is shown")
+		})
+	}
+}
+
+type cycUnwalkedCfg struct {
+	Name     string     `config:"name"`
+	Skipped  *cycNode   `config:"-" validate:"-"`
+	NoStruct *cycNode   `config:"-" validate:"nostructlevel"`
+	Only     *cycNode   `config:"-" validate:"structonly"`
+	List     []*cycNode `config:"-"`
+	hidden   *cycNode
+}
+
+type cycSharedCfg struct {
+	Name  string     `config:"name"`
+	A     *cycNode   `config:"-"`
+	B     *cycNode   `config:"-"`
+	Nodes []*cycNode `config:"-" validate:"dive"`
+}
+
+// A cycle the validator never walks into is not refused: behind
+// validate:"-", nostructlevel or structonly, in a collection without a
+// dive, or in an unexported field. Nor is a value that reaches one struct
+// along several paths without returning to it.
+func TestValidation_LoadsWhatTheValidatorNeverWalksInACycle(t *testing.T) {
+	looped := func() *cycNode {
+		n := &cycNode{Name: "n"}
+		n.Next = n
+		return n
+	}
+	_, err := Load[cycUnwalkedCfg](t.Context(), WithPostLoad(func(_ context.Context, c *cycUnwalkedCfg) error {
+		c.Skipped, c.NoStruct, c.Only, c.List, c.hidden = looped(), looped(), looped(), []*cycNode{looped()}, looped()
+		return nil
+	}))
+	require.NoError(t, err)
+
+	_, err = Load[cycSharedCfg](t.Context(), WithPostLoad(func(_ context.Context, c *cycSharedCfg) error {
+		// A diamond: two paths from top to bottom, every node reached
+		// through two fields and both list entries.
+		bottom := &cycNode{Name: "bottom"}
+		mid := &cycNode{Name: "mid", Next: bottom, Prev: bottom}
+		top := &cycNode{Name: "top", Next: mid, Prev: mid, Children: map[string]*cycNode{"a": mid, "b": bottom}}
+		c.A, c.B, c.Nodes = top, top, []*cycNode{top, top}
+		return nil
+	}))
+	require.NoError(t, err)
+}
+
+type cycPanickyValuer struct{ N int }
+
+func (cycPanickyValuer) ValidatorValue() any { panic("caller valuer") }
+
+type cycPanickyCfg struct {
+	Value cycPanickyValuer `config:"value"`
+}
+
+// A panic raised by the caller's ValidatorValue is the caller's.
+func TestValidation_ValuerPanicIsTheCallers(t *testing.T) {
+	assert.PanicsWithValue(t, "caller valuer", func() {
+		_, _ = Load[cycPanickyCfg](t.Context())
+	})
+}
+
+type cycAnyCfg struct {
+	Name  string `config:"name"`
+	Extra any    `config:"-"`
+}
+
+// A config whose only path to a cycle is an interface is walked, and a self
+// pointer a hook puts there refused.
+func TestValidation_RefusesACycleInAnInterface(t *testing.T) {
+	_, err := Load[cycAnyCfg](t.Context(), WithPostLoad(func(_ context.Context, c *cycAnyCfg) error {
+		var a any
+		a = &a
+		c.Extra = a
+		return nil
+	}))
+	require.ErrorIs(t, err, ErrValidation)
+	assert.Contains(t, err.Error(), "Extra holds a cycle back to Extra")
+}
+
+func TestWithPostLoad_RunsAndMutates(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: hello\n")
+
+	cfg, err := Load[configtest.PostLoadConfig](t.Context(),
+		WithRequiredFile(path),
+		WithPostLoad(func(_ context.Context, c *configtest.PostLoadConfig) error {
+			c.Derived = strings.ToUpper(c.Raw)
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Derived != "HELLO" {
+		t.Errorf("Derived = %q, want %q", cfg.Derived, "HELLO")
+	}
+}
+
+// The hook must run BEFORE validation, otherwise a field only the hook can
+// populate can never satisfy validate:"required". This is the ordering the
+// whole option exists for.
+func TestWithPostLoad_RunsBeforeValidation(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: hello\n")
+
+	// Without the hook, Derived is empty and validation must fail.
+	_, err := Load[configtest.PostLoadConfig](t.Context(), WithRequiredFile(path))
+	if err == nil {
+		t.Fatal("expected validation to fail with Derived unset")
+	} else if !errors.Is(err, ErrValidation) {
+		t.Fatalf("expected ErrValidation, got: %v", err)
+	}
+
+	// With the hook, Derived is populated by the time the validator sees it.
+	_, err = Load[configtest.PostLoadConfig](t.Context(),
+		WithRequiredFile(path),
+		WithPostLoad(func(_ context.Context, c *configtest.PostLoadConfig) error {
+			c.Derived = c.Raw
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// Secrets are injected before the hook, so a hook may derive from a resolved
+// secret value.
+func TestWithPostLoad_RunsAfterSecrets(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: hello\n")
+
+	cfg, err := Load[configtest.PostLoadConfig](t.Context(),
+		WithRequiredFile(path),
+		WithSecretPopulator(func(_ context.Context, target any) error {
+			target.(*configtest.PostLoadConfig).Secret = "resolved"
+			return nil
+		}),
+		WithPostLoad(func(_ context.Context, c *configtest.PostLoadConfig) error {
+			if c.Secret != "resolved" {
+				err := fmt.Errorf("hook ran before secrets: Secret = %q", c.Secret)
+				return err
+			}
+			c.Derived = c.Secret + "-derived"
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Derived != "resolved-derived" {
+		t.Errorf("Derived = %q, want %q", cfg.Derived, "resolved-derived")
+	}
+}
+
+func TestWithPostLoad_ErrorAbortsLoad(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: hello\n")
+	sentinel := errors.New("derivation blew up")
+
+	_, err := Load[configtest.PostLoadConfig](t.Context(),
+		WithRequiredFile(path),
+		WithPostLoad(func(_ context.Context, _ *configtest.PostLoadConfig) error { return sentinel }),
+	)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !errors.Is(err, ErrPostLoad) {
+		t.Errorf("expected ErrPostLoad, got: %v", err)
+	}
+	msg := err.Error()
+	sentinelMsg := sentinel.Error()
+	if !strings.Contains(msg, sentinelMsg) {
+		t.Errorf("error should carry the hook's message, got: %v", err)
+	}
+}
+
+func TestWithPostLoad_MultipleHooksRunInOrder(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: a\n")
+
+	cfg, err := Load[configtest.PostLoadConfig](t.Context(),
+		WithRequiredFile(path),
+		WithPostLoad(func(_ context.Context, c *configtest.PostLoadConfig) error { c.Derived = c.Raw + "1"; return nil }),
+		WithPostLoad(func(_ context.Context, c *configtest.PostLoadConfig) error { c.Derived += "2"; return nil }),
+		WithPostLoad(func(_ context.Context, c *configtest.PostLoadConfig) error { c.Derived += "3"; return nil }),
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Derived != "a123" {
+		t.Errorf("Derived = %q, want %q (hooks must run in registration order)", cfg.Derived, "a123")
+	}
+}
+
+func TestWithPostLoad_FirstErrorStopsTheChain(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: a\n")
+	var ran []string
+
+	_, err := Load[configtest.PostLoadConfig](t.Context(),
+		WithRequiredFile(path),
+		WithPostLoad(func(_ context.Context, _ *configtest.PostLoadConfig) error { ran = append(ran, "first"); return nil }),
+		WithPostLoad(func(_ context.Context, _ *configtest.PostLoadConfig) error {
+			ran = append(ran, "second")
+			err := errors.New("stop here")
+			return err
+		}),
+		WithPostLoad(func(_ context.Context, _ *configtest.PostLoadConfig) error { ran = append(ran, "third"); return nil }),
+	)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if len(ran) != 2 || ran[0] != "first" || ran[1] != "second" {
+		t.Errorf("ran = %v, want [first second] — the third hook must not run", ran)
+	}
+}
+
+// A hook typed for one struct handed to a load of another is caller error, but
+// it must surface as a described error rather than a panic.
+func TestWithPostLoad_TypeMismatchIsAnError(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: a\n")
+
+	_, err := Load[configtest.PostLoadConfig](t.Context(),
+		WithRequiredFile(path),
+		WithPostLoad(func(_ context.Context, _ *configtest.ListenConfig) error { return nil }),
+	)
+	if err == nil {
+		t.Fatal("expected an error for a mistyped hook")
+	}
+	if !errors.Is(err, ErrPostLoad) {
+		t.Errorf("expected ErrPostLoad, got: %v", err)
+	}
+}
+
+func TestWithPostLoad_ReceivesCallerContext(t *testing.T) {
+	path := configtest.WriteYAML(t, "raw: a\n")
+	type ctxKey struct{}
+	ctx := context.WithValue(t.Context(), ctxKey{}, "carried")
+
+	_, err := Load[configtest.PostLoadConfig](ctx,
+		WithRequiredFile(path),
+		WithPostLoad(func(hookCtx context.Context, c *configtest.PostLoadConfig) error {
+			got := hookCtx.Value(ctxKey{})
+			if got != "carried" {
+				err := fmt.Errorf("hook ctx value = %v, want %q", got, "carried")
+				return err
+			}
+			c.Derived = "ok"
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 }

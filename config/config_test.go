@@ -4,12 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestMain(m *testing.M) {
+	err := configtest.ClearEnv("APP")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "clearing the environment:", err)
+		os.Exit(1)
+	}
+	m.Run()
+}
 
 // mapPopulator returns a SecretPopulator that walks `secret:"key"` tags on
 // target's exported fields and assigns string values from the supplied map.
@@ -1220,3 +1232,236 @@ func TestGetConfig_MapFieldsStillWorkFromEnv(t *testing.T) {
 // --- ConfigError / i18n Integration Tests ---
 
 // --- Helper ---
+
+type looseConfig struct {
+	A any            `config:"a"`
+	B any            `config:"b"`
+	M map[string]int `config:"m"`
+}
+
+// A map a source holds under two keys merges as two maps: a higher source, or
+// a dotted default, that sets a key of one leaves the other as it was.
+func TestMerge_AMapHeldTwiceIsTwoMaps(t *testing.T) {
+	shared := map[string]any{"x": 1}
+	held := map[string]any{"a": shared, "b": shared}
+	setA := WithOverrideProvider(configtest.MapSource{"a": map[string]any{"x": 2}}, nil)
+	for name, opts := range map[string][]Option{
+		"provider":         {WithBaseProvider(configtest.MapSource(held), nil), setA},
+		"WithDefaults":     {WithDefaults(held), setA},
+		"a dotted default": {WithDefaults(map[string]any{"a": shared, "b": shared, "a.x": 2})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Load[looseConfig](t.Context(), opts...)
+			require.NoError(t, err)
+			assert.Equal(t, looseConfig{A: map[string]any{"x": 2}, B: map[string]any{"x": 1}}, *got)
+			assert.Equal(t, map[string]any{"x": 1}, shared)
+		})
+	}
+}
+
+// A provider may return one map on every read. A load neither changes it nor
+// hands any of it to the config, so changing a loaded config leaves the next
+// load as the first.
+func TestMerge_ConfigSharesNothingWithItsSource(t *testing.T) {
+	source := func() configtest.MapSource {
+		data := configtest.MapSource{
+			"a": map[string]any{"hosts": []string{"h1"}, "list": []any{map[string]any{"k": 1}}},
+			"b": &[]string{"p1"},
+		}
+		return data
+	}
+	data := source()
+	opts := []Option{
+		WithBaseProvider(data, nil),
+		WithOverrideProvider(configtest.MapSource{"a": map[string]any{"added": true}}, nil),
+	}
+	first, err := Load[looseConfig](t.Context(), opts...)
+	require.NoError(t, err)
+	a := first.A.(map[string]any)
+	assert.Equal(t, true, a["added"])
+	a["hosts"].([]string)[0] = "changed"
+	a["list"].([]any)[0].(map[string]any)["k"] = "changed"
+	(*first.B.(*[]string))[0] = "changed"
+
+	assert.Equal(t, source(), data)
+	second, err := Load[looseConfig](t.Context(), opts...)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"hosts": []string{"h1"}, "list": []any{map[string]any{"k": 1}}, "added": true}, second.A)
+}
+
+// A source's nil map is a map a higher source sets keys of.
+func TestMerge_OverANilMap(t *testing.T) {
+	unset := map[string]any(nil)
+	got, err := Load[looseConfig](t.Context(),
+		WithBaseProvider(configtest.MapSource{"a": unset, "b": unset, "m": unset}, nil),
+		WithOverrideProvider(configtest.MapSource{"a": map[string]any{"k": 1}, "m": map[string]any{"k": 1}}, nil))
+	require.NoError(t, err)
+	assert.Equal(t, looseConfig{A: map[string]any{"k": 1}, B: unset, M: map[string]int{"k": 1}}, *got)
+}
+
+// A Validatable's Validate runs after the validator, on the config the
+// post-load hooks produced; its error is ErrValidation with it as the cause.
+func TestValidation_RootValidate(t *testing.T) {
+	load := func(opts ...Option) error {
+		_, err := Load[configtest.RangeConfig](t.Context(), opts...)
+		return err
+	}
+	err := load(WithDefaults(map[string]any{"min": 5, "max": 1}))
+	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorIs(t, err, configtest.ErrMinMax)
+	assert.Contains(t, err.Error(), "min must not exceed max")
+
+	// The tag validator reports first.
+	err = load(WithDefaults(map[string]any{"min": -1, "max": -5}))
+	require.ErrorIs(t, err, ErrValidation)
+	require.NotErrorIs(t, err, configtest.ErrMinMax)
+
+	// Post-load normalization happens before Validate.
+	err = load(WithDefaults(map[string]any{"min": 5, "max": 1}), WithPostLoad(func(_ context.Context, c *configtest.RangeConfig) error {
+		c.Max = c.Min
+		return nil
+	}))
+	require.NoError(t, err)
+
+	// A custom validator replaces the tag rules, not Validate; skipping
+	// validation skips both.
+	err = load(WithDefaults(map[string]any{"min": 5, "max": 1}), WithValidator(nopValidator{}))
+	require.ErrorIs(t, err, configtest.ErrMinMax)
+	require.NoError(t, load(WithDefaults(map[string]any{"min": 5, "max": 1}), WithSkipValidation()))
+}
+
+type nopValidator struct{}
+
+func (nopValidator) Struct(any) error { return nil }
+
+func TestNewMapProvider(t *testing.T) {
+	type cfg struct {
+		DB struct {
+			Host string `config:"host"`
+			Port int    `config:"port"`
+		} `config:"db"`
+	}
+	rows := map[string]any{"db.host": "a", "db.port": 1}
+	var seen context.Context
+	src, err := NewMapProvider(func(ctx context.Context) (map[string]any, error) {
+		seen = ctx
+		return rows, nil
+	}, ".")
+	require.NoError(t, err)
+
+	type key struct{}
+	ctx := context.WithValue(t.Context(), key{}, "load")
+	got, err := Load[cfg](ctx, WithBaseProvider(src, nil))
+	require.NoError(t, err)
+	assert.Equal(t, "a", got.DB.Host)
+	assert.Equal(t, "load", seen.Value(key{}), "read sees the load's context")
+
+	rows["db.host"] = "b" // read afresh on every load
+	got, err = Load[cfg](t.Context(), WithBaseProvider(src, nil))
+	require.NoError(t, err)
+	assert.Equal(t, "b", got.DB.Host)
+
+	for _, bad := range []map[string]any{
+		{"db": "x", "db.host": "y"},
+		{"db.": "x"},
+		{"db..host": "x"},
+		{"db": "x", "db-x": "y", "db.host": "z"},
+	} {
+		p, providerErr := NewMapProvider(func(context.Context) (map[string]any, error) { return bad, nil }, ".")
+		require.NoError(t, providerErr)
+		_, providerErr = Load[cfg](t.Context(), WithBaseProvider(p, nil), WithAllowUnknownKeys())
+		require.ErrorIs(t, providerErr, ErrSource, "%v", bad)
+	}
+
+	nested, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+		entries := map[string]any{"db": map[string]any{"port": 5}}
+		return entries, nil
+	}, "")
+	require.NoError(t, err)
+	got, err = Load[cfg](t.Context(), WithBaseProvider(nested, nil))
+	require.NoError(t, err)
+	assert.Equal(t, 5, got.DB.Port)
+
+	empty, err := NewMapProvider(func(context.Context) (map[string]any, error) { return nil, nil }, ".")
+	require.NoError(t, err)
+	_, err = Load[cfg](t.Context(), WithBaseProvider(empty, nil))
+	require.NoError(t, err)
+
+	failing, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+		storeDownErr := errors.New("store down")
+		return nil, storeDownErr
+	}, ".")
+	require.NoError(t, err)
+	_, err = Load[cfg](t.Context(), WithBaseProvider(failing, nil))
+	require.ErrorIs(t, err, ErrSource)
+	assert.Contains(t, err.Error(), "store down")
+
+	_, err = NewMapProvider(nil, ".")
+	require.Error(t, err)
+	_, err = NewMapProvider(func(context.Context) (map[string]any, error) { return nil, nil }, "/")
+	require.Error(t, err)
+}
+
+// What read returns is copied: a load cannot change the caller's map.
+func TestNewMapProvider_CopiesWhatReadReturns(t *testing.T) {
+	tags := []any{"a"}
+	src, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+		tagses := map[string]any{"tags": tags}
+		return tagses, nil
+	}, "")
+	require.NoError(t, err)
+	m, err := src.ReadContext(t.Context())
+	require.NoError(t, err)
+	m["tags"].([]any)[0] = "changed"
+	assert.Equal(t, "a", tags[0])
+	_, err = src.ReadBytes()
+	require.Error(t, err)
+}
+
+// WithDefaults owns what it was given: mutable data reached through structs,
+// arrays and pointers is copied, not only maps and slices.
+func TestWithDefaults_SnapshotsNestedData(t *testing.T) {
+	type block struct {
+		Names []string `config:"names"`
+	}
+	type cfg struct {
+		Block block    `config:"block"`
+		Ptr   *block   `config:"ptr"`
+		Arr   [1][]int `config:"arr"`
+	}
+	names := []string{"original"}
+	ptrNames := []string{"original"}
+	arr := [1][]int{{1}}
+	opt := WithDefaults(map[string]any{
+		"block": block{Names: names},
+		"ptr":   &block{Names: ptrNames},
+		"arr":   arr,
+	})
+	names[0], ptrNames[0], arr[0][0] = "changed", "changed", 2
+
+	got, err := Load[cfg](t.Context(), opt, WithSkipValidation())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"original"}, got.Block.Names)
+	require.NotNil(t, got.Ptr)
+	assert.Equal(t, []string{"original"}, got.Ptr.Names)
+	assert.Equal(t, [1][]int{{1}}, got.Arr)
+}
+
+// Map keys are copied too: a pointer key's target changed by the caller
+// afterwards does not reach a load.
+func TestWithDefaults_CopiesMapKeys(t *testing.T) {
+	type key struct{ Label string }
+	type cfg struct {
+		Values map[*key]string `config:"values"`
+	}
+	k := &key{Label: "original"}
+	opt := WithDefaults(map[string]any{"values": map[*key]string{k: "value"}})
+	k.Label = "changed"
+	got, err := Load[cfg](t.Context(), opt, WithSkipValidation())
+	require.NoError(t, err)
+	require.Len(t, got.Values, 1)
+	for copied := range got.Values {
+		assert.Equal(t, "original", copied.Label)
+		assert.NotSame(t, k, copied)
+	}
+}

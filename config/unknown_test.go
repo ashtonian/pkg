@@ -1,21 +1,24 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
+	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/ashtonian/pkg/config/internal/configtest"
-	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // customDecoded decodes itself from {raw: n}, a key no field of it has.
@@ -673,4 +676,584 @@ func TestUnknownKeys_VariableIndexingAList(t *testing.T) {
 			}
 		})
 	}
+}
+
+type unknownSection struct {
+	Host string `config:"host"`
+	Port int    `config:"port"`
+}
+
+type openSection struct {
+	Name string         `config:"name"`
+	Rest map[string]any `config:",remain"`
+}
+
+type unknownEntriesConfig struct {
+	Port    int            `config:"port" default:"1"`
+	Section unknownSection `config:"section"`
+	Extra   any            `config:"extra"`
+	Open    openSection    `config:"open"`
+	Item    customDecoded  `config:"item"`
+	Items   []struct {
+		Port int `config:"port"`
+	} `config:"items"`
+}
+
+// unknownReport is a WithUnknownEntries report recording what it receives
+// in got, and failing with err.
+func unknownReport(got *[]UnknownKey, err error) SourceOption {
+	report := WithUnknownEntries(func(_ context.Context, keys []UnknownKey) error {
+		*got = keys
+		return err
+	})
+	return report
+}
+
+// Keys a source under WithUnknownEntries sets that no field reads go to its
+// report and the load goes on: a removed field's stored row, and a key
+// inside a stored section's value. The snapshot lists them as input the
+// load accepted. The same keys in a file fail the load.
+func TestUnknownEntries_ReportsTheSourcesUnknownKeys(t *testing.T) {
+	var reported []UnknownKey
+	entries := map[string]any{"prot": 8, "section": map[string]any{"host": "h", "hots": "x"}}
+	snap, err := LoadSnapshot[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries), unknownReport(&reported, nil)))
+	require.NoError(t, err)
+	assert.Equal(t, unknownSection{Host: "h"}, snap.Config.Section)
+	want := []UnknownKey{{Key: "prot", Suggestion: "port"}, {Key: "section.hots", Suggestion: "section.host"}}
+	assert.Equal(t, want, reported)
+	require.NotNil(t, snap.UnknownKeys)
+	assert.Equal(t, want, snap.UnknownKeys.Keys)
+
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	configtest.WriteFile(t, file, "prot: 8\nsection: {host: h, hots: x}\n")
+	_, err = Load[unknownEntriesConfig](t.Context(), WithFile(file))
+	var unknown *UnknownKeysError
+	require.ErrorAs(t, err, &unknown)
+	assert.Equal(t, want, unknown.Keys)
+
+	reported = nil
+	_, err = Load[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries), WithUnknownEntries(nil)))
+	require.NoError(t, err, "a nil report accepts them silently")
+}
+
+// What decoding accepts is not unknown, so nothing is reported: a key
+// beneath an interface, one a remain field collects, and the keys a
+// self-decoding value reads itself, which reach it untouched.
+func TestUnknownEntries_ReportsOnlyWhatDecodingLeavesUnused(t *testing.T) {
+	var reported []UnknownKey
+	got, err := Load[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(map[string]any{
+		"extra.anything": 1,
+		"open.future":    2,
+		"item":           map[string]any{"raw": 42},
+	}), unknownReport(&reported, nil)))
+	require.NoError(t, err)
+	assert.Nil(t, reported)
+	assert.Equal(t, map[string]any{"anything": 1}, got.Extra)
+	assert.Equal(t, map[string]any{"future": 2}, got.Open.Rest)
+	assert.Equal(t, 42, got.Item.Value)
+}
+
+// A report's error fails the load with ErrValidation, the error kept.
+func TestUnknownEntries_ReportErrorFailsTheLoad(t *testing.T) {
+	stale := errors.New("stale rows")
+	var reported []UnknownKey
+	_, err := Load[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(map[string]any{"prot": 8}), unknownReport(&reported, stale)))
+	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorIs(t, err, stale)
+	assert.Equal(t, []UnknownKey{{Key: "prot", Suggestion: "port"}}, reported)
+}
+
+// A key the merge holds is claimed only when every source that set any
+// part of it claims its unknown keys, a source set over included, and no
+// default is there; the highest of those reports it. Otherwise it is the
+// load's and fails it: a claim never hides the same key in another source,
+// beneath it or above it.
+func TestUnknownEntries_AKeyIsClaimedOnlyWhenEverySetterClaims(t *testing.T) {
+	var lower, higher []UnknownKey
+	_, err := Load[unknownEntriesConfig](t.Context(),
+		WithBaseProvider(configtest.MapSource{"prot": 1, "legacy": map[string]any{"a": 1}}, nil, unknownReport(&lower, nil)),
+		WithOverrideEntries(configtest.ReadEntries(map[string]any{"prot": 2, "legacy": map[string]any{"b": 1}}), unknownReport(&higher, nil)))
+	require.NoError(t, err)
+	assert.Nil(t, lower)
+	assert.Equal(t, []UnknownKey{{Key: "legacy"}, {Key: "prot", Suggestion: "port"}}, higher)
+
+	lower, higher = nil, nil
+	_, err = Load[unknownEntriesConfig](t.Context(),
+		WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"a": 1}}, nil, unknownReport(&lower, nil)),
+		WithOverrideProvider(configtest.MapSource{"legacy": map[string]any{"b": 1}}, nil, unknownReport(&higher, nil)))
+	require.NoError(t, err)
+	assert.Nil(t, lower)
+	assert.Equal(t, []UnknownKey{{Key: "legacy"}}, higher)
+
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	configtest.WriteFile(t, file, "port: 5\nbogus: 1\n")
+	var reported []UnknownKey
+	claiming := func(data configtest.MapSource) Option {
+		claiming := WithOverrideProvider(data, nil, unknownReport(&reported, nil))
+		return claiming
+	}
+	for name, opts := range map[string][]Option{
+		"a lower file sets it": {WithFile(file), claiming(configtest.MapSource{"bogus": 2})},
+		"a lower source sets it": {
+			WithBaseProvider(configtest.MapSource{"prot": 1}, nil),
+			claiming(configtest.MapSource{"prot": 2}),
+		},
+		"a higher source sets it": {
+			WithBaseProvider(configtest.MapSource{"prot": 1}, nil, unknownReport(&reported, nil)),
+			WithOverrideProvider(configtest.MapSource{"prot": 2}, nil),
+		},
+		"a higher source sets a key of the section": {
+			WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"a": 1}}, nil, unknownReport(&reported, nil)),
+			WithOverrideProvider(configtest.MapSource{"legacy": map[string]any{"b": 1}}, nil),
+		},
+		"a lower source sets a key of the section": {
+			WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"b": 1}}, nil),
+			claiming(configtest.MapSource{"legacy": map[string]any{"a": 1}}),
+		},
+		"a default sets a key of the section": {
+			WithDefaults(map[string]any{"legacy.b": 1}),
+			claiming(configtest.MapSource{"legacy": map[string]any{"a": 1}}),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reported = nil
+			_, loadErr := Load[unknownEntriesConfig](t.Context(), opts...)
+			var unknown *UnknownKeysError
+			require.ErrorAs(t, loadErr, &unknown, "the load's, which fails on it")
+			assert.Nil(t, reported)
+		})
+	}
+
+	// A lower source's entry naming the key never merges, but it set the
+	// key: the load's handler receives it, and the claiming source does not.
+	reported = nil
+	var loadWide []UnknownKey
+	_, err = Load[unknownEntriesConfig](t.Context(),
+		WithBaseEntries(configtest.ReadEntries(map[string]any{"bogus": 1})), claiming(configtest.MapSource{"bogus": 2}),
+		WithUnknownKeys(func(_ context.Context, u *UnknownKeysError) error { loadWide = u.Keys; return nil }))
+	require.NoError(t, err)
+	assert.Nil(t, reported)
+	assert.Equal(t, []UnknownKey{{Key: "bogus"}}, loadWide)
+}
+
+// With WithInvalidEntries on the same source, the keys inside a withheld
+// entry's value go to this source's report too, and the load's handler
+// sees none of them.
+func TestUnknownEntries_WithInvalidEntriesReportsWithheldKeysToTheSource(t *testing.T) {
+	var reported []UnknownKey
+	var rejected []KeyError
+	loadWide := false
+	_, err := Load[unknownEntriesConfig](t.Context(),
+		WithOverrideProvider(configtest.MapSource{
+			"items":   []any{map[string]any{"port": "bad", "future": true}},
+			"section": map[string]any{"host": "h", "hots": "x"},
+		}, nil, unknownReport(&reported, nil), WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
+			rejected = entries
+			return nil
+		})),
+		WithUnknownKeys(func(context.Context, *UnknownKeysError) error { loadWide = true; return nil }))
+	require.NoError(t, err)
+	require.Len(t, rejected, 1)
+	assert.Equal(t, "items", rejected[0].Key)
+	assert.Equal(t, []UnknownKey{{Key: "items[0].future"}, {Key: "section.hots", Suggestion: "section.host"}}, reported)
+	assert.False(t, loadWide)
+}
+
+type claimServeCfg struct {
+	ListenAddr string `config:"listen_addr"`
+	DB         struct {
+		Host string `config:"host"`
+	} `config:"db"`
+	Pools map[string]struct {
+		Size int `config:"size"`
+	} `config:"pools"`
+}
+
+type claimWorkerCfg struct {
+	QueueURL string `config:"queue_url"`
+	DB       struct {
+		Host string `config:"host"`
+		Pool int    `config:"pool"`
+	} `config:"db"`
+	Brokers map[string]struct {
+		URL string `config:"url"`
+	} `config:"brokers"`
+	Pools struct {
+		Primary struct {
+			Size    int    `config:"size"`
+			Timeout string `config:"timeout"`
+		} `config:"primary"`
+	} `config:"pools"`
+}
+
+type claimAuditCfg struct {
+	Sink string `config:"sink"`
+}
+
+// A load claims the keys a sibling's config reads from a file they share:
+// a key the loaded type has no field for, one beneath a section both read,
+// a section only the sibling reads, and one beneath a section the two
+// declare as a struct and a map. What neither reads still fails the load.
+func TestWithKeysOf_ClaimsASiblingsKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shared.yaml")
+	shared := `listen_addr: ":8080"
+queue_url: amqp://queue
+db:
+  host: db.internal
+  pool: 4
+brokers:
+  primary:
+    url: tcp://broker
+pools:
+  primary:
+    size: 2
+    timeout: 5s
+sink: stdout
+`
+	require.NoError(t, os.WriteFile(path, []byte(shared), 0o600))
+	for _, tt := range []struct {
+		name   string
+		claims []Option
+		want   []string
+	}{
+		{
+			name: "no claim reports every key the loaded type does not read",
+			want: []string{"brokers", "db.pool", `pools["primary"].timeout`, "queue_url", "sink"},
+		},
+		{
+			name:   "the sibling's keys, sections and differently shaped sections are claimed",
+			claims: []Option{WithKeysOf[claimWorkerCfg]()},
+			want:   []string{"sink"},
+		},
+		{
+			name:   "calls accumulate",
+			claims: []Option{WithKeysOf[claimWorkerCfg](), WithKeysOf[claimAuditCfg]()},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append([]Option{WithFile(path)}, tt.claims...)
+			got, err := Load[claimServeCfg](t.Context(), opts...)
+			if len(tt.want) == 0 {
+				require.NoError(t, err)
+				assert.Equal(t, ":8080", got.ListenAddr)
+				assert.Equal(t, 2, got.Pools["primary"].Size)
+				return
+			}
+			require.ErrorIs(t, err, ErrValidation)
+			var unknown *UnknownKeysError
+			require.ErrorAs(t, err, &unknown)
+			var keys []string
+			for _, k := range unknown.Keys {
+				keys = append(keys, k.Key)
+			}
+			assert.Equal(t, tt.want, keys)
+		})
+	}
+}
+
+// A key neither type reads stays in the report, with its suggestion from the
+// loaded type, while the sibling's keys beside it are claimed.
+func TestWithKeysOf_KeepsAMisspellingNeitherReads(t *testing.T) {
+	var reported []UnknownKey
+	report := WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
+		reported = unknown.Keys
+		return nil
+	})
+	provider := WithBaseProvider(configtest.MapSource{
+		"listen_adr": ":8080",
+		"queue_url":  "amqp://queue",
+		"db":         map[string]any{"hots": "typo", "pool": 4},
+	}, nil)
+	_, err := Load[claimServeCfg](t.Context(), provider, report, WithKeysOf[claimWorkerCfg]())
+	require.NoError(t, err)
+	assert.Equal(t, []UnknownKey{
+		{Key: "db.hots", Suggestion: "db.host"},
+		{Key: "listen_adr", Suggestion: "listen_addr"},
+	}, reported)
+}
+
+// An entry naming a key only the sibling reads is dropped from its source,
+// so it neither fails the load nor reaches the source's unknown-entries
+// report; one neither reads still does.
+func TestWithKeysOf_ClaimsEntries(t *testing.T) {
+	var reported []string
+	entries := WithOverrideEntries(func(context.Context) (map[string]any, error) {
+		rows := map[string]any{"listen_addr": ":9090", "queue_url": "amqp://queue", "brokers.primary.url": "tcp://broker", "sinkk": "stdout"}
+		return rows, nil
+	}, WithUnknownEntries(func(_ context.Context, unknown []UnknownKey) error {
+		reported = nil
+		for _, k := range unknown {
+			reported = append(reported, k.Key)
+		}
+		return nil
+	}))
+
+	got, err := Load[claimServeCfg](t.Context(), entries, WithKeysOf[claimWorkerCfg]())
+	require.NoError(t, err)
+	assert.Equal(t, ":9090", got.ListenAddr)
+	assert.Equal(t, []string{"sinkk"}, reported)
+
+	_, err = Load[claimServeCfg](t.Context(), entries)
+	require.NoError(t, err)
+	slices.Sort(reported)
+	assert.Equal(t, []string{`brokers.primary.url`, "queue_url", "sinkk"}, reported)
+}
+
+// A claimed type a load would refuse fails every load that claims it, before
+// any source is read.
+func TestWithKeysOf_RefusedType(t *testing.T) {
+	type misspelt struct {
+		Port int `config:"port" defualt:"8080"`
+	}
+	_, err := Load[claimServeCfg](t.Context(), WithKeysOf[misspelt]())
+	require.ErrorIs(t, err, ErrSchema)
+	assert.Contains(t, err.Error(), "claiming the keys of config.misspelt")
+
+	_, err = Load[claimServeCfg](t.Context(), WithKeysOf[int]())
+	require.ErrorIs(t, err, ErrSchema)
+}
+
+func TestUnknownInput_AdjacentTranspositions(t *testing.T) {
+	type mail struct {
+		From string `config:"from"`
+		Port int    `config:"port"`
+		Host string `config:"host"`
+	}
+	type cfg struct {
+		Mail mail `config:"mail"`
+	}
+	_, err := Decode[cfg](t.Context(), map[string]any{"mail": map[string]any{"prot": 25, "hots": "localhost"}})
+	var unknown *UnknownKeysError
+	require.ErrorAs(t, err, &unknown)
+	assert.Equal(t, []UnknownKey{{Key: "mail.hots", Suggestion: "mail.host"}, {Key: "mail.prot", Suggestion: "mail.port"}}, unknown.Keys)
+	_, err = Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string {
+		values := []string{"APP_MAIL_HOTS=localhost", "APP_MAIL_PROT=25"}
+		return values
+	}), WithUnknownKeys(func(_ context.Context, report *UnknownKeysError) error {
+		assert.Equal(t, []UnknownKey{{Key: "APP_MAIL_HOTS", Suggestion: "APP_MAIL_HOST"}, {Key: "APP_MAIL_PROT", Suggestion: "APP_MAIL_PORT"}}, report.Variables)
+		return nil
+	}))
+	require.NoError(t, err)
+}
+
+func TestUnknownInput_ReferencedVariables(t *testing.T) {
+	type ref struct {
+		Name string `config:"name" envref:"true"`
+	}
+	type cfg struct {
+		PasswordEnv string   `config:"password_env" envref:"true"`
+		Names       []string `config:"names" envref:"true"`
+		Items       []ref    `config:"items"`
+	}
+	var report *UnknownKeysError
+	got, err := Decode[cfg](t.Context(), map[string]any{"password_env": "APP_PASSWORD", "names": []string{"APP_FIRST", "APP_SECOND"}, "items": []any{map[string]any{"name": "APP_ITEM"}}},
+		WithEnvPrefix("APP"), WithEnviron(func() []string {
+			values := []string{"APP_PASSWORD=s", "APP_FIRST=a", "APP_SECOND=b", "APP_ITEM=c", "APP_TYPO=x"}
+			return values
+		}),
+		WithUnknownKeys(func(_ context.Context, u *UnknownKeysError) error { report = u; return nil }))
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "APP_PASSWORD", got.PasswordEnv)
+	require.NotNil(t, report)
+	assert.Equal(t, []UnknownKey{{Key: "APP_TYPO"}}, report.Variables)
+}
+
+func TestUnknownInput_ClaimsAndEffectiveReferences(t *testing.T) {
+	type ref struct {
+		Name string `config:"name" envref:"true"`
+	}
+	type cfg struct {
+		Name string         `config:"name" envref:"true" default:"APP_DEFAULT" env:"ref"`
+		Refs map[string]ref `config:"refs"`
+	}
+	var report *UnknownKeysError
+	opts := []Option{WithEnvPrefix("APP"), WithKnownVariables("APP_KNOWN"), WithVariableFilter(func(name string) bool {
+		claimed := strings.HasPrefix(name, "APP_EXTERNAL_")
+		return claimed
+	}),
+		WithEnviron(func() []string {
+			values := []string{"ref=APP_REPLACED", "APP_DEFAULT=secret", "APP_REPLACED=secret", "APP_MAP=secret", "APP_KNOWN=secret", "APP_EXTERNAL_ONE=secret", "APP_WRONG=secret"}
+			return values
+		}),
+		WithUnknownKeys(func(_ context.Context, u *UnknownKeysError) error { report = u; return nil })}
+	got, err := Decode[cfg](t.Context(), map[string]any{"refs": map[string]any{"a": map[string]any{"name": "APP_MAP"}}, "wrong_key": "secret"}, opts...)
+	require.NoError(t, err)
+	assert.Equal(t, "APP_REPLACED", got.Name, "env:ref retains its alternate-name meaning")
+	require.NotNil(t, report)
+	assert.Equal(t, []UnknownKey{{Key: "wrong_key"}}, report.Keys)
+	var names []string
+	for _, v := range report.Variables {
+		names = append(names, v.Key)
+	}
+	assert.Equal(t, []string{"APP_DEFAULT", "APP_WRONG"}, names)
+	assert.NotContains(t, report.Error(), "secret")
+}
+
+func TestUnknownInput_InvalidReferencesAreSchemaErrors(t *testing.T) {
+	_, err := FieldsChecked[struct {
+		Value int `config:"value" envref:"true"`
+	}]()
+	require.ErrorIs(t, err, ErrSchema)
+	_, err = FieldsChecked[struct {
+		Value string `config:"value" envref:"yes"`
+	}]()
+	require.ErrorIs(t, err, ErrSchema)
+	_, err = FieldsChecked[struct {
+		Ignored int `config:"-" envref:"true"`
+	}]()
+	require.NoError(t, err)
+}
+
+// A claimed variable is in no diagnostic: neither the error a load without a
+// handler fails with nor the log of one whose handler accepts the rest.
+func TestUnknownInput_ClaimsFilterDiagnostics(t *testing.T) {
+	type cfg struct {
+		Reference string `config:"reference" envref:"true" default:"APP_SECRET"`
+	}
+	for _, handler := range []bool{false, true} {
+		var out bytes.Buffer
+		opts := []Option{
+			WithEnvPrefix("APP"),
+			WithEnviron(func() []string {
+				values := []string{"APP_SECRET=hidden", "APP_KNOWN=hidden", "APP_EXTERNAL=hidden", "APP_TYPO=hidden"}
+				return values
+			}),
+			WithKnownVariables("APP_KNOWN"),
+			WithVariableFilter(func(name string) bool {
+				claimed := name == "APP_EXTERNAL"
+				return claimed
+			}),
+			WithLogger(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))),
+		}
+		if handler {
+			opts = append(opts, WithAllowUnknownKeys())
+		}
+		_, err := Load[cfg](t.Context(), opts...)
+		diagnostics := out.String()
+		if handler {
+			require.NoError(t, err)
+		} else {
+			assert.NotContains(t, diagnostics, "APP_TYPO", "the error names it, so the log does not")
+			require.ErrorIs(t, err, ErrValidation)
+			diagnostics += err.Error()
+		}
+		assert.Contains(t, diagnostics, "APP_TYPO")
+		for _, name := range []string{"APP_SECRET", "APP_KNOWN", "APP_EXTERNAL", "hidden"} {
+			assert.NotContains(t, diagnostics, name, "handler=%v", handler)
+		}
+	}
+}
+
+type ownExtensionCfg struct {
+	Port   int    `config:"port"`
+	Tenant string `config:"x-tenant" alias:"x-org"`
+}
+
+type aliasExtensionCfg struct {
+	Port   int    `config:"port"`
+	Tenant string `config:"tenant" alias:"X-Tenant"`
+}
+
+type remainExtensionCfg struct {
+	Port int            `config:"port"`
+	Rest map[string]int `config:",remain"`
+}
+
+// A top-level x- key is the file's own: the holder of an anchor loads
+// without a field, and no report names it.
+func TestExtensionKeys_HoldAnchors(t *testing.T) {
+	const body = "x-db: &db\n  host: db.example.com\n  port: 1\nprimary: *db\nreplica:\n  <<: *db\n  port: 2\nx-owner.team: ops\nx-empty:\n"
+	path := configtest.WriteYAML(t, body)
+	var reported []UnknownKey
+	report := WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
+		reported = append(reported, unknown.Keys...)
+		return nil
+	})
+	want := yamlConfig{Port: 8080, Primary: yamlDatabase{Host: "db.example.com", Port: 1}, Replica: yamlDatabase{Host: "db.example.com", Port: 2}}
+	for name, opts := range map[string][]Option{"strict": nil, "reporting": {report}} {
+		t.Run(name, func(t *testing.T) {
+			snap, err := LoadSnapshot[yamlConfig](t.Context(), append(opts, WithRequiredFile(path))...)
+			require.NoError(t, err)
+			assert.Equal(t, want, *snap.Config)
+			assert.Nil(t, snap.UnknownKeys)
+		})
+	}
+	assert.Empty(t, reported)
+}
+
+func TestExtensionKeys_StayUnknown(t *testing.T) {
+	key := func(k, suggestion string) []UnknownKey {
+		keys := []UnknownKey{{Key: k, Suggestion: suggestion}}
+		return keys
+	}
+	load := func(data map[string]any) func(context.Context) error {
+		run := func(ctx context.Context) error {
+			_, err := Decode[yamlConfig](ctx, data)
+			return err
+		}
+		return run
+	}
+	for name, tc := range map[string]struct {
+		load func(context.Context) error
+		want []UnknownKey
+	}{
+		"below the top level": {load(map[string]any{"primary": map[string]any{"x-host": "a"}}), key("primary.x-host", "")},
+		"in upper case":       {load(map[string]any{"X-Db": 1}), key("X-Db", "")},
+		"without the dash":    {load(map[string]any{"xdb": 1}), key("xdb", "")},
+		"misspelling a field": {func(ctx context.Context) error {
+			_, err := Decode[ownExtensionCfg](ctx, map[string]any{"x-tenent": "a"})
+			return err
+		}, key("x-tenent", "x-tenant")},
+		"beside an alias": {func(ctx context.Context) error {
+			_, err := Decode[aliasExtensionCfg](ctx, map[string]any{"x-tenent": "a"})
+			return err
+		}, key("x-tenent", "")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := tc.load(t.Context())
+			require.ErrorIs(t, err, ErrValidation)
+			var unknown *UnknownKeysError
+			require.ErrorAs(t, err, &unknown)
+			assert.Equal(t, tc.want, unknown.Keys)
+		})
+	}
+}
+
+// A field whose key begins with x- is a setting, and a remain field takes
+// every key it did.
+func TestExtensionKeys_FieldsWin(t *testing.T) {
+	own, err := Decode[ownExtensionCfg](t.Context(), map[string]any{"x-tenant": "a"})
+	require.NoError(t, err)
+	assert.Equal(t, "a", own.Tenant)
+	aliased, err := Decode[aliasExtensionCfg](t.Context(), map[string]any{"x-tenant": "a"})
+	require.NoError(t, err)
+	assert.Equal(t, "a", aliased.Tenant)
+	rest, err := Decode[remainExtensionCfg](t.Context(), map[string]any{"x-db": 1})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"x-db": 1}, rest.Rest)
+}
+
+// An entry source's x- entries are dropped before any report, one whose key
+// does not parse is refused as before, and an x- key is no setting to check.
+func TestExtensionKeys_Entries(t *testing.T) {
+	load := func(entries map[string]any) (*yamlConfig, []UnknownKey, error) {
+		var reported []UnknownKey
+		report := WithUnknownEntries(func(_ context.Context, unknown []UnknownKey) error {
+			reported = append(reported, unknown...)
+			return nil
+		})
+		cfg, err := Load[yamlConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries), report))
+		return cfg, reported, err
+	}
+	cfg, reported, err := load(map[string]any{"port": 1, "x-db": 1, "x-db.host": "a", "legacy": 1})
+	require.NoError(t, err)
+	assert.Equal(t, 1, cfg.Port)
+	assert.Equal(t, []UnknownKey{{Key: "legacy"}}, reported)
+
+	_, _, err = load(map[string]any{"x-db[": 1})
+	require.Error(t, err)
+
+	err = CheckKey[yamlConfig](t.Context(), "x-db", 1)
+	require.ErrorIs(t, err, ErrKey)
 }
