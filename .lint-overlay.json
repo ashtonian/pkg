@@ -30,6 +30,21 @@
             "source": "^\\s*if key != key \\{$"
           },
           {
+            "path": "^gowalker/walk\\.go$",
+            "linters": [
+              "gocritic"
+            ],
+            "text": "^dupArg:",
+            "source": "^\\s*if !key\\.Comparable\\(\\) \\|\\| !key\\.Equal\\(key\\) \\{$"
+          },
+          {
+            "path": "^gowalker/.*_test\\.go$",
+            "linters": [
+              "staticcheck"
+            ],
+            "text": "^SA5008:"
+          },
+          {
             "path": "^config/internal/input/decode_errors\\.go$",
             "linters": [
               "errorlint"

@@ -24,7 +24,7 @@ type secretBox[T any] struct {
 
 // secretType is an unnamed struct whose field's tag holds the marker, after
 // characters reflect escapes when it prints the tag.
-var secretType = reflect.StructOf([]reflect.StructField{
+var secretType = reflect.StructOf([]reflect.StructField{ //nolint:gochecknoglobals // immutable fixture
 	{Name: "Password", Type: reflect.TypeFor[string](), Tag: `json:"password" default:"a\"b\\ SECRET-MARKER"`},
 })
 

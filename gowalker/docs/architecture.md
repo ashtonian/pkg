@@ -123,7 +123,7 @@ one of the given interfaces. Here, “atomic” describes traversal, not synchro
 or a database transaction. Raw type relationships remain available, and still
 count toward compilation limits.
 
-Each node also records its JSON map-key rule when it is built (`json_key.go`):
+Each node also records its JSON map-key rule when it is built (`json.go`):
 whether `encoding/json` refuses the type as a key, reads and writes it by its
 string or integer kind, or needs its own round trip, for text methods, floats,
 pointers and `any`. The rule depends on the type alone, not the engine, and
@@ -248,9 +248,9 @@ holds.
 
 The root is one package because it is one engine: a compiled description of a
 type, and the code that reads it. `shape.go`, `schema.go`, `engine.go`,
-`access.go`, `write.go`, `route.go`, `tags.go`, `json_key.go` and
-`json_methods.go` each use another's unexported names, and the walks, the type
-cache and the tag spelling check read the unexported fields of `Engine`,
+`access.go`, `write.go`, `route.go`, `tags.go` and `json.go` each use
+another's unexported names, and the walks, the type cache and the tag
+spelling check read the unexported fields of `Engine`,
 `Schema`, `Shape` and `Field` directly. A package line between any of them
 would turn those reads into exported fields or accessor calls on the paths the
 [benchmarks](performance.md) measure. [`path`](api.md#paths) is the one part
