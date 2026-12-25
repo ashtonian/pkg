@@ -1,9 +1,10 @@
 # httpx/metrics
 
-Ready-made metrics hooks for [httpx](../README.md) clients. Each lives in
-its own Go module, so a program pulls only the metrics library it uses; the
-core module depends on none of them. `CountingHook`, `LatencyHook` and
-`MultiHook` are built into the core.
+Package `metrics` holds the hook an [httpx](../README.md) client reports
+to, `metrics.Hook`, with `metrics.CountingHook`, `metrics.LatencyHook` and
+`metrics.MultiHook` built in. The ready-made hooks below it each live in
+their own Go module, so a program pulls only the metrics library it uses;
+the core module depends on none of them.
 
 | Module | Metrics system | Upstream library |
 |---|---|---|

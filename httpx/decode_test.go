@@ -6,17 +6,21 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ashtonian/pkg/httpx/internal/httpbody"
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
 )
 
 // fixedResponse is a client whose every response has status, Content-Type
 // and body; sent counts requests.
 func fixedResponse(status int, contentType, body string, sent *atomic.Int32) *http.Client {
-	response := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+	response := &http.Client{Transport: httpxtest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if sent != nil {
 			sent.Add(1)
 		}
@@ -131,7 +135,7 @@ func TestTypedHelpersFinishTheBody(t *testing.T) {
 			if tt.readErr != nil {
 				source.err = tt.readErr
 			}
-			client := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+			client := &http.Client{Transport: httpxtest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				response := &http.Response{StatusCode: tt.status, Header: http.Header{"Content-Type": {tt.contentType}}, Body: source, Request: r}
 				return response, nil
 			})}
@@ -291,7 +295,7 @@ func TestDecodeKeepsTheResponseWhenTheBodyFails(t *testing.T) {
 	const prefix = `{"name":`
 	respond := func(status int, contentType string) (*http.Client, *brokenBody) {
 		body := &brokenBody{prefix: strings.NewReader(prefix), err: io.ErrUnexpectedEOF}
-		client := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+		client := &http.Client{Transport: httpxtest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 			h := http.Header{"Content-Type": {contentType}, "X-Request-Id": {"example-42"}}
 			response := &http.Response{StatusCode: status, Header: h, Body: body, Request: r}
 			return response, nil
@@ -353,8 +357,10 @@ func TestDecodeKeepsTheResponseWhenTheBodyFails(t *testing.T) {
 // recordingCodec records the type it was asked to decode into.
 type recordingCodec struct{ target reflect.Type }
 
-func (*recordingCodec) ContentType() string            { return "application/x-recording" }
-func (*recordingCodec) Encode(any) ([]byte, error)     { return nil, nil }
+func (*recordingCodec) ContentType() string { return "application/x-recording" }
+
+func (*recordingCodec) Encode(any) ([]byte, error) { return nil, nil }
+
 func (c *recordingCodec) Decode(_ []byte, v any) error { c.target = reflect.TypeOf(v); return nil }
 
 func TestReadAtMost(t *testing.T) {
@@ -389,8 +395,28 @@ func TestReadAtMost(t *testing.T) {
 
 func TestReadAtMostReportsReadFailure(t *testing.T) {
 	broken := errors.New("connection reset")
-	_, err := ReadAtMost(io.MultiReader(strings.NewReader("{"), errReader{broken}), 10)
+	_, err := ReadAtMost(io.MultiReader(strings.NewReader("{"), httpbody.ErrReader{Err: broken}), 10)
 	if !errors.Is(err, broken) {
 		t.Fatalf("err = %v, want the read error, not a short success", err)
+	}
+}
+
+// The largest decode budget keeps every byte.
+func TestDecodeAcceptsTheLargestBudget(t *testing.T) {
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(`"payload"`))}
+	var out string
+	err := DecodeResponse(resp, JSON, &out, WithMaxResponseBytes(math.MaxInt64))
+	if err != nil || out != "payload" {
+		t.Errorf("DecodeResponse = (%q, %v)", out, err)
+	}
+}
+
+type itemPtr *named
+
+// A defined pointer type decodes like the pointer it names.
+func TestDecodeIntoDefinedPointer(t *testing.T) {
+	got, err := decodeInto[itemPtr](JSON, []byte(`{"name":"ok"}`))
+	if err != nil || got == nil || got.Name != "ok" {
+		t.Fatalf("decodeInto[itemPtr] = (%v, %v)", got, err)
 	}
 }

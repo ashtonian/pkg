@@ -5,12 +5,23 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/compress"
+	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
+	"github.com/ashtonian/pkg/httpx/limit"
+	"github.com/ashtonian/pkg/httpx/logging"
+	"github.com/ashtonian/pkg/httpx/metrics"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 )
 
 // NewClient creates a new http.Client with the configured transport stack.
 //
-// The stack order is fixed (see [NewClient]'s build order below), independent
-// of the order options are passed. Every enabled layer validates its
+// The stack order is fixed, independent of the order options are passed; the
+// package documentation lists it. Every enabled layer validates its
 // configuration. Repeated options for the same layer apply their nested options
 // in call order. Positional arguments such as the cache store or limiter size
 // use the last value supplied. The first invalid layer's error is returned, wrapping
@@ -19,9 +30,9 @@ import (
 // Example:
 //
 //	client, err := httpx.NewClient(
-//	    httpx.WithBaseTransport(httpx.WithHTTP2()),
+//	    httpx.WithBaseTransport(transport.WithHTTP2()),
 //	    httpx.WithCompression(),
-//	    httpx.WithRetry(httpx.WithMaxAttempts(3)),
+//	    httpx.WithRetry(retry.WithMaxAttempts(3)),
 //	    httpx.WithCircuitBreaker(),
 //	)
 func NewClient(opts ...Option) (*http.Client, error) {
@@ -35,6 +46,11 @@ func NewClient(opts ...Option) (*http.Client, error) {
 	return client, err
 }
 
+// ErrInvalidConfig is wrapped by every construction-time validation failure:
+// those NewClient and NewStandard return, and those of every layer package's
+// constructors.
+var ErrInvalidConfig = cfgerr.ErrInvalid
+
 // Option configures a client.
 type Option func(*clientConfig)
 
@@ -47,25 +63,25 @@ type clientConfig struct {
 	jar          http.CookieJar
 
 	// Transport stack configuration
-	baseOpts        []BaseOption
-	compressionOpts []CompressionOption
-	cacheStore      CacheStore
-	cacheOpts       []CacheOption
-	retryOpts       []RetryOption
-	metricsHook     MetricsHook
-	loggingHook     LoggingHook
-	loggingOpts     []LoggingOption
+	baseOpts        []transport.Option
+	compressionOpts []compress.Option
+	cacheStore      cache.Store
+	cacheOpts       []cache.Option
+	retryOpts       []retry.Option
+	metricsHook     metrics.Hook
+	loggingHook     logging.Hook
+	loggingOpts     []logging.Option
 	limiterMax      int
-	limiterOpts     []LimiterOption
+	limiterOpts     []limit.ConcurrencyOption
 	rateLimitRPS    float64
 	rateLimitBurst  int
-	rateLimitOpts   []RateLimitOption
-	circuitOpts     []CircuitOption
+	rateLimitOpts   []limit.RateOption
+	circuitOpts     []breaker.Option
 	hedgingDelay    time.Duration
-	hedgingOpts     []HedgingOption
-	budget          *RetryBudget
-	authBindings    []AuthBinding
-	tokenBindings   []TokenBinding
+	hedgingOpts     []retry.HedgingOption
+	budget          *retry.Budget
+	authBindings    []auth.Binding
+	tokenBindings   []auth.TokenBinding
 	lifecycle       *Lifecycle
 	lifecycleSet    bool // true when WithLifecycle() was applied, even with nil
 
@@ -90,26 +106,26 @@ type clientLayer struct {
 
 func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	if cfg.timeoutSet && cfg.timeout < 0 {
-		err = invalidConfig("WithTimeout must be >= 0, got %s", cfg.timeout)
+		err = cfgerr.Invalid("WithTimeout must be >= 0, got %s", cfg.timeout)
 		return nil, err
 	}
 	if cfg.lifecycleSet && cfg.lifecycle == nil {
-		err = invalidConfig("WithLifecycle requires a non-nil lifecycle")
+		err = cfgerr.Invalid("WithLifecycle requires a non-nil lifecycle")
 		return nil, err
 	}
 	if cfg.budget != nil && !cfg.useRetry && !cfg.useHedging {
-		err = invalidConfig("WithBudget bounds retries and hedges: it needs WithRetry or WithHedging")
+		err = cfgerr.Invalid("WithBudget bounds retries and hedges: it needs WithRetry or WithHedging")
 		return nil, err
 	}
 
 	owner := &buildOwner{}
 	defer owner.stopOnError(&err)
-	transport, err := cfg.baseTransport()
+	stack, err := cfg.baseTransport()
 	if err != nil {
 		return nil, err
 	}
 	if !cfg.transportSet {
-		owner.ownBase(transport)
+		owner.ownBase(stack)
 	}
 
 	// Layers are listed innermost to outermost:
@@ -120,68 +136,68 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	// the breaker is innermost so it tracks each attempt's outcome, and the
 	// limiter and rate limit sit inside retry and hedging so a retried or
 	// hedged attempt spends a slot and a token like the first — but outside
-	// the breaker, so a local rejection (ErrRateLimited, ErrLimiterTimeout)
+	// the breaker, so a local rejection (limit.ErrRateLimited, limit.ErrAcquireTimeout)
 	// never counts as an origin failure. Neither error is retried: a retry
-	// beyond the budget fails with it, or waits under WithWait.
+	// beyond the budget fails with it, or waits under limit.WithWait.
 	// The cache sits outside all of that, so a hit needs no slot or token
 	// and is served even while the breaker is open (stale-if-error included),
 	// while its refreshes take the protected path below it. Auth is outside
 	// the cache so the cache partitions by the credential the request
 	// actually carries, whatever header an API key provider sends it in.
 	// A client-level metrics hook also receives every layer's own events. A
-	// hook passed to one layer (WithRetryHook, WithCacheHook, WithCircuitHook,
-	// WithLimiterHook, WithRateLimitHook, WithHedgingHook) is applied after
+	// hook passed to one layer (retry.WithHook, cache.WithHook, breaker.WithHook,
+	// limit.WithConcurrencyHook, limit.WithRateHook, retry.WithHedgingHook) is applied after
 	// it and takes precedence there.
 	retryOpts, cacheOpts := cfg.retryOpts, cfg.cacheOpts
 	circuitOpts, limiterOpts := cfg.circuitOpts, cfg.limiterOpts
 	rateLimitOpts, hedgingOpts := cfg.rateLimitOpts, cfg.hedgingOpts
 	if cfg.useMetrics && cfg.metricsHook != nil {
-		retryOpts = append([]RetryOption{WithRetryHook(cfg.metricsHook)}, retryOpts...)
-		cacheOpts = append([]CacheOption{WithCacheHook(cfg.metricsHook)}, cacheOpts...)
-		circuitOpts = append([]CircuitOption{WithCircuitHook(cfg.metricsHook)}, circuitOpts...)
-		limiterOpts = append([]LimiterOption{WithLimiterHook(cfg.metricsHook)}, limiterOpts...)
-		rateLimitOpts = append([]RateLimitOption{WithRateLimitHook(cfg.metricsHook)}, rateLimitOpts...)
-		hedgingOpts = append([]HedgingOption{WithHedgingHook(cfg.metricsHook)}, hedgingOpts...)
+		retryOpts = append([]retry.Option{retry.WithHook(cfg.metricsHook)}, retryOpts...)
+		cacheOpts = append([]cache.Option{cache.WithHook(cfg.metricsHook)}, cacheOpts...)
+		circuitOpts = append([]breaker.Option{breaker.WithHook(cfg.metricsHook)}, circuitOpts...)
+		limiterOpts = append([]limit.ConcurrencyOption{limit.WithConcurrencyHook(cfg.metricsHook)}, limiterOpts...)
+		rateLimitOpts = append([]limit.RateOption{limit.WithRateHook(cfg.metricsHook)}, rateLimitOpts...)
+		hedgingOpts = append([]retry.HedgingOption{retry.WithHedgingHook(cfg.metricsHook)}, hedgingOpts...)
 	}
 	// A client-level budget is shared by retries and hedges; a budget passed
-	// to one layer (WithRetryBudget, WithHedgingBudget) takes precedence
+	// to one layer (retry.WithBudget, retry.WithHedgingBudget) takes precedence
 	// there.
 	if cfg.budget != nil {
-		retryOpts = append([]RetryOption{WithRetryBudget(cfg.budget)}, retryOpts...)
-		hedgingOpts = append([]HedgingOption{WithHedgingBudget(cfg.budget)}, hedgingOpts...)
+		retryOpts = append([]retry.Option{retry.WithBudget(cfg.budget)}, retryOpts...)
+		hedgingOpts = append([]retry.HedgingOption{retry.WithHedgingBudget(cfg.budget)}, hedgingOpts...)
 	}
 	var keyHeaders []string
 	for _, binding := range cfg.authBindings {
-		keyHeaders = append(keyHeaders, apiKeyHeaders(binding.Provider)...)
+		keyHeaders = append(keyHeaders, auth.APIKeyHeaders(binding.Provider)...)
 	}
-	cacheOpts = slices.Concat(cacheOpts, []CacheOption{WithCacheIdentityHeaders(keyHeaders...)})
+	cacheOpts = slices.Concat(cacheOpts, []cache.Option{cache.WithIdentityHeaders(keyHeaders...)})
 	layers := []clientLayer{
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewCompressionTransport(rt, cfg.compressionOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(compress.New(rt, cfg.compressionOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"circuit breaker", cfg.useCircuitBreaker, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewCircuitTransport(rt, circuitOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(breaker.New(rt, circuitOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"limiter", cfg.useLimiter, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewLimiterTransport(rt, cfg.limiterMax, limiterOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(limit.NewConcurrency(rt, cfg.limiterMax, limiterOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"rate limit", cfg.useRateLimit, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewRateLimitTransport(rt, cfg.rateLimitRPS, cfg.rateLimitBurst, rateLimitOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(limit.NewRate(rt, cfg.rateLimitRPS, cfg.rateLimitBurst, rateLimitOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"retry", cfg.useRetry, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewRetryTransport(rt, retryOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(retry.New(rt, retryOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"hedging", cfg.useHedging, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewHedgingTransport(rt, cfg.hedgingDelay, hedgingOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(retry.NewHedging(rt, cfg.hedgingDelay, hedgingOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"cache", cfg.useCache, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			cacheTransport, cacheErr := NewCacheTransport(rt, cfg.cacheStore, cacheOpts...)
+			cacheTransport, cacheErr := cache.New(rt, cfg.cacheStore, cacheOpts...)
 			if cacheErr != nil {
 				return nil, cacheErr
 			}
@@ -189,19 +205,19 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			return cacheTransport, nil
 		}},
 		{"token auth", len(cfg.tokenBindings) > 0, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewTokenTransport(rt, cfg.tokenBindings...))
+			roundTripper, asRoundTripperErr := asRoundTripper(auth.NewTokenTransport(rt, cfg.tokenBindings...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"auth", len(cfg.authBindings) > 0, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewAuthTransport(rt, cfg.authBindings...))
+			roundTripper, asRoundTripperErr := asRoundTripper(auth.New(rt, cfg.authBindings...))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"metrics", cfg.useMetrics, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewMetricsTransport(rt, cfg.metricsHook))
+			roundTripper, asRoundTripperErr := asRoundTripper(metrics.New(rt, cfg.metricsHook))
 			return roundTripper, asRoundTripperErr
 		}},
 		{"logging", cfg.useLogging, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			roundTripper, asRoundTripperErr := asRoundTripper(NewLoggingTransport(rt, cfg.loggingHook, cfg.loggingOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(logging.New(rt, cfg.loggingHook, cfg.loggingOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
 	}
@@ -209,12 +225,12 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		if !l.enabled {
 			continue
 		}
-		next, err := l.wrap(transport)
+		next, err := l.wrap(stack)
 		if err != nil {
 			err = fmt.Errorf("httpx: %s: %w", l.name, err)
 			return nil, err
 		}
-		transport = next
+		stack = next
 	}
 	finishErr := owner.finish(cfg.lifecycle)
 	if finishErr != nil {
@@ -228,7 +244,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 
 	client := &http.Client{
 		CheckRedirect: CheckQueryRedirect,
-		Transport:     transport,
+		Transport:     stack,
 		Timeout:       timeout,
 		Jar:           cfg.jar,
 	}
@@ -237,21 +253,17 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 
 func (cfg *clientConfig) baseTransport() (http.RoundTripper, error) {
 	if cfg.transportSet {
-		base := defaultBaseConfig()
-		for _, opt := range cfg.baseOpts {
-			opt(base)
-		}
-		if base.egressSet {
-			err := invalidConfig("WithEgressPolicy cannot be combined with WithTransport; construct the guarded base explicitly")
+		if transport.HasEgressPolicy(cfg.baseOpts...) {
+			err := cfgerr.Invalid("WithEgressPolicy cannot be combined with WithTransport; construct the guarded base explicitly")
 			return nil, err
 		}
-		if isNil(cfg.transport) {
-			err := invalidConfig("WithTransport requires a non-nil transport")
+		if cfgerr.IsNil(cfg.transport) {
+			err := cfgerr.Invalid("WithTransport requires a non-nil transport")
 			return nil, err
 		}
 		return cfg.transport, nil
 	}
-	t, err := NewBaseTransport(cfg.baseOpts...)
+	t, err := transport.New(cfg.baseOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +290,7 @@ func WithTransport(t http.RoundTripper) Option {
 }
 
 // WithBaseTransport configures the base http.Transport.
-func WithBaseTransport(opts ...BaseOption) Option {
+func WithBaseTransport(opts ...transport.Option) Option {
 	option := func(cfg *clientConfig) {
 		cfg.baseOpts = append(cfg.baseOpts, opts...)
 	}
@@ -287,7 +299,7 @@ func WithBaseTransport(opts ...BaseOption) Option {
 
 // WithCompression enables response compression negotiation and lazy decoding.
 // It does not compress request bodies.
-func WithCompression(opts ...CompressionOption) Option {
+func WithCompression(opts ...compress.Option) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useCompression = true
 		cfg.compressionOpts = append(cfg.compressionOpts, opts...)
@@ -295,10 +307,10 @@ func WithCompression(opts ...CompressionOption) Option {
 	return option
 }
 
-// WithCache enables the RFC 9111 private cache (see CacheTransport). A nil
-// store uses a default NewMemoryCache. The client owns the cache: pass
+// WithCache enables the RFC 9111 private cache (see cache.Transport). A nil
+// store uses a default cache.NewMemory. The client owns the cache: pass
 // WithLifecycle to stop its background revalidations at shutdown.
-func WithCache(store CacheStore, opts ...CacheOption) Option {
+func WithCache(store cache.Store, opts ...cache.Option) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useCache = true
 		cfg.cacheStore = store
@@ -308,7 +320,7 @@ func WithCache(store CacheStore, opts ...CacheOption) Option {
 }
 
 // WithRetry enables retry with exponential backoff.
-func WithRetry(opts ...RetryOption) Option {
+func WithRetry(opts ...retry.Option) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useRetry = true
 		cfg.retryOpts = append(cfg.retryOpts, opts...)
@@ -319,17 +331,17 @@ func WithRetry(opts ...RetryOption) Option {
 // WithBudget makes the client's retries and hedges spend from one budget,
 // so together they add at most the budget's ratio to what the caller sends
 // each origin. It needs WithRetry or WithHedging. A nil budget is none.
-func WithBudget(budget *RetryBudget) Option {
+func WithBudget(budget *retry.Budget) Option {
 	option := func(cfg *clientConfig) {
 		cfg.budget = budget
 	}
 	return option
 }
 
-// WithMetrics adds a MetricsTransport that reports each request to hook, and
+// WithMetrics adds a metrics.Transport that reports each request to hook, and
 // hands hook to every other layer the client builds, so it receives their
 // events too.
-func WithMetrics(hook MetricsHook) Option {
+func WithMetrics(hook metrics.Hook) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useMetrics = true
 		cfg.metricsHook = hook
@@ -338,7 +350,7 @@ func WithMetrics(hook MetricsHook) Option {
 }
 
 // WithLogging enables request/response logging.
-func WithLogging(hook LoggingHook, opts ...LoggingOption) Option {
+func WithLogging(hook logging.Hook, opts ...logging.Option) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useLogging = true
 		cfg.loggingHook = hook
@@ -347,8 +359,8 @@ func WithLogging(hook LoggingHook, opts ...LoggingOption) Option {
 	return option
 }
 
-// WithLimiter enables concurrency limiting.
-func WithLimiter(maxConcurrent int, opts ...LimiterOption) Option {
+// WithConcurrencyLimit enables concurrency limiting.
+func WithConcurrencyLimit(maxConcurrent int, opts ...limit.ConcurrencyOption) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useLimiter = true
 		cfg.limiterMax = maxConcurrent
@@ -358,7 +370,7 @@ func WithLimiter(maxConcurrent int, opts ...LimiterOption) Option {
 }
 
 // WithRateLimit enables rate limiting.
-func WithRateLimit(rps float64, burst int, opts ...RateLimitOption) Option {
+func WithRateLimit(rps float64, burst int, opts ...limit.RateOption) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useRateLimit = true
 		cfg.rateLimitRPS = rps
@@ -369,7 +381,7 @@ func WithRateLimit(rps float64, burst int, opts ...RateLimitOption) Option {
 }
 
 // WithCircuitBreaker enables circuit breaker.
-func WithCircuitBreaker(opts ...CircuitOption) Option {
+func WithCircuitBreaker(opts ...breaker.Option) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useCircuitBreaker = true
 		cfg.circuitOpts = append(cfg.circuitOpts, opts...)
@@ -378,7 +390,7 @@ func WithCircuitBreaker(opts ...CircuitOption) Option {
 }
 
 // WithHedging enables request hedging.
-func WithHedging(delay time.Duration, opts ...HedgingOption) Option {
+func WithHedging(delay time.Duration, opts ...retry.HedgingOption) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useHedging = true
 		cfg.hedgingDelay = delay
@@ -392,20 +404,20 @@ func WithHedging(delay time.Duration, opts ...HedgingOption) Option {
 // that origin — never to another host, port or scheme, including redirect
 // hops the client follows. Repeat WithAuth to bind further origins.
 //
-// WithCache keeps callers apart by the header an [APIKeyProvider] sends, alone
-// or in a [ChainAuthProvider]. A header another provider sets needs
-// [WithCacheIdentityHeaders] unless its name says credential.
-func WithAuth(originURL string, provider AuthProvider) Option {
+// WithCache keeps callers apart by the header an [auth.APIKey] sends, alone
+// or in a [auth.Chain]. A header another provider sets needs
+// [cache.WithIdentityHeaders] unless its name says credential.
+func WithAuth(originURL string, provider auth.Provider) Option {
 	option := func(cfg *clientConfig) {
-		cfg.authBindings = append(cfg.authBindings, AuthBinding{URL: originURL, Provider: provider})
+		cfg.authBindings = append(cfg.authBindings, auth.Binding{URL: originURL, Provider: provider})
 	}
 	return option
 }
 
 // WithTokenAuth attaches credentials before cache lookup and replays a 401 once.
-func WithTokenAuth(originURL string, src TokenSource) Option {
+func WithTokenAuth(originURL string, src auth.TokenSource) Option {
 	option := func(cfg *clientConfig) {
-		cfg.tokenBindings = append(cfg.tokenBindings, TokenBinding{URL: originURL, Source: src})
+		cfg.tokenBindings = append(cfg.tokenBindings, auth.TokenBinding{URL: originURL, Source: src})
 	}
 	return option
 }
@@ -451,8 +463,82 @@ func TransportStack(client *http.Client) []http.RoundTripper {
 func unwrapTransport(t http.RoundTripper) http.RoundTripper {
 	w, ok := t.(wrappedTransport)
 	if ok {
-		transport := w.Unwrap()
-		return transport
+		inner := w.Unwrap()
+		return inner
 	}
 	return nil
+}
+
+// NewStandard returns an *http.Client with compression, safe retries and
+// a bounded timeout for ordinary outbound API calls. Pass
+// additional [Option]s to override or extend the defaults for a
+// specific call site (e.g. circuit breaker around a flaky upstream,
+// hedging for a latency-sensitive endpoint).
+//
+// Default configuration:
+//
+//   - Base transport with HTTP/2 + tuned pool defaults
+//     (MaxIdleConns 100 / MaxIdleConnsPerHost 10 / IdleConnTimeout 90s
+//     / TLSHandshakeTimeout 10s / ResponseHeaderTimeout 30s)
+//   - Compression (gzip and zlib deflate)
+//   - Retry with exponential backoff (3 attempts; transient failures) for
+//     idempotent requests, requests carrying Idempotency-Key and requests
+//     whose context comes from retry.WithReplaySafe; any other POST or PATCH is
+//     sent once unless the client opts in with retry.WithNonIdempotent
+//   - 9s for each attempt to send the request and receive the response headers,
+//     a POST or PATCH that is sent once included
+//   - 30s overall request timeout, which all three attempts and their backoff
+//     fit in, so that a server that accepts a request and never answers is
+//     retried
+//
+// An endpoint that needs longer to answer, or a body that takes longer to
+// upload, needs WithRetry([retry.WithAttemptTimeout](d)) as well as a longer
+// WithTimeout, which does not lengthen the attempts. An attempt timeout of 0
+// leaves them to the base transport's timeouts.
+//
+// No HTTP cache is wired by default. Callers that want one opt in with
+// WithCache, which partitions stored responses by the request headers that hold
+// a credential by their name, an API key provider's header and any
+// cache.WithIdentityHeaders. Configure all other identity headers;
+// identities hidden in a transport, such as mTLS, need separate stores. Pass
+// WithLifecycle to stop the cache's background revalidations at shutdown.
+//
+// Callers that need cancellation pass a [context.Context] with a
+// deadline; the 30s ceiling is the upper bound, not the floor.
+//
+// The typed helpers decode JSON and XML. A call decodes MessagePack or
+// protobuf when it passes the codec of the separate codec/msgpack or
+// codec/proto module with [WithResponseCodecs].
+//
+// NewStandard returns an error wrapping [ErrInvalidConfig] when an override
+// is invalid; the defaults alone always validate.
+func NewStandard(opts ...Option) (*http.Client, error) {
+	defaults := []Option{
+		WithBaseTransport(transport.WithHTTP2()),
+		WithCompression(),
+		WithRetry(retry.WithMaxAttempts(3), retry.WithAttemptTimeout(9*time.Second)),
+		WithTimeout(30 * time.Second),
+	}
+	all := make([]Option, 0, len(defaults)+len(opts))
+	all = append(all, defaults...)
+	all = append(all, opts...)
+	standard, err := NewClient(all...)
+	return standard, err
+}
+
+// MustNewStandard is [NewStandard] for statically known options: it panics
+// when they are invalid, like regexp.MustCompile. Use it only for zero-config
+// defaults built from literal options; call NewStandard and handle the error
+// whenever an option value comes from runtime configuration.
+func MustNewStandard(opts ...Option) *http.Client {
+	c, err := NewStandard(opts...)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
+// wrappedTransport is implemented by transports that wrap another transport.
+type wrappedTransport interface {
+	Unwrap() http.RoundTripper
 }

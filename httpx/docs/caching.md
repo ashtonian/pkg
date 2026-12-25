@@ -9,13 +9,13 @@ validators and stored responses; callers do not need a cache-specific request
 or response type:
 
 ```go
-cache, err := httpx.NewCacheTransport(http.DefaultTransport, nil)
+caching, err := cache.New(http.DefaultTransport, nil)
 if err != nil {
 	return err
 }
-client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
+client := &http.Client{Transport: caching, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
-defer func() { err = errors.Join(err, cache.Close()) }()
+defer func() { err = errors.Join(err, caching.Close()) }()
 ```
 
 For a server returning `ETag: "v1"` with `Cache-Control: no-cache`:
@@ -49,7 +49,7 @@ that can tolerate old data during failure; choose stale-while-revalidate
 when low latency matters more than seeing a newly changed value immediately.
 Neither is a good default for authorization decisions or fresh account balances.
 
-`NewCacheTransport(base, nil)` installs a bounded memory store: at most 1024 entries,
+`cache.New(base, nil)` installs a bounded memory store: at most 1024 entries,
 64 MiB of accounted storage, 1 MiB per body, and 24-hour retention. Configure
 these independently for your payloads and traffic. Responses larger than the
 body bound pass through without being stored. For a potentially storable
@@ -64,9 +64,9 @@ invalidates GET. Include all authorization inputs in the cache partition.
 For a 64 KiB request limit with tenant and policy headers, use
 
 ```go
-cache, err := httpx.NewCacheTransport(base, nil,
-	httpx.WithQueryCache(64<<10),
-	httpx.WithCacheIdentityHeaders("X-Tenant", "X-Policy"),
+caching, err := cache.New(base, nil,
+	cache.WithQuery(64<<10),
+	cache.WithIdentityHeaders("X-Tenant", "X-Policy"),
 )
 ```
 
@@ -81,8 +81,8 @@ The QUERY v1 key hashes the partitioned target, length-prefixed `Content-Type`,
 bytes with SHA-256. Revalidation replays that snapshot. Only results and
 metadata persist. Protect sensitive responses and `Vary` values or use `no-store`.
 
-`MemoryCache` tracks one target per stored query and counts target bytes
-against its cap. Custom `QueryCacheStore` implementations must namespace
+`cache.Memory` tracks one target per stored query and counts target bytes
+against its cap. Custom `cache.QueryStore` implementations must namespace
 both keys consistently and remove index entries on eviction.
 
 - `SetQuery` atomically stores and indexes a result.
@@ -100,13 +100,13 @@ nothing else. The key hashes the values of:
   [credential word](security-observability.md#credential-names) in it. It is
   the rule logging redacts by.
 - **The header an API key provider sends,** whatever its name, when `NewClient`
-  builds both the auth layer and the cache. A `ChainAuthProvider`'s API keys
+  builds both the auth layer and the cache. A `auth.Chain`'s API keys
   count too.
-- **The headers `WithCacheIdentityHeaders` names.**
+- **The headers `cache.WithIdentityHeaders` names.**
 
-Name with `WithCacheIdentityHeaders` every other header that identifies the
-caller: a tenant or policy header, one set by a `FuncAuthProvider` or your own
-`AuthProvider`, and, when you stack the constructors yourself, an API key header
+Name with `cache.WithIdentityHeaders` every other header that identifies the
+caller: a tenant or policy header, one set by a `auth.ProviderFunc` or your own
+`auth.Provider`, and, when you stack the constructors yourself, an API key header
 without a credential word in its name.
 
 A caller the request does not name needs a separate store: a client
@@ -143,7 +143,7 @@ shared store. HTTP allows a response that sets a cookie to be cached
 its body belongs to one caller too, the origin has to say so with `no-store`, or
 that caller's requests need an identity header.
 
-`WithSetCookieReplay` stores the cookies and replays them on every hit. A
+`cache.WithSetCookieReplay` stores the cookies and replays them on every hit. A
 replayed session cookie signs its receiver in as the first caller, so use it
 only when the origin sets the same cookies for everyone.
 
@@ -154,7 +154,7 @@ codes: 200, 203, 204, 300, 301, 308, 404, 405, 410, 414 or 501. Other statuses
 pass through without being stored.
 
 A response with `Vary` is kept beside the others of its key, one per combination
-of values the named request fields had, up to `WithMaxVaryVariants` (8). A new
+of values the named request fields had, up to `cache.WithMaxVaryVariants` (8). A new
 variant beyond that replaces the one stored least recently, so an origin that
 varies by a field with many values, such as `User-Agent`, still gets few hits.
 Each variant expires and revalidates on its own. A response that names other
@@ -200,7 +200,7 @@ A write often carries a credential that the caller's reads did not: a CSRF
 token, a signature, or an API key for a resource anyone may read. So an unsafe
 request invalidates its own partition, the partition without each one of the
 credential headers found by name, and the partition without any of them.
-`Authorization`, `Cookie` and the headers of `WithCacheIdentityHeaders` count in
+`Authorization`, `Cookie` and the headers of `cache.WithIdentityHeaders` count in
 all of these. That is one store `Delete` per partition: one for a request with
 none of those credential headers, two with one, and *n* + 2 with *n*.
 
@@ -220,8 +220,8 @@ for the request, evaluated when it would serve, in this order:
 3. A response past its lifetime needs a permission covering its staleness:
    the request's `max-stale` on any path, otherwise the path's window, the
    larger of the response's RFC 5861 `stale-while-revalidate` or
-   `stale-if-error` and the configured `WithStaleWhileRevalidate` or
-   `WithStaleIfError`. `must-revalidate` withdraws every permission.
+   `stale-if-error` and the configured `cache.WithStaleWhileRevalidate` or
+   `cache.WithStaleIfError`. `must-revalidate` withdraws every permission.
 
 A response the origin returns while validating, a 304 or a new 200, answers
 the request whatever its remaining freshness. Stale-if-error measures age
@@ -251,7 +251,7 @@ other. Each `Vary` variant has its own shared request. While the cache doesn't
 know yet what a key varies by, requests for other variants wait for the first
 response, then share one request per variant.
 
-- **Bound.** A request waits at most `WithCoalesceTimeout`, 2 seconds by default,
+- **Bound.** A request waits at most `cache.WithCoalesceTimeout`, 2 seconds by default,
   then sends its own. Set it above the origin's usual response time for a slow,
   expensive endpoint, and keep it plus the retries within the client timeout.
   Zero turns waiting off.
@@ -266,7 +266,7 @@ response, then share one request per variant.
   request it should race. Keep it inside, where `NewClient` puts it.
 
 A response a request waited for carries `Cache-Status: httpx; fwd=miss; collapsed`, or
-`fwd=stale; collapsed` for a validation. `MetricsHook` counts it as it counts the
+`fwd=stale; collapsed` for a validation. `metrics.Hook` counts it as it counts the
 fetch: a miss, or a hit after a 304.
 
 ## Background work and stores
@@ -276,7 +276,7 @@ and timeout (defaults: 8, 30 seconds). A refresh that fails or returns a 5xx
 leaves the stale entry in place, a 304 updates it, and any other response
 replaces it, or removes it when that response cannot be stored (a 401, for
 instance). Closing idle connections does not stop
-them. `CacheTransport.Close()` cancels them and waits; the direct constructor
+them. `cache.Transport.Close()` cancels them and waits; the direct constructor
 returns that handle. A cache that `WithCache` constructs belongs to the
 build: give the builder a `Lifecycle` and close it at shutdown, once the
 client's callers have stopped:
@@ -284,7 +284,7 @@ client's callers have stopped:
 ```go
 var background httpx.Lifecycle
 client, err := httpx.NewStandard(
-	httpx.WithCache(nil, httpx.WithStaleWhileRevalidate(time.Minute)),
+	httpx.WithCache(nil, cache.WithStaleWhileRevalidate(time.Minute)),
 	httpx.WithLifecycle(&background),
 )
 if err != nil {
@@ -296,15 +296,15 @@ defer func() { err = errors.Join(err, background.Close()) }()
 `Close` cancels the owned cache's refreshes and waits for them, then closes
 the idle connections of a base transport the builder constructed. It never
 closes a store, a base passed to `WithTransport`, or a cache the caller
-constructed with `NewCacheTransport`, even when `Unwrap` reaches it; that
+constructed with `cache.New`, even when `Unwrap` reaches it; that
 cache is the caller's to close. See [builders and lifecycle](composition.md#optional-builders-and-lifecycle).
 
-A custom `CacheStore` implements one context-aware, error-bearing contract:
+A custom `cache.Store` implements one context-aware, error-bearing contract:
 
 ```go
-type CacheStore interface {
-	Get(ctx context.Context, key string) (*CachedResponse, bool, error)
-	Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error
+type Store interface {
+	Get(ctx context.Context, key string) (*Response, bool, error)
+	Set(ctx context.Context, key string, value *Response, ttl time.Duration) error
 	Delete(ctx context.Context, key string) error
 }
 ```
@@ -312,7 +312,7 @@ type CacheStore interface {
 The store sees two kinds of entry for a response with `Vary`: an index under the
 key itself, with status 0 and a JSON body that lists the variants, and each
 variant under a random key of its own. Both count towards the limits of a
-`MemoryCache`. A variant is served only while the index lists it, so deleting the
+`cache.Memory`. A variant is served only while the index lists it, so deleting the
 index invalidates all of them. When two processes write one index at the same
 moment, a variant can drop out of it: that costs a miss, and the unlisted entry
 expires at its TTL. Earlier versions of httpx read an index as a miss, and this
@@ -320,7 +320,7 @@ one reads the entries they stored, so both can share a store during an upgrade.
 
 httpx v0.4.0 and earlier kept the URL fragment in the key. Entries a
 persistent store holds under such keys are never read or invalidated again;
-they expire at the TTL they were written with, at most `WithMaxRetention`.
+they expire at the TTL they were written with, at most `cache.WithMaxRetention`.
 Keys of fragment-free URLs are unchanged.
 
 httpx v0.9.0 and earlier keyed only on `Authorization`, `Cookie` and the
@@ -330,10 +330,10 @@ requests are unchanged.
 
 Use `(nil, false, nil)` for a miss. A successful `Set` means storage accepted
 the value; return an error for rejected writes. Stores must be concurrent-safe,
-treat `CachedResponse` values as immutable, and propagate context into every
+treat `cache.Response` values as immutable, and propagate context into every
 SQL, blob, network and lock operation. Foreground calls receive the request
 context. Background calls receive a detached context preserving request values,
-bounded by `WithRevalidation` and canceled by `Close`. Cancellation cannot stop
+bounded by `cache.WithRevalidation` and canceled by `Close`. Cancellation cannot stop
 an adapter that ignores its context; do not hide blocked I/O in an orphan goroutine.
 
 Cache stripe admission is cancelable. Store calls serialize with publication
@@ -343,7 +343,7 @@ invalidation. The last reader or refresh releases it. Lookup averages O(1).
 Writes visit only the target's active and stored keys.
 
 Coalescing, generation fences and failure quarantine belong to one
-`CacheTransport`; they are not distributed coordination between processes or
+`cache.Transport`; they are not distributed coordination between processes or
 transports sharing a store. A persistent adapter must own cross-process
 invalidation, durability and namespace isolation.
 
@@ -351,16 +351,16 @@ invalidation, durability and namespace isolation.
 
 | Operation | Behavior |
 |---|---|
-| Lookup error | Report `CacheRead` and fetch from the origin; `only-if-cached` returns 504 with `detail=store-error` |
+| Lookup error | Report `cache.OpRead` and fetch from the origin; `only-if-cached` returns 504 with `detail=store-error` |
 | Canceled lookup or stripe wait | Return the caller's context error before origin delivery |
-| Failed `Set` | Return the received response without `stored`; report `CacheWrite` and disable the affected stripe |
-| `Set` refused with `ErrCacheCapacity` | Return the received response without `stored` and report `CacheWrite`; the stripe goes on caching, since the store holds nothing under the key |
-| Failed or canceled invalidation | Preserve the acknowledged unsafe-method response; report `CacheDelete`, mark `detail=invalidation-error`, and disable the affected stripe |
+| Failed `Set` | Return the received response without `stored`; report `cache.OpWrite` and disable the affected stripe |
+| `Set` refused with `cache.ErrCapacity` | Return the received response without `stored` and report `cache.OpWrite`; the stripe goes on caching, since the store holds nothing under the key |
+| Failed or canceled invalidation | Preserve the acknowledged unsafe-method response; report `cache.OpDelete`, mark `detail=invalidation-error`, and disable the affected stripe |
 | Failed 304 metadata replacement | Serve the validated response for this request, mark `detail=store-error`, and prevent reuse of older metadata |
 
 A storage failure after origin delivery is a maintenance failure. It must not
 turn an acknowledged write into a transport error that invites replay.
-`WithOnCacheError` observes each failure synchronously using a `CacheError`
+`cache.WithOnError` observes each failure synchronously using a `cache.Error`
 whose text includes only its operation. `errors.Is` / `errors.As` retain the
 underlying cause for classification; do not log an unwrapped backend error
 without redaction. Hooks must be quick, concurrent-safe and non-reentrant.
@@ -369,18 +369,18 @@ Cache keys, URLs, credential headers and bodies are never observer fields.
 The cache uses a fixed 256-stripe coordination table. An uncertain mutation
 disables its stripe, including unrelated keys mapped there, for the remaining
 transport lifetime. Later requests bypass storage and carry
-`detail=store-error`; a lookup reports `ErrCacheDisabled`. This bounded fail-closed
+`detail=store-error`; a lookup reports `cache.ErrDisabled`. This bounded fail-closed
 state prevents an older durable entry or in-flight fetch from reappearing.
 After repairing storage, purge the affected durable namespace or switch to a
 new namespace before constructing a replacement cache transport. Reconstructing
 a transport over untouched old entries would discard its safety state.
 
-`MemoryCache` uses the same interface. It returns `ErrCacheCapacity` when a
-single entry exceeds `WithMaxBytes`; that entry is not stored, nor is an
+`cache.Memory` uses the same interface. It returns `cache.ErrCapacity` when a
+single entry exceeds `cache.WithMaxBytes`; that entry is not stored, nor is an
 older entry under its key kept, so the transport reports the write and keeps
-the stripe. Set `WithMaxBytes` well above `WithMaxCacheBodyBytes` so that
+the stripe. Set `cache.WithMaxBytes` well above `cache.WithMaxBodyBytes` so that
 every body the transport would cache fits. A persistent adapter returns
-`ErrCacheCapacity` only under the same condition: nothing remains under the
+`cache.ErrCapacity` only under the same condition: nothing remains under the
 key. Size limits,
 serialization format, corruption detection, tenant separation and durable
 recovery belong to a persistent adapter.

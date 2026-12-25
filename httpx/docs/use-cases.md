@@ -35,18 +35,18 @@ cookie jar, redirect policy, timeout and custom transport.
 
 | Workload | Useful starting point | Decision to make |
 |---|---|---|
-| Repeated GETs with ETag or Last-Modified | `NewCacheTransport` | Revalidate stale entries; a 304 reuses the stored body with updated metadata |
-| Reads with explicit freshness | `NewCacheTransport` | Fresh hits avoid the network; choose stale permissions only when old data is acceptable |
-| Compressed responses | `NewCompressionTransport` | Add deflate, optional Brotli, configurable accepted encodings and lazy decoding; every httpx client already negotiates gzip as net/http does |
-| Transient network errors, 429 or temporary gateway failures | `NewRetryTransport` | Bound attempts and backoff by the request deadline; respect `Retry-After` and replay safety |
+| Repeated GETs with ETag or Last-Modified | `cache.New` | Revalidate stale entries; a 304 reuses the stored body with updated metadata |
+| Reads with explicit freshness | `cache.New` | Fresh hits avoid the network; choose stale permissions only when old data is acceptable |
+| Compressed responses | `compress.New` | Add deflate, optional Brotli, configurable accepted encodings and lazy decoding; every httpx client already negotiates gzip as net/http does |
+| Transient network errors, 429 or temporary gateway failures | `retry.New` | Bound attempts and backoff by the request deadline; respect `Retry-After` and replay safety |
 | Webhook, payment or resource creation | Retry transport only with a safe replay contract | POST/PATCH run once by default; an idempotency key is useful only when the server deduplicates it |
-| Persistently failing upstream | Retry plus `NewCircuitTransport` | The breaker stops repeated attempts during sustained failure |
+| Persistently failing upstream | Retry plus `breaker.New` | The breaker stops repeated attempts during sustained failure |
 | Fail over to a backup host or region | Application routing or a load balancer, composed with httpx | httpx retries the same target; it does not select a backup endpoint. See [failure handling](resilience.md#failure-handling-and-failover) |
-| Upstream quota | `NewRateLimitTransport` | Rate limits count attempts when inside retry/hedging; waiting consumes the deadline |
-| Memory/socket pressure | `NewLimiterTransport` plus transport pool settings | A slot lasts until body EOF/error/Close; HTTP/2 connection count differs from in-flight requests |
-| Read-heavy, latency-sensitive service | `NewHedgingTransport` with measured delay and strict budgets | Hedging adds load and accepts the first response, including an error status |
-| Credentials for a particular API origin | `NewAuthTransport` | Bind the provider to the scheme/host/port; the application owns authorization and token refresh |
-| Cached responses that depend on a tenant or other custom header | `WithCacheIdentityHeaders("X-Tenant")` | Auth must run before cache lookup. Credential headers partition by default; configure every other identity header, and use separate stores for identities hidden in a transport, such as mTLS |
+| Upstream quota | `limit.NewRate` | Rate limits count attempts when inside retry/hedging; waiting consumes the deadline |
+| Memory/socket pressure | `limit.NewConcurrency` plus transport pool settings | A slot lasts until body EOF/error/Close; HTTP/2 connection count differs from in-flight requests |
+| Read-heavy, latency-sensitive service | `retry.NewHedging` with measured delay and strict budgets | Hedging adds load and accepts the first response, including an error status |
+| Credentials for a particular API origin | `auth.New` | Bind the provider to the scheme/host/port; the application owns authorization and token refresh |
+| Cached responses that depend on a tenant or other custom header | `cache.WithIdentityHeaders("X-Tenant")` | Auth must run before cache lookup. Credential headers partition by default; configure every other identity header, and use separate stores for identities hidden in a transport, such as mTLS |
 | SSE or long polling | Raw `client.Do`; per-request context; possibly `WithTimeout(0)` | Also tune the response-header timeout; leave cache/hedging off for streams and manage reconnection explicitly |
 | Large upload | Reader body with a deadline | A non-replayable stream is sent once unless retry records the entire first attempt within its bound |
 | Ranged download | Raw `client.Do` with `Range` | Partial encoded representations stay encoded; the caller interprets `Content-Range` and coding |

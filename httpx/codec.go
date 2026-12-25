@@ -4,9 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
+
+	"github.com/ashtonian/pkg/httpx/internal/semantics"
 )
+
+// ErrNoCodec is returned when the call has no codec for the response
+// content type, or when a response has a body and names no usable type.
+var ErrNoCodec = errors.New("httpx: no codec for content type")
 
 // Built-in codec singletons (stdlib only).
 var (
@@ -35,10 +44,12 @@ func builtinCodec(key string) (Codec, bool) {
 type jsonCodec struct{}
 
 func (jsonCodec) ContentType() string { return ContentTypeJSON }
+
 func (jsonCodec) Encode(v any) ([]byte, error) {
 	data, err := json.Marshal(v)
 	return data, err
 }
+
 func (jsonCodec) Decode(data []byte, v any) error {
 	err := json.Unmarshal(data, v)
 	return err
@@ -48,10 +59,12 @@ func (jsonCodec) Decode(data []byte, v any) error {
 type xmlCodec struct{}
 
 func (xmlCodec) ContentType() string { return ContentTypeXML }
+
 func (xmlCodec) Encode(v any) ([]byte, error) {
 	data, err := xml.Marshal(v)
 	return data, err
 }
+
 func (xmlCodec) Decode(data []byte, v any) error {
 	err := xml.Unmarshal(data, v)
 	return err
@@ -100,4 +113,52 @@ func DecodeResponse(resp *http.Response, codec Codec, v any, opts ...DecodeOptio
 	}
 	err = codec.Decode(data, v)
 	return err
+}
+
+// formatKey returns the key of the general format a media type's documents are
+// written in, which any parser of that format can read: JSON for a +json
+// structured syntax suffix (RFC 6838 §4.2.8) and for text/json, XML for +xml
+// and text/xml.
+func formatKey(key string) (string, bool) {
+	switch {
+	case key == "text/json", strings.HasSuffix(key, "+json"):
+		return ContentTypeJSON, true
+	case key == "text/xml", strings.HasSuffix(key, "+xml"):
+		return ContentTypeXML, true
+	default:
+		return "", false
+	}
+}
+
+// codecKey returns the media type a codec decodes: a concrete type/subtype,
+// so it can be named in Accept and matched against a response Content-Type.
+func codecKey(c Codec) (string, error) {
+	contentType := c.ContentType()
+	key, err := semantics.MediaTypeKey(contentType)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("codec content type %q: %w", contentType, err)
+		return "", err
+	case strings.Contains(key, "*"):
+		err = fmt.Errorf("codec content type %q is a media range, not a media type", contentType)
+		return "", err
+	}
+	return key, nil
+}
+
+// ContentType constants for codecs.
+const (
+	ContentTypeJSON        = "application/json"
+	ContentTypeXML         = "application/xml"
+	ContentTypeMsgpack     = "application/msgpack"
+	ContentTypeProtobuf    = "application/protobuf"
+	ContentTypeFormURL     = "application/x-www-form-urlencoded"
+	ContentTypeOctetStream = "application/octet-stream"
+)
+
+// Codec handles encoding/decoding for a content type.
+type Codec interface {
+	ContentType() string
+	Encode(v any) ([]byte, error)
+	Decode(data []byte, v any) error
 }

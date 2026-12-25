@@ -98,9 +98,15 @@ retries, gzip, ETags and 304 reuse against a local HTTP server.
 
 ## Features
 
-Every layer is a constructor that takes the transport to wrap and returns an
-`http.RoundTripper`. The snippets below are excerpts of the package's
-examples, which run as tests and appear with their setup on
+Every layer is a package under `github.com/ashtonian/pkg/httpx` whose
+constructor takes the transport to wrap and returns an `http.RoundTripper`:
+`retry`, `cache`, `compress`, `auth`, `breaker`, `limit`, `logging`, `metrics`
+and `transport`, the base. A layer's options come from its package, so a
+snippet that names `retry.WithMaxAttempts` imports
+`github.com/ashtonian/pkg/httpx/retry`.
+
+The snippets below are excerpts of the packages' examples, which run as tests
+and appear with their setup on
 [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx#pkg-examples).
 
 ### Wrap the client you have
@@ -113,9 +119,9 @@ base := existing.Transport
 if base == nil {
 	base = http.DefaultTransport
 }
-retrying, err := httpx.NewRetryTransport(base,
-	httpx.WithMaxAttempts(3),
-	httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
+retrying, err := retry.New(base,
+	retry.WithMaxAttempts(3),
+	retry.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
 )
 if err != nil {
 	return err
@@ -138,7 +144,7 @@ shutdown.
 ```go
 var background httpx.Lifecycle
 client, err := httpx.NewStandard(
-	httpx.WithCache(nil, httpx.WithStaleWhileRevalidate(time.Minute)),
+	httpx.WithCache(nil, cache.WithStaleWhileRevalidate(time.Minute)),
 	httpx.WithLifecycle(&background),
 )
 if err != nil {
@@ -158,49 +164,49 @@ compression. `NewClient` with `WithTransport` puts the stack on a client with
 a timeout and the [QUERY redirect check](docs/requests.md#query-redirects).
 
 ```go
-compressed, err := httpx.NewCompressionTransport(http.DefaultTransport)
+compressed, err := compress.New(http.DefaultTransport)
 if err != nil {
 	return err
 }
-retrying, err := httpx.NewRetryTransport(compressed, httpx.WithMaxAttempts(3))
+retrying, err := retry.New(compressed, retry.WithMaxAttempts(3))
 if err != nil {
 	return err
 }
-cache, err := httpx.NewCacheTransport(retrying, nil)
+caching, err := cache.New(retrying, nil)
 if err != nil {
 	return err
 }
 // The cache is this code's to close: a Lifecycle owns only what
 // NewClient builds.
-defer func() { err = errors.Join(err, cache.Close()) }()
+defer func() { err = errors.Join(err, caching.Close()) }()
 client, err := httpx.NewClient(
-	httpx.WithTransport(cache),
+	httpx.WithTransport(caching),
 	httpx.WithTimeout(10*time.Second),
 )
 ```
 
 ### Retry safely
 
-`RetryTransport` retries HTTP 429, 502, 503 and 504 and transient network
+`retry.Transport` retries HTTP 429, 502, 503 and 504 and transient network
 errors, three attempts in all by default, with exponential backoff, jitter and
 `Retry-After`. It replays GET, HEAD, OPTIONS, TRACE, QUERY, PUT and DELETE. A
 POST or PATCH is replayed only with an `Idempotency-Key` header, a context
-from `WithReplaySafe`, or `WithRetryNonIdempotent`. The caller's cancellation,
+from `retry.WithReplaySafe`, or `retry.WithNonIdempotent`. The caller's cancellation,
 its deadline and the client's timeout are never retried.
 
 ```go
-transport, err := httpx.NewRetryTransport(http.DefaultTransport,
-	httpx.WithMaxAttempts(3),
-	httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
+transport, err := retry.New(http.DefaultTransport,
+	retry.WithMaxAttempts(3),
+	retry.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
 )
 ```
 
 ```go
-req, err := http.NewRequestWithContext(httpx.WithReplaySafe(ctx), http.MethodPost, searchURL, body)
+req, err := http.NewRequestWithContext(retry.WithReplaySafe(ctx), http.MethodPost, searchURL, body)
 ```
 
 Dial, TLS handshake and response header timeouts are retried when the client
-timeout leaves room. `WithAttemptTimeout` makes that room: it bounds each
+timeout leaves room. `retry.WithAttemptTimeout` makes that room: it bounds each
 attempt until its response headers arrive, so that one a server never answers
 leaves time for the next. `NewStandard` sets it to 9 seconds, for three attempts
 within 30. It covers uploading the body and applies to a POST that is sent only
@@ -209,17 +215,17 @@ once. For an endpoint that needs longer, raise both timeouts:
 ```go
 client, err := httpx.NewStandard(
 	httpx.WithTimeout(90*time.Second),
-	httpx.WithRetry(httpx.WithAttemptTimeout(25*time.Second)),
+	httpx.WithRetry(retry.WithAttemptTimeout(25*time.Second)),
 )
 ```
 
-The attempt limit bounds one request. A `RetryBudget` bounds the client: it
+The attempt limit bounds one request. A `retry.Budget` bounds the client: it
 caps retries, and hedges, at a share of the requests sent to each origin, so
 one that starts failing is not sent three times its load. It is off by
 default.
 
 ```go
-budget, err := httpx.NewRetryBudget(0.2, 10)
+budget, err := retry.NewBudget(0.2, 10)
 if err != nil {
 	return err
 }
@@ -239,21 +245,21 @@ and [retry budgets](docs/resilience.md#retry-budgets) for what a budget counts.
 
 ### Fail fast and hedge
 
-After `WithFailureThreshold` consecutive failures an origin's breaker opens:
-requests fail with `ErrCircuitOpen` without being sent until
-`WithOpenTimeout` passes and probes are admitted. Each scheme, host and port
+After `breaker.WithFailureThreshold` consecutive failures an origin's breaker opens:
+requests fail with `breaker.ErrOpen` without being sent until
+`breaker.WithOpenTimeout` passes and probes are admitted. Each scheme, host and port
 has its own breaker.
 
 ```go
-transport, err := httpx.NewCircuitTransport(http.DefaultTransport,
-	httpx.WithFailureThreshold(2),
-	httpx.WithOpenTimeout(time.Minute),
+transport, err := breaker.New(http.DefaultTransport,
+	breaker.WithFailureThreshold(2),
+	breaker.WithOpenTimeout(time.Minute),
 )
 ```
 
 ```go
 resp, err = client.Do(req)
-if errors.Is(err, httpx.ErrCircuitOpen) {
+if errors.Is(err, breaker.ErrOpen) {
 	fmt.Println("refused: the circuit is open")
 	continue
 }
@@ -263,7 +269,7 @@ A hedged GET that is still unanswered after the delay gets a second attempt;
 the first response wins and the other attempt is cancelled.
 
 ```go
-transport, err := httpx.NewHedgingTransport(http.DefaultTransport, 10*time.Millisecond)
+transport, err := retry.NewHedging(http.DefaultTransport, 10*time.Millisecond)
 ```
 
 See [circuit breakers](docs/resilience.md#circuit-breakers) and
@@ -272,18 +278,18 @@ See [circuit breakers](docs/resilience.md#circuit-breakers) and
 ### Limit rate and concurrency
 
 A rate limit is a token bucket per origin: over budget a request fails with
-`ErrRateLimited`, or waits with `WithWait`. A limiter caps the requests in
+`limit.ErrRateLimited`, or waits with `limit.WithWait`. A limiter caps the requests in
 flight through it and holds each slot until the response body is closed;
-`WithAcquireTimeout` bounds the wait with `ErrLimiterTimeout`.
+`limit.WithAcquireTimeout` bounds the wait with `limit.ErrAcquireTimeout`.
 
 ```go
 // One request a minute per origin, with a burst of one.
-limited, err := httpx.NewRateLimitTransport(http.DefaultTransport, 1.0/60, 1)
+limited, err := limit.NewRate(http.DefaultTransport, 1.0/60, 1)
 ```
 
 ```go
-limiter, err := httpx.NewLimiterTransport(http.DefaultTransport, 1,
-	httpx.WithAcquireTimeout(10*time.Millisecond),
+limiter, err := limit.NewConcurrency(http.DefaultTransport, 1,
+	limit.WithAcquireTimeout(10*time.Millisecond),
 )
 ```
 
@@ -291,23 +297,23 @@ See [rate versus concurrency](docs/resilience.md#rate-versus-concurrency).
 
 ### Cache and revalidate
 
-`CacheTransport` stores what the origin marks cacheable, serves it while
+`cache.Transport` stores what the origin marks cacheable, serves it while
 fresh, revalidates it with ETag or Last-Modified, and marks its responses with
 a `Cache-Status` header. Keys include the effective URL, every request header
 that holds a credential by its name, such as `Authorization`, `Cookie` and
-`X-Api-Key`, and the headers named by `WithCacheIdentityHeaders`. A
+`X-Api-Key`, and the headers named by `cache.WithIdentityHeaders`. A
 `Set-Cookie` reaches only the caller whose request went to the origin.
 Concurrent requests for one key share one origin request. A nil store uses a
-bounded `MemoryCache`, and `Close` stops background revalidation.
+bounded `cache.Memory`, and `Close` stops background revalidation.
 
 ```go
-cache, err := httpx.NewCacheTransport(http.DefaultTransport, nil)
+caching, err := cache.New(http.DefaultTransport, nil)
 if err != nil {
 	return err
 }
-client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
+client := &http.Client{Transport: caching, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
-defer func() { err = errors.Join(err, cache.Close()) }()
+defer func() { err = errors.Join(err, caching.Close()) }()
 ```
 
 See [caching](docs/caching.md) for freshness, stale responses, partitions and
@@ -315,15 +321,15 @@ storage failures.
 
 ### Negotiate compression
 
-`CompressionTransport` advertises the encodings it can decode, decodes
+`compress.Transport` advertises the encodings it can decode, decodes
 complete responses as they are read, and leaves partial (206) responses
 encoded. gzip and deflate are built in;
-[compress/brotli](compress/brotli/README.md) supplies Brotli through `WithCompressor`.
+[compress/brotli](compress/brotli/README.md) supplies Brotli through `compress.WithCompressor`.
 Without the layer, a client keeps net/http's own gzip handling.
 
 ```go
-transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-	httpx.WithEncodings("gzip", "deflate"),
+transport, err := compress.New(http.DefaultTransport,
+	compress.WithEncodings("gzip", "deflate"),
 )
 ```
 
@@ -331,14 +337,14 @@ See [compression and codecs](docs/codecs-compression.md).
 
 ### Refresh bearer tokens
 
-`NewTokenSource` shares one refresh among concurrent requests. It refreshes
+`auth.NewTokenSource` shares one refresh among concurrent requests. It refreshes
 before expiry and after a 401, and the request is replayed once with the new
 token. `WithTokenAuth` binds the source to one origin.
 
 ```go
-source, err := httpx.NewTokenSource(initialToken, expiresAt, refresh,
-	httpx.WithRefreshMargin(30*time.Second),
-	httpx.WithRefreshTimeout(10*time.Second),
+source, err := auth.NewTokenSource(initialToken, expiresAt, refresh,
+	auth.WithRefreshMargin(30*time.Second),
+	auth.WithRefreshTimeout(10*time.Second),
 )
 if err != nil {
 	return err
@@ -358,15 +364,15 @@ See [authentication](docs/authentication.md); the
 
 ### Bind credentials to an origin
 
-`AuthTransport` adds a provider's credential only when the request's URL and
+`auth.Transport` adds a provider's credential only when the request's URL and
 effective `Host` match the bound origin, so a request to another origin, a
 redirect included, goes without it.
 
 ```go
 // The token is bound to the api server's origin only.
-transport, err := httpx.NewAuthTransport(
+transport, err := auth.New(
 	api.Client().Transport,
-	httpx.AuthBinding{URL: api.URL, Provider: httpx.NewBearerTokenProvider("my-secret-token")},
+	auth.Binding{URL: api.URL, Provider: auth.NewBearer("my-secret-token")},
 )
 ```
 
@@ -374,14 +380,14 @@ See [origin-bound credentials](docs/security-observability.md#origin-bound-crede
 
 ### Restrict outbound destinations
 
-An `EgressPolicy` checks every resolved address at dial time and refuses
+An `transport.EgressPolicy` checks every resolved address at dial time and refuses
 loopback, private, link-local and other addresses that are not globally
 reachable, unless a prefix you pass allows them. A refused request fails with
-`ErrDestinationRefused` and is never retried.
+`transport.ErrDestinationRefused` and is never retried.
 
 ```go
-policy := httpx.NewEgressPolicy()
-base, err := httpx.NewBaseTransport(httpx.WithEgressPolicy(policy))
+policy := transport.NewEgressPolicy()
+base, err := transport.New(transport.WithEgressPolicy(policy))
 ```
 
 See [egress policy](docs/egress.md).
@@ -444,7 +450,7 @@ See [requests and responses](docs/requests.md).
 
 `Query` sends an HTTP QUERY with a JSON body and decodes the answer.
 `CheckQueryRedirect` replays a query across a redirect only within its
-origin, and `WithQueryCache` lets the cache store the answers.
+origin, and `cache.WithQuery` lets the cache store the answers.
 
 ```go
 items, _, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
@@ -483,27 +489,27 @@ See [bounded response cleanup](docs/requests.md#bounded-response-cleanup).
 
 ### Observe and redact
 
-`WithMetrics` feeds one `MetricsHook` from every layer the client builds;
-`CountingHook`, `LatencyHook` and `MultiHook` are ready to use, and
+`WithMetrics` feeds one `metrics.Hook` from every layer the client builds;
+`metrics.CountingHook`, `metrics.LatencyHook` and `metrics.MultiHook` are ready to use, and
 [metrics/prometheus](metrics/prometheus/README.md) exports the events to a
-Prometheus registry. For your own, embed `BaseMetricsHook` and define the
+Prometheus registry. For your own, embed `metrics.BaseHook` and define the
 events to count.
 
 ```go
-hook := &httpx.LatencyHook{}
+hook := &metrics.LatencyHook{}
 client, err := httpx.NewClient(httpx.WithMetrics(hook), httpx.WithTimeout(5*time.Second))
 ```
 
-A `LoggingHook` receives detached snapshots. A header or query parameter with a
+A `logging.Hook` receives detached snapshots. A header or query parameter with a
 credential word in its name, such as `X-Vault-Token` or `?jwt=`, is redacted;
-`WithSensitiveHeaders` hides more and `WithLoggedHeaders` shows an ordinary name
-the rule catches. `WithURLRedactor` also rewrites what the logged URL shows.
-`NewSlogLoggingHook(logger)` writes the snapshots to a `log/slog` logger: one
+`logging.WithSensitiveHeaders` hides more and `logging.WithLoggedHeaders` shows an ordinary name
+the rule catches. `logging.WithURLRedactor` also rewrites what the logged URL shows.
+`logging.NewSlogHook(logger)` writes the snapshots to a `log/slog` logger: one
 entry per response at `Info`, or at `Warn` for an error or a 5xx status.
 
 ```go
-transport, err := httpx.NewLoggingTransport(base, hook,
-	httpx.WithURLRedactor(func(u url.URL) (url.URL, error) {
+transport, err := logging.New(base, hook,
+	logging.WithURLRedactor(func(u url.URL) (url.URL, error) {
 		u.Path = "/private-endpoint"
 		return u, nil
 	}),
@@ -519,7 +525,7 @@ string: log the hook's record, not that error. See
 After retries are exhausted, callers receive the final HTTP response or Go
 error. Check `StatusCode`: a 4xx/5xx response is not automatically a Go error.
 Use `errors.Is` / `errors.As` for underlying errors and local refusals such as
-`ErrCircuitOpen`, `ErrRateLimited` and `ErrLimiterTimeout`. Close response bodies.
+`breaker.ErrOpen`, `limit.ErrRateLimited` and `limit.ErrAcquireTimeout`. Close response bodies.
 
 **Failover to another host or region is application-owned.** Retries and
 hedges repeat the same target through your transport; httpx does not select a
@@ -565,26 +571,26 @@ defaults are:
 | Retry attempts | 3 in all |
 | Retry backoff | 100 ms to 10 s, ×2, jitter 0.1 |
 | Attempt timeout | none; `NewStandard`: 9 s |
-| Replayable body | 1 MiB (`DefaultMaxReplayBytes`) |
+| Replayable body | 1 MiB (`retry.DefaultMaxReplayBytes`) |
 | Breaker opens after | 5 consecutive failures |
 | Breaker stays open | 30 s |
 | Breaker closes after | 2 successful probes |
 | Hedged attempts | 2 per call |
-| Retry budget | off; counts over 10 s (`DefaultBudgetWindow`) |
-| Cached body | 1 MiB (`DefaultMaxCacheBodyBytes`) |
+| Retry budget | off; counts over 10 s (`retry.DefaultBudgetWindow`) |
+| Cached body | 1 MiB (`cache.DefaultMaxBodyBytes`) |
 | Cache retention | 24 h |
 | Background revalidation | 8 at once, 30 s each |
-| `MemoryCache` | 1024 entries, 64 MiB |
+| `cache.Memory` | 1024 entries, 64 MiB |
 | Typed decode | 10 MiB (`DefaultMaxResponseBytes`) |
 | Token refresh | 30 s before expiry, 30 s timeout |
-| Origins with a breaker, a rate budget or a retry budget | 1024 (`DefaultMaxOrigins`) |
+| Origins with a breaker, a rate budget or a retry budget | 1024 (`breaker.DefaultMaxBreakers`, `limit.DefaultMaxBuckets`, `retry.DefaultBudgetMaxOrigins`) |
 
 ## Operations
 
-- **Runtime state.** `CircuitTransport.State(origin)` reports an origin's
-  breaker; `LimiterTransport.InFlight` and `Capacity` and `MemoryCache.Len`
+- **Runtime state.** `breaker.Transport.State(origin)` reports an origin's
+  breaker; `limit.ConcurrencyTransport.InFlight` and `Capacity` and `cache.Memory.Len`
   and `Bytes` suit gauges.
-- **Metrics.** One `MetricsHook` receives requests, responses, retries with
+- **Metrics.** One `metrics.Hook` receives requests, responses, retries with
   their cause, cache hits and misses, breaker state changes, waits for a
   concurrency slot, rate-limit refusals, hedges, and the retries and hedges
   a retry budget did not allow. Keep labels bounded: no raw URLs, credentials
@@ -592,14 +598,14 @@ defaults are:
   is a hook that does, for a Prometheus registry.
 - **Tracing.** httpx starts no spans. OpenTelemetry's HTTP instrumentation
   goes under every layer, as the base transport, so each attempt is one
-  client span; `ResendCount` numbers the retries and hedges for it. See
+  client span; `retry.ResendCount` numbers the retries and hedges for it. See
   [tracing](docs/security-observability.md#tracing).
-- **Cache storage failures.** `WithOnCacheError` receives each `CacheError`.
+- **Cache storage failures.** `cache.WithOnError` receives each `cache.Error`.
   A store failure on a write or an invalidation disables that key's
-  coordination stripe, though a write refused with `ErrCacheCapacity` does
+  coordination stripe, though a write refused with `cache.ErrCapacity` does
   not; the response still reaches the caller.
-- **Local refusals.** `ErrCircuitOpen`, `ErrRateLimited`, `ErrLimiterTimeout`
-  and `ErrDestinationRefused` mean the request was not sent; the
+- **Local refusals.** `breaker.ErrOpen`, `limit.ErrRateLimited`, `limit.ErrAcquireTimeout`
+  and `transport.ErrDestinationRefused` mean the request was not sent; the
   [troubleshooting table](docs/security-observability.md#troubleshooting) says
   what to check for each.
 - **Shutdown.** Close response bodies, then the cache or the build's
@@ -612,10 +618,10 @@ defaults are:
 - **Cache partitions** follow the request headers whose names say they hold a
   credential, and the identity headers you configure. An identity the transport
   carries, such as an mTLS certificate, needs a store of its own.
-- **Untrusted URLs** belong behind an `EgressPolicy`, which checks the
+- **Untrusted URLs** belong behind an `transport.EgressPolicy`, which checks the
   resolved address rather than the name.
-- **Logs** get redacted copies through `LoggingHook`, and
-  `NewSlogLoggingHook` writes them to `log/slog`. Other hooks receive the
+- **Logs** get redacted copies through `logging.Hook`, and
+  `logging.NewSlogHook` writes them to `log/slog`. Other hooks receive the
   live request: do not log from them.
 - **Replay** of a POST or PATCH needs an explicit signal, since an opt-in does
   not make the server deduplicate.
@@ -648,8 +654,11 @@ GOWORK=off go test -tags=integration -race -count=1 ./...
 
 ## Code map
 
-- Package root: one file per layer (`retry.go`, `cache.go`, `circuitbreaker.go`
-  and so on); [development](docs/development.md#code-map) lists every file.
+- Package root: the builders (`client.go`), the typed helpers and the codecs.
+- `transport/`, `retry/`, `cache/`, `compress/`, `auth/`, `breaker/`, `limit/`,
+  `logging/`, `metrics/`, `origin/`: one package per layer.
+  [Development](docs/development.md#code-map) lists every file.
+- `internal/`: what the layers share.
 - `docs/`: the guides and the reference.
 - `examples/quickstart`, `examples/gin`: runnable programs with integration tests.
 - `examples/tracing`: OpenTelemetry's HTTP instrumentation as the base

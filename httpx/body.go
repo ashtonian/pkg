@@ -1,69 +1,69 @@
 package httpx
 
 import (
+	"context"
+	"errors"
 	"io"
-	"net/http"
-	"sync"
+
+	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
+	"github.com/ashtonian/pkg/httpx/internal/httpbody"
 )
 
-// releaseWhenBodyDone arranges for release to run exactly once when the
-// caller is finished with resp: when its body reaches EOF or a read error,
-// or is closed. A response without a body releases immediately. The
-// response of a protocol upgrade (101) keeps the body's writer so the
-// connection stays usable.
-func releaseWhenBodyDone(resp *http.Response, release func()) *http.Response {
-	if resp.Body == nil || resp.Body == http.NoBody {
-		release()
-		return resp
-	}
-	b := &releasingBody{body: resp.Body, release: sync.OnceFunc(release)}
-	w, ok := resp.Body.(io.Writer)
-	if ok {
-		resp.Body = &releasingReadWriteBody{releasingBody: b, w: w}
-	} else {
-		resp.Body = b
-	}
-	return resp
+// CleanupResult observes body cleanup independently of an HTTP or application
+// outcome. DrainErr and CloseErr retain their original error identities; they
+// are not automatically logged or combined into a delivery error.
+type CleanupResult struct {
+	BytesDrained int64
+	// EOF is true only for a known empty body or a read returning io.EOF.
+	// Reaching the byte budget without io.EOF leaves completion unknown.
+	EOF      bool
+	DrainErr error
+	CloseErr error
 }
 
-type releasingBody struct {
-	body    io.ReadCloser
-	release func()
+// DrainAndClose reads at most maxDrainBytes from the body's current position,
+// then closes the body exactly once. The caller transfers sole cleanup ownership
+// for this call: do not retain another deferred Close or call it concurrently.
+// It does not close a client/transport or change an accepted protocol outcome.
+//
+// Zero is close-only. A negative budget or nil context records ErrInvalidConfig
+// in DrainErr without reading. Nil and typed-nil bodies are absent (EOF=true),
+// and http.NoBody is known empty. Other bodies require an io.EOF read to prove
+// completion; no extra byte is read to probe a spent budget. The budget counts
+// bytes exposed by the supplied body, including any replayed/buffered prefix.
+//
+// Cancellation is checked before and between reads and still attempts Close.
+// An arbitrary Read or Close cannot be interrupted by this context; retain the
+// original request/client deadlines and a cooperative body. No goroutine is
+// started, and no caller context is canceled. A body returning (0, nil)
+// repeatedly stops with io.ErrNoProgress. Other read and close errors are
+// reported separately, including bytes returned with a read error.
+func DrainAndClose(ctx context.Context, body io.ReadCloser, maxDrainBytes int64) CleanupResult {
+	observed := httpbody.DrainAndClose(ctx, body, maxDrainBytes)
+	result := CleanupResult(observed)
+	return result
 }
 
-func (b *releasingBody) Read(p []byte) (int, error) {
-	n, err := b.body.Read(p)
+// ErrResponseTooLarge is returned by the decoding helpers when a response
+// body exceeds WithMaxResponseBytes.
+var ErrResponseTooLarge = errors.New("httpx: response body too large to decode")
+
+// ReadAtMost reads r to its end when it holds at most limit bytes. A larger
+// input fails with ErrResponseTooLarge rather than returning a prefix, so a
+// truncated representation is never mistaken for a whole one. limit must be
+// at least 1.
+func ReadAtMost(r io.Reader, limit int64) ([]byte, error) {
+	if limit < 1 {
+		err := cfgerr.Invalid("ReadAtMost: limit must be >= 1, got %d", limit)
+		return nil, err
+	}
+	data, complete, err := httpbody.ReadUpTo(r, limit)
 	if err != nil {
-		b.release()
+		return nil, err
 	}
-	return n, err
-}
-
-func (b *releasingBody) Close() error {
-	err := b.body.Close()
-	b.release()
-	return err
-}
-
-type releasingReadWriteBody struct {
-	*releasingBody
-	w io.Writer
-}
-
-func (b *releasingReadWriteBody) Write(p []byte) (int, error) {
-	w, err := b.w.Write(p)
-	return w, err
-}
-
-// idleConnectionsCloser is implemented by transports that pool connections.
-type idleConnectionsCloser interface {
-	CloseIdleConnections()
-}
-
-// closeIdleConnections forwards to rt when it pools connections.
-func closeIdleConnections(rt http.RoundTripper) {
-	c, ok := rt.(idleConnectionsCloser)
-	if ok {
-		c.CloseIdleConnections()
+	if !complete {
+		err = tooLarge(limit)
+		return nil, err
 	}
+	return data, nil
 }

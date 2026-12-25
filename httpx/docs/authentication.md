@@ -2,21 +2,21 @@
 
 [Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md#automatic-bearer-refresh)
 
-`NewTokenSource` supplies a bearer token and serializes refresh callbacks.
-`NewTokenTransport` binds sources to origins and replays an explicitly rejected
+`auth.NewTokenSource` supplies a bearer token and serializes refresh callbacks.
+`auth.NewTokenTransport` binds sources to origins and replays an explicitly rejected
 request once. `WithTokenAuth` adds the same transport through the client
 builders.
 
-Use a token source for a token that expires. `NewBearerTokenProvider` with
+Use a token source for a token that expires. `auth.NewBearer` with
 `WithAuth` sends one fixed token and never refreshes it; it and the basic and
 API-key providers are for credentials that do not change while the client lives.
 
 ## Construct and own a source
 
 ```go
-source, err := httpx.NewTokenSource(initialToken, expiresAt, refresh,
-	httpx.WithRefreshMargin(30*time.Second),
-	httpx.WithRefreshTimeout(10*time.Second),
+source, err := auth.NewTokenSource(initialToken, expiresAt, refresh,
+	auth.WithRefreshMargin(30*time.Second),
+	auth.WithRefreshTimeout(10*time.Second),
 )
 if err != nil {
 	return err
@@ -31,7 +31,7 @@ defer client.CloseIdleConnections()
 defer func() { err = errors.Join(err, source.Close()) }()
 ```
 
-Here `refresh` is an `httpx.RefreshFunc`, the application's own acquisition
+Here `refresh` is an `auth.RefreshFunc`, the application's own acquisition
 and persistence: it returns the access token, its expiry and an error. It must
 propagate `ctx` into I/O. The function returns its error through a named `err`
 result, so closing the source can join it.
@@ -50,19 +50,19 @@ Share a source across clients that represent the same credential. The owner
 stops callers, closes each source once, and then closes client/cache resources.
 Transports borrow sources; `CloseIdleConnections` does not close them.
 `Close` cancels a running refresh and waits for its cooperative callback.
-Calls after close return `ErrTokenSourceClosed`.
+Calls after close return `auth.ErrTokenSourceClosed`.
 
 ## Acquire only after a challenge
 
-Use `WithDeferredAcquisition()` when an empty initial token should permit a
+Use `auth.WithDeferredAcquisition()` when an empty initial token should permit a
 request before acquisition. An anonymous success then needs no token; a 401
 calls the shared refresh and replays once. The default remains acquisition on
 first use. Once a nonempty token is installed, normal expiry rules apply.
 
-A `TokenBinding` may also provide `InitialAuth`, for example
-`httpx.NewAPIKeyProvider("initial-key")`. It runs only when `Token` returns an
+A `auth.TokenBinding` may also provide `InitialAuth`, for example
+`auth.NewAPIKey("initial-key")`. It runs only when `Token` returns an
 empty token without an error, under the same origin and effective-Host binding.
-Use `NewTokenTransport` to supply this binding. The provider
+Use `auth.NewTokenTransport` to supply this binding. The provider
 is borrowed and must be safe for concurrent use. With no initial provider, an
 empty token leaves the request's existing headers unchanged.
 
@@ -79,15 +79,15 @@ One callback runs at a time. Concurrent expiry checks and 401 responses join
 that work. Each caller waits with its own context, so a canceled waiter returns
 without blocking on the refresh callback or canceling other live waiters.
 Shared work retains the first waiter's context values, except a
-[`WithReplaySafe`](resilience.md#retries) declaration, since the refresh is a
+[`retry.WithReplaySafe`](resilience.md#retries) declaration, since the refresh is a
 request of its own; it has its own configured timeout, and is canceled when
 every waiter leaves or the source closes. A later
 caller waits for an abandoned callback to finish before starting another.
-The callback and `WithOnRefresh` observer must not call back into their source.
+The callback and `auth.WithOnRefresh` observer must not call back into their source.
 
-Callback failures wrap `ErrAuthRefresh` and preserve causes for `errors.Is` /
+Callback failures wrap `auth.ErrRefresh` and preserve causes for `errors.Is` /
 `errors.As`; their text omits callback messages that might contain credentials.
-`WithOnRefresh` observes one result per callback before waiters resume. Keep it
+`auth.WithOnRefresh` observes one result per callback before waiters resume. Keep it
 quick and use bounded error classifications. Do not log unwrapped causes
 without redaction.
 
@@ -124,8 +124,8 @@ partitions the cache before lookup. A replay after rotation gets the new token's
 partition. `NewClient` chooses that order. Each rotation therefore starts a
 cold partition: entries stored under the old token are never read again and
 hold store capacity until they expire, are evicted, or reach
-`WithMaxRetention`. With short-lived tokens, expect a lower hit rate and size
-the `MemoryCache` (`WithMaxEntries`, `WithMaxBytes`) for one partition per
+`cache.WithMaxRetention`. With short-lived tokens, expect a lower hit rate and size
+the `cache.Memory` (`cache.WithMaxEntries`, `cache.WithMaxBytes`) for one partition per
 token lifetime. Background cache revalidation runs inside token auth with the
 credential on the cached request; a background 401 does not recursively
 refresh the source, and like any revalidation answer other than a 304 or a

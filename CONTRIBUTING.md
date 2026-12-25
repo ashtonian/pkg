@@ -280,7 +280,7 @@ the code:
   module's Go files verbatim: the httpx and config quick starts are their
   `examples/quickstart/main.go`, and the Kong provider's programs its `examples/*/main.go`.
   Any other block is a run of whole lines of one of the module's Go files at one
-  indentation: snippets quote an example in `example_test.go` or `example_guides_test.go`,
+  indentation: snippets quote an example in a package's `example_test.go`,
   whose `// Output:` the tests check and pkg.go.dev shows, and a type declaration quotes the
   package source. A block below an `<!-- excerpt: <file> -->` comment quotes that file,
   relative to the Markdown file, as the config guides quote the cookbook. Edit the example,

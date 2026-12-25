@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
+	"github.com/ashtonian/pkg/httpx/internal/semantics"
 )
 
 type problemBody struct {
@@ -221,7 +224,7 @@ func TestTypedProblemErrors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var sent *http.Response
-			client := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+			client := &http.Client{Transport: httpxtest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				sent, _ = problemResponse(tt.document, tt.mediaType)
 				sent.StatusCode = tt.status
 				sent.Request = r
@@ -346,7 +349,7 @@ func TestDecodeProblemReadsTheErrorBodies(t *testing.T) {
 				if p != nil {
 					t.Fatalf("read a problem %+v from a body that is none", p)
 				}
-				mediaType, _ := mediaTypeKey(c.ContentType)
+				mediaType, _ := semantics.MediaTypeKey(c.ContentType)
 				if mediaType == ContentTypeProblemJSON {
 					if err == nil || errors.Is(err, ErrNotProblem) {
 						t.Fatalf("err=%v, want a decoding error", err)

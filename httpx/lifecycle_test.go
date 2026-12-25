@@ -11,20 +11,24 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
 )
 
 // refreshOrigin stores a response that is stale on arrival, so the next GET
 // is served stale while a background refresh starts; every refresh is held
 // at the origin until its context ends.
-func refreshOrigin(finished *atomic.Int32) *origin {
-	p := &origin{respond: func(n int, r *http.Request) *http.Response {
+func refreshOrigin(finished *atomic.Int32) *httpxtest.Upstream {
+	p := &httpxtest.Upstream{Respond: func(n int, r *http.Request) *http.Response {
 		if n == 1 {
-			respond := reply(200, "v1", "Cache-Control", "max-age=1, stale-while-revalidate=600", "Age", "5", "ETag", `"v1"`)
+			respond := httpxtest.Reply(200, "v1", "Cache-Control", "max-age=1, stale-while-revalidate=600", "Age", "5", "ETag", `"v1"`)
 			return respond
 		}
 		<-r.Context().Done()
 		finished.Add(1)
-		respond := reply(http.StatusServiceUnavailable, "")
+		respond := httpxtest.Reply(http.StatusServiceUnavailable, "")
 		return respond
 	}}
 	return p
@@ -60,11 +64,11 @@ func TestLifecycleStopsBuilderCacheRefresh(t *testing.T) {
 				var finished atomic.Int32
 				var life Lifecycle
 				defer life.Close()
-				rt := must(b.build(&life, refreshOrigin(&finished)))
+				rt := httpxtest.Must(b.build(&life, refreshOrigin(&finished)))
 				client := &http.Client{Transport: rt}
 
-				get(t, rt, itemsURL)
-				_, body, h := get(t, rt, itemsURL)
+				httpxtest.Get(t, rt, httpxtest.ItemsURL)
+				_, body, h := httpxtest.Get(t, rt, httpxtest.ItemsURL)
 				unexpected := body != "v1" || h.Get("Cache-Status") != "httpx; hit; detail=stale-while-revalidate"
 				if unexpected {
 					t.Fatalf("second GET: %q, Cache-Status %q; want the stale v1 while refreshing", body, h.Get("Cache-Status"))
@@ -99,10 +103,10 @@ func TestLifecycleConcurrentClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var finished atomic.Int32
 		var life Lifecycle
-		client := must(NewClient(WithTransport(refreshOrigin(&finished)), WithCache(nil), WithLifecycle(&life)))
+		client := httpxtest.Must(NewClient(WithTransport(refreshOrigin(&finished)), WithCache(nil), WithLifecycle(&life)))
 		rt := client.Transport
-		get(t, rt, itemsURL)
-		get(t, rt, itemsURL)
+		httpxtest.Get(t, rt, httpxtest.ItemsURL)
+		httpxtest.Get(t, rt, httpxtest.ItemsURL)
 		synctest.Wait()
 
 		var wg sync.WaitGroup
@@ -138,8 +142,8 @@ func TestLifecycleLeavesSuppliedBase(t *testing.T) {
 		{"cache", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			base := &idleCounter{RoundTripper: &origin{respond: func(int, *http.Request) *http.Response {
-				respond := reply(200, "ok", "Cache-Control", "max-age=60")
+			base := &idleCounter{RoundTripper: &httpxtest.Upstream{Respond: func(int, *http.Request) *http.Response {
+				respond := httpxtest.Reply(200, "ok", "Cache-Control", "max-age=60")
 				return respond
 			}}}
 			var life Lifecycle
@@ -147,8 +151,8 @@ func TestLifecycleLeavesSuppliedBase(t *testing.T) {
 			if tt.withCache {
 				opts = append(opts, WithCache(nil))
 			}
-			client := must(NewClient(opts...))
-			get(t, client.Transport, itemsURL)
+			client := httpxtest.Must(NewClient(opts...))
+			httpxtest.Get(t, client.Transport, httpxtest.ItemsURL)
 			err := life.Close()
 			if err != nil {
 				t.Fatal(err)
@@ -168,66 +172,87 @@ func TestLifecycleLeavesSuppliedBase(t *testing.T) {
 
 // closingStore is a caller-owned store that records Close.
 type closingStore struct {
-	*MemoryCache
+	*cache.Memory
 	closed atomic.Bool
 }
 
 func (s *closingStore) Close() error { s.closed.Store(true); return nil }
 
+// staleOrigin answers every request with a response that is stale on arrival
+// and may be served while it is refreshed.
+func staleOrigin() *httpxtest.Upstream {
+	o := &httpxtest.Upstream{Respond: func(int, *http.Request) *http.Response {
+		respond := httpxtest.Reply(200, "ok", "Cache-Control", "max-age=1, stale-while-revalidate=600", "Age", "5")
+		return respond
+	}}
+	return o
+}
+
+// refreshes reports whether c is open: an open cache refreshes a stale
+// response in the background, and a closed one never starts to. It asks for
+// target twice, so the second answer is stale, and looks for the refresh at
+// o. It runs in a synctest bubble.
+func refreshes(t *testing.T, c http.RoundTripper, o *httpxtest.Upstream, target string) bool {
+	t.Helper()
+	httpxtest.Get(t, c, target)
+	before := o.Count()
+	httpxtest.Get(t, c, target)
+	synctest.Wait()
+	refreshed := o.Count() > before
+	return refreshed
+}
+
 // A Lifecycle closes only the caches its builds constructed: never a
 // caller's cache, store or token source, even where Unwrap reaches it.
 func TestLifecycleLeavesBorrowedResources(t *testing.T) {
-	ok := &origin{respond: func(int, *http.Request) *http.Response {
-		respond := reply(200, "ok", "Cache-Control", "max-age=60")
-		return respond
-	}}
-	open := func(c *CacheTransport) bool {
-		matched := c.closeCtx.Err() == nil
-		return matched
-	}
+	ok := staleOrigin()
 
 	t.Run("caller cache beneath a client", func(t *testing.T) {
-		shared := must(NewCacheTransport(ok, nil))
-		defer shared.Close()
-		var life Lifecycle
-		client := must(NewClient(WithTransport(shared), WithCache(nil), WithLifecycle(&life)))
-		owned := client.Transport.(*CacheTransport)
-		must(0, life.Close())
-		if !open(shared) {
-			t.Error("closed the caller's cache it reaches through Unwrap")
-		}
-		if open(owned) {
-			t.Error("left the client's own cache running")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			shared := httpxtest.Must(cache.New(ok, nil))
+			defer httpxtest.Close(t, shared)
+			var life Lifecycle
+			client := httpxtest.Must(NewClient(WithTransport(shared), WithCache(nil), WithLifecycle(&life)))
+			owned := client.Transport.(*cache.Transport)
+			httpxtest.Must(0, life.Close())
+			if !refreshes(t, shared, ok, "https://api.example.com/shared") {
+				t.Error("closed the caller's cache it reaches through Unwrap")
+			}
+			if refreshes(t, owned, ok, "https://api.example.com/owned") {
+				t.Error("left the client's own cache running")
+			}
+		})
 	})
 
 	t.Run("another client's cache as the base", func(t *testing.T) {
-		earlier := must(NewClient(WithTransport(ok), WithCache(nil)))
-		beneath := earlier.Transport.(*CacheTransport)
-		defer func() { must(0, beneath.Close()) }()
-		var life Lifecycle
-		must(NewClient(WithTransport(beneath), WithCache(nil), WithLifecycle(&life)))
-		must(0, life.Close())
-		if !open(beneath) {
-			t.Error("closed a cache it was given as the base")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			earlier := httpxtest.Must(NewClient(WithTransport(ok), WithCache(nil)))
+			beneath := earlier.Transport.(*cache.Transport)
+			defer func() { httpxtest.Must(0, beneath.Close()) }()
+			var life Lifecycle
+			httpxtest.Must(NewClient(WithTransport(beneath), WithCache(nil), WithLifecycle(&life)))
+			httpxtest.Must(0, life.Close())
+			if !refreshes(t, beneath, ok, "https://api.example.com/beneath") {
+				t.Error("closed a cache it was given as the base")
+			}
+		})
 	})
 
 	t.Run("store and token source", func(t *testing.T) {
-		store := &closingStore{MemoryCache: must(NewMemoryCache())}
-		source := must(NewTokenSource("token", time.Time{}, func(context.Context) (string, time.Time, error) {
+		store := &closingStore{Memory: httpxtest.Must(cache.NewMemory())}
+		source := httpxtest.Must(auth.NewTokenSource("token", time.Time{}, func(context.Context) (string, time.Time, error) {
 			return "token", time.Time{}, nil
 		}))
 		defer source.Close()
 		var life Lifecycle
-		client := must(NewClient(
+		client := httpxtest.Must(NewClient(
 			WithTransport(ok),
 			WithTokenAuth("https://api.example.com", source),
 			WithCache(store),
 			WithLifecycle(&life),
 		))
-		get(t, client.Transport, itemsURL)
-		must(0, life.Close())
+		httpxtest.Get(t, client.Transport, httpxtest.ItemsURL)
+		httpxtest.Must(0, life.Close())
 		if store.closed.Load() {
 			t.Error("closed the caller's store")
 		}
@@ -241,12 +266,9 @@ func TestLifecycleLeavesBorrowedResources(t *testing.T) {
 // A nil or closed Lifecycle fails the build, and a failed build closes the
 // cache it had already constructed.
 func TestLifecycleRefusesBuilds(t *testing.T) {
-	ok := &origin{respond: func(int, *http.Request) *http.Response {
-		respond := reply(200, "ok")
-		return respond
-	}}
+	ok := staleOrigin()
 	var closed Lifecycle
-	must(0, closed.Close())
+	httpxtest.Must(0, closed.Close())
 
 	for _, tt := range []struct {
 		name  string
@@ -271,24 +293,25 @@ func TestLifecycleRefusesBuilds(t *testing.T) {
 	}{
 		{"closed lifecycle", &closed, nil},
 		// The auth layer is built after the cache.
-		{"invalid later layer", new(Lifecycle), []Option{WithAuth("not a url", NewBearerTokenProvider("token"))}},
+		{"invalid later layer", new(Lifecycle), []Option{WithAuth("not a url", auth.NewBearer("token"))}},
 	} {
 		t.Run("failed build closes its cache/"+tt.name, func(t *testing.T) {
-			var built *CacheTransport
-			capture := func(c *CacheTransport) { built = c }
-			opts := []Option{WithTransport(ok), WithCache(nil, capture), WithLifecycle(tt.life)}
-			opts = append(opts, tt.later...)
-			_, err := NewClient(opts...)
-			if err == nil {
-				t.Fatal("build succeeded")
-			}
-			if built == nil {
-				t.Fatal("the build failed before it constructed its cache")
-			}
-			err = built.closeCtx.Err()
-			if err == nil {
-				t.Error("the failed build left its cache open")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				var built *cache.Transport
+				capture := func(c *cache.Transport) { built = c }
+				opts := []Option{WithTransport(ok), WithCache(nil, capture), WithLifecycle(tt.life)}
+				opts = append(opts, tt.later...)
+				_, err := NewClient(opts...)
+				if err == nil {
+					t.Fatal("build succeeded")
+				}
+				if built == nil {
+					t.Fatal("the build failed before it constructed its cache")
+				}
+				if refreshes(t, built, ok, httpxtest.ItemsURL) {
+					t.Error("the failed build left its cache open")
+				}
+			})
 		})
 	}
 }

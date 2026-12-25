@@ -9,7 +9,7 @@ httpx starts no spans. `otelhttp.NewTransport` does, and where it sits in the st
 - **Under every layer, as the base transport.** One client span for each request that goes on the wire. A retry and a hedge are spans of their own, each with its own `traceparent`, so an origin's server span hangs off the attempt it answered. A request that is never sent has no span: a cache hit, an open circuit, a refused rate limit, a spent retry budget.
 - **Over every layer.** One span for the whole call. The attempts are invisible, and every attempt carries the same `traceparent`.
 
-The [HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/#http-client-span) ask for the first: a span for each attempt, none around them, and `http.request.resend_count` on each resend. `otelhttp` cannot tell a resend from a first send. httpx can: `httpx.ResendCount(ctx)` is 0 for the first send of a request and the next number for each retry and hedge. [tracing.go](tracing.go) puts a transport of a few lines under `otelhttp` that copies that number to the span.
+The [HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/#http-client-span) ask for the first: a span for each attempt, none around them, and `http.request.resend_count` on each resend. `otelhttp` cannot tell a resend from a first send. httpx can: `retry.ResendCount(ctx)` is 0 for the first send of a request and the next number for each retry and hedge. [tracing.go](tracing.go) puts a transport of a few lines under `otelhttp` that copies that number to the span.
 
 ## Use it
 
@@ -38,7 +38,7 @@ type resendCount struct {
 
 func (t resendCount) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
-	count := httpx.ResendCount(ctx)
+	count := retry.ResendCount(ctx)
 	if count > 0 {
 		span := trace.SpanFromContext(ctx)
 		span.SetAttributes(semconv.HTTPRequestResendCount(count))
@@ -51,7 +51,7 @@ func (t resendCount) RoundTrip(req *http.Request) (*http.Response, error) {
 Hand it to `httpx.WithTransport`, and keep the base to close it:
 
 ```go
-base, err := httpx.NewBaseTransport()
+base, err := transport.New()
 if err != nil {
 	return err
 }
@@ -64,7 +64,7 @@ if err != nil {
 }
 client, err := httpx.NewClient(
 	httpx.WithTransport(traced),
-	httpx.WithRetry(httpx.WithMaxAttempts(3), httpx.WithBackoff(time.Millisecond, time.Millisecond, 1)),
+	httpx.WithRetry(retry.WithMaxAttempts(3), retry.WithBackoff(time.Millisecond, time.Millisecond, 1)),
 )
 if err != nil {
 	return err
@@ -102,7 +102,7 @@ Pass the provider and the propagator explicitly, as the example does, instead of
 
 | Module | Version | Used for |
 |---|---|---|
-| `github.com/ashtonian/pkg/httpx` | This checkout, through `replace` | The client and `ResendCount` |
+| `github.com/ashtonian/pkg/httpx` | This checkout, through `replace` | The client and `retry.ResendCount` |
 | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | v0.73.0 | The client spans and trace headers |
 | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/trace` | v1.48.0 | The span API and the semantic conventions (v1.45.0) |
 | `go.opentelemetry.io/otel/sdk` | v1.48.0 | The in-memory exporter the tests and the example read |

@@ -7,14 +7,14 @@
 Go's transport negotiates and decodes gzip when a request names no
 `Accept-Encoding`, and so does httpx's base transport: a client from
 `NewClient` without the compression layer gets gzip as a
-plain `http.Client` does. Use `CompressionTransport` when you want an
+plain `http.Client` does. Use `compress.Transport` when you want an
 explicit, composable policy: gzip and deflate support, Brotli from its own
 module, configurable accepted encodings, or a custom compressor. Your requests and
 responses still use `net/http`:
 
 ```go
-transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-	httpx.WithEncodings("gzip", "deflate"),
+transport, err := compress.New(http.DefaultTransport,
+	compress.WithEncodings("gzip", "deflate"),
 )
 if err != nil {
 	return err
@@ -25,26 +25,26 @@ defer client.CloseIdleConnections()
 ```
 
 gzip and deflate are built in. Any other encoding is a compressor one
-transport is given: `WithCompressor(httpx.EncodingBrotli, brotli.New())` adds
+transport is given: `compress.WithCompressor(compress.EncodingBrotli, brotli.New())` adds
 Brotli from [compress/brotli](../compress/brotli/README.md). Nothing is
 shared between transports, and importing a module changes none, so two clients
 in one program can accept different encodings.
 
-Without an explicit `WithEncodings`, the layer advertises the encodings given
-with `WithCompressor`, in option order, then `gzip` and `deflate`. It sends no
-quality weights; the server chooses an accepted encoding. `WithEncodings` sets
+Without an explicit `compress.WithEncodings`, the layer advertises the encodings given
+with `compress.WithCompressor`, in option order, then `gzip` and `deflate`. It sends no
+quality weights; the server chooses an accepted encoding. `compress.WithEncodings` sets
 the advertised list exactly, in the order given; it selects which encodings
-are advertised, not how they are implemented. `WithCompressor` and the level
+are advertised, not how they are implemented. `compress.WithCompressor` and the level
 options give one transport its own implementation of an encoding, which is
-used whether they come before or after `WithEncodings`; for one encoding the
+used whether they come before or after `compress.WithEncodings`; for one encoding the
 last of them wins. Every listed encoding is `gzip`, `deflate` or one
-`WithCompressor` supplies, or construction fails. Encoding names compare
+`compress.WithCompressor` supplies, or construction fails. Encoding names compare
 case-insensitively. `NewClient` and `NewStandard` take the same options
 through `WithCompression`.
 
 The layer supplies `Accept-Encoding` when it is absent and decodes supported
 response `Content-Encoding` values. An explicit request header is preserved.
-`WithEncodings()` with no names sends `Accept-Encoding: identity`, so the
+`compress.WithEncodings()` with no names sends `Accept-Encoding: identity`, so the
 origin sends no coding. The layer alone decides what the origin sees, whatever
 base it wraps: a base with its own gzip negotiation, such as
 `http.DefaultTransport`, never adds or decodes a coding behind it.
@@ -67,7 +67,7 @@ and returns a complete 200 response, supported compression is decoded normally.
 Raw `client.Do` reads need application-owned bounds. Use `ReadAtMost` for a
 bounded complete body, or process a stream with your own limits. Optional
 typed-helper limits apply after decompression. Compression negotiation does
-not automatically compress request bodies; `CompressionTransport.Compress`
+not automatically compress request bodies; `compress.Transport.Compress`
 is available when the upstream explicitly accepts a compressed request.
 
 ## Optional typed representation codecs

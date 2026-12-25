@@ -1,408 +1,306 @@
-//go:build integration
+//go:build unit
 
 package httpx
 
 import (
+	"context"
+	"errors"
+	"math"
 	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/ashtonian/pkg/httpx/auth"
+	"github.com/ashtonian/pkg/httpx/breaker"
+	"github.com/ashtonian/pkg/httpx/cache"
+	"github.com/ashtonian/pkg/httpx/compress"
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
+	"github.com/ashtonian/pkg/httpx/limit"
+	"github.com/ashtonian/pkg/httpx/logging"
+	"github.com/ashtonian/pkg/httpx/metrics"
+	"github.com/ashtonian/pkg/httpx/retry"
+	"github.com/ashtonian/pkg/httpx/transport"
 )
 
-func TestNewClient(t *testing.T) {
-	client := must(NewClient())
-
-	if client == nil {
-		t.Fatal("expected non-nil client")
-	}
-	if client.Transport == nil {
-		t.Fatal("expected non-nil transport")
+func TestClientBudgetNeedsRetryOrHedging(t *testing.T) {
+	budget := httpxtest.Must(retry.NewBudget(0.2, 10))
+	client, err := NewClient(WithBudget(budget))
+	if !errors.Is(err, ErrInvalidConfig) || client != nil {
+		t.Fatalf("got %v, %v, want ErrInvalidConfig", client, err)
 	}
 }
 
-func TestNewClient_WithBaseTransport(t *testing.T) {
-	client := must(NewClient(
-		WithBaseTransport(
-			WithMaxIdleConns(50),
-			WithDisableHTTP2(),
-		),
-	))
+func TestConstructorsRejectInvalidConfig(t *testing.T) {
+	base := http.DefaultTransport
+	tests := []struct {
+		name  string
+		build func() error
+	}{
+		{"client negative timeout", func() error { _, err := NewClient(WithTimeout(-time.Second)); return err }},
+		{"client nil transport", func() error { _, err := NewClient(WithTransport(nil)); return err }},
+		{"standard invalid override", func() error { _, err := NewStandard(WithRetry(retry.WithMaxAttempts(0))); return err }},
 
-	// Get base transport from stack
-	stack := TransportStack(client)
-	if len(stack) == 0 {
-		t.Fatal("expected transport stack")
+		{"base nil dialer", func() error { _, err := transport.New(transport.WithDialer(nil)); return err }},
+		{"base negative idle conns", func() error { _, err := transport.New(transport.WithMaxIdleConns(-1)); return err }},
+		{"base negative header timeout", func() error {
+			_, err := transport.New(transport.WithResponseHeaderTimeout(-time.Second))
+			return err
+		}},
+
+		{"retry nil base", func() error { _, err := retry.New(nil); return err }},
+		{"retry zero attempts", func() error { _, err := retry.New(base, retry.WithMaxAttempts(0)); return err }},
+		{"retry zero initial wait", func() error {
+			_, err := retry.New(base, retry.WithBackoff(0, time.Second, 2))
+			return err
+		}},
+		{"retry max below initial", func() error {
+			_, err := retry.New(base, retry.WithBackoff(time.Second, time.Millisecond, 2))
+			return err
+		}},
+		{"retry multiplier below one", func() error {
+			_, err := retry.New(base, retry.WithBackoff(time.Millisecond, time.Second, 0.5))
+			return err
+		}},
+		{"retry NaN multiplier", func() error {
+			_, err := retry.New(base, retry.WithBackoff(time.Millisecond, time.Second, math.NaN()))
+			return err
+		}},
+		{"retry jitter above one", func() error { _, err := retry.New(base, retry.WithJitter(2)); return err }},
+		{"retry negative attempt timeout", func() error {
+			_, err := retry.New(base, retry.WithAttemptTimeout(-time.Second))
+			return err
+		}},
+		{"retry nil condition", func() error { _, err := retry.New(base, retry.WithRetryIf(nil)); return err }},
+		{"retry non-status code", func() error { _, err := retry.New(base, retry.WithRetryOn(42)); return err }},
+
+		{"hedging nil base", func() error { _, err := retry.NewHedging(nil, time.Millisecond); return err }},
+		{"hedging zero delay", func() error { _, err := retry.NewHedging(base, 0); return err }},
+		{"hedging single request", func() error {
+			_, err := retry.NewHedging(base, time.Millisecond, retry.WithMaxHedgedRequests(1))
+			return err
+		}},
+		{"adaptive hedging negative percentile", func() error {
+			_, err := retry.NewAdaptiveHedging(base, -0.1)
+			return err
+		}},
+		{"adaptive hedging percentile above one", func() error {
+			_, err := retry.NewAdaptiveHedging(base, 1.5)
+			return err
+		}},
+
+		{"limiter nil base", func() error { _, err := limit.NewConcurrency(nil, 1); return err }},
+		{"limiter zero capacity", func() error { _, err := limit.NewConcurrency(base, 0); return err }},
+		{"limiter negative timeout", func() error {
+			_, err := limit.NewConcurrency(base, 1, limit.WithAcquireTimeout(-time.Second))
+			return err
+		}},
+
+		{"rate limit nil base", func() error { _, err := limit.NewRate(nil, 10, 1); return err }},
+		{"rate limit zero rps", func() error { _, err := limit.NewRate(base, 0, 1); return err }},
+		{"rate limit NaN rps", func() error { _, err := limit.NewRate(base, math.NaN(), 1); return err }},
+		{"rate limit zero burst", func() error { _, err := limit.NewRate(base, 10, 0); return err }},
+		{"rate limit zero buckets", func() error { _, err := limit.NewRate(base, 10, 1, limit.WithMaxBuckets(0)); return err }},
+
+		{"circuit nil base", func() error { _, err := breaker.New(nil); return err }},
+		{"circuit zero failure threshold", func() error {
+			_, err := breaker.New(base, breaker.WithFailureThreshold(0))
+			return err
+		}},
+		{"circuit zero success threshold", func() error {
+			_, err := breaker.New(base, breaker.WithSuccessThreshold(0))
+			return err
+		}},
+		{"circuit zero open timeout", func() error { _, err := breaker.New(base, breaker.WithOpenTimeout(0)); return err }},
+		{"circuit nil classifier", func() error { _, err := breaker.New(base, breaker.WithIsFailure(nil)); return err }},
+		{"circuit zero breakers", func() error { _, err := breaker.New(base, breaker.WithMaxBreakers(0)); return err }},
+
+		{"compression nil base", func() error { _, err := compress.New(nil); return err }},
+		{"compression gzip level too high", func() error {
+			_, err := compress.New(base, compress.WithGzipLevel(10))
+			return err
+		}},
+		{"compression deflate level too low", func() error {
+			_, err := compress.New(base, compress.WithDeflateLevel(-3))
+			return err
+		}},
+		{"compression encoding without a compressor", func() error {
+			_, err := compress.New(base, compress.WithEncodings("not-an-encoding"))
+			return err
+		}},
+		{"compression nil compressor", func() error {
+			_, err := compress.New(base, compress.WithCompressor("x-custom", nil))
+			return err
+		}},
+		{"compression nil pool", func() error {
+			_, err := compress.New(base, compress.WithPool(nil))
+			return err
+		}},
+
+		{"cache nil base", func() error { _, err := cache.New(nil, nil); return err }},
+		{"cache negative stale-if-error", func() error {
+			_, err := cache.New(base, nil, cache.WithStaleIfError(-time.Second))
+			return err
+		}},
+		{"cache zero body limit", func() error {
+			_, err := cache.New(base, nil, cache.WithMaxBodyBytes(0))
+			return err
+		}},
+		{"cache zero retention", func() error { _, err := cache.New(base, nil, cache.WithMaxRetention(0)); return err }},
+		{"cache zero revalidation concurrency", func() error {
+			_, err := cache.New(base, nil, cache.WithRevalidation(time.Second, 0))
+			return err
+		}},
+		{"cache empty identity header", func() error {
+			_, err := cache.New(base, nil, cache.WithIdentityHeaders(""))
+			return err
+		}},
+		{"memory cache zero entries", func() error { _, err := cache.NewMemory(cache.WithMaxEntries(0)); return err }},
+		{"memory cache zero bytes", func() error { _, err := cache.NewMemory(cache.WithMaxBytes(0)); return err }},
+
+		{"auth nil base", func() error {
+			_, err := auth.New(nil, auth.Binding{URL: "https://h", Provider: auth.NewBearer("t")})
+			return err
+		}},
+		{"auth no bindings", func() error { _, err := auth.New(base); return err }},
+		{"auth nil provider", func() error { _, err := auth.New(base, auth.Binding{URL: "https://h"}); return err }},
+		{"auth relative origin", func() error {
+			_, err := auth.New(base, auth.Binding{URL: "/api", Provider: auth.NewBearer("t")})
+			return err
+		}},
+		{"auth non-http origin", func() error {
+			_, err := auth.New(base, auth.Binding{URL: "ftp://h", Provider: auth.NewBearer("t")})
+			return err
+		}},
+		{"auth origin with userinfo", func() error {
+			_, err := auth.New(base, auth.Binding{URL: "https://u:p@h", Provider: auth.NewBearer("t")})
+			return err
+		}},
+		{"auth duplicate origin", func() error {
+			_, err := auth.New(base,
+				auth.Binding{URL: "https://h/a", Provider: auth.NewBearer("a")},
+				auth.Binding{URL: "https://H:443/b", Provider: auth.NewBearer("b")})
+			return err
+		}},
+		{"client auth bad origin", func() error {
+			_, err := NewClient(WithAuth("not a url", auth.NewBearer("t")))
+			return err
+		}},
+		{"metrics nil base", func() error { _, err := metrics.New(nil, nil); return err }},
+		{"logging nil base", func() error { _, err := logging.New(nil, nil); return err }},
 	}
 
-	base, ok := stack[len(stack)-1].(*http.Transport)
-	if !ok {
-		t.Fatal("expected *http.Transport at bottom of stack")
-	}
-
-	if base.MaxIdleConns != 50 {
-		t.Errorf("expected MaxIdleConns 50, got %d", base.MaxIdleConns)
-	}
-}
-
-func TestNewClient_WithCompression(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		acceptEncoding := r.Header.Get("Accept-Encoding")
-		if acceptEncoding == "" {
-			t.Error("expected Accept-Encoding header")
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	client := must(NewClient(WithCompression()))
-
-	resp, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	resp.Body.Close()
-}
-
-func TestNewClient_WithRetry(t *testing.T) {
-	requestCount := 0
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestCount++
-		if requestCount < 3 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	client := must(NewClient(
-		WithRetry(
-			WithMaxAttempts(5),
-			WithBackoff(1*time.Millisecond, 10*time.Millisecond, 2.0),
-		),
-	))
-
-	resp, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	resp.Body.Close()
-
-	if requestCount != 3 {
-		t.Errorf("expected 3 requests, got %d", requestCount)
-	}
-}
-
-func TestNewClient_WithCache(t *testing.T) {
-	requestCount := 0
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestCount++
-		w.Header().Set("Cache-Control", "max-age=3600")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	client := must(NewClient(WithCache(nil)))
-
-	// First request
-	resp1, _ := client.Get(server.URL)
-	resp1.Body.Close()
-
-	// Second request - should hit cache
-	resp2, _ := client.Get(server.URL)
-	resp2.Body.Close()
-
-	if requestCount != 1 {
-		t.Errorf("expected 1 request (cache hit), got %d", requestCount)
-	}
-}
-
-func TestNewClient_WithMetrics(t *testing.T) {
-	hook := &CountingHook{}
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	client := must(NewClient(WithMetrics(hook)))
-
-	resp, _ := client.Get(server.URL)
-	resp.Body.Close()
-
-	requests := hook.Requests.Load()
-	if requests != 1 {
-		t.Errorf("expected 1 request tracked, got %d", hook.Requests.Load())
-	}
-}
-
-func TestNewClient_WithTimeout(t *testing.T) {
-	client := must(NewClient(WithTimeout(5 * time.Second)))
-
-	if client.Timeout != 5*time.Second {
-		t.Errorf("expected timeout 5s, got %v", client.Timeout)
-	}
-}
-
-func TestNewClient_WithAuth(t *testing.T) {
-	var receivedHeader string
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedHeader = r.Header.Get("Authorization")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	client := must(NewClient(WithAuth(server.URL, NewBearerTokenProvider("token"))))
-
-	resp, _ := client.Get(server.URL)
-	resp.Body.Close()
-
-	if receivedHeader != "Bearer token" {
-		t.Errorf("expected 'Bearer token', got '%s'", receivedHeader)
-	}
-}
-
-func TestNewClient_WithLimiter(t *testing.T) {
-	client := must(NewClient(WithLimiter(10)))
-
-	stack := TransportStack(client)
-	found := false
-	for _, t := range stack {
-		_, tOK := t.(*LimiterTransport)
-		if tOK {
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		t.Error("expected LimiterTransport in stack")
-	}
-}
-
-func TestNewClient_WithRateLimit(t *testing.T) {
-	client := must(NewClient(WithRateLimit(10, 5)))
-
-	stack := TransportStack(client)
-	found := false
-	for _, t := range stack {
-		_, tOK := t.(*RateLimitTransport)
-		if tOK {
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		t.Error("expected RateLimitTransport in stack")
-	}
-}
-
-func TestNewClient_WithCircuitBreaker(t *testing.T) {
-	client := must(NewClient(WithCircuitBreaker()))
-
-	stack := TransportStack(client)
-	found := false
-	for _, t := range stack {
-		_, tOK := t.(*CircuitTransport)
-		if tOK {
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		t.Error("expected CircuitTransport in stack")
-	}
-}
-
-func TestNewClient_WithHedging(t *testing.T) {
-	client := must(NewClient(WithHedging(100 * time.Millisecond)))
-
-	stack := TransportStack(client)
-	found := false
-	for _, t := range stack {
-		_, tOK := t.(*HedgingTransport)
-		if tOK {
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		t.Error("expected HedgingTransport in stack")
-	}
-}
-
-func TestNewClient_FullStack(t *testing.T) {
-	requestCount := 0
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestCount++
-		// Check headers
-		acceptEncoding := r.Header.Get("Accept-Encoding")
-		if acceptEncoding == "" {
-			t.Error("expected Accept-Encoding header")
-		}
-		authorization := r.Header.Get("Authorization")
-		if authorization != "Bearer token" {
-			t.Error("expected Authorization header")
-		}
-
-		w.Header().Set("Cache-Control", "max-age=3600")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	hook := &CountingHook{}
-
-	client := must(NewClient(
-		WithBaseTransport(WithMaxIdleConnsPerHost(5)),
-		WithCompression(),
-		WithCache(nil),
-		WithRetry(WithMaxAttempts(3)),
-		WithLimiter(10),
-		WithCircuitBreaker(),
-		WithAuth(server.URL, NewBearerTokenProvider("token")),
-		WithMetrics(hook),
-		WithTimeout(30*time.Second),
-	))
-
-	// First request
-	resp1, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	resp1.Body.Close()
-
-	// Second request - should hit cache
-	resp2, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	resp2.Body.Close()
-
-	if requestCount != 1 {
-		t.Errorf("expected 1 request (cache hit), got %d", requestCount)
-	}
-}
-
-func TestTransportStack(t *testing.T) {
-	client := must(NewClient(
-		WithCompression(),
-		WithRetry(),
-		WithMetrics(&CountingHook{}),
-	))
-
-	stack := TransportStack(client)
-
-	if len(stack) < 3 {
-		t.Errorf("expected at least 3 transports in stack, got %d", len(stack))
-	}
-}
-
-func TestWithTransport(t *testing.T) {
-	custom := &http.Transport{MaxIdleConns: 999}
-	client := must(NewClient(WithTransport(custom)))
-
-	if client.Transport != custom {
-		t.Error("expected custom transport to be used")
-	}
-}
-
-func TestWithLogging(t *testing.T) {
-	hook := &capturingLogHook{}
-	client := must(NewClient(WithLogging(hook)))
-
-	stack := TransportStack(client)
-	found := false
-	for _, t := range stack {
-		_, tOK := t.(*LoggingTransport)
-		if tOK {
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		t.Error("expected LoggingTransport in stack")
-	}
-}
-
-func TestClientComposesRetryOptions(t *testing.T) {
-	for _, ctor := range []struct {
-		name      string
-		newClient func(...Option) (*http.Client, error)
-	}{{"client", NewClient}, {"standard", NewStandard}} {
-		t.Run(ctor.name, func(t *testing.T) {
-			for _, tc := range []struct {
-				name   string
-				status int
-				opts   []Option
-				want   int32
-			}{
-				{"grouped", http.StatusServiceUnavailable, []Option{WithRetry(WithMaxAttempts(1), WithRetryOn(503), WithBackoff(time.Millisecond, time.Millisecond, 2))}, 1},
-				{"split", http.StatusServiceUnavailable, []Option{WithRetry(WithMaxAttempts(1)), WithRetry(WithRetryOn(503), WithBackoff(time.Millisecond, time.Millisecond, 2))}, 1},
-				{"override", http.StatusServiceUnavailable, []Option{WithRetry(WithMaxAttempts(1)), WithRetry(WithMaxAttempts(2), WithRetryOn(503), WithBackoff(time.Millisecond, time.Millisecond, 2))}, 2},
-				{"custom status survives later budget", http.StatusConflict, []Option{
-					WithRetry(WithRetryOn(http.StatusConflict)),
-					WithRetry(WithMaxAttempts(2), WithBackoff(time.Millisecond, time.Millisecond, 2)),
-				}, 2},
-				{"custom status excludes default status", http.StatusServiceUnavailable, []Option{
-					WithRetry(WithRetryOn(http.StatusConflict)),
-					WithRetry(WithMaxAttempts(2), WithBackoff(time.Millisecond, time.Millisecond, 2)),
-				}, 1},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					var attempts atomic.Int32
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-						attempts.Add(1)
-						w.WriteHeader(tc.status)
-					}))
-					defer server.Close()
-					client := must(ctor.newClient(tc.opts...))
-					defer client.CloseIdleConnections()
-					req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
-					if err != nil {
-						t.Fatal(err)
-					}
-					response, err := client.Do(req)
-					if err != nil {
-						t.Fatal(err)
-					}
-					err = response.Body.Close()
-					if err != nil {
-						t.Fatal(err)
-					}
-					got := attempts.Load()
-					if got != tc.want {
-						t.Errorf("origin received %d attempts, want %d", got, tc.want)
-					}
-				})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.build()
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("expected ErrInvalidConfig, got %v", err)
 			}
 		})
 	}
 }
 
-func TestClientComposesBaseAndLimiterOptions(t *testing.T) {
-	client := must(NewClient(
-		WithBaseTransport(WithMaxIdleConns(12)),
-		WithBaseTransport(WithMaxIdleConnsPerHost(5)),
-		WithLimiter(1, WithAcquireTimeout(time.Second)),
-		WithLimiter(2),
-	))
-	defer client.CloseIdleConnections()
-	limiter := client.Transport.(*LimiterTransport)
-	capacity := cap(limiter.sem)
-	if capacity != 2 || limiter.timeout != time.Second {
-		t.Errorf("limiter capacity %d, timeout %s; want 2, 1s", capacity, limiter.timeout)
+func TestNewClientNamesInvalidLayer(t *testing.T) {
+	_, err := NewClient(WithRetry(retry.WithMaxAttempts(0)))
+	if err == nil {
+		t.Fatal("expected an error")
 	}
-	base := limiter.Unwrap().(*http.Transport)
-	if base.MaxIdleConns != 12 || base.MaxIdleConnsPerHost != 5 {
-		t.Errorf("base idle limits %d/%d, want 12/5", base.MaxIdleConns, base.MaxIdleConnsPerHost)
+	got := err.Error()
+	if got != "httpx: retry: httpx: invalid configuration: retry: WithMaxAttempts must be >= 1, got 0" {
+		t.Errorf("unexpected error text: %q", got)
+	}
+}
+
+func TestDefaultsValidate(t *testing.T) {
+	_, err := NewStandard()
+	if err != nil {
+		t.Fatalf("NewStandard defaults: %v", err)
+	}
+}
+
+// A wrapper of the caller's that returns a nil *T hands the next constructor
+// an interface that is not nil. Every constructor refuses it at the build,
+// where the caller can see which layer is missing, not at the first request.
+func TestConstructorsRefuseATypedNilBase(t *testing.T) {
+	var missing http.RoundTripper = (*retry.Transport)(nil)
+	provider := auth.NewBearer("t")
+	source := httpxtest.Must(auth.NewTokenSource("t", time.Time{}, func(context.Context) (string, time.Time, error) {
+		return "t", time.Time{}, nil
+	}))
+	defer func() { httpxtest.Must(0, source.Close()) }()
+
+	for _, tt := range []struct {
+		name  string
+		build func() error
+	}{
+		{"compression", func() error { _, err := compress.New(missing); return err }},
+		{"circuit breaker", func() error { _, err := breaker.New(missing); return err }},
+		{"limiter", func() error { _, err := limit.NewConcurrency(missing, 1); return err }},
+		{"rate limit", func() error { _, err := limit.NewRate(missing, 1, 1); return err }},
+		{"retry", func() error { _, err := retry.New(missing); return err }},
+		{"hedging", func() error { _, err := retry.NewHedging(missing, time.Second); return err }},
+		{"adaptive hedging", func() error { _, err := retry.NewAdaptiveHedging(missing, 0.95); return err }},
+		{"cache", func() error { _, err := cache.New(missing, nil); return err }},
+		{"token auth", func() error {
+			_, err := auth.NewTokenTransport(missing, auth.TokenBinding{URL: "https://h", Source: source})
+			return err
+		}},
+		{"auth", func() error {
+			_, err := auth.New(missing, auth.Binding{URL: "https://h", Provider: provider})
+			return err
+		}},
+		{"metrics", func() error { _, err := metrics.New(missing, nil); return err }},
+		{"logging", func() error { _, err := logging.New(missing, nil); return err }},
+		{"client", func() error { _, err := NewClient(WithTransport(missing)); return err }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.build()
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("error %v, want ErrInvalidConfig", err)
+			}
+		})
+	}
+}
+
+// A later WithConcurrencyLimit sets the limit and keeps the options given before it.
+func TestClientComposesLimiterOptions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := &httpxtest.SlowUpstream{Latency: time.Hour}
+		client := httpxtest.Must(NewClient(
+			WithTransport(held),
+			WithConcurrencyLimit(1, limit.WithAcquireTimeout(time.Second)),
+			WithConcurrencyLimit(2),
+		))
+		first := httpxtest.SendAsync(t.Context(), client.Transport, httpxtest.ItemsURL)
+		second := httpxtest.SendAsync(t.Context(), client.Transport, httpxtest.ItemsURL)
+		synctest.Wait()
+		inFlight := held.Active.Load()
+		if inFlight != 2 {
+			t.Fatalf("%d requests in flight, want the later limit of 2", inFlight)
+		}
+
+		start := time.Now()
+		err := httpxtest.Send(t, client.Transport, httpxtest.ItemsURL)
+		waited := time.Since(start)
+		if !errors.Is(err, limit.ErrAcquireTimeout) || waited != time.Second {
+			t.Errorf("third request: %v after %s, want limit.ErrAcquireTimeout after the earlier 1s", err, waited)
+		}
+
+		time.Sleep(time.Hour)
+		for _, done := range []<-chan error{first, second} {
+			err = <-done
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
+// A client given its own transport cannot also guard it: the policy would
+// be dropped unseen.
+func TestClientRefusesAnEgressPolicyOverItsOwnTransport(t *testing.T) {
+	_, err := NewClient(WithTransport(http.DefaultTransport), WithBaseTransport(transport.WithEgressPolicy(transport.NewEgressPolicy())))
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("ignored egress: %v", err)
 	}
 }

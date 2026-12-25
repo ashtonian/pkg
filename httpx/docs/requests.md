@@ -91,12 +91,12 @@ retry/backoff waits and rate-limit admission. Choose a total budget that
 includes connection setup, redirects, attempts and response-body reads.
 
 The optional `NewClient` and `NewStandard` builders default to a 30-second
-overall timeout. `NewBaseTransport` separately bounds dialing, TLS
-handshakes and response headers, and `WithRetry(WithAttemptTimeout(d))` bounds
+overall timeout. `transport.New` separately bounds dialing, TLS
+handshakes and response headers, and `WithRetry(retry.WithAttemptTimeout(d))` bounds
 [each attempt](resilience.md#attempt-timeouts). `WithTimeout(0)` disables the
 builder's client-wide timeout, not those bounds. A long poll may also need
-`WithBaseTransport(WithResponseHeaderTimeout(...))` and, with `NewStandard`,
-`WithRetry(WithAttemptTimeout(0))`: it bounds each attempt to 9 seconds, uploads
+`WithBaseTransport(transport.WithResponseHeaderTimeout(...))` and, with `NewStandard`,
+`WithRetry(retry.WithAttemptTimeout(0))`: it bounds each attempt to 9 seconds, uploads
 and requests that are sent once included. When wrapping your own
 base transport, its connection settings remain in effect.
 
@@ -255,7 +255,7 @@ same table, but refuses a missing body and sends a bare reader as
 
 Every row but the readers replays on a retry or a 307/308 redirect. A
 `*bytes.Reader`, `*bytes.Buffer` or `*strings.Reader` does too, bare or in a
-`NewBody`; a retry replays any other reader only up to `WithMaxReplayBytes`. A
+`NewBody`; a retry replays any other reader only up to `retry.WithMaxReplayBytes`. A
 reader is spent once sent, while a `NewFormBody` can be sent again.
 
 ```go

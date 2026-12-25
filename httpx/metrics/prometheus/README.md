@@ -62,9 +62,9 @@ name on one registry are refused: build the hook where the registry is
 built, and keep it for the life of the process.
 
 A stack built from the transport constructors has no `WithMetrics`: pass the
-hook to `httpx.NewMetricsTransport` and to each layer's own option
-(`WithRetryHook`, `WithCacheHook`, `WithCircuitHook`, `WithLimiterHook`,
-`WithRateLimitHook`, `WithHedgingHook`).
+hook to `metrics.New` and to each layer's own option (`retry.WithHook`,
+`cache.WithHook`, `breaker.WithHook`, `limit.WithConcurrencyHook`,
+`limit.WithRateHook`, `retry.WithHedgingHook`).
 
 ### Label by origin
 
