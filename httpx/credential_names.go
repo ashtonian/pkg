@@ -53,7 +53,7 @@ var credentialHeaders = [...]string{ //nolint:gochecknoglobals // immutable tabl
 // nonCredentialHeaders have a credential word in their name and no credential
 // in their value.
 var nonCredentialHeaders = [...]string{ //nolint:gochecknoglobals // immutable table
-	IdempotencyKeyHeader,
+	idempotencyKeyHeader,
 	"Access-Control-Allow-Credentials",
 }
 

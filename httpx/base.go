@@ -71,6 +71,16 @@ func NewBaseTransport(opts ...BaseOption) (*http.Transport, error) {
 	return cfg.Transport, nil
 }
 
+// hasEgressPolicy reports whether opts install an egress policy. A builder
+// given its own transport asks, since it would drop the policy unseen.
+func hasEgressPolicy(opts ...BaseOption) bool {
+	cfg := defaultBaseConfig()
+	for _, opt := range opts {
+		opt(cfg)
+	}
+	return cfg.egressSet
+}
+
 func defaultBaseConfig() *baseConfig {
 	config := &baseConfig{dialer: &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,

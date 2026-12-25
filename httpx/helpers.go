@@ -150,6 +150,13 @@ func closeRequestBody(req *http.Request) {
 
 const maxDiscardBytes = 8 << 10
 
+// methodQuery is the QUERY method's name.
+const methodQuery = "QUERY"
+
+// idempotencyKeyHeader is the request header that names a write's
+// idempotency key.
+const idempotencyKeyHeader = "Idempotency-Key"
+
 // drainAndClose reads remaining body and closes it for connection reuse.
 func drainAndClose(resp *http.Response) {
 	if resp != nil && resp.Body != nil {
@@ -159,7 +166,7 @@ func drainAndClose(resp *http.Response) {
 			ctx = resp.Request.Context()
 		}
 		// This discarded response cannot replace the retry/cache/hedge decision.
-		DrainAndClose(ctx, resp.Body, maxDiscardBytes)
+		drainBody(ctx, resp.Body, maxDiscardBytes)
 	}
 }
 
@@ -167,7 +174,7 @@ func drainAndClose(resp *http.Response) {
 // QUERY included.
 func isSafeMethod(method string) bool {
 	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, MethodQuery:
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, methodQuery:
 		return true
 	}
 	return false

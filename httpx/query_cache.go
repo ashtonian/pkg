@@ -99,6 +99,6 @@ func queryEntryKey(target string, h http.Header, data []byte) string {
 		}
 	}
 	_, _ = digest.Write(data)
-	key := MethodQuery + " v1 " + hex.EncodeToString(digest.Sum(nil))
+	key := methodQuery + " v1 " + hex.EncodeToString(digest.Sum(nil))
 	return key
 }

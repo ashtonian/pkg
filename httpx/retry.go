@@ -23,7 +23,7 @@ const DefaultMaxReplayBytes int64 = 1 << 20
 // IdempotencyKeyHeader is the request header that permits RetryTransport to
 // replay a non-idempotent request. The server must implement deduplication
 // for that key; setting it alone does not make a write safe.
-const IdempotencyKeyHeader = "Idempotency-Key"
+const IdempotencyKeyHeader = idempotencyKeyHeader
 
 // replaySafeKey is the context key of WithReplaySafe's declaration.
 type replaySafeKey struct{}
@@ -38,6 +38,12 @@ type replaySafeKey struct{}
 // it for the one request; a token refresh the request starts
 // (RefreshingTokenSource) is a request of its own and does not inherit it.
 func WithReplaySafe(ctx context.Context) context.Context {
+	declared := declareReplaySafe(ctx)
+	return declared
+}
+
+// declareReplaySafe is ctx with WithReplaySafe's declaration.
+func declareReplaySafe(ctx context.Context) context.Context {
 	declared := context.WithValue(ctx, replaySafeKey{}, true)
 	return declared
 }
@@ -71,7 +77,7 @@ type RetryTransport struct {
 	jitter         float64
 	attemptTimeout time.Duration
 	retryIf        func(*http.Response, error) bool
-	hook           MetricsHook
+	hook           RetryHook
 	budget         *RetryBudget
 	nonIdempotent  bool
 	maxReplayBytes int64
@@ -121,7 +127,9 @@ func NewRetryTransport(base http.RoundTripper, opts ...RetryOption) (*RetryTrans
 		return nil, err
 	}
 
-	t.hook = metricsHookOrNoop(t.hook)
+	if t.hook == nil {
+		t.hook = noopRetryHook{}
+	}
 	return t, nil
 }
 
@@ -245,8 +253,25 @@ func WithMaxReplayBytes(n int64) RetryOption {
 	return retryOption
 }
 
-// WithRetryHook sets the metrics hook for retry events.
-func WithRetryHook(hook MetricsHook) RetryOption {
+// RetryHook receives a RetryTransport's events. [MetricsHook] includes it
+// and says how a hook is called.
+type RetryHook interface {
+	// OnRetry reports that the attempt-th attempt failed and another
+	// follows. cause groups the failure; err is nil for a retried status.
+	OnRetry(req *http.Request, attempt int, cause RetryCause, err error)
+	// OnRetryBudgetExhausted reports a retry of req that its RetryBudget
+	// did not allow: the caller gets the failed attempt's response or error.
+	OnRetryBudgetExhausted(req *http.Request)
+}
+
+// noopRetryHook is the hook of a transport given none.
+type noopRetryHook struct{}
+
+func (noopRetryHook) OnRetry(*http.Request, int, RetryCause, error) {}
+func (noopRetryHook) OnRetryBudgetExhausted(*http.Request)          {}
+
+// WithRetryHook sets the hook that receives retry events.
+func WithRetryHook(hook RetryHook) RetryOption {
 	retryOption := func(t *RetryTransport) { t.hook = hook }
 	return retryOption
 }
@@ -310,7 +335,7 @@ func (t *RetryTransport) retry(req *http.Request) (*http.Response, error) {
 				return resp, err
 			}
 			if resp != nil {
-				DrainAndClose(req.Context(), resp.Body, maxDiscardBytes)
+				drainBody(req.Context(), resp.Body, maxDiscardBytes)
 			}
 			return nil, ctxErr
 		}
@@ -372,7 +397,7 @@ func (t *RetryTransport) sendAttempt(req *http.Request, attempt int) (*http.Resp
 	timedOut := errors.Is(context.Cause(ctx), timeoutErr)
 	if timedOut {
 		if resp != nil {
-			DrainAndClose(ctx, resp.Body, maxDiscardBytes)
+			drainBody(ctx, resp.Body, maxDiscardBytes)
 		}
 		callerErr := req.Context().Err()
 		if callerErr != nil {

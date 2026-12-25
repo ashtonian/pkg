@@ -82,7 +82,7 @@ type CircuitTransport struct {
 	openTimeout      time.Duration
 	maxBreakers      int
 	isFailure        func(*http.Response, error) bool
-	hook             MetricsHook
+	hook             CircuitHook
 
 	// Serialize state operations and the recording of their changes. The
 	// registry and individual breakers also lock internally, but alone
@@ -134,7 +134,9 @@ func NewCircuitTransport(base http.RoundTripper, opts ...CircuitOption) (*Circui
 	if err != nil {
 		return nil, err
 	}
-	t.hook = metricsHookOrNoop(t.hook)
+	if t.hook == nil {
+		t.hook = noopCircuitHook{}
+	}
 	t.breakers = newOriginStates(t.maxBreakers, t.newBreaker, t.evicted)
 	return t, nil
 }
@@ -201,10 +203,23 @@ func WithIsFailure(fn func(*http.Response, error) bool) CircuitOption {
 	return circuitOption
 }
 
-// WithCircuitHook sets the metrics hook that receives
-// OnCircuitStateChange. The hook runs after the change, outside the
+// CircuitHook receives a CircuitTransport's events. [MetricsHook] includes
+// it and says how a hook is called.
+type CircuitHook interface {
+	// OnCircuitStateChange reports an origin's breaker changing state. A
+	// Reset, and dropping a breaker that was not closed, report a change to
+	// closed. Changes arrive one at a time, in the order they happened.
+	OnCircuitStateChange(origin Origin, from, to State)
+}
+
+// noopCircuitHook is the hook of a transport given none.
+type noopCircuitHook struct{}
+
+func (noopCircuitHook) OnCircuitStateChange(Origin, State, State) {}
+
+// WithCircuitHook sets the hook that receives state changes. The hook runs after the change, outside the
 // breaker's lock, so it may call State and Reset.
-func WithCircuitHook(hook MetricsHook) CircuitOption {
+func WithCircuitHook(hook CircuitHook) CircuitOption {
 	circuitOption := func(t *CircuitTransport) { t.hook = hook }
 	return circuitOption
 }

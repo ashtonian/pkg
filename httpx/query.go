@@ -8,7 +8,7 @@ import (
 )
 
 // MethodQuery is the safe, idempotent HTTP QUERY method (RFC 10008).
-const MethodQuery = "QUERY"
+const MethodQuery = methodQuery
 
 // Query sends a QUERY request with a JSON body and decodes the response with
 // [Do]. It treats body as [Post] does, but requires one, and sends a reader as
@@ -39,11 +39,11 @@ func CheckQueryRedirect(req *http.Request, via []*http.Request) error {
 		return nil
 	}
 
-	origin := OriginOf(prev.URL)
+	previous := OriginOf(prev.URL)
 	target := OriginOf(req.URL)
 	authority := requestAuthorityOrigin(prev)
 	nextAuthority := requestAuthorityOrigin(req)
-	if origin.IsZero() || origin != target || authority.IsZero() || authority != nextAuthority || prev.Trailer != nil {
+	if previous.IsZero() || previous != target || authority.IsZero() || authority != nextAuthority || prev.Trailer != nil {
 		closeRequestBody(req)
 		return http.ErrUseLastResponse
 	}

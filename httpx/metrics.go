@@ -20,9 +20,12 @@ func NewMetricsTransport(base http.RoundTripper, hook MetricsHook) (*MetricsTran
 		err := invalidConfig("metrics: base transport is nil")
 		return nil, err
 	}
+	if hook == nil {
+		hook = BaseMetricsHook{}
+	}
 	metricsTransport := &MetricsTransport{
 		base: base,
-		hook: metricsHookOrNoop(hook),
+		hook: hook,
 	}
 	return metricsTransport, nil
 }

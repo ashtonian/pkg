@@ -7,23 +7,19 @@ import (
 	"testing"
 )
 
-func TestMetricsHookOrNoop(t *testing.T) {
-	// Passing nil should return a usable noop hook internally
-	hook := metricsHookOrNoop(nil)
+func TestMetricsTransportAcceptsNilHook(t *testing.T) {
+	base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
+		response := reply(http.StatusOK, "ok")
+		return response, nil
+	})
+	transport := must(NewMetricsTransport(base, nil))
+	req, _ := http.NewRequest(http.MethodGet, itemsURL, nil)
 
-	// Should not panic
-	hook.OnRequest(nil)
-	hook.OnResponse(nil, nil, 0, nil)
-	hook.OnRetry(nil, 0, RetryCauseUnknown, nil)
-	hook.OnCacheHit(nil, true)
-	hook.OnCacheMiss(nil)
-	hook.OnCircuitStateChange(Origin{}, StateClosed, StateOpen)
-	hook.OnLimiterBlocked(nil)
-	hook.OnRateLimited(nil)
-	hook.OnHedge(nil, 2)
-	hook.OnHedgeWon(nil, 2)
-	hook.OnRetryBudgetExhausted(nil)
-	hook.OnHedgeBudgetExhausted(nil)
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("round trip with a nil hook: %v", err)
+	}
+	_ = resp.Body.Close()
 }
 
 func TestLoggingHookOrNoop(t *testing.T) {

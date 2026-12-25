@@ -36,7 +36,22 @@ type CleanupResult struct {
 // started, and no caller context is canceled. A body returning (0, nil)
 // repeatedly stops with io.ErrNoProgress. Other read and close errors are
 // reported separately, including bytes returned with a read error.
-func DrainAndClose(ctx context.Context, body io.ReadCloser, maxDrainBytes int64) (result CleanupResult) {
+func DrainAndClose(ctx context.Context, body io.ReadCloser, maxDrainBytes int64) CleanupResult {
+	observed := drainBody(ctx, body, maxDrainBytes)
+	result := CleanupResult(observed)
+	return result
+}
+
+// bodyCleanup is what drainBody observed, field for field a CleanupResult.
+type bodyCleanup struct {
+	BytesDrained int64
+	EOF          bool
+	DrainErr     error
+	CloseErr     error
+}
+
+// drainBody reads at most maxDrainBytes of body, then closes it once.
+func drainBody(ctx context.Context, body io.ReadCloser, maxDrainBytes int64) (result bodyCleanup) {
 	if maxDrainBytes < 0 {
 		result.DrainErr = invalidConfig("DrainAndClose: maxDrainBytes must be >= 0")
 	} else if isNil(ctx) {

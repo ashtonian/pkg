@@ -31,7 +31,7 @@ func NewTokenTransport(base http.RoundTripper, bindings ...TokenBinding) (*Token
 	}
 	t := &TokenTransport{base: base, bindings: make(map[Origin]TokenBinding, len(bindings))}
 	for _, binding := range bindings {
-		origin, err := ParseOrigin(binding.URL)
+		bound, err := ParseOrigin(binding.URL)
 		if err != nil {
 			err = invalidConfig("token auth: %v", err)
 			return nil, err
@@ -40,20 +40,20 @@ func NewTokenTransport(base http.RoundTripper, bindings ...TokenBinding) (*Token
 			err = invalidConfig("token auth: source is nil")
 			return nil, err
 		}
-		_, exists := t.bindings[origin]
+		_, exists := t.bindings[bound]
 		if exists {
-			err = invalidConfig("token auth: duplicate origin %s", origin)
+			err = invalidConfig("token auth: duplicate bound %s", bound)
 			return nil, err
 		}
-		t.bindings[origin] = binding
+		t.bindings[bound] = binding
 	}
 	return t, nil
 }
 
 func (t *TokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	origin := OriginOf(req.URL)
-	binding, bound := t.bindings[origin]
-	matched := !bound || requestAuthorityOrigin(req) != origin
+	target := OriginOf(req.URL)
+	binding, bound := t.bindings[target]
+	matched := !bound || requestAuthorityOrigin(req) != target
 	if matched {
 		roundTrip, err := t.base.RoundTrip(req)
 		return roundTrip, err
@@ -82,7 +82,7 @@ func (t *TokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	// The rejected response cannot answer the replay. Close without draining an
 	// untrusted 401 body; cleanup failure does not change authentication outcome.
-	DrainAndClose(req.Context(), resp.Body, 0)
+	drainBody(req.Context(), resp.Body, 0)
 	token, _, err = binding.Source.Refresh(req.Context(), token)
 	if err == nil && token == "" {
 		err = errors.New("empty access token")

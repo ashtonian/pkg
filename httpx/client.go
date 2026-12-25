@@ -237,11 +237,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 
 func (cfg *clientConfig) baseTransport() (http.RoundTripper, error) {
 	if cfg.transportSet {
-		base := defaultBaseConfig()
-		for _, opt := range cfg.baseOpts {
-			opt(base)
-		}
-		if base.egressSet {
+		if hasEgressPolicy(cfg.baseOpts...) {
 			err := invalidConfig("WithEgressPolicy cannot be combined with WithTransport; construct the guarded base explicitly")
 			return nil, err
 		}

@@ -12,7 +12,7 @@ type LimiterTransport struct {
 	base    http.RoundTripper
 	sem     chan struct{}
 	timeout time.Duration
-	hook    MetricsHook
+	hook    LimiterHook
 }
 
 // LimiterOption configures a LimiterTransport.
@@ -41,7 +41,9 @@ func NewLimiterTransport(base http.RoundTripper, maxConcurrent int, opts ...Limi
 		err := invalidConfig("limiter: WithAcquireTimeout must be >= 0, got %s", t.timeout)
 		return nil, err
 	}
-	t.hook = metricsHookOrNoop(t.hook)
+	if t.hook == nil {
+		t.hook = noopLimiterHook{}
+	}
 
 	return t, nil
 }
@@ -55,8 +57,22 @@ func WithAcquireTimeout(d time.Duration) LimiterOption {
 	return limiterOption
 }
 
-// WithLimiterHook sets the metrics hook that receives OnLimiterBlocked.
-func WithLimiterHook(hook MetricsHook) LimiterOption {
+// LimiterHook receives a LimiterTransport's events. [MetricsHook] includes
+// it and says how a hook is called.
+type LimiterHook interface {
+	// OnLimiterBlocked reports a request that found every concurrency slot
+	// taken and waits for one. A wait that WithAcquireTimeout ends returns
+	// ErrLimiterTimeout.
+	OnLimiterBlocked(req *http.Request)
+}
+
+// noopLimiterHook is the hook of a transport given none.
+type noopLimiterHook struct{}
+
+func (noopLimiterHook) OnLimiterBlocked(*http.Request) {}
+
+// WithLimiterHook sets the hook that receives blocked requests.
+func WithLimiterHook(hook LimiterHook) LimiterOption {
 	limiterOption := func(t *LimiterTransport) {
 		t.hook = hook
 	}

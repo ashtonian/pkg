@@ -66,7 +66,7 @@ type CacheTransport struct {
 	store                CacheStore
 	queryStore           QueryCacheStore
 	maxQueryBytes        int64
-	hook                 MetricsHook
+	hook                 CacheHook
 	onError              func(context.Context, *CacheError)
 	identityHeaders      []string // canonical; in the key ahead of the detected credentials
 	credentialHeaders    credentialHeaderMemo
@@ -260,7 +260,9 @@ func NewCacheTransport(base http.RoundTripper, store CacheStore, opts ...CacheOp
 	for i := range t.stripes {
 		t.stripes[i].gate = make(chan struct{}, 1)
 	}
-	t.hook = metricsHookOrNoop(t.hook)
+	if t.hook == nil {
+		t.hook = noopCacheHook{}
+	}
 	t.slots = make(chan struct{}, t.maxRevalidations)
 	t.closeCtx, t.stop = context.WithCancel(context.Background())
 	return t, nil
@@ -328,8 +330,25 @@ func WithStaleWhileRevalidate(d time.Duration) CacheOption {
 	return cacheOption
 }
 
-// WithCacheHook sets the metrics hook for hits and misses.
-func WithCacheHook(hook MetricsHook) CacheOption {
+// CacheHook receives a CacheTransport's events. [MetricsHook] includes it
+// and says how a hook is called.
+type CacheHook interface {
+	// OnCacheHit reports a response served from the cache, fresh or stale. A
+	// request that waited for another's fetch (see CacheTransport) counts as
+	// that fetch did: here after a 304, otherwise as a miss.
+	OnCacheHit(req *http.Request, fresh bool)
+	// OnCacheMiss reports a request the cache could not answer from storage.
+	OnCacheMiss(req *http.Request)
+}
+
+// noopCacheHook is the hook of a transport given none.
+type noopCacheHook struct{}
+
+func (noopCacheHook) OnCacheHit(*http.Request, bool) {}
+func (noopCacheHook) OnCacheMiss(*http.Request)      {}
+
+// WithCacheHook sets the hook that receives hits and misses.
+func WithCacheHook(hook CacheHook) CacheOption {
 	cacheOption := func(t *CacheTransport) { t.hook = hook }
 	return cacheOption
 }
@@ -420,7 +439,7 @@ func (t *CacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	reqCC := parseCacheControl(req.Header)
 	bypass := storageBypass(req)
 	var query []byte
-	if req.Method == MethodQuery && bypass == "" && (!reqCC.noStore || reqCC.onlyIfCached) {
+	if req.Method == methodQuery && bypass == "" && (!reqCC.noStore || reqCC.onlyIfCached) {
 		var err error
 		req, query, err = t.prepareQuery(req)
 		if err != nil {
@@ -592,7 +611,7 @@ func (t *CacheTransport) validateSync(req *http.Request, read cacheRead, policy 
 		f := policy.freshness(time.Now())
 		if policy.allows(reuseOnError, f) {
 			if resp != nil {
-				DrainAndClose(req.Context(), resp.Body, maxDiscardBytes)
+				drainBody(req.Context(), resp.Body, maxDiscardBytes)
 			}
 			t.hook.OnCacheHit(req, false)
 			validateSync := t.serve(req, entry, f, "hit; detail=stale-if-error")
@@ -629,7 +648,7 @@ func (t *CacheTransport) applyNotModified(req *http.Request, read cacheRead, ent
 		t.retire(ctx, &read)
 		return nil, nil
 	}
-	DrainAndClose(ctx, resp.Body, maxDiscardBytes)
+	drainBody(ctx, resp.Body, maxDiscardBytes)
 	var updated *CachedResponse
 	if refresh {
 		updated = refreshEntry(entry, resp, req, requestTime)
@@ -942,7 +961,7 @@ func (t *CacheTransport) revalidateInBackground(req *http.Request, read cacheRea
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), t.revalidateTimeout)
 	stopOnClose := context.AfterFunc(t.closeCtx, cancel)
 	clone := conditionalRequest(req.Clone(ctx), entry)
-	if req.Method == MethodQuery {
+	if req.Method == methodQuery {
 		// prepareQuery's in-memory snapshot cannot fail to reopen.
 		clone.Body, _ = req.GetBody()
 	}
@@ -965,17 +984,17 @@ func (t *CacheTransport) revalidateInBackground(req *http.Request, read cacheRea
 			// The cache observer receives storage errors.
 			updated, _ := t.applyNotModified(clone, read, entry, resp, requestTime)
 			if updated == nil {
-				DrainAndClose(ctx, resp.Body, maxDiscardBytes)
+				drainBody(ctx, resp.Body, maxDiscardBytes)
 			}
 			return
 		}
 		if resp.StatusCode >= 500 {
-			DrainAndClose(ctx, resp.Body, maxDiscardBytes)
+			drainBody(ctx, resp.Body, maxDiscardBytes)
 			return // a failed refresh does not supersede the stale representation
 		}
 		t.retire(ctx, &read)
 		t.storeResponse(clone, read, resp, requestTime, "fwd=stale")
-		DrainAndClose(ctx, resp.Body, maxDiscardBytes)
+		drainBody(ctx, resp.Body, maxDiscardBytes)
 	}()
 }
 
@@ -1045,7 +1064,7 @@ func effectiveHost(req *http.Request) string {
 // storageBypass names why storage never answers req, as a Cache-Status fwd
 // reason (RFC 9211), or returns "" for a request it may answer.
 func storageBypass(req *http.Request) string {
-	if req.Method != http.MethodGet && req.Method != MethodQuery {
+	if req.Method != http.MethodGet && req.Method != methodQuery {
 		return "method"
 	}
 	if len(req.Trailer) != 0 {

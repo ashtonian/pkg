@@ -16,7 +16,7 @@ type HedgingTransport struct {
 	delay   time.Duration
 	max     int
 	hedgeIf func(*http.Request) bool
-	hook    MetricsHook
+	hook    HedgingHook
 	budget  *RetryBudget
 }
 
@@ -56,7 +56,9 @@ func NewHedgingTransport(base http.RoundTripper, delay time.Duration, opts ...He
 	if err != nil {
 		return nil, err
 	}
-	t.hook = metricsHookOrNoop(t.hook)
+	if t.hook == nil {
+		t.hook = noopHedgingHook{}
+	}
 
 	return t, nil
 }
@@ -90,9 +92,29 @@ func WithHedgeIf(fn func(*http.Request) bool) HedgingOption {
 	return hedgingOption
 }
 
-// WithHedgingHook sets the metrics hook that receives OnHedge and
-// OnHedgeWon.
-func WithHedgingHook(hook MetricsHook) HedgingOption {
+// HedgingHook receives a HedgingTransport's events. [MetricsHook] includes
+// it and says how a hook is called.
+type HedgingHook interface {
+	// OnHedge reports a hedge sent for req. attempt counts the attempts
+	// launched for the call, so the first hedge is 2.
+	OnHedge(req *http.Request, attempt int)
+	// OnHedgeWon reports that the response returned for req came from a
+	// hedge, the attempt-th attempt, and not from the first.
+	OnHedgeWon(req *http.Request, attempt int)
+	// OnHedgeBudgetExhausted reports a hedge of req that its RetryBudget
+	// did not allow: the call goes on with the attempts already sent.
+	OnHedgeBudgetExhausted(req *http.Request)
+}
+
+// noopHedgingHook is the hook of a transport given none.
+type noopHedgingHook struct{}
+
+func (noopHedgingHook) OnHedge(*http.Request, int)           {}
+func (noopHedgingHook) OnHedgeWon(*http.Request, int)        {}
+func (noopHedgingHook) OnHedgeBudgetExhausted(*http.Request) {}
+
+// WithHedgingHook sets the hook that receives hedging events.
+func WithHedgingHook(hook HedgingHook) HedgingOption {
 	hedgingOption := func(t *HedgingTransport) {
 		t.hook = hook
 	}

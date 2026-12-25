@@ -20,7 +20,7 @@ type RateLimitTransport struct {
 	burst      int
 	wait       bool
 	maxBuckets int
-	hook       MetricsHook
+	hook       RateLimitHook
 
 	buckets *originStates[*rate.Limiter]
 }
@@ -57,7 +57,9 @@ func NewRateLimitTransport(base http.RoundTripper, rps float64, burst int, opts 
 	if err != nil {
 		return nil, err
 	}
-	t.hook = metricsHookOrNoop(t.hook)
+	if t.hook == nil {
+		t.hook = noopRateLimitHook{}
+	}
 	t.buckets = newOriginStates(t.maxBuckets, func(Origin) *rate.Limiter {
 		limiter := rate.NewLimiter(t.rps, t.burst)
 		return limiter
@@ -79,8 +81,21 @@ func WithMaxBuckets(n int) RateLimitOption {
 	return rateLimitOption
 }
 
-// WithRateLimitHook sets the metrics hook that receives OnRateLimited.
-func WithRateLimitHook(hook MetricsHook) RateLimitOption {
+// RateLimitHook receives a RateLimitTransport's events. [MetricsHook]
+// includes it and says how a hook is called.
+type RateLimitHook interface {
+	// OnRateLimited reports a request the rate limiter refused with
+	// ErrRateLimited.
+	OnRateLimited(req *http.Request)
+}
+
+// noopRateLimitHook is the hook of a transport given none.
+type noopRateLimitHook struct{}
+
+func (noopRateLimitHook) OnRateLimited(*http.Request) {}
+
+// WithRateLimitHook sets the hook that receives refused requests.
+func WithRateLimitHook(hook RateLimitHook) RateLimitOption {
 	rateLimitOption := func(t *RateLimitTransport) { t.hook = hook }
 	return rateLimitOption
 }

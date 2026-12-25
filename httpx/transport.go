@@ -54,38 +54,13 @@ type MetricsHook interface {
 	// OnResponse reports that request's round trip ending, with the
 	// response or the error the layers below returned.
 	OnResponse(req *http.Request, resp *http.Response, duration time.Duration, err error)
-	// OnRetry reports that the attempt-th attempt failed and another
-	// follows. cause groups the failure; err is nil for a retried status.
-	OnRetry(req *http.Request, attempt int, cause RetryCause, err error)
-	// OnCacheHit reports a response served from the cache, fresh or stale. A
-	// request that waited for another's fetch (see CacheTransport) counts as
-	// that fetch did: here after a 304, otherwise as a miss.
-	OnCacheHit(req *http.Request, fresh bool)
-	// OnCacheMiss reports a request the cache could not answer from storage.
-	OnCacheMiss(req *http.Request)
-	// OnCircuitStateChange reports an origin's breaker changing state. A
-	// Reset, and dropping a breaker that was not closed, report a change to
-	// closed. Changes arrive one at a time, in the order they happened.
-	OnCircuitStateChange(origin Origin, from, to State)
-	// OnLimiterBlocked reports a request that found every concurrency slot
-	// taken and waits for one. A wait that WithAcquireTimeout ends reaches
-	// OnResponse as ErrLimiterTimeout.
-	OnLimiterBlocked(req *http.Request)
-	// OnRateLimited reports a request the rate limiter refused with
-	// ErrRateLimited.
-	OnRateLimited(req *http.Request)
-	// OnHedge reports a hedge sent for req. attempt counts the attempts
-	// launched for the call, so the first hedge is 2.
-	OnHedge(req *http.Request, attempt int)
-	// OnHedgeWon reports that the response returned for req came from a
-	// hedge, the attempt-th attempt, and not from the first.
-	OnHedgeWon(req *http.Request, attempt int)
-	// OnRetryBudgetExhausted reports a retry of req that its RetryBudget
-	// did not allow: the caller gets the failed attempt's response or error.
-	OnRetryBudgetExhausted(req *http.Request)
-	// OnHedgeBudgetExhausted reports a hedge of req that its RetryBudget
-	// did not allow: the call goes on with the attempts already sent.
-	OnHedgeBudgetExhausted(req *http.Request)
+
+	RetryHook
+	HedgingHook
+	CacheHook
+	CircuitHook
+	LimiterHook
+	RateLimitHook
 }
 
 // BaseMetricsHook implements MetricsHook with methods that do nothing. Embed
@@ -197,14 +172,6 @@ type noopLoggingHook struct{}
 
 func (noopLoggingHook) LogRequest(*http.Request)                                        {}
 func (noopLoggingHook) LogResponse(*http.Request, *http.Response, time.Duration, error) {}
-
-// metricsHookOrNoop returns the hook or a noop if nil.
-func metricsHookOrNoop(h MetricsHook) MetricsHook {
-	if h == nil {
-		return BaseMetricsHook{}
-	}
-	return h
-}
 
 // loggingHookOrNoop returns the hook or a noop if nil.
 func loggingHookOrNoop(h LoggingHook) LoggingHook {
