@@ -174,6 +174,9 @@ func WithOnError(fn func(trigger string, err error)) Option {
 //   - Sources that are not files: environment variables and providers. Use
 //     [WithPollInterval], or [Reloader.SourceChanged] from whatever learns of
 //     the change.
+//   - A config path that is not a regular file, a pipe say. It yields its
+//     bytes once, to the load that reads it, so the watch has nothing to
+//     compare and never opens it.
 //   - A symlink directly under the filesystem root, such as /var or /tmp on
 //     macOS, being re-pointed. Those belong to the OS; watching / would hold a
 //     descriptor per entry on kqueue and can block on automount points.

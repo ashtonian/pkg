@@ -44,6 +44,7 @@ type options struct {
 	envPrefixes    []string // an schema.EnvPrefixList; empty: the environment is not read
 	environ        func() []string
 	files          []fileSource
+	maxFileBytes   int64             // the most a load reads of one config file
 	fileParsers    map[string]Parser // by lower-case name suffix; nil removes one
 	defaults       map[string]any
 	base           []providerSource
@@ -80,6 +81,14 @@ func (o *options) claimsUnknown() bool {
 type fileSource struct {
 	path     string
 	required bool
+	// pipe keeps path, when it is not a regular file, to one read at a time
+	// across loads.
+	pipe *pipeReads
+}
+
+func newFileSource(path string, required bool) fileSource {
+	source := fileSource{path: path, required: required, pipe: &pipeReads{}}
+	return source
 }
 
 // providerSource is one base or override source: a provider read
@@ -109,7 +118,7 @@ type postLoadHook struct {
 }
 
 func buildOptions(opts []Option) *options {
-	o := &options{}
+	o := &options{maxFileBytes: DefaultMaxFileBytes}
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -161,7 +170,7 @@ func (o *options) fileParser(path string) (p Parser, registered bool) {
 
 // requireFiles marks every configured file that loaded as required, so that
 // a file that loaded once cannot silently drop out of a reload.
-func (o *options) requireFiles(loaded fileDigests) {
+func (o *options) requireFiles(loaded loadedFiles) {
 	for i := range o.files {
 		_, ok := loaded[o.files[i].path]
 		if ok {
@@ -186,9 +195,23 @@ func (o *options) filePaths() []string {
 // Under a reloader, a file that loaded once is required from then on: a
 // reload that finds it gone fails and keeps the previous config rather than
 // quietly reverting its keys to lower-precedence values.
+//
+// A load reads at most [WithMaxFileBytes] of a file and fails with
+// [ErrFileRead] on one that holds more.
+//
+// The path may be other than a regular file, a pipe say. A load waits for
+// what writes it; one whose context ends first fails as any load its context
+// stops does, not with [ErrFileRead]. Its read goes on, a goroutine and a
+// descriptor once the pipe is open, and the next load through the same option
+// takes it over, with whatever it has read: nothing a writer sends is lost,
+// and one read at most is out. Loads through separate options each read the
+// pipe, and share its bytes when they overlap. Such a path yields its bytes
+// once: a load keeps no digest of it ([Loaded.FileDigest]) and a reloader
+// does not watch it.
 func WithFile(path string) Option {
+	source := newFileSource(path, false)
 	option := func(o *options) {
-		o.files = append(o.files, fileSource{path: path})
+		o.files = append(o.files, source)
 	}
 	return option
 }
@@ -206,8 +229,9 @@ func WithFiles(paths ...string) Option {
 // unreadable file fails the load with [ErrFileRead], one the file parser
 // rejects with [ErrFileParse].
 func WithRequiredFile(path string) Option {
+	source := newFileSource(path, true)
 	option := func(o *options) {
-		o.files = append(o.files, fileSource{path: path, required: true})
+		o.files = append(o.files, source)
 	}
 	return option
 }
@@ -224,7 +248,8 @@ func WithRequiredFiles(paths ...string) Option {
 func withFiles(paths []string, required bool) Option {
 	files := make([]fileSource, 0, len(paths))
 	for _, p := range paths {
-		files = append(files, fileSource{path: p, required: required})
+		source := newFileSource(p, required)
+		files = append(files, source)
 	}
 	option := func(o *options) {
 		o.files = append(o.files, files...)

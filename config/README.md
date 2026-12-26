@@ -133,7 +133,7 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Concern | Options and tags | Guide |
 |---|---|---|
 | Keys, defaults, rules, help, secrecy | Tags: `config`, `default`, `validate`, `desc`, `example`, `secret`, `sensitive`, `env`, `alias`, `sep`, `format`, `reload`, `envref` | [Schema](docs/schema.md) |
-| Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in), `YAMLParser` | [Sources](docs/sources.md) |
+| Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in), `YAMLParser`, `WithMaxFileBytes` | [Sources](docs/sources.md) |
 | Environment | `WithEnvPrefix`, `WithEnvPrefixes`, `WithEnviron`; claim names read elsewhere with `WithVariablesOf`, `WithKnownVariables`, `WithVariableFilter` | [Environment variables](docs/sources.md#environment-variables) |
 | Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider), [Stored settings](docs/stored-settings.md) |
 | Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
@@ -215,6 +215,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
 | `internal/validate` | The default validator: the rules read once per type, its failures placed at keys, and its cycle check: whether a type can hold a cycle on go-playground's paths, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
 | `config.go`, `options.go`, `loader.go`, `stages.go` | The `Load` pipeline and its options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order; the stage a load is in, for a reload that recovers a panic there |
+| `fileread.go` | A config file read within its size bound, on a goroutine when the path is not a regular file |
 | `provider.go`, `yaml.go`, `entries.go` | The `Provider`, `Parser` and `ContextProvider` interfaces, `NewMapProvider`'s dotted or nested maps and `YAMLParser`; `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar, and `WithInvalidEntries`, which has a source's entries judged against the final configuration |
 | `judge.go` | The judging itself: which entries of the `WithInvalidEntries` sources merge, each set of them judged over the final merge of every layer, and why each other entry is withheld |
 | `unknown.go` | What claims input no field decodes: `WithUnknownEntries` for the unknown keys one source set, `WithKeysOf` for another type's keys, with top-level `x-` keys, and `WithKnownVariables`, `WithVariableFilter` and `WithVariablesOf` for environment variables |

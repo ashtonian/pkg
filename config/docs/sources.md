@@ -45,6 +45,18 @@ An optional file may be absent, but one that exists and cannot be read or parsed
 
 Keys match fields in any letter case, as decoding does, and each source's keys are respelled as the fields are before the merge — so precedence holds whatever case a source used. A source that spells one field two ways (`port` and `Port`) fails the load.
 
+## File size and pipes
+
+A load reads at most 16 MiB of one config file (`DefaultMaxFileBytes`). A file that holds more fails with `ErrFileRead` before any of it is parsed: `config file read: app.yaml holds more than 16777216 bytes, the most a load reads of one config file (see WithMaxFileBytes)`. `WithMaxFileBytes(n)` raises the bound; it cannot be removed, and an `n` below one fails the load with `ErrOption`.
+
+A config path need not be a regular file: `--config <(decrypt app.yaml.enc)` hands the program a pipe. A path that is not a regular file is read as its writer delivers it, and a load waits for a writer that has not started:
+
+- **The load's context bounds the wait.** A load whose context ends first fails as any load stopped by its context does, with `loading config abandoned: …` and not `ErrFileRead`. Give a load from a pipe a deadline.
+- **The next load takes the read over.** A load that stops waiting does not end its read. The next load through the same option, as a `Loader`'s and a reloader's loads are, waits for that read or takes what it has already returned, so a retry loads the whole file whenever the writer delivers it.
+- **One read is out at a time.** It is a goroutine, with an OS thread while it waits for the pipe to open and a descriptor once it has, and holds what it read, within the size bound, until a load takes it. It ends when a writer has opened the pipe and closed it, and can outlive the load and a reloader's `Stop`. Removing a pipe no writer has opened leaves its read waiting for good.
+- **Loads through separate options compete.** Two `Load` calls that each build their own `WithFile` read the pipe separately. When they overlap, each can get part of the file or none, and a file that reads as empty loads without error. Load a pipe through one `Loader`.
+- **A pipe is read once for each load and never watched.** Its bytes are gone once read, so a load keeps no digest of it (`Loaded.FileDigest` reports none) and a reloader's file watch does not open it or report it changed.
+
 ## Empty YAML values
 
 In a YAML file, a key with nothing after it sets nothing, at any depth, so commenting out the last line of a section leaves the section's defaults in force:
