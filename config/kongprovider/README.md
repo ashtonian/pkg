@@ -296,4 +296,4 @@ In this directory, `go test -race ./...` runs the tests. The README's four progr
 
 ## License
 
-[MIT](../../LICENSE)
+[MIT](LICENSE)

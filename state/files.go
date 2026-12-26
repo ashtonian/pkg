@@ -259,7 +259,7 @@ func commitAt(ctx context.Context, root *os.Root, name string, data []byte, repl
 	if ctxErr != nil {
 		return ctxErr
 	}
-	temporary := ".ops-state-" + rand.Text()
+	temporary := ".state-" + rand.Text()
 	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		err = fmt.Errorf("create state temporary file: %w", err)

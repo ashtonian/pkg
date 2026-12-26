@@ -28,7 +28,9 @@ transport, err := auth.New(
 
 Providers support bearer tokens, basic auth, API-key headers and your own
 `auth.Provider`. The built-in providers send the credential they were built
-with and never refresh it. For a bearer token that expires, use `auth.NewTokenSource` with
+with: it cannot be changed or read back. For a credential your code rotates, use
+an `auth.ProviderFunc` that reads the current one on each request. For a bearer
+token that expires, use `auth.NewTokenSource` with
 `auth.NewTokenTransport` or `WithTokenAuth`: it refreshes before expiry and after
 a 401, as [bearer tokens that expire](#bearer-tokens-that-expire) describes.
 Prefer these providers for credentials instead of a custom decorator that
@@ -57,11 +59,9 @@ credential. The rest of a provider stays readable, such as a user name or a
 header's name. In a `auth.Chain`, a `auth.ProviderFunc` or a provider type of
 your own is its type's name: what its fields hold is yours to judge.
 
-**The limit:** `fmt` calls no method on a value in an unexported field. A struct
-of yours that holds a provider by value in one, as in
-`struct{ login auth.Basic }`, prints the credential. Hold the pointer the
-constructor returned, which prints as an address there, or give your struct a
-`String` method of its own.
+`fmt` calls no method on what an unexported field holds, so in one of those a
+provider or a token source prints its fields, with an address in place of the
+credential.
 
 ## Bearer tokens that expire
 

@@ -236,9 +236,9 @@ after that does not fail the call.
   place. Read the document before deciding what to do; a retried `Create...`
   fails with `fs.ErrExist`. Never repeat an external side effect only because
   its receipt write failed.
-- **Leftover `.ops-state-*` files:** a process killed mid-write leaves its
-  mode-0600 temporary file. Remove them once no process is writing to the
-  directory.
+- **Leftover `.state-*` files:** a process killed mid-write leaves its
+  mode-0600 temporary file, which v0.3.0 and earlier named `.ops-state-*`.
+  Remove both once no process is writing to the directory.
 - **`ErrLocked`:** another process holds the lock; find it with
   `lsof <dir>/<name>`.
 

@@ -15,7 +15,28 @@ import (
 //
 // Each has Format because fmt calls String for some verbs only, and formats the
 // fields themselves for the others. The receivers are values so that a provider
-// held by value in another struct is covered too.
+// held by value in another struct is covered too. secret covers what no method
+// can: a value in an unexported field.
+
+// secret holds a credential behind a pointer to a string. fmt calls no method on
+// a value in an unexported field and formats what it holds by reflection, where
+// it prints such a pointer as an address. It follows a pointer to a struct there
+// when the verb is a wrong one for a pointer, such as %s, so holding the provider
+// itself by pointer is not enough.
+type secret struct{ value *string }
+
+func newSecret(value string) secret {
+	held := secret{value: &value}
+	return held
+}
+
+// reveal returns the credential, empty for the zero secret.
+func (s secret) reveal() string {
+	if s.value == nil {
+		return ""
+	}
+	return *s.value
+}
 
 // String returns the provider without its token.
 func (p Bearer) String() string { return "Bearer{" + credname.Redacted + "}" }
@@ -43,7 +64,7 @@ func (p Bearer) MarshalJSON() ([]byte, error) {
 
 // String returns the provider without its password.
 func (p Basic) String() string {
-	text := fmt.Sprintf("Basic{Username: %q, Password: %s}", p.Username, credname.Redacted)
+	text := fmt.Sprintf("Basic{Username: %q, Password: %s}", p.username, credname.Redacted)
 	return text
 }
 
@@ -58,21 +79,19 @@ func (p Basic) Format(state fmt.State, _ rune) { writeText(state, p) }
 
 // LogValue implements slog.LogValuer without the password.
 func (p Basic) LogValue() slog.Value {
-	group := slog.GroupValue(slog.String("username", p.Username), slog.String("password", credname.Redacted))
+	group := slog.GroupValue(slog.String("username", p.username), slog.String("password", credname.Redacted))
 	return group
 }
 
 // MarshalJSON implements json.Marshaler without the password.
 func (p Basic) MarshalJSON() ([]byte, error) {
-	type fields Basic
-	p.Password = credname.Redacted
-	encoded, err := json.Marshal(fields(p))
+	encoded, err := json.Marshal(struct{ Username, Password string }{p.username, credname.Redacted})
 	return encoded, err
 }
 
 // String returns the provider without its key.
 func (p APIKey) String() string {
-	text := fmt.Sprintf("APIKey{Header: %q, Key: %s}", p.Header, credname.Redacted)
+	text := fmt.Sprintf("APIKey{Header: %q, Key: %s}", p.headerName(), credname.Redacted)
 	return text
 }
 
@@ -87,21 +106,19 @@ func (p APIKey) Format(state fmt.State, _ rune) { writeText(state, p) }
 
 // LogValue implements slog.LogValuer without the key.
 func (p APIKey) LogValue() slog.Value {
-	group := slog.GroupValue(slog.String("header", p.Header), slog.String("key", credname.Redacted))
+	group := slog.GroupValue(slog.String("header", p.headerName()), slog.String("key", credname.Redacted))
 	return group
 }
 
 // MarshalJSON implements json.Marshaler without the key.
 func (p APIKey) MarshalJSON() ([]byte, error) {
-	type fields APIKey
-	p.Key = credname.Redacted
-	encoded, err := json.Marshal(fields(p))
+	encoded, err := json.Marshal(struct{ Key, Header string }{credname.Redacted, p.headerName()})
 	return encoded, err
 }
 
 // String returns the provider without its value.
 func (p QueryParam) String() string {
-	text := fmt.Sprintf("QueryParam{Key: %q, Value: %s}", p.Key, credname.Redacted)
+	text := fmt.Sprintf("QueryParam{Key: %q, Value: %s}", p.key, credname.Redacted)
 	return text
 }
 
@@ -116,22 +133,20 @@ func (p QueryParam) Format(state fmt.State, _ rune) { writeText(state, p) }
 
 // LogValue implements slog.LogValuer without the value.
 func (p QueryParam) LogValue() slog.Value {
-	group := slog.GroupValue(slog.String("key", p.Key), slog.String("value", credname.Redacted))
+	group := slog.GroupValue(slog.String("key", p.key), slog.String("value", credname.Redacted))
 	return group
 }
 
 // MarshalJSON implements json.Marshaler without the value.
 func (p QueryParam) MarshalJSON() ([]byte, error) {
-	type fields QueryParam
-	p.Value = credname.Redacted
-	encoded, err := json.Marshal(fields(p))
+	encoded, err := json.Marshal(struct{ Key, Value string }{p.key, credname.Redacted})
 	return encoded, err
 }
 
 // String returns the chain's providers as each prints itself. One of another
 // package's types, or a ProviderFunc, is its type's name.
 func (p Chain) String() string {
-	printed := make([]string, 0, len(p.Providers))
+	printed := make([]string, 0, len(p.providers))
 	for _, member := range p.members() {
 		printed = append(printed, fmt.Sprint(member))
 	}
@@ -163,8 +178,8 @@ func (p Chain) MarshalJSON() ([]byte, error) {
 // members returns the providers that print themselves without their credential,
 // and the type name of any other: its fields are not this package's to judge.
 func (p Chain) members() []any {
-	members := make([]any, 0, len(p.Providers))
-	for _, provider := range p.Providers {
+	members := make([]any, 0, len(p.providers))
+	for _, provider := range p.providers {
 		switch provider.(type) {
 		case *Bearer, *Basic, *APIKey, *QueryParam, *Chain:
 			members = append(members, provider)

@@ -4,10 +4,12 @@ package auth
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,6 +64,19 @@ func printedForms(t *testing.T, value any) map[string]string {
 	return forms
 }
 
+// assertNotPrinted fails for each form of value that has secret in it, as it is
+// or as %x writes it.
+func assertNotPrinted(t *testing.T, value any, secret string) {
+	t.Helper()
+	encoded := hex.EncodeToString([]byte(secret))
+	for form, printed := range printedForms(t, value) {
+		found := strings.Contains(printed, secret) || strings.Contains(printed, encoded)
+		if found {
+			t.Errorf("%s prints the secret: %s", form, printed)
+		}
+	}
+}
+
 // ownProvider is an application's provider, whose fields may be anything.
 type ownProvider struct{ Secret string }
 
@@ -92,12 +107,8 @@ func TestProvidersDoNotPrintTheirSecret(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			assertNotPrinted(t, tt.provider, secret)
 			forms := printedForms(t, tt.provider)
-			for form, printed := range forms {
-				if strings.Contains(printed, secret) {
-					t.Errorf("%s prints the secret: %s", form, printed)
-				}
-			}
 			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d"} {
 				if forms[verb] != tt.text {
 					t.Errorf("%s = %s\nwant %s", verb, forms[verb], tt.text)
@@ -117,12 +128,34 @@ func TestProvidersDoNotPrintTheirSecret(t *testing.T) {
 			QueryParam QueryParam
 			Chain      Chain
 		}{*bearer, *basic, *apiKey, *queryParam, *chain}
-		for form, printed := range printedForms(t, held) {
-			if strings.Contains(printed, secret) {
-				t.Errorf("%s prints the secret: %s", form, printed)
-			}
-		}
+		assertNotPrinted(t, held, secret)
 	})
+
+	// fmt calls no method on what an unexported field holds and formats it by
+	// reflection, through a pointer too when the verb is a wrong one for it.
+	members := NewChain(bearer, basic, apiKey, queryParam)
+	transport := httpxtest.Must(New(http.DefaultTransport, Binding{URL: "https://api.example.com", Provider: basic}))
+	unexported := []struct {
+		name string
+		held any
+	}{
+		{"Bearer", struct{ login Bearer }{*bearer}},
+		{"*Bearer", struct{ login *Bearer }{bearer}},
+		{"Basic", struct{ login Basic }{*basic}},
+		{"*Basic", struct{ login *Basic }{basic}},
+		{"APIKey", struct{ login APIKey }{*apiKey}},
+		{"*APIKey", struct{ login *APIKey }{apiKey}},
+		{"QueryParam", struct{ login QueryParam }{*queryParam}},
+		{"*QueryParam", struct{ login *QueryParam }{queryParam}},
+		{"Chain", struct{ login Chain }{*members}},
+		{"*Chain", struct{ login *Chain }{members}},
+		{"Transport", transport},
+	}
+	for _, tt := range unexported {
+		t.Run("held in an unexported field/"+tt.name, func(t *testing.T) {
+			assertNotPrinted(t, tt.held, secret)
+		})
+	}
 
 	t.Run("they still send it", func(t *testing.T) {
 		req := httpxtest.Must(http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil))
@@ -137,4 +170,53 @@ func TestProvidersDoNotPrintTheirSecret(t *testing.T) {
 			t.Errorf("request = %v %v, want the credentials", req.URL, req.Header)
 		}
 	})
+}
+
+// A provider shared by concurrent requests must not change under them.
+func TestChainKeepsItsOwnListOfProviders(t *testing.T) {
+	providers := []Provider{NewAPIKey("k")}
+	chain := NewChain(providers...)
+	providers[0] = NewBearer("replaced")
+	req := httpxtest.Must(http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil))
+	err := chain.AddAuth(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := req.Header.Get("X-API-Key") == "k" && req.Header.Get("Authorization") == ""
+	if !sent {
+		t.Errorf("headers = %v, want the key the chain was built with", req.Header)
+	}
+}
+
+func TestAPIKeyHeaderDefaults(t *testing.T) {
+	provider := NewAPIKeyWithHeader("k", "")
+	req := httpxtest.Must(http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil))
+	err := provider.AddAuth(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := req.Header.Get("X-API-Key")
+	if sent != "k" {
+		t.Errorf("headers = %v, want the key in X-API-Key", req.Header)
+	}
+	names := APIKeyHeaders(NewChain(provider))
+	if !slices.Equal(names, []string{"X-API-Key"}) {
+		t.Errorf("APIKeyHeaders = %v, want X-API-Key", names)
+	}
+	text := provider.String()
+	if text != `APIKey{Header: "X-API-Key", Key: [REDACTED]}` {
+		t.Errorf("String = %s, want the header it sends", text)
+	}
+}
+
+// The types are exported, so a caller can still declare one without its
+// constructor.
+func TestAZeroProviderHasAnEmptyCredential(t *testing.T) {
+	for _, provider := range []Provider{&Bearer{}, &Basic{}, &APIKey{}, &QueryParam{}, &Chain{}} {
+		req := httpxtest.Must(http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil))
+		err := provider.AddAuth(req)
+		if err != nil {
+			t.Errorf("%T: %v", provider, err)
+		}
+	}
 }
