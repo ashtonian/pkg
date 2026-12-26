@@ -1,6 +1,6 @@
 # Contributing
 
-[Modules](README.md) · [Maintaining: CI, dependency updates and releases](MAINTAINING.md)
+[Modules](README.md) · [Maintaining: CI, dependency updates and releases](MAINTAINING.md) · [Reporting a vulnerability](SECURITY.md)
 
 ## Development
 
