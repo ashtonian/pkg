@@ -23,17 +23,20 @@ func TestWindowsRefusesWritesUpFront(t *testing.T) {
 	nested := filepath.Join(directory, "nested", "state.json")
 
 	attempts := map[string]error{
-		"WriteJSON":         WriteJSON(ctx, nested, map[string]int{"phase": 1}),
-		"WriteJSONBounded":  WriteJSONBounded(ctx, nested, 1024, map[string]int{"phase": 1}),
-		"CreateJSONBounded": CreateJSONBounded(ctx, nested, 1024, map[string]int{"phase": 1}),
-		"WriteJSONAt":       WriteJSONAt(ctx, root, "state.json", 1024, map[string]int{"phase": 1}),
-		"CreateJSONAt":      CreateJSONAt(ctx, root, "state.json", 1024, map[string]int{"phase": 1}),
-		"WriteBytesAt":      WriteBytesAt(ctx, root, "state.bin", 1024, []byte("phase")),
-		"CreateBytesAt":     CreateBytesAt(ctx, root, "state.bin", 1024, []byte("phase")),
-		"SyncRoot":          SyncRoot(ctx, root),
+		"WriteJSON":     WriteJSON(ctx, nested, 1024, map[string]int{"phase": 1}),
+		"WriteBytes":    WriteBytes(ctx, nested, 1024, []byte("phase")),
+		"CreateJSON":    CreateJSON(ctx, nested, 1024, map[string]int{"phase": 1}),
+		"CreateBytes":   CreateBytes(ctx, nested, 1024, []byte("phase")),
+		"WriteJSONAt":   WriteJSONAt(ctx, root, "state.json", 1024, map[string]int{"phase": 1}),
+		"CreateJSONAt":  CreateJSONAt(ctx, root, "state.json", 1024, map[string]int{"phase": 1}),
+		"WriteBytesAt":  WriteBytesAt(ctx, root, "state.bin", 1024, []byte("phase")),
+		"CreateBytesAt": CreateBytesAt(ctx, root, "state.bin", 1024, []byte("phase")),
+		"SyncRoot":      SyncRoot(ctx, root),
 	}
 	_, lockErr := LockFile(ctx, root, "controller.lock")
 	attempts["LockFile"] = lockErr
+	_, waitErr := LockFileWait(ctx, root, "controller.lock")
+	attempts["LockFileWait"] = waitErr
 	for name, attemptErr := range attempts {
 		assert.ErrorIs(t, attemptErr, errors.ErrUnsupported, name)
 	}

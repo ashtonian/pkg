@@ -3,73 +3,140 @@ package state
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"os"
+	"sync/atomic"
+	"time"
 )
 
-// ErrLocked reports that another open lock file holds the lock LockFile
-// asked for, in this process or another.
+// ErrLocked reports that another holder, in this process or another, has the
+// lock [LockFile] asked for.
 var ErrLocked = errors.New("state lock is already held")
 
-// LockFile takes an exclusive lock on the rooted file name, creating it with
-// mode 0600, without waiting: when another holder has it, the error matches
-// [ErrLocked]. The lock lasts until the returned file is closed, the process
-// exits, or the file becomes unreachable and the garbage collector closes it,
-// so keep the file referenced for as long as the lock must hold, as with
-// defer lock.Close() in main. Cooperating processes must lock the same file
-// in the same trusted directory; a name that is a symlink or not a regular
-// file is refused. Outside Linux and macOS it creates nothing and its error
-// matches [errors.ErrUnsupported].
-func LockFile(ctx context.Context, root *os.Root, name string) (file *os.File, err error) {
-	ctxErr := ctx.Err()
-	if ctxErr != nil {
-		return nil, ctxErr
+// LockFileWait's step between tries starts at the first and doubles up to the
+// longest.
+const (
+	firstLockWait   = 10 * time.Millisecond
+	longestLockWait = 250 * time.Millisecond
+)
+
+// Lock is a held lock from [LockFile] or [LockFileWait]. It lasts until Close
+// or the end of the process: a Lock dropped without Close stays held, and keeps
+// its descriptor open. Its methods are safe for concurrent use.
+type Lock struct {
+	descriptor int
+	held       atomic.Bool
+}
+
+// Close releases the lock and leaves its file in place. A second Close releases
+// nothing and returns [os.ErrClosed].
+func (l *Lock) Close() error {
+	held := l.held.Swap(false)
+	if !held {
+		return os.ErrClosed
 	}
-	if root == nil || !stateName(name) {
-		err = errors.New("controller lock requires a rooted leaf name")
+	err := unlock(l.descriptor)
+	if err != nil {
+		err = fmt.Errorf("release state lock: %w", err)
+		return err
+	}
+	return nil
+}
+
+// LockFile takes an exclusive lock on the leaf name in root, creating the file
+// with mode 0600, without waiting: when another holder has it, the error
+// matches [ErrLocked]. Commands the process starts do not inherit the lock.
+//
+// Cooperating processes must lock the same file in the same trusted directory.
+// A name that is a symlink or not a regular file is refused with
+// [ErrNotRegular]. Outside Linux and macOS it creates nothing and its error
+// matches [errors.ErrUnsupported].
+func LockFile(ctx context.Context, root *os.Root, name string) (lock *Lock, err error) {
+	err = ctx.Err()
+	if err != nil {
+		return nil, err
+	}
+	err = checkLeaf(root, name)
+	if err != nil {
 		return nil, err
 	}
 	err = lockPlatform()
 	if err != nil {
 		return nil, err
 	}
-	info, lstatErr := root.Lstat(name)
-	matched := lstatErr == nil && !info.Mode().IsRegular()
-	if matched {
-		err = errors.New("controller lock must be a regular file")
+	info, err := root.Lstat(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
-	} else if lstatErr != nil && !errors.Is(lstatErr, os.ErrNotExist) {
-		return nil, lstatErr
 	}
-	file, err = root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil && !regular(info) {
+		err = notRegular("lock", name)
+		return nil, err
+	}
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	defer func(owned *os.File) {
-		if err != nil {
-			err = errors.Join(err, owned.Close())
-			file = nil
+	// The lock holds a descriptor of its own, so this one closes either way.
+	defer func() {
+		closeErr := file.Close()
+		if closeErr == nil {
+			return
 		}
-	}(file)
-	err = file.Chmod(0o600)
-	if err != nil {
-		return file, err
-	}
+		err = errors.Join(err, closeErr)
+		if lock != nil {
+			err = errors.Join(err, lock.Close())
+			lock = nil
+		}
+	}()
 	opened, err := file.Stat()
 	if err != nil {
-		return file, err
+		return nil, err
 	}
 	entry, err := root.Lstat(name)
 	if err != nil {
-		return file, err
+		return nil, err
 	}
-	matched = !opened.Mode().IsRegular() || !entry.Mode().IsRegular() || !os.SameFile(opened, entry)
-	if matched {
-		err = errors.New("controller lock identity changed")
-		return file, err
+	if !regular(opened) || !regular(entry) || !os.SameFile(opened, entry) {
+		err = fmt.Errorf("state lock %s changed while it was opened", name)
+		return nil, err
 	}
-	err = lockController(file)
+	err = file.Chmod(0o600)
 	if err != nil {
-		return file, err
+		return nil, err
 	}
-	return file, nil
+	descriptor, err := lockDescriptor(file)
+	if err != nil {
+		err = fmt.Errorf("lock state file %s: %w", name, err)
+		return nil, err
+	}
+	lock = &Lock{descriptor: descriptor}
+	lock.held.Store(true)
+	return lock, nil
+}
+
+// LockFileWait is LockFile that waits for the lock while another holder has it,
+// until ctx ends, whose error it then returns. Any other error ends the wait.
+//
+// It tries at once, then after a step that starts at 10 ms and doubles up to
+// 250 ms, each wait drawn at random from the upper half of its step. The lock
+// goes to whoever tries first after a release: waiters have no order.
+func LockFileWait(ctx context.Context, root *os.Root, name string) (*Lock, error) {
+	step := firstLockWait
+	for {
+		lock, err := LockFile(ctx, root, name)
+		if !errors.Is(err, ErrLocked) {
+			return lock, err
+		}
+		half := step / 2
+		timer := time.NewTimer(half + rand.N(half))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			err = fmt.Errorf("wait for state lock %s: %w", name, ctx.Err())
+			return nil, err
+		case <-timer.C:
+		}
+		step = min(2*step, longestLockWait)
+	}
 }

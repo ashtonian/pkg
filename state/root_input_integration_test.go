@@ -78,8 +78,8 @@ func TestOpenedRawInputRejectsAnotherIdentity(t *testing.T) {
 	require.NoError(t, err)
 	file, err := os.Open(second)
 	require.NoError(t, err)
-	_, err = readAndCloseRegular(t.Context(), file, expected, 64)
-	require.Error(t, err)
+	_, err = readAndCloseRegular(t.Context(), file, "second", expected, 64)
+	require.EqualError(t, err, "state file second changed while it was opened")
 	_, err = file.Stat()
 	require.True(t, errors.Is(err, os.ErrClosed))
 }
