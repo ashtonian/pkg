@@ -138,6 +138,10 @@ var (
 // honoured fails construction. A ctx that ends before generation 1 is published fails
 // it with an error wrapping ctx.Err() and its cause; an [AbandonedApplyError]
 // names the ApplyInitial appliers that had already applied it.
+//
+// A panic in the caller's hooks, handlers or validation passes through the
+// first load and fails a reload, which keeps the config it has (see
+// [config.Loaded.Reload]).
 func New[T any](ctx context.Context, loader *config.Loader[T], logger *slog.Logger, opts ...Option) (*Reloader[T], error) {
 	if loader == nil {
 		return nil, errNilLoader
