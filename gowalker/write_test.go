@@ -275,6 +275,97 @@ func TestSetReflectAccessAndExplicitDeref(t *testing.T) {
 	}
 }
 
+// tally is assignable from a plain map[string]int, which has no String method.
+type tally map[string]int
+
+func (c tally) String() string {
+	text := fmt.Sprint(map[string]int(c))
+	return text
+}
+
+type interfaceOwners struct {
+	Named      fmt.Stringer
+	Any        any
+	NamedMap   map[string]fmt.Stringer
+	AnyMap     map[string]any
+	NamedSlice []fmt.Stringer
+	AnySlice   []any
+}
+
+// held is what each interface in o holds, by the name of its location.
+func (o *interfaceOwners) held() map[string]any {
+	held := map[string]any{
+		"Named":         o.Named,
+		"Any":           o.Any,
+		"NamedMap[k]":   o.NamedMap["k"],
+		"AnyMap[k]":     o.AnyMap["k"],
+		"NamedSlice[0]": o.NamedSlice[0],
+		"AnySlice[0]":   o.AnySlice[0],
+	}
+	return held
+}
+
+// A write through Deref on an interface is a write of the value it holds: an
+// input of another type assignable to that value's leaves the held type.
+func TestSetThroughInterfaceKeepsTheHeldType(t *testing.T) {
+	tests := []struct {
+		name string
+		path path.Path
+	}{
+		{"Named", path.Of(path.Field("Named"), path.Deref())},
+		{"Any", path.Of(path.Field("Any"), path.Deref())},
+		{"NamedMap[k]", path.Of(path.Field("NamedMap"), path.Key("k"), path.Deref())},
+		{"AnyMap[k]", path.Of(path.Field("AnyMap"), path.Key("k"), path.Deref())},
+		{"NamedSlice[0]", path.Of(path.Field("NamedSlice"), path.Index(0), path.Deref())},
+		{"AnySlice[0]", path.Of(path.Field("AnySlice"), path.Index(0), path.Deref())},
+	}
+	schema := schemaFor[interfaceOwners](t, engine(t))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			owners := interfaceOwners{
+				Named:      tally{"a": 1},
+				Any:        tally{"a": 1},
+				NamedMap:   map[string]fmt.Stringer{"k": tally{"a": 1}},
+				AnyMap:     map[string]any{"k": tally{"a": 1}},
+				NamedSlice: []fmt.Stringer{tally{"a": 1}},
+				AnySlice:   []any{tally{"a": 1}},
+			}
+			a, err := schema.Resolve(tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = a.Set(&owners, map[string]int{"b": 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := owners.held()[tt.name]
+			want := tally{"b": 2}
+			if !reflect.DeepEqual(held, want) {
+				t.Fatalf("the interface holds %T %v, want %T %v", held, held, want, want)
+			}
+			err = a.Set(&owners, map[string]string{"c": "3"})
+			held = owners.held()[tt.name]
+			if !errors.Is(err, gowalker.ErrType) || !reflect.DeepEqual(held, want) {
+				t.Fatalf("err = %v, the interface holds %T %v; want ErrType and %T %v", err, held, held, want, want)
+			}
+		})
+	}
+}
+
+// Without the Deref step the interface itself is the location.
+func TestSetInterfaceReplacesWhatItHolds(t *testing.T) {
+	owners := interfaceOwners{Named: tally{"a": 1}, Any: tally{"a": 1}}
+	err := gowalker.Set(&owners, "Named", map[string]int{"b": 2})
+	if !errors.Is(err, gowalker.ErrType) || !reflect.DeepEqual(owners.Named, tally{"a": 1}) {
+		t.Fatal(owners.Named, err)
+	}
+	plain := map[string]int{"b": 2}
+	err = gowalker.Set(&owners, "Any", plain)
+	if err != nil || !reflect.DeepEqual(owners.Any, plain) {
+		t.Fatalf("the interface holds %T, err %v", owners.Any, err)
+	}
+}
+
 type privateEmbeddedPointer struct{ Value int }
 
 func TestSetPrivateEmbeddedPointer(t *testing.T) {

@@ -570,6 +570,12 @@ nullable terminal. An untyped nil has no declared type and returns `ErrType`.
 For a nil interface itself, pass `reflect.Zero(interfaceType)` through `SetValue`.
 A valid nil map entry is stored, not deleted.
 
+On an interface, `path.Deref()` assigns the value it holds, and that value's type
+stays: with a `Labels` declared as `map[string]string` inside an `any`, a
+`map[string]string` input is stored as a `Labels`, and an input not assignable to
+`Labels` returns `ErrType`. Without the `Deref` step the write replaces what the
+interface holds with any input assignable to the interface.
+
 `accessor.Locate(rootValue, options...)` returns the settable location the path
 reaches, for a caller that writes it itself: `json.Unmarshal` into
 `location.Addr().Interface()`, or a `Scan` destination. It takes the same root
