@@ -3,8 +3,10 @@
 // [New] wraps a transport with [Binding]s, each a [Provider] and the origin it
 // may reach. The connection's destination and the Host authority must both
 // match the binding before its provider runs, redirect hops included.
-// [NewBearer], [NewBasic], [NewAPIKey] and [QueryParam] are the providers for
-// fixed credentials, and [Chain] runs several.
+// [NewBearer], [NewBasic], [NewAPIKey] and [NewQueryParam] build the providers
+// for fixed credentials, and [NewChain] runs several. None changes once built,
+// so requests share one safely; a [ProviderFunc] reads a credential that
+// changes, on each request.
 //
 // [NewTokenSource] holds a bearer token that expires and serializes its
 // refresh. [NewTokenTransport] binds sources to origins the same way,
@@ -19,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
@@ -102,84 +105,84 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 // expires belongs in [NewTokenSource] with a [TokenTransport], which refreshes
 // it before expiry and after a 401.
 type Bearer struct {
-	token string
+	token secret
 }
 
 // NewBearer creates a bearer token provider for a token that
 // does not change.
 func NewBearer(token string) *Bearer {
-	bearerTokenProvider := &Bearer{token: token}
+	bearerTokenProvider := &Bearer{token: newSecret(token)}
 	return bearerTokenProvider
 }
 
 // AddAuth implements Provider.
 func (p *Bearer) AddAuth(req *http.Request) error {
-	req.Header.Set("Authorization", "Bearer "+p.token)
+	req.Header.Set("Authorization", "Bearer "+p.token.reveal())
 	return nil
 }
 
-// Basic adds HTTP Basic authentication. AddAuth reads the fields
-// on every request without synchronization: set them before the provider is
-// in use.
+// Basic adds HTTP Basic authentication with a fixed user name and password.
 type Basic struct {
-	Username string
-	Password string
+	username string
+	password secret
 }
 
 // NewBasic creates a new basic auth provider.
 func NewBasic(username, password string) *Basic {
 	basicAuthProvider := &Basic{
-		Username: username,
-		Password: password,
+		username: username,
+		password: newSecret(password),
 	}
 	return basicAuthProvider
 }
 
 // AddAuth implements Provider.
 func (p *Basic) AddAuth(req *http.Request) error {
-	auth := p.Username + ":" + p.Password
+	auth := p.username + ":" + p.password.reveal()
 	encoded := base64.StdEncoding.EncodeToString([]byte(auth))
 	req.Header.Set("Authorization", "Basic "+encoded)
 	return nil
 }
 
-// APIKey adds an API key header. AddAuth reads the fields on every
-// request without synchronization: set them before the provider is in use, and
-// Header before httpx.NewClient, whose cache keeps callers apart by that header.
+const defaultAPIKeyHeader = "X-API-Key"
+
+// APIKey adds a fixed API key in a header. The cache httpx.NewClient builds
+// keeps callers apart by that header.
 type APIKey struct {
-	Key    string
-	Header string // Default: "X-API-Key"
+	key    secret
+	header string
 }
 
-// NewAPIKey creates a new API key provider.
+// NewAPIKey creates a provider that sends key in X-API-Key.
 func NewAPIKey(key string) *APIKey {
 	apiKeyProvider := &APIKey{
-		Key:    key,
-		Header: "X-API-Key",
+		key:    newSecret(key),
+		header: defaultAPIKeyHeader,
 	}
 	return apiKeyProvider
 }
 
-// NewAPIKeyWithHeader creates an API key provider with a custom header.
+// NewAPIKeyWithHeader creates a provider that sends key in header, or in
+// X-API-Key when header is empty.
 func NewAPIKeyWithHeader(key, header string) *APIKey {
 	apiKeyProviderWithHeader := &APIKey{
-		Key:    key,
-		Header: header,
+		key:    newSecret(key),
+		header: header,
 	}
 	return apiKeyProviderWithHeader
 }
 
 // AddAuth implements Provider.
 func (p *APIKey) AddAuth(req *http.Request) error {
-	req.Header.Set(p.headerName(), p.Key)
+	req.Header.Set(p.headerName(), p.key.reveal())
 	return nil
 }
 
 func (p *APIKey) headerName() string {
-	if p.Header == "" {
-		return "X-API-Key"
+	if p.header == "" {
+		return defaultAPIKeyHeader
 	}
-	return p.Header
+	return p.header
 }
 
 // APIKeyHeaders returns the headers in which provider sends API keys, those of
@@ -191,28 +194,26 @@ func APIKeyHeaders(provider Provider) []string {
 	case *APIKey:
 		names = append(names, p.headerName())
 	case *Chain:
-		for _, inner := range p.Providers {
+		for _, inner := range p.providers {
 			names = append(names, APIKeyHeaders(inner)...)
 		}
 	}
 	return names
 }
 
-// QueryParam adds authentication as a query parameter, at the end of the
+// QueryParam adds a fixed credential as a query parameter, at the end of the
 // request's query. It replaces any parameter of the same name and leaves the
-// others as the caller wrote them, in order and escaping. AddAuth
-// reads the fields on every request without synchronization: set them before
-// the provider is in use.
+// others as the caller wrote them, in order and escaping.
 type QueryParam struct {
-	Key   string // Query parameter name
-	Value string // Query parameter value
+	key   string
+	value secret
 }
 
-// NewQueryParam creates a new query parameter auth provider.
+// NewQueryParam creates a provider that sends value in the parameter named key.
 func NewQueryParam(key, value string) *QueryParam {
 	queryParamAuthProvider := &QueryParam{
-		Key:   key,
-		Value: value,
+		key:   key,
+		value: newSecret(value),
 	}
 	return queryParamAuthProvider
 }
@@ -229,9 +230,9 @@ func (p *QueryParam) AddAuth(req *http.Request) error {
 			query.WriteByte('&')
 		}
 	}
-	query.WriteString(url.QueryEscape(p.Key))
+	query.WriteString(url.QueryEscape(p.key))
 	query.WriteByte('=')
-	query.WriteString(url.QueryEscape(p.Value))
+	query.WriteString(url.QueryEscape(p.value.reveal()))
 	req.URL.RawQuery = query.String()
 	return nil
 }
@@ -241,26 +242,24 @@ func (p *QueryParam) AddAuth(req *http.Request) error {
 func (p *QueryParam) names(pair string) bool {
 	escapedName, _, _ := strings.Cut(pair, "=")
 	name, err := url.QueryUnescape(escapedName)
-	same := err == nil && name == p.Key
+	same := err == nil && name == p.key
 	return same
 }
 
-// Chain applies each provider in Providers, in order, stopping
-// at the first error. AddAuth reads Providers on every request without
-// synchronization: set it before the provider is in use.
+// Chain applies several providers, in order, stopping at the first error.
 type Chain struct {
-	Providers []Provider
+	providers []Provider
 }
 
-// NewChain creates a new chain of auth providers.
+// NewChain creates a chain of providers. It keeps its own copy of the list.
 func NewChain(providers ...Provider) *Chain {
-	chainAuthProvider := &Chain{Providers: providers}
+	chainAuthProvider := &Chain{providers: slices.Clone(providers)}
 	return chainAuthProvider
 }
 
 // AddAuth implements Provider by calling all providers in order.
 func (p *Chain) AddAuth(req *http.Request) error {
-	for _, provider := range p.Providers {
+	for _, provider := range p.providers {
 		err := provider.AddAuth(req)
 		if err != nil {
 			return err
