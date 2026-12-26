@@ -242,7 +242,8 @@ slot is released and what the cap spans.
 
 A provider's credential goes only to requests whose origin and effective
 `Host` match its binding: see
-[origin-bound credentials](authentication.md#origin-bound-credentials).
+[origin-bound credentials](authentication.md#origin-bound-credentials). A
+provider [prints without its credential](authentication.md#printing-a-provider).
 
 ### Automatic bearer refresh
 

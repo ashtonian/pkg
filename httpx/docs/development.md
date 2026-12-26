@@ -121,6 +121,7 @@ package under it, and each optional dependency is a module of its own.
 | `compress/compress.go` | `compress.Transport`, lazy decoding, the gzip and deflate compressors |
 | `compress/pool.go` | `compress.BufferPool` |
 | `auth/auth.go` | `auth.Transport`, `auth.Binding` and the providers |
+| `auth/format.go` | How the providers and the token source print: without their credential |
 | `auth/token.go` | `auth.RefreshingTokenSource` and `auth.TokenTransport`: shared refresh, origin-bound tokens and one replay after a 401 |
 | `breaker/breaker.go` | `breaker.Transport`, `breaker.State`, a gobreaker breaker per origin |
 | `limit/concurrency.go` | `limit.ConcurrencyTransport` |
@@ -132,7 +133,7 @@ package under it, and each optional dependency is a module of its own.
 | `metrics/metrics.go` | `metrics.Transport`, `metrics.CountingHook`, `metrics.LatencyHook`, `metrics.MultiHook` |
 | `origin/origin.go` | `origin.Origin`, `origin.Parse`, `origin.Of`, and the origin a request's authority names |
 | `internal/cfgerr/cfgerr.go` | The error every invalid configuration wraps, `ErrInvalidConfig` |
-| `internal/credname/credname.go` | Which header and query parameter names are a credential's: the word rule, the exact lists, and the bounded memory of header names already judged |
+| `internal/credname/credname.go` | Which header and query parameter names are a credential's: the word rule, the exact lists, the bounded memory of header names already judged, and the marker that stands in for a credential |
 | `internal/httpbody/httpbody.go` | Request cloning, drain-and-close, the bounded read, body-lifetime release and `CloseIdleConnections` forwarding |
 | `internal/originstate/originstate.go` | The bounded per-origin LRU registry behind the breaker, the rate limiter and the retry budget |
 | `internal/replay/replay.go` | A request body replayed per attempt (GetBody, or recorded as the first attempt sends it) and the replay-safe declaration |

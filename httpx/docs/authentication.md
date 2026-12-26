@@ -48,6 +48,21 @@ rules](caching.md#identity-and-authority). Headers that hold a
 identity headers need explicit configuration. These transports do not establish application authorization
 or tenant boundaries.
 
+## Printing a provider
+
+The built-in providers and `auth.RefreshingTokenSource` print `[REDACTED]` in
+place of their credential, whatever the `fmt` verb, as a `log/slog` attribute
+and in JSON. A provider marshaled to JSON therefore does not store its
+credential. The rest of a provider stays readable, such as a user name or a
+header's name. In a `auth.Chain`, a `auth.ProviderFunc` or a provider type of
+your own is its type's name: what its fields hold is yours to judge.
+
+**The limit:** `fmt` calls no method on a value in an unexported field. A struct
+of yours that holds a provider by value in one, as in
+`struct{ login auth.Basic }`, prints the credential. Hold the pointer the
+constructor returned, which prints as an address there, or give your struct a
+`String` method of its own.
+
 ## Bearer tokens that expire
 
 `auth.NewTokenSource` supplies a bearer token and serializes refresh callbacks.
