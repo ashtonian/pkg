@@ -15,6 +15,9 @@ import (
 	"github.com/ashtonian/pkg/httpx/internal/semantics"
 )
 
+// Redacted stands in for a credential wherever the httpx packages print one.
+const Redacted = "[REDACTED]"
+
 // credentialWords are the words that make a header's or a query parameter's
 // name a credential's (see IsCredential). When tuning the list, lean
 // towards redacting: a value wrongly hidden costs a debugging session, one

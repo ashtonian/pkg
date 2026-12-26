@@ -5,6 +5,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -652,5 +653,23 @@ func TestRefreshBackoffIsValidated(t *testing.T) {
 		if !errors.Is(err, cfgerr.ErrInvalid) {
 			t.Errorf("WithRefreshBackoff(%s, %s): err=%v, want ErrInvalid", tt.initial, tt.max, err)
 		}
+	}
+}
+
+func TestTheTokenSourceDoesNotPrintItsToken(t *testing.T) {
+	const secret = "credential-marker"
+	source := httpxtest.Must(NewTokenSource(secret, time.Now().Add(time.Hour), (&issuer{}).refresh))
+	defer httpxtest.Close(t, source)
+	held := struct{ Source *RefreshingTokenSource }{source}
+	for _, value := range []any{source, held} {
+		for form, printed := range printedForms(t, value) {
+			if strings.Contains(printed, secret) {
+				t.Errorf("%s of %T prints the token it holds: %s", form, value, printed)
+			}
+		}
+	}
+	text := fmt.Sprintf("%+v", source)
+	if text != "RefreshingTokenSource{[REDACTED]}" {
+		t.Errorf("%%+v = %s", text)
 	}
 }

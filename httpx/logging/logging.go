@@ -25,7 +25,7 @@ import (
 
 // Redacted replaces the value of every sensitive header and query parameter
 // in the snapshots a Transport hands to its hook.
-const Redacted = "[REDACTED]"
+const Redacted = credname.Redacted
 
 // Transport reports each request and response to a Hook.
 //
