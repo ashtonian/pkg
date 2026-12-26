@@ -202,6 +202,11 @@ The configuration names every directory, and
 tracked tree: it fails when a module or composite action is missing, or when a
 listed directory holds none. A change that adds one adds its directory there.
 
+Dependabot security updates stay off. They would add a pull request for a published advisory
+outside the weekly group, and one for a vulnerability the code never reaches. The
+[nightly](#nightly) `govulncheck` job covers advisories instead: it fails on one the code calls,
+the standard library's included, and the fix is the bump it names.
+
 A Dependabot pull request runs nothing by itself: the Actions policy refuses every run
 Dependabot starts. That is deliberate: CI runs on self-hosted runners with the repository's
 secrets, and a dependency update is code from outside the repository. The owner's push to its

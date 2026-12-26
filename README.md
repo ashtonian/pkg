@@ -49,6 +49,9 @@ module requires **Go 1.27 or later**.
 commits and the documentation checks. [Maintaining](MAINTAINING.md) covers CI,
 dependency updates and releases.
 
+Report a vulnerability privately, as [Security](SECURITY.md) describes, not in
+a public issue.
+
 ## Versioning
 
 Modules release independently with path-prefixed tags such as
