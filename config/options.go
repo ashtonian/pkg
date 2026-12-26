@@ -81,6 +81,14 @@ func (o *options) claimsUnknown() bool {
 type fileSource struct {
 	path     string
 	required bool
+	// pipe keeps path, when it is not a regular file, to one read at a time
+	// across loads.
+	pipe *pipeReads
+}
+
+func newFileSource(path string, required bool) fileSource {
+	source := fileSource{path: path, required: required, pipe: &pipeReads{}}
+	return source
 }
 
 // providerSource is one base or override source: a provider read
@@ -193,15 +201,17 @@ func (o *options) filePaths() []string {
 //
 // The path may be other than a regular file, a pipe say. A load waits for
 // what writes it; one whose context ends first fails as any load its context
-// stops does, not with [ErrFileRead]. Its read is left behind, a goroutine
-// and a descriptor once the pipe is open, until a writer has opened the pipe
-// and closed it, and takes what that writer sends: a later load of the same
-// pipe can read part of the file or none. Such a path yields its bytes once:
-// a load keeps no digest of it ([Loaded.FileDigest]) and a reloader does not
-// watch it.
+// stops does, not with [ErrFileRead]. Its read goes on, a goroutine and a
+// descriptor once the pipe is open, and the next load through the same option
+// takes it over, with whatever it has read: nothing a writer sends is lost,
+// and one read at most is out. Loads through separate options each read the
+// pipe, and share its bytes when they overlap. Such a path yields its bytes
+// once: a load keeps no digest of it ([Loaded.FileDigest]) and a reloader
+// does not watch it.
 func WithFile(path string) Option {
+	source := newFileSource(path, false)
 	option := func(o *options) {
-		o.files = append(o.files, fileSource{path: path})
+		o.files = append(o.files, source)
 	}
 	return option
 }
@@ -219,8 +229,9 @@ func WithFiles(paths ...string) Option {
 // unreadable file fails the load with [ErrFileRead], one the file parser
 // rejects with [ErrFileParse].
 func WithRequiredFile(path string) Option {
+	source := newFileSource(path, true)
 	option := func(o *options) {
-		o.files = append(o.files, fileSource{path: path, required: true})
+		o.files = append(o.files, source)
 	}
 	return option
 }
@@ -237,7 +248,8 @@ func WithRequiredFiles(paths ...string) Option {
 func withFiles(paths []string, required bool) Option {
 	files := make([]fileSource, 0, len(paths))
 	for _, p := range paths {
-		files = append(files, fileSource{path: p, required: required})
+		source := newFileSource(p, required)
+		files = append(files, source)
 	}
 	option := func(o *options) {
 		o.files = append(o.files, files...)

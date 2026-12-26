@@ -1,12 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
+	"sync"
 )
 
 // DefaultMaxFileBytes is the most a load reads of one config file unless
@@ -55,42 +58,114 @@ type fileRead struct {
 	err error
 }
 
-// readConfigFile reads the config file at path, at most limit bytes of it.
-// The error it returns is the load's, abandoned because ctx ended; the
-// read's own failure is in the fileRead.
+// read reads the config file, at most limit bytes of it. The error it
+// returns is the load's, abandoned because ctx ended; the read's own failure
+// is in the fileRead.
 //
-// A regular file is read in place. Any other path may never yield its bytes:
-// a pipe blocks in open until a writer opens it, and in read until that
-// writer writes or closes. An open cannot be interrupted, a read only where
-// the platform reads a pipe through the poller (Linux does, macOS does not),
-// and opening it without blocking would read an absent writer as an empty
-// file. So such a path is read on a goroutine, and a load whose context ends
-// stops waiting for it. The read goes on: its goroutine, a thread while it
-// waits in open and the descriptor once that returns stay until a writer
-// has opened the pipe and closed it, and it takes what that writer sends.
-func readConfigFile(ctx context.Context, path string, limit int64) (fileRead, error) {
-	info, err := os.Stat(path)
+// A regular file is read in place. Any other path may never yield its bytes,
+// so it is read as pipeReads describes.
+func (f fileSource) read(ctx context.Context, limit int64) (fileRead, error) {
+	info, err := os.Stat(f.path)
 	// A path that cannot be examined is opened in place for the error an
 	// open gives; a directory fails its first read.
 	mayBlock := err == nil && !info.Mode().IsRegular() && !info.IsDir()
-	if !mayBlock {
-		data, readErr := readBounded(path, limit)
-		regular := err == nil && info.Mode().IsRegular()
-		read := fileRead{data: data, regular: regular, err: readErr}
-		return read, nil
+	if mayBlock {
+		read, stopped := f.pipe.read(ctx, f.path, info, limit)
+		return read, stopped
 	}
-	done := make(chan fileRead, 1)
-	go func() {
-		data, readErr := readBounded(path, limit)
-		done <- fileRead{data: data, err: readErr}
-	}()
+	f.pipe.forget()
+	data, readErr := readBounded(f.path, limit)
+	regular := err == nil && info.Mode().IsRegular()
+	read := fileRead{data: data, regular: regular, err: readErr}
+	return read, nil
+}
+
+// pipeReads keeps a config path that is not a regular file, a pipe say, to
+// one read at a time, across the loads of every Loader given the option that
+// names it.
+//
+// A pipe blocks in open until a writer opens it, and in read until that
+// writer writes or closes. An open cannot be interrupted, a read only where
+// the platform reads a pipe through the poller (Linux does, macOS does not),
+// and opening it without blocking would read an absent writer as an empty
+// file. So the path is read on a goroutine, and a load whose context ends
+// stops waiting for it.
+//
+// The read goes on, and is the next load's: a second read of the pipe would
+// share the writer's bytes with it, and each would parse part of the file.
+type pipeReads struct {
+	mu sync.Mutex
+	// out is the read no load has taken yet, or nil.
+	out *pipeRead
+}
+
+// pipeRead is one read of such a path. data and err are set once done is
+// closed.
+type pipeRead struct {
+	// info is the file at the path when the read began.
+	info fs.FileInfo
+	done chan struct{}
+	data []byte
+	err  error
+}
+
+// read waits for the path's read and takes what it returned. A load whose
+// context has ended leaves it for the next one, returned or not.
+func (p *pipeReads) read(ctx context.Context, path string, info fs.FileInfo, limit int64) (fileRead, error) {
+	pending := p.join(path, info, limit)
 	select {
-	case read := <-done:
-		return read, nil
+	case <-pending.done:
 	case <-ctx.Done():
-		stopped := abandoned(ctx)
+	}
+	stopped := abandoned(ctx)
+	if stopped != nil {
 		return fileRead{}, stopped
 	}
+	p.take(pending)
+	// Loads waiting together each parse the bytes, and a parser may change
+	// what it is given.
+	data := bytes.Clone(pending.data)
+	read := fileRead{data: data, err: pending.err}
+	// The load that began the read may have had a higher bound.
+	if int64(len(data)) > limit {
+		read.data = nil
+		read.err = overBound(path, limit)
+	}
+	return read, nil
+}
+
+// join returns the read no load has taken, or begins one. One begun on a
+// file since replaced at the path is dropped: its writer can no longer be
+// reached there, or what it read is not the file's.
+func (p *pipeReads) join(path string, info fs.FileInfo, limit int64) *pipeRead {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.out != nil && os.SameFile(p.out.info, info) {
+		return p.out
+	}
+	begun := &pipeRead{info: info, done: make(chan struct{})}
+	p.out = begun
+	go func() {
+		defer close(begun.done)
+		begun.data, begun.err = readBounded(path, limit)
+	}()
+	return begun
+}
+
+// take makes the next load begin a read of its own.
+func (p *pipeReads) take(taken *pipeRead) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.out == taken {
+		p.out = nil
+	}
+}
+
+// forget drops a read no load has taken: the path no longer names a pipe.
+func (p *pipeReads) forget() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.out = nil
 }
 
 // readBounded reads the file at path whole, or fails once it has read more
@@ -114,8 +189,14 @@ func readBounded(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		err = fmt.Errorf("%s holds more than %d bytes, the most a load reads of one config file (see WithMaxFileBytes)", path, limit)
+		err = overBound(path, limit)
 		return nil, err
 	}
 	return data, nil
+}
+
+// overBound is why a load refuses a file that holds more than limit bytes.
+func overBound(path string, limit int64) error {
+	err := fmt.Errorf("%s holds more than %d bytes, the most a load reads of one config file (see WithMaxFileBytes)", path, limit)
+	return err
 }

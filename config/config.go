@@ -648,7 +648,7 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		if err != nil {
 			return nil, read, err
 		}
-		file, err := readConfigFile(ctx, f.path, o.maxFileBytes)
+		file, err := f.read(ctx, o.maxFileBytes)
 		if err != nil {
 			return nil, read, err
 		}

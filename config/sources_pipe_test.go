@@ -4,6 +4,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -136,4 +137,124 @@ func TestLoad_ReadsAPipeThatHasAWriter(t *testing.T) {
 	_, err = loaded.Reload(t.Context())
 	require.ErrorIs(t, err, ErrFileRead)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// giveUp loads a pipe that yields nothing until the load's context ends.
+func giveUp(t *testing.T, loader *Loader[configtest.PortConfig]) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+	defer cancel()
+	_, err := loader.Load(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// deliver writes a whole file to the pipe at path, once a load reads it.
+func deliver(t *testing.T, path, file string) {
+	t.Helper()
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = w.WriteString(file)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+}
+
+// loadPort loads through loader, and fails the test instead of hanging on a
+// pipe that yields nothing.
+func loadPort(t *testing.T, loader *Loader[configtest.PortConfig]) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), stuck)
+	defer cancel()
+	loaded, err := loader.Load(ctx)
+	require.NoError(t, err)
+	return loaded.Snapshot.Config.Port
+}
+
+// Loads that gave up on a pipe leave one read between them, and the next
+// load takes it over: were each to leave its own, they would share the file
+// and the load would read part of it or none. Once taken, the read is over,
+// and the load after it waits for the next delivery.
+func TestLoader_NextLoadTakesOverTheReadOfAPipe(t *testing.T) {
+	path := newPipe(t)
+	loader := NewLoader[configtest.PortConfig](WithFile(path))
+	for range 5 {
+		giveUp(t, loader)
+	}
+	deliver(t, path, "port: 9001\n")
+	assert.Equal(t, 9001, loadPort(t, loader))
+
+	giveUp(t, loader)
+	deliver(t, path, "port: 9002\n")
+	assert.Equal(t, 9002, loadPort(t, loader))
+}
+
+// A load that gives up with the file half written loses none of it.
+func TestLoader_NextLoadReadsTheWholeOfAHalfWrittenPipe(t *testing.T) {
+	path := newPipe(t)
+	loader := NewLoader[configtest.PortConfig](WithFile(path))
+	giveUp(t, loader)
+
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = w.WriteString("port: 90")
+	require.NoError(t, err)
+	giveUp(t, loader)
+	_, err = w.WriteString("01\n")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	assert.Equal(t, 9001, loadPort(t, loader))
+}
+
+// --config <(cmd) names a descriptor of a pipe that has no name of its own.
+// A cmd slower than the load's deadline is loaded by the next load.
+func TestLoader_NextLoadTakesOverTheReadOfADescriptor(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
+	loader := NewLoader[configtest.PortConfig](WithFile(fmt.Sprintf("/dev/fd/%d", r.Fd())))
+	giveUp(t, loader)
+
+	_, err = w.WriteString("port: 9001\n")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	assert.Equal(t, 9001, loadPort(t, loader))
+}
+
+// A read left on a pipe that is gone holds no later load: what is at the
+// path now is what loads.
+func TestLoader_ReadsWhatReplacedAPipe(t *testing.T) {
+	path := newPipe(t)
+	replaced := filepath.Join(filepath.Dir(path), "replaced.yaml")
+	loader := NewLoader[configtest.PortConfig](WithFile(path))
+	giveUp(t, loader)
+	require.NoError(t, os.Rename(path, replaced))
+	defer endReads(replaced)
+
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	giveUp(t, loader)
+	deliver(t, path, "port: 9001\n")
+	assert.Equal(t, 9001, loadPort(t, loader))
+
+	giveUp(t, loader)
+	endReads(path)
+	require.NoError(t, os.Remove(path))
+	configtest.WriteFile(t, path, "port: 9002\n")
+	assert.Equal(t, 9002, loadPort(t, loader))
+}
+
+// Loads that wait on a pipe together wait for one read, and each parses the
+// whole file under its own bound.
+func TestPipeReads_LoadsWaitingTogetherShareOneRead(t *testing.T) {
+	path := newPipe(t)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	reads := &pipeReads{}
+	first := reads.join(path, info, DefaultMaxFileBytes)
+	assert.Same(t, first, reads.join(path, info, DefaultMaxFileBytes))
+	deliver(t, path, "port: 9001\n")
+
+	got, err := reads.read(t.Context(), path, info, 4)
+	require.NoError(t, err)
+	require.EqualError(t, got.err, path+" holds more than 4 bytes, the most a load reads of one config file (see WithMaxFileBytes)")
+	assert.Nil(t, reads.out, "the read was taken")
 }
