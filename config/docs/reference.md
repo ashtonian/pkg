@@ -4,7 +4,7 @@
 
 ## Errors
 
-Every error `Load` returns wraps one category sentinel together with its cause, so `errors.Is` and `errors.As` reach both. The rest of the package follows these rules:
+Every error `Load` returns wraps one category sentinel together with its cause, so `errors.Is` and `errors.As` reach both. Its text names each layer once, the category before its cause and a reload's category first: `config reload: loading override provider 0: config source: secret store: 503`. Match the sentinel, not the text. The rest of the package follows these rules:
 
 - **A reload's error** wraps `reload.ErrFailed` and, beneath it, the category of what failed. `Diagnose` reports the category beneath.
 - **A `reload.NewFunc` loader's own error** reaches you as the loader returned it, beneath `reload.ErrFailed` on a reload. A loader that returns a nil config without an error is `ErrSource`.

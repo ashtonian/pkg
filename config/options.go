@@ -576,11 +576,11 @@ func (o *options) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.postLoad {
 		err := schema.RefusePointer(h.target.Elem())
 		if err != nil {
-			err = fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, err)
+			err = fmt.Errorf("%w %d: %w", ErrPostLoad, i, err)
 			return err
 		}
 		if h.target != cfg {
-			err = fmt.Errorf("%w: hook %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			err = fmt.Errorf("%w %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
 			return err
 		}
 	}

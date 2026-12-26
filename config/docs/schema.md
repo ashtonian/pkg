@@ -226,7 +226,7 @@ A number a source holds as a number is not text, so these rules don't reach it:
 A key that no field decodes fails the load with `ErrValidation`, naming the key and the field of the same struct it most likely misspells — a typo cannot leave a service running on the default it was meant to override:
 
 ```txt
-unmarshaling config: configuration validation failed: keys no field of main.AppConfig decodes: server.prot (did you mean server.port?)
+config validation: keys no field of main.AppConfig decodes: server.prot (did you mean server.port?)
 ```
 
 `errors.As` reaches an `*UnknownKeysError`, whose `Keys` give each key and its `Suggestion`, for a program to report them in its own words. Each key and suggestion is written in the key grammar above, so `ParseKey` reads it back to its place. A source key that cannot be a field's key, because it is empty, is `$` or holds `.`, `[`, `]`, `"`, `\`, `*` or a control character, is named as a map key: `server["a.b"]`, and `["a.b"]` or `["$"]` at the root. A key the source tree holds in two readings, such as `port.x` beside a `port` section holding `x`, cannot be placed, so it is named by the nearest key that holds it: `server`. At the root that is the root itself, named `$`; `$` is the root's name in every message, not a key `ParseKey` reads. A suggestion is the field fewest edits away, counting an adjacent transposition as one edit and ignoring case, within a third of the key's length (at least 2) and sharing at least one character in place; a key no field is that close to has none.
@@ -298,7 +298,7 @@ cfg, err := config.Load[ServeConfig](context.Background(),
 The worker's `queue_url` and `db.pool` no longer fail the load, and a key neither type reads still does:
 
 ```txt
-unmarshaling config: configuration validation failed: keys no field of main.ServeConfig decodes: listen_adr (did you mean listen_addr?)
+config validation: keys no field of main.ServeConfig decodes: listen_adr (did you mean listen_addr?)
 ```
 
 A key is claimed when it names something `T` reads, as `CanonicalKey[T]` would accept it. A section the loaded type reads none of is one unknown key, so it is claimed whole: a misspelling beneath it is the other program's to report when it loads. A source writes no difference between a struct's fields and a map's entries, so a section one type declares as a struct and the other as a map is claimed either way. `WithVariablesOf[T]` claims the same type's environment variables under shared prefixes ([layered prefixes](sources.md#layered-prefixes)).

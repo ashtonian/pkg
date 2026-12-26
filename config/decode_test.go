@@ -885,7 +885,7 @@ func TestLoad_NonFiniteFloatIsRefused(t *testing.T) {
 	infinite := configtest.MapSource{"ratio": math.Inf(1), "port": 81}
 	_, err := Load[numberTextConfig](t.Context(), WithBaseProvider(infinite, nil))
 	require.ErrorIs(t, err, ErrValidation)
-	require.ErrorContains(t, err, "loading base provider 0: configuration validation failed: floats that are not finite numbers: ratio")
+	require.ErrorContains(t, err, "loading base provider 0: config validation: floats that are not finite numbers: ratio")
 
 	_, err = Load[numberTextConfig](t.Context(), WithDefaults(map[string]any{"ratio": math.Inf(1)}))
 	require.ErrorIs(t, err, ErrValidation)

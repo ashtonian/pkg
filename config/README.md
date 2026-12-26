@@ -77,7 +77,7 @@ func main() {
 
 ```txt
 $ go run .
-{"time":"2026-10-13T09:00:00Z","level":"ERROR","msg":"loading config","error":"validating config: configuration validation failed: db.password(required)"}
+{"time":"2026-10-13T09:00:00Z","level":"ERROR","msg":"loading config","error":"config validation: db.password(required)"}
 
 $ APP_DB_PASSWORD=s3cret APP_DB_MAX_CONNS=50 go run .
 FIELD         VALUE       TYPE

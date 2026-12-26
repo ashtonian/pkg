@@ -444,7 +444,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	}
 	md, err := input.Decode(hook, node, merged, cfg)
 	if err != nil {
-		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		err = fmt.Errorf("%w: %w", ErrValidation, err)
 		return none, err
 	}
 	l.unkeyed.Apply(node, reflect.ValueOf(cfg).Elem())
@@ -473,7 +473,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	claimed, unused, additional := l.claimUnknown(merged, below, unclaimed, layers)
 	unknown, err := o.unknownInput(ctx, root, node, merged, unused, env, unmatchedEnv, additional)
 	if err != nil {
-		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		err = fmt.Errorf("%w: %w", ErrValidation, err)
 		return none, err
 	}
 	if len(unmatchedEnv) > 0 {
@@ -507,7 +507,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 				return populateErr
 			})
 			if secretsErr != nil {
-				secretsErr = fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, secretsErr)
+				secretsErr = fmt.Errorf("%w: %w", ErrSecretProvider, secretsErr)
 				return secretsErr
 			}
 			return nil
@@ -518,7 +518,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	} else {
 		unpopulatedErr := checkSecretsPopulated(node)
 		if unpopulatedErr != nil {
-			unpopulatedErr = fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, unpopulatedErr)
+			unpopulatedErr = fmt.Errorf("%w: %w", ErrSecretProvider, unpopulatedErr)
 			return none, unpopulatedErr
 		}
 	}
@@ -529,7 +529,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		stageErr := stage(positionSource(SourcePostLoad, i), func() error {
 			runErr := hook.run(ctx, cfg)
 			if runErr != nil {
-				runErr = fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, runErr)
+				runErr = fmt.Errorf("%w %d: %w", ErrPostLoad, i, runErr)
 				return runErr
 			}
 			return nil
@@ -578,7 +578,7 @@ func (o *options) validateConfig(ctx context.Context, cfg any) error {
 			err = v.Validate()
 			if err != nil {
 				err = &validate.Error{
-					Msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, err),
+					Msg:   fmt.Sprintf("%s: %s", ErrValidation, err),
 					Cause: err,
 				}
 				return err
@@ -648,14 +648,14 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		case !f.required && errors.Is(err, fs.ErrNotExist):
 			continue // absence is the one failure an optional file is allowed
 		default:
-			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileRead, err)
+			err = fmt.Errorf("%w: %w", ErrFileRead, err)
 			return nil, read, err
 		}
 		parser, registered := o.fileParser(f.path)
 		data, parseErr := l.parse(ctx, f.path, parser, raw)
 		if parseErr != nil {
 			parseErr.Unregistered = !registered
-			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileParse, parseErr)
+			err = fmt.Errorf("%w: %w", ErrFileParse, parseErr)
 			return nil, read, err
 		}
 		y, err := l.prepare("config file "+f.path, data, constant(Source{Kind: SourceFile, Name: f.path}))

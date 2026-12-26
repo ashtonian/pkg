@@ -16,14 +16,14 @@ import (
 
 var (
 	// ErrValidation is config.ErrValidation.
-	ErrValidation = errors.New("configuration validation failed")
+	ErrValidation = errors.New("config validation")
 	// ErrSchema is config.ErrSchema.
 	ErrSchema = errors.New("invalid configuration schema")
 	// ErrKey is config.ErrKey.
 	ErrKey = errors.New("invalid configuration key")
 	// ErrApply is reload.ErrApply. It is here because config.Diagnose names
 	// its category, and config does not import reload.
-	ErrApply = errors.New("configuration not fully applied")
+	ErrApply = errors.New("config apply")
 )
 
 // Ended is why ctx ended, nil while it has not: ctx.Err(), with the cause

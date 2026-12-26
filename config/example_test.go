@@ -200,9 +200,9 @@ func ExampleLoad_errors() {
 	fmt.Println(errors.Is(err, config.ErrFileParse), errors.As(err, &pe), pe.Line > 0)
 
 	// Output:
-	// true validating config: configuration validation failed: port(min=1)
+	// true config validation: port(min=1)
 	// true true
-	// true unmarshaling config: configuration validation failed: decoding failed due to the following error(s):
+	// true config validation: decoding failed due to the following error(s):
 	//
 	// 'rotation' cannot be decoded into time.Time (the value is sensitive and not shown)
 	// true true true
@@ -227,7 +227,7 @@ func ExampleWithAllowUnknownKeys() {
 	fmt.Println(cfg.Server.Port, err)
 
 	// Output:
-	// true unmarshaling config: configuration validation failed: keys no field of config_test.AppConfig decodes: server.prot (did you mean server.port?)
+	// true config validation: keys no field of config_test.AppConfig decodes: server.prot (did you mean server.port?)
 	// 8080 <nil>
 }
 
@@ -439,7 +439,7 @@ func Example_overview() {
 	// db.host       localhost   string
 	// db.max_conns  50          int
 	// db.password   [REDACTED]  string
-	// validating config: configuration validation failed: db.max_conns(min=1)
+	// config validation: db.max_conns(min=1)
 }
 
 // ExampleSecretsFrom fills secret fields from a store: two members of one
@@ -787,7 +787,7 @@ func ExampleValidatable() {
 	fmt.Println(errors.Is(err, config.ErrValidation), err)
 
 	// Output:
-	// true validating config: configuration validation failed: tls.cert_file is required when tls.enabled is set
+	// true config validation: tls.cert_file is required when tls.enabled is set
 }
 
 // ExampleDecodeEdits judges a batch of edits together over one baseline:
@@ -859,7 +859,7 @@ func ExampleWithInvalidEntries() {
 	fmt.Println(cfg.Port, cfg.Timeout)
 
 	// Output:
-	// {"level":"WARN","msg":"stored setting withheld","key":"timeout","error":"configuration validation failed: 'timeout' time: invalid duration"}
+	// {"level":"WARN","msg":"stored setting withheld","key":"timeout","error":"config validation: 'timeout' time: invalid duration"}
 	// 9090 5s
 }
 
@@ -968,7 +968,7 @@ func ExampleWithVariablesOf() {
 	fmt.Println(cfg.Concurrency)
 
 	// Output:
-	// unmarshaling config: configuration validation failed: environment variables no field of config_test.WorkerConfig reads: APP_API_PORT, APP_PORT
+	// config validation: environment variables no field of config_test.WorkerConfig reads: APP_API_PORT, APP_PORT
 	// 8
 }
 
@@ -1085,5 +1085,5 @@ func ExampleWithKeysOf() {
 
 	// Output:
 	// :9090 db.internal
-	// unmarshaling config: configuration validation failed: keys no field of config_test.ServeConfig decodes: listen_adr (did you mean listen_addr?)
+	// config validation: keys no field of config_test.ServeConfig decodes: listen_adr (did you mean listen_addr?)
 }
