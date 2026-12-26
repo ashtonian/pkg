@@ -18,6 +18,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
 	"github.com/ashtonian/pkg/httpx/internal/httpbody"
@@ -196,7 +198,9 @@ func APIKeyHeaders(provider Provider) []string {
 	return names
 }
 
-// QueryParam adds authentication as a query parameter. AddAuth
+// QueryParam adds authentication as a query parameter, at the end of the
+// request's query. It replaces any parameter of the same name and leaves the
+// others as the caller wrote them, in order and escaping. AddAuth
 // reads the fields on every request without synchronization: set them before
 // the provider is in use.
 type QueryParam struct {
@@ -215,10 +219,30 @@ func NewQueryParam(key, value string) *QueryParam {
 
 // AddAuth implements Provider.
 func (p *QueryParam) AddAuth(req *http.Request) error {
-	q := req.URL.Query()
-	q.Set(p.Key, p.Value)
-	req.URL.RawQuery = q.Encode()
+	var query strings.Builder
+	if req.URL.RawQuery != "" {
+		for pair := range strings.SplitSeq(req.URL.RawQuery, "&") {
+			if p.names(pair) {
+				continue
+			}
+			query.WriteString(pair)
+			query.WriteByte('&')
+		}
+	}
+	query.WriteString(url.QueryEscape(p.Key))
+	query.WriteByte('=')
+	query.WriteString(url.QueryEscape(p.Value))
+	req.URL.RawQuery = query.String()
 	return nil
+}
+
+// names reports whether pair, as a query spells it, is for p's parameter. A
+// name that does not unescape is another parameter's.
+func (p *QueryParam) names(pair string) bool {
+	escapedName, _, _ := strings.Cut(pair, "=")
+	name, err := url.QueryUnescape(escapedName)
+	same := err == nil && name == p.Key
+	return same
 }
 
 // Chain applies each provider in Providers, in order, stopping
