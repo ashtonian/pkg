@@ -67,7 +67,7 @@ type NodeField struct {
 	StructField reflect.StructField // the field declaring the key
 	index       []int               // from the branch's type, through squashed structs
 	tagged      bool                // the field, or a squashed struct holding it, is tagged sensitive:"true"
-	named       bool                // its Go name looks like a credential's
+	named       bool                // one of its names looks like a credential's (see nameSensitive)
 	Node        *Node
 	access      *gowalker.Accessor
 }
@@ -81,7 +81,7 @@ type RemainField struct {
 	index       []int     // from the branch's type, through squashed structs
 	keys        *KeyCodec // the map's key type's
 	tagged      bool      // the field, or a squashed struct holding it, is tagged sensitive:"true"
-	named       bool      // its Go name looks like a credential's
+	named       bool      // one of its names looks like a credential's (see nameSensitive)
 	Reload      string    // its reload tag, or the innermost squashed struct's
 }
 

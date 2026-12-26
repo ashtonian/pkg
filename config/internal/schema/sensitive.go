@@ -2,6 +2,7 @@ package schema
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/credname"
 	"github.com/ashtonian/pkg/config/internal/redact"
@@ -56,11 +57,39 @@ func IsSensitiveName(name string) bool {
 	return ok
 }
 
-// nameSensitive reports a field its name makes sensitive: one named like a
-// credential that does not opt out with sensitive:"false".
+// nameSensitive reports a field one of its names makes sensitive: one named
+// like a credential (see credentialNamed), of a type that can hold text, that
+// does not opt out with sensitive:"false".
 func nameSensitive(f reflect.StructField) bool {
-	ok := f.Tag.Get("sensitive") != "false" && IsSensitiveName(f.Name) && TextCapable(f.Type)
+	optedOut := f.Tag.Get("sensitive") == "false"
+	if optedOut {
+		return false
+	}
+	ok := credentialNamed(f) && TextCapable(f.Type)
 	return ok
+}
+
+// credentialNamed reports whether one of the names f is known by is a
+// credential's: its Go name, its key, a former key its alias tag lists, or a
+// variable its env tag lists. A printout shows the key and the variable, not
+// the Go name behind them.
+func credentialNamed(f reflect.StructField) bool {
+	if IsSensitiveName(f.Name) {
+		return true
+	}
+	key := ConfigTag(f).Name
+	if IsSensitiveName(key) {
+		return true
+	}
+	for _, listTag := range [...]string{"alias", "env"} {
+		names := f.Tag.Get(listTag)
+		for name := range strings.SplitSeq(names, ",") {
+			if IsSensitiveName(name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // TextCapable limits credential-name inference to types that can contain text.

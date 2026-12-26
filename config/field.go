@@ -25,12 +25,13 @@ type Field struct {
 	// Type is the leaf's declared Go type.
 	Type reflect.Type
 	// Sensitive reports that inspect.PrintRedacted redacts the leaf's value: it, or
-	// a struct above it, is tagged sensitive:"true", or its Go field name
-	// has a credential word among its words (password, secret, token, key,
-	// ...: APIKey and DBPassword do, Keyspace does not) and its type can
-	// contain text, without sensitive:"false". Plain numbers, booleans and
-	// durations are not inferred sensitive. A struct field's name does not cover the
-	// struct it holds.
+	// a struct above it, is tagged sensitive:"true", or one of its names has
+	// a credential word among its words (password, secret, token, key, ...:
+	// APIKey and DBPassword do, Keyspace does not) and its type can contain
+	// text, without sensitive:"false". Its names are its Go field name, its
+	// key, the former keys its alias tag lists and the variables its env tag
+	// lists. Plain numbers, booleans and durations are not inferred
+	// sensitive. A struct field's name does not cover the struct it holds.
 	Sensitive bool
 	// EnvRef marks a string or []string whose decoded values name environment variables.
 	EnvRef bool
