@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -383,6 +384,144 @@ func TestMatchFieldsRejectsAmbiguityAndInvalidSchemas(t *testing.T) {
 	}
 }
 
+func TestMatchTargets(t *testing.T) {
+	type section struct {
+		Host string `config:"host"`
+		Port int    `config:"port"`
+	}
+	type cfg struct {
+		DB    section  `config:"db" sensitive:"true"`
+		Cache *section `config:"cache"`
+		Skip  int      `config:"-"`
+	}
+	first := cfg{Cache: &section{}}
+	second := cfg{Cache: &section{}}
+	outside := 0
+	targets := []reflect.Value{
+		reflect.ValueOf(&second.Cache.Port).Elem(),
+		reflect.ValueOf(&first.DB.Host).Elem(),
+		reflect.ValueOf(&outside).Elem(),
+		reflect.ValueOf(&first.Cache.Port).Elem(),
+		{},
+		reflect.ValueOf(1),
+		reflect.ValueOf(&first.DB).Elem(),
+		reflect.ValueOf(&first.Skip).Elem(),
+		reflect.ValueOf(&first.DB.Host).Elem(),
+		reflect.ValueOf(&second.DB.Host).Elem(),
+	}
+	index := IndexTargets(targets)
+	keys := func(matches []TargetMatch) map[int]string {
+		byTarget := map[int]string{}
+		for _, match := range matches {
+			byTarget[match.Target] = match.Field.Path
+		}
+		return byTarget
+	}
+
+	matches, err := MatchTargets(&first, index)
+	require.NoError(t, err)
+	assert.Equal(t, map[int]string{1: "db.host", 3: "cache.port", 6: "db", 8: "db.host"}, keys(matches))
+	assert.True(t, slices.IsSortedFunc(matches, func(a, b TargetMatch) int {
+		order := cmp.Compare(a.Target, b.Target)
+		return order
+	}), "matches are in target order: %v", matches)
+	assert.True(t, matches[0].Field.Sensitive, "a match is the field MatchFields returns")
+	matches[0].Field.Index[0] = 99
+	assert.Equal(t, 0, matches[3].Field.Index[0], "targets at one address have fields of their own")
+
+	positional, err := MatchFields(&first, targets)
+	require.NoError(t, err)
+	for target, field := range positional {
+		assert.Equal(t, field.Path, keys(matches)[target], "target %d", target)
+	}
+
+	t.Run("one index serves another config", func(t *testing.T) {
+		ofSecond, matchErr := MatchTargets(&second, index)
+		require.NoError(t, matchErr)
+		assert.Equal(t, map[int]string{0: "cache.port", 9: "db.host"}, keys(ofSecond))
+	})
+	t.Run("and a config of another type", func(t *testing.T) {
+		ofSection, matchErr := MatchTargets(first.Cache, index)
+		require.NoError(t, matchErr)
+		assert.Equal(t, map[int]string{3: "port"}, keys(ofSection))
+	})
+	t.Run("a config none of the targets is in", func(t *testing.T) {
+		ofNone, matchErr := MatchTargets(&cfg{}, index)
+		require.NoError(t, matchErr)
+		assert.Empty(t, ofNone)
+	})
+	t.Run("a pointer replaced after indexing", func(t *testing.T) {
+		replaced := cfg{Cache: &section{}}
+		before := IndexTargets([]reflect.Value{reflect.ValueOf(&replaced.Cache.Port).Elem()})
+		replaced.Cache = &section{}
+		ofReplaced, matchErr := MatchTargets(&replaced, before)
+		require.NoError(t, matchErr)
+		assert.Empty(t, ofReplaced, "the index holds the targets it was built from")
+	})
+	t.Run("no targets", func(t *testing.T) {
+		for name, empty := range map[string]*TargetIndex{"nil": nil, "zero": {}, "none": IndexTargets(nil)} {
+			ofEmpty, matchErr := MatchTargets(&first, empty)
+			require.NoError(t, matchErr, name)
+			assert.Empty(t, ofEmpty, name)
+		}
+	})
+}
+
+func TestMatchTargetsRejectsAmbiguityAndInvalidSchemas(t *testing.T) {
+	type child struct{ Port int }
+	c := struct{ First, Second, Third *child }{}
+	c.First = &child{}
+	c.Second = c.First
+	c.Third = c.First
+	other := 0
+	index := IndexTargets([]reflect.Value{reflect.ValueOf(&other).Elem(), reflect.ValueOf(&c.First.Port).Elem()})
+	_, err := MatchTargets(&c, index)
+	require.ErrorIs(t, err, ErrKey)
+	require.ErrorContains(t, err, "target 1 matches 3 config fields sharing an address")
+	_, positionalErr := MatchFields(&c, []reflect.Value{reflect.ValueOf(&other).Elem(), reflect.ValueOf(&c.First.Port).Elem()})
+	require.Error(t, positionalErr)
+	assert.Equal(t, positionalErr.Error(), err.Error(), "MatchFields refuses it in the same words")
+
+	_, err = MatchTargets[child](nil, index)
+	require.ErrorIs(t, err, ErrKey)
+	for name, empty := range map[string]*TargetIndex{"nil": nil, "none": IndexTargets(nil), "some": index} {
+		_, err = MatchTargets(&conflictingInspection{}, empty)
+		require.ErrorIs(t, err, ErrSchema, name)
+	}
+	i := 1
+	_, err = MatchTargets(&i, index)
+	require.ErrorIs(t, err, ErrSchema)
+}
+
+// TestMatchTargets_CostsTheConfigsFields holds the reason the index exists:
+// matching a config allocates the same whatever the number of targets that
+// are not its fields.
+func TestMatchTargets_CostsTheConfigsFields(t *testing.T) {
+	var cfg struct{ A, B, C, D int }
+	root := reflect.ValueOf(&cfg).Elem()
+	fields := root.NumField()
+	allocsWith := func(others int) int {
+		outside := make([]int, others)
+		targets := make([]reflect.Value, 0, fields+others)
+		for i := range fields {
+			targets = append(targets, root.Field(i))
+		}
+		for i := range outside {
+			targets = append(targets, reflect.ValueOf(&outside[i]).Elem())
+		}
+		index := IndexTargets(targets)
+		allocs := testing.AllocsPerRun(20, func() {
+			matches, err := MatchTargets(&cfg, index)
+			if err != nil || len(matches) != fields {
+				t.Fatal(matches, err)
+			}
+		})
+		whole := int(allocs)
+		return whole
+	}
+	assert.Equal(t, allocsWith(0), allocsWith(4096))
+}
+
 func BenchmarkFieldsChecked(b *testing.B) {
 	type settings struct {
 		Port  int
@@ -419,6 +558,16 @@ func BenchmarkMatchFields(b *testing.B) {
 			_, matchFieldsErr := MatchFields(&cfg, targets)
 			if matchFieldsErr != nil {
 				b.Fatal(matchFieldsErr)
+			}
+		}
+	})
+	b.Run("indexed", func(b *testing.B) {
+		index := IndexTargets(targets)
+		b.ReportAllocs()
+		for b.Loop() {
+			_, matchTargetsErr := MatchTargets(&cfg, index)
+			if matchTargetsErr != nil {
+				b.Fatal(matchTargetsErr)
 			}
 		}
 	})

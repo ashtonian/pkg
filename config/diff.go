@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ashtonian/pkg/config/internal/diff"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // Value is one side of a [Change]: whether a value is there, and its text
@@ -160,7 +161,68 @@ func KeyOfValue[T any](cfg *T, field reflect.Value) (string, error) {
 // addresses (including shared zero-sized fields). Results and their indexes are
 // caller-owned. They describe this call's cfg; call again after replacing pointers
 // or targets. No instance addresses are retained in the metadata cache.
+//
+// Each call indexes its targets. To match several configs against the same
+// targets, index them once with [IndexTargets] and call [MatchTargets].
 func MatchFields[T any](cfg *T, targets []reflect.Value) ([]Field, error) {
 	fields, err := diff.MatchFields[Field](reflect.ValueOf(cfg), targets)
 	return fields, err
+}
+
+// TargetIndex is a set of reflected targets, such as the destinations of
+// every flag of a CLI, indexed by address for [MatchTargets]. One index
+// serves any number of configs, of any types, and each match costs the
+// config's own fields whatever the number of targets.
+//
+// A TargetIndex never changes and is safe for concurrent use. It holds the
+// targets, so the memory they point into stays allocated while the index is
+// in use. Build another after replacing a target or a pointer that leads to
+// one. The zero value holds no targets.
+type TargetIndex struct {
+	targets diff.Targets
+}
+
+// IndexTargets returns the index of targets. Building it costs time and
+// memory in proportion to len(targets). An invalid or unaddressable value
+// keeps its position and matches no field.
+func IndexTargets(targets []reflect.Value) *TargetIndex {
+	owned := slices.Clone(targets)
+	index := &TargetIndex{targets: diff.IndexTargets(owned)}
+	return index
+}
+
+// TargetMatch is one target of a [TargetIndex] and the field of a config it
+// is.
+type TargetMatch struct {
+	// Target is the target's position in the slice [IndexTargets] took.
+	Target int
+	// Field is the config field at the target's address, as [MatchFields]
+	// returns it.
+	Field Field
+}
+
+// MatchTargets returns the targets of index that are fields of cfg, by
+// ascending position. It matches what [MatchFields] matches and fails as it
+// does, and leaves out the targets MatchFields returns an empty Field for,
+// so its time and memory follow the number of cfg's fields and not the
+// number of targets:
+//
+//	index := config.IndexTargets(targets) // once, for every config
+//	matches, err := config.MatchTargets(&cfg, index)
+//
+// Targets that share an address each have a match. Results and their indexes
+// are caller-owned, and describe cfg as it is during the call. A nil index
+// holds no targets.
+func MatchTargets[T any](cfg *T, index *TargetIndex) ([]TargetMatch, error) {
+	if index == nil {
+		index = &TargetIndex{}
+	}
+	matches, err := diff.MatchTargets(reflect.ValueOf(cfg), &index.targets, asTargetMatch)
+	return matches, err
+}
+
+// asTargetMatch is a match as the public API declares it.
+func asTargetMatch(target int, field schema.Field) TargetMatch {
+	match := TargetMatch{Target: target, Field: Field(field)}
+	return match
 }
