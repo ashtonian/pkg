@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.20.0](https://github.com/ashtonian/pkg/compare/config/v0.19.0...config/v0.20.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** a panic in the caller's hooks, handlers or validation during Loaded.Reload, and so during a reloader's reload, is now returned as the reload's error, in the category of the stage that panicked, instead of passing through. A process that relied on that panic to end must act on the error, through reload.WithOnError or Stats().LastError. A first load panics as before.
+* **config:** an automatic reload that runs for 30 seconds now fails with reload.ErrTimeout and keeps the previous config; set reload.WithReloadTimeout to a longer bound, or to zero for none. An automatic reload that failed with config.ErrSource, config.ErrSecretProvider or reload.ErrTimeout is now tried again after one second, doubling to one minute, and reports the new trigger "retry", a new value for a metric labelled by trigger; reload.WithRetry(0, 0) turns it off. config.Diagnose reports the new kind "timeout". A Provider's Read and ReadBytes now run on a goroutine of their own, and a load does not call a provider whose read for an earlier load has not returned.
+* **config:** the texts of eight sentinel errors change, for anyone matching them in logs. ErrValidation: "configuration validation failed" is "config validation". reload.ErrFailed: "configuration reload failed" is "config reload". ErrFileRead: "failed to read configuration file" is "config file read". ErrFileParse: "configuration file could not be parsed" is "config file syntax". ErrPostLoad: "configuration post-load hook failed" is "config post-load hook". ErrSource: "configuration source failed to load" is "config source". reload.ErrApply: "configuration not fully applied" is "config apply". ErrSecretProvider: "secret provider error" is "config secret provider". The prefixes that named a sentinel's layer a second time are gone: "validating config: configuration validation failed: …" and "unmarshaling config: configuration validation failed: …" are "config validation: …"; "populating secrets: secret provider error: …" is "config secret provider: …"; "loading config file PATH: failed to read configuration file: …" is "config file read: …" and "loading config file PATH: configuration file could not be parsed: …" is "config file syntax: …", the cause naming the file in both; "configuration post-load hook failed: hook N: …" is "config post-load hook N: …". Match a sentinel with errors.Is, or config.Diagnose's Kind, rather than a text.
+* **config:** a field that can hold text and whose key, alias tag or env tag has a credential word, on a Go field name that has none, is now sensitive: Upstream string tagged config:"api_token", alias:"old_password" or env:"DB_PASSWORD". Printers, diffs and reload results show [REDACTED] for it, Field.Sensitive reports true, and usage tables, starter files and the JSON Schema leave out its default. Nothing that was redacted starts printing. Tag such a field sensitive:"false" when it holds no secret.
+
+### Features
+
+* **config:** an automatic reload ends at a deadline, and a failure that may pass is retried ([#808](https://github.com/ashtonian/pkg/issues/808)) ([cfd715a](https://github.com/ashtonian/pkg/commit/cfd715afd1f7c7b3fb8b1e6d9012345f342eb3c2)), refs [#772](https://github.com/ashtonian/pkg/issues/772)
+* **config:** MatchTargets matches many configs against one index of targets ([#806](https://github.com/ashtonian/pkg/issues/806)) ([28319a5](https://github.com/ashtonian/pkg/commit/28319a5a13b9fbb187caef7b5fab11dbfdcf89eb)), refs [#759](https://github.com/ashtonian/pkg/issues/759)
+
+
+### Bug Fixes
+
+* **config:** a credential in a URL's query string is redacted by PrintRedacted, Diff and RedactText ([#791](https://github.com/ashtonian/pkg/issues/791)) ([be8a3bf](https://github.com/ashtonian/pkg/commit/be8a3bf074a5a4d451a39ab9a9f879a98412684a)), refs [#762](https://github.com/ashtonian/pkg/issues/762)
+* **config:** a field whose key, alias or env variable names a credential is redacted ([#800](https://github.com/ashtonian/pkg/issues/800)) ([5152638](https://github.com/ashtonian/pkg/commit/5152638ccb3b1bf02b7ac19378900e34ddc157ba)), refs [#769](https://github.com/ashtonian/pkg/issues/769)
+* **config:** a panic in a hook or in validation fails a reload instead of ending the process ([#809](https://github.com/ashtonian/pkg/issues/809)) ([9b2e787](https://github.com/ashtonian/pkg/commit/9b2e78740b0e3dd966bca2d59902a1c3ad25dd86)), refs [#773](https://github.com/ashtonian/pkg/issues/773)
+* **config:** an error names its category once, without saying it failed ([#807](https://github.com/ashtonian/pkg/issues/807)) ([3ec802a](https://github.com/ashtonian/pkg/commit/3ec802a962a332d61699c2aa066e48386786b329)), refs [#777](https://github.com/ashtonian/pkg/issues/777)
+* **config:** an OAuth callback's code in a URL's query string is redacted ([#797](https://github.com/ashtonian/pkg/issues/797)) ([19e3074](https://github.com/ashtonian/pkg/commit/19e30748249cf88d7ba214f1123131420072709b)), refs [#784](https://github.com/ashtonian/pkg/issues/784)
+
 ## [0.19.0](https://github.com/ashtonian/pkg/compare/config/v0.18.0...config/v0.19.0) (2026-12-24)
 
 

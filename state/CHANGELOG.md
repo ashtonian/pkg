@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/ashtonian/pkg/compare/state/v0.3.0...state/v0.4.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **state:** WriteJSON takes maxBytes before the value and is no longer unbounded. WriteJSONBounded is now WriteJSON, and CreateJSONBounded is now CreateJSON, with the same arguments. LockFile returns a *Lock in place of an *os.File: a lock lasts until Close or the end of the process, even when nothing refers to it. The text of size, file type, name, bound, decode and lock errors has changed, and an ErrLocked error no longer matches syscall.EWOULDBLOCK.
+
+### Features
+
+* **state:** every read and write has a path and a rooted form with one bound, and a lock is a Lock ([#801](https://github.com/ashtonian/pkg/issues/801)) ([60bf14e](https://github.com/ashtonian/pkg/commit/60bf14e4a3b9110995f5bce2e5a131dc5a6e80ae))
+
+
+### Bug Fixes
+
+* **state:** a context that ends after a write is published no longer fails it ([#794](https://github.com/ashtonian/pkg/issues/794)) ([adc0e13](https://github.com/ashtonian/pkg/commit/adc0e133003fa52d13393c7faf2ecd590c9cd2f3))
+
 ## [0.3.0](https://github.com/ashtonian/pkg/compare/state/v0.2.1...state/v0.3.0) (2026-12-21)
 
 

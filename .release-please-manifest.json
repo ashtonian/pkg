@@ -1,14 +1,14 @@
 {
-  "config": "0.19.0",
+  "config": "0.20.0",
   "config/kongprovider": "0.10.0",
-  "httpx": "0.12.0",
+  "httpx": "0.13.0",
   "httpx/codec/msgpack": "0.5.1",
   "httpx/codec/proto": "0.3.1",
   "httpx/compress/brotli": "0.4.2",
   "httpx/metrics/prometheus": "0.1.1",
-  "gowalker": "0.11.1",
-  "httpx/oauth2": "0.3.2",
-  "process": "0.1.1",
-  "state": "0.3.0",
-  "onepassword": "0.3.0"
+  "gowalker": "0.11.2",
+  "httpx/oauth2": "0.4.0",
+  "process": "0.1.2",
+  "state": "0.4.0",
+  "onepassword": "0.4.0"
 }
