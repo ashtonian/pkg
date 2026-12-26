@@ -34,10 +34,10 @@ const Redacted = "[REDACTED]"
 // header, host, length and transfer coding, and the request context — with
 // no body, no redirect response and no TLS state. Sensitive header values and
 // credential query parameters are replaced with [Redacted]; URL userinfo and
-// fragments are removed, from the request URL and from URL-valued headers
-// (Referer, Location, Content-Location) alike; and an error is reported with
-// every such URL in its text redacted. The hook's error is detached from the
-// original cause, which only the caller receives.
+// fragments are removed, from the request URL and from the URLs in headers
+// (Referer, Location, Content-Location, Link, Refresh) alike; and an error is
+// reported with every such URL in its text redacted. The hook's error is
+// detached from the original cause, which only the caller receives.
 //
 // A header or query parameter is a credential's when one of the words of its
 // name is: X-Vault-Token by token, clientSecret by secret. Whole words count,
@@ -100,7 +100,7 @@ func New(base http.RoundTripper, hook Hook, opts ...Option) (*Transport, error) 
 }
 
 // WithURLRedactor applies a privacy policy to every observed URL, including
-// URL-valued headers and URLs in errors. It receives a detached value after
+// those in headers and errors. It receives a detached value after
 // built-in redaction, with RawPath cleared; edit Path to normalize private
 // components. Built-in redaction is applied again to the result and RawPath
 // is discarded, so an alternate escaped path cannot bypass the policy.
@@ -236,10 +236,11 @@ func (t *Transport) redactHeader(h http.Header) http.Header {
 			out[ck] = []string{Redacted}
 			continue
 		}
-		if urlValuedHeaders[ck] {
+		redactURLs := t.headerURLRedactor(ck)
+		if redactURLs != nil {
 			out[ck] = make([]string, len(v))
 			for i, raw := range v {
-				out[ck][i] = t.redactURLString(raw)
+				out[ck][i] = redactURLs(raw)
 			}
 			continue
 		}
@@ -268,11 +269,6 @@ func (t *Transport) redactsQueryParam(name string) bool {
 	redacts := !logged && credname.IsCredential(name) // the name's case tells its words apart
 	return redacts
 }
-
-// urlValuedHeaders hold a URL whose query and userinfo carry credentials
-// as readily as the request URL's: an OAuth callback's code in Location, a
-// previous page's token in Referer.
-var urlValuedHeaders = map[string]bool{"Referer": true, "Location": true, "Content-Location": true}
 
 func (t *Transport) redactURLString(raw string) string {
 	u, err := url.Parse(raw)

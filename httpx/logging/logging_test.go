@@ -146,6 +146,8 @@ func TestLoggingURLPolicy(t *testing.T) {
 			original := &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{
 				"Location":         {"/download/" + secret + "/new?token=" + secret},
 				"Content-Location": {"https://provider.test/download/" + secret + "/new"},
+				"Link":             {"</download/" + secret + `/next>; rel="next"; anchor="/download/` + secret + `"`},
+				"Refresh":          {"5; url=/download/" + secret + "/status"},
 				"Set-Cookie":       {"token=" + secret},
 			}}
 			transport := httpxtest.Must(New(httpxtest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -579,6 +581,108 @@ func TestLoggingRedactsResidualCredentialSurfaces(t *testing.T) {
 			t.Fatalf("nil-provider error repeats the credential: %v", err)
 		}
 	})
+}
+
+// loggedResponseHeader returns what a hook records of one response header, and
+// fails the test if the caller's response changed.
+func loggedResponseHeader(t *testing.T, name, value string, opts ...Option) string {
+	t.Helper()
+	var logged string
+	hook := &StructuredHook{LogFunc: func(e Entry) {
+		if e.Type == "response" {
+			logged = e.Headers[name]
+		}
+	}}
+	transport := httpxtest.Must(New(httpxtest.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{name: {value}}, Body: http.NoBody}
+		return response, nil
+	}), hook, opts...))
+	req := httpxtest.Must(http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil))
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	received := resp.Header.Get(name)
+	if received != value {
+		t.Errorf("the caller received %s: %s, want %s", name, received, value)
+	}
+	return logged
+}
+
+func TestURLsInResponseHeadersAreRedacted(t *testing.T) {
+	const secret = "credential-marker"
+	for name, value := range map[string]string{
+		"Content-Location": "https://api.example.com/items?access_token=" + secret,
+		"Link":             "<https://api.example.com/items?page=2&access_token=" + secret + `>; rel="next"`,
+		"Refresh":          "5; url=https://api.example.com/status?token=" + secret,
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Naming the header shows its text, never its URLs' credentials.
+			for _, opts := range [][]Option{nil, {WithLoggedHeaders(name)}} {
+				logged := loggedResponseHeader(t, name, value, opts...)
+				if logged == "" || strings.Contains(logged, secret) {
+					t.Errorf("the response entry logs %s: %s", name, logged)
+				}
+			}
+			logged := loggedResponseHeader(t, name, value, WithSensitiveHeaders(name))
+			if logged != Redacted {
+				t.Errorf("a sensitive %s is logged as %s, want %s", name, logged, Redacted)
+			}
+		})
+	}
+}
+
+func TestLoggingRedactsURLsInsideLinkAndRefresh(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		value  string
+		want   string
+	}{
+		{
+			"two targets", "Link",
+			`<https://api.example.com/items?page=2&token=s3cret>; rel="next", <https://api.example.com/items?token=s3cret>; rel="last"`,
+			`<https://api.example.com/items?page=2&token=%5BREDACTED%5D>; rel="next", <https://api.example.com/items?token=%5BREDACTED%5D>; rel="last"`,
+		},
+		{"relative target", "Link", `</items?token=s3cret>; rel=next`, `</items?token=%5BREDACTED%5D>; rel=next`},
+		{"userinfo and fragment", "Link", `<https://user:s3cret@example.com/a#s3cret>`, `<https://example.com/a>`},
+		{"a comma and a semicolon in the target", "Link", `</items?ids=1,2;3&token=s3cret>; rel="next"`, `</items?[REDACTED]>; rel="next"`},
+		{"no credential", "Link", `</items?page=2>;rel="next" ; title="a, <b>; c" ,</items?page=9>; rel="last"; crossorigin`, `</items?page=2>;rel="next" ; title="a, <b>; c" ,</items?page=9>; rel="last"; crossorigin`},
+		{"anchor", "Link", `</items>; rel="next"; anchor="https://example.com/a?token=s3cret"; title="A"`, `</items>; rel="next"; anchor="https://example.com/a?token=%5BREDACTED%5D"; title="A"`},
+		{"anchor in another case, spaced", "Link", `</items>; ANCHOR = "/a?token=s3cret"`, `</items>; ANCHOR = "/a?token=%5BREDACTED%5D"`},
+		{"anchor with a quoted pair", "Link", `</items>; anchor="/a?q=\"&\token=s3cret"`, `</items>; anchor="/a?q=%22&token=%5BREDACTED%5D"`},
+		{"unquoted anchor", "Link", `</items>; anchor=#s3cret; rel=next`, `</items>; anchor=; rel=next`},
+		{"anchor after a value that quotes one", "Link", `</items>; title="; anchor="; anchor="/a?token=s3cret"`, `</items>; title="; anchor="; anchor="/a?token=%5BREDACTED%5D"`},
+		{"unparseable target", "Link", `<https://example.com:port/?token=s3cret>; rel="next", </b>; rel="last"`, `<[REDACTED]>; rel="next", </b>; rel="last"`},
+		{"bare URL", "Link", `https://example.com/?token=s3cret`, Redacted},
+		{"unclosed target", "Link", `</a>; rel="prev", <https://example.com/?token=s3cret`, Redacted},
+		{"unclosed quoted value", "Link", `</a>; anchor="/a?token=s3cret`, Redacted},
+		{"anchor URL without quotes", "Link", `</a>; anchor=https://example.com/?a;token=s3cret`, Redacted},
+		{"text after a link", "Link", `</a> https://example.com/?token=s3cret`, Redacted},
+
+		{"bare seconds", "Refresh", `5`, `5`},
+		{"seconds and a separator", "Refresh", `5;`, `5;`},
+		{"url=", "Refresh", `5; url=https://example.com/a?token=s3cret`, `5; url=https://example.com/a?token=%5BREDACTED%5D`},
+		{"url= in another case, spaced", "Refresh", `0.5 ;URL = /a?token=s3cret`, `0.5 ;URL = /a?token=%5BREDACTED%5D`},
+		{"comma", "Refresh", `5, https://example.com/a?token=s3cret`, `5, https://example.com/a?token=%5BREDACTED%5D`},
+		{"space", "Refresh", `5 /a?token=s3cret`, `5 /a?token=%5BREDACTED%5D`},
+		{"double quotes", "Refresh", `5; url="/a?token=s3cret"`, `5; url="/a?token=%5BREDACTED%5D"`},
+		{"single quotes without url=", "Refresh", `5; '/a?token=s3cret'`, `5; '/a?token=%5BREDACTED%5D'`},
+		{"unclosed quote", "Refresh", `5; url="/a?token=s3cret`, `5; url="/a?token=%5BREDACTED%5D`},
+		{"unparseable URL", "Refresh", `5; url=https://example.com:port/?token=s3cret`, `5; url=[REDACTED]`},
+		{"text after the closing quote", "Refresh", `5; url="/a"?token=s3cret`, Redacted},
+		{"no seconds", "Refresh", `url=https://example.com/?token=s3cret`, Redacted},
+		{"no separator", "Refresh", `5https://example.com/?token=s3cret`, Redacted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.header+" "+tt.name, func(t *testing.T) {
+			got := loggedResponseHeader(t, tt.header, tt.value)
+			if got != tt.want {
+				t.Errorf("logged %s: %s\nwant %s", tt.header, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestLoggingRedactsEveryErrorURL(t *testing.T) {

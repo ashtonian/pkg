@@ -7,11 +7,17 @@
 `logging.New` hands a `logging.Hook` detached, bodiless snapshots.
 The client-builder equivalent is `WithLogging`. Default
 redaction covers headers and query parameters [named like a
-credential](#credential-names), URL userinfo and fragments. `Referer`, `Location`
-and `Content-Location` receive URL redaction too, as do request URLs,
-`url.Error` URLs and HTTP(S) URLs found in error text. Request redirect objects,
-response bodies and TLS state are excluded. Hooks receive a detached sanitized
-error with no original cause available through `errors.Unwrap` or `errors.As`.
+credential](#credential-names), URL userinfo and fragments. The URLs in
+`Referer`, `Location`, `Content-Location`, `Link` and `Refresh` receive the same
+URL redaction, as do request URLs, `url.Error` URLs and HTTP(S) URLs found in
+error text. Request redirect objects, response bodies and TLS state are
+excluded. Hooks receive a detached sanitized error with no original cause
+available through `errors.Unwrap` or `errors.As`.
+
+In a `Link` header the URLs are each link's target and its `anchor`. The text
+around a URL stays, so `rel="next"` and a `Refresh` header's seconds are
+readable. A `Link` or `Refresh` value that does not fit its header's form is
+replaced whole with `[REDACTED]`, as is a URL that cannot be parsed.
 
 `logging.NewSlogHook(logger)` is the hook for a service that logs through
 `log/slog`. It writes those snapshots and nothing else, with the request's
@@ -93,7 +99,7 @@ transport, err := logging.New(base, hook,
 ```
 
 The policy receives a detached URL value with credentials already scrubbed.
-It applies to request URLs, URL-valued request and response headers, and URLs
+It applies to request URLs, the URLs in request and response headers, and URLs
 in detached errors, including wrapped or joined `url.Error` values. Edit
 `Path`; `RawPath` is cleared before and after the policy so escaped path
 spelling cannot expose the original. Built-in credential redaction runs again
