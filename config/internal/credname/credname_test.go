@@ -100,6 +100,7 @@ func TestIsSensitiveName(t *testing.T) {
 		{"NonceSize", false},
 		{"TicketQueue", false},
 		{"StatusCode", false},
+		{"Code", false},
 		{"cert_file", false},
 		{"", false},
 		{"__", false},
@@ -132,6 +133,9 @@ func TestIsSensitiveQueryParam(t *testing.T) {
 		{"access_token", true},
 		{"api_key", true},
 		{"pin", true},
+		{"code", true},
+		{"Code", true},
+		{"CODE", true},
 
 		{"design", false},
 		{"assign", false},
@@ -142,8 +146,10 @@ func TestIsSensitiveQueryParam(t *testing.T) {
 		{"se", false},
 		{"sp", false},
 		{"state", false},
-		{"code", false},
 		{"country_code", false},
+		{"postal_code", false},
+		{"status_code", false},
+		{"codes", false},
 		{"", false},
 	}
 	for _, tt := range tests {
@@ -184,7 +190,7 @@ func TestIsSensitiveName_DoesNotAllocate(t *testing.T) {
 	for _, name := range []string{"AWSAccessKeyID", "Keyspace", "db_password", "ÜberKey", "MyAPIkey", "UserJWTs", "webhook_url", "TOTP", "Spinning"} {
 		assert.Zero(t, testing.AllocsPerRun(100, func() { IsSensitiveName(name) }), name)
 	}
-	for _, name := range []string{"sig", "X-Amz-Signature", "design", "jsessionid"} {
+	for _, name := range []string{"sig", "X-Amz-Signature", "design", "jsessionid", "code", "country_code"} {
 		assert.Zero(t, testing.AllocsPerRun(100, func() { IsSensitiveQueryParam(name) }), name)
 	}
 }
@@ -194,25 +200,27 @@ func TestIsSensitiveName_DoesNotAllocate(t *testing.T) {
 func TestCredentialSetsAreArrays(t *testing.T) {
 	assert.Equal(t, reflect.Array, reflect.TypeOf(credentialWords).Kind())
 	assert.Equal(t, reflect.Array, reflect.TypeOf(queryParamWords).Kind())
+	assert.Equal(t, reflect.Array, reflect.TypeOf(queryParamNames).Kind())
 }
 
-// docs/schema.md lists each table's words in prose, in the table's order.
+// docs/schema.md lists each table in prose, in the table's order.
 func TestCredentialWords_MatchTheDocs(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/schema.md")
 	require.NoError(t, err)
 	tests := []struct {
-		intro string
-		want  []string
+		intro, end string
+		want       []string
 	}{
-		{"one of its words is a credential word — ", credentialWords[:]},
-		{"that name a credential in an HTTP message — ", queryParamWords[:]},
+		{"one of its words is a credential word — ", " — ", credentialWords[:]},
+		{"that name a credential in an HTTP message — ", " — ", queryParamWords[:]},
+		{"whose whole name, in any letter case, is ", ":", queryParamNames[:]},
 	}
 	for _, tt := range tests {
 		t.Run(tt.intro, func(t *testing.T) {
 			_, rest, found := strings.Cut(string(doc), tt.intro)
 			require.True(t, found, "docs/schema.md no longer introduces the list")
-			list, _, found := strings.Cut(rest, " — ")
-			require.True(t, found, "docs/schema.md no longer ends the list with a dash")
+			list, _, found := strings.Cut(rest, tt.end)
+			require.True(t, found, "docs/schema.md no longer ends the list with %q", tt.end)
 			var documented []string
 			for _, quoted := range regexp.MustCompile("`[a-z]+`").FindAllString(list, -1) {
 				documented = append(documented, strings.Trim(quoted, "`"))

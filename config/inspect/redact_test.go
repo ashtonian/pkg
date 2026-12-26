@@ -107,6 +107,48 @@ func TestURLQueryCredentialsAreRedacted(t *testing.T) {
 	assert.Equal(t, "fetching https://account.blob.example.net/backups?sp=r&sig=[REDACTED] 403", text)
 }
 
+// An OAuth callback URL prints and diffs without its authorization code. A
+// parameter that only holds the word code is shown.
+func TestAnAuthorizationCodeInAURLIsRedacted(t *testing.T) {
+	type settings struct {
+		Callback string `config:"callback"`
+		Lookup   string `config:"lookup"`
+	}
+	load := func(t *testing.T, mark string) *settings {
+		t.Helper()
+		environ := func() []string {
+			vars := []string{
+				"APP_CALLBACK=https://idp.example.com/callback?code=" + mark + "-code&state=xyz",
+				"APP_LOOKUP=https://api.example.com/geo?country_code=SHOWN-country",
+			}
+			return vars
+		}
+		cfg, err := config.Load[settings](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(environ))
+		require.NoError(t, err)
+		return cfg
+	}
+	cfg := load(t, "MARK1")
+
+	for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
+		var buf bytes.Buffer
+		require.NoError(t, PrintRedacted(cfg, WithWriter(&buf), WithFormat(format)))
+		assert.NotContains(t, buf.String(), "MARK", format)
+		assert.Contains(t, buf.String(), "code=[REDACTED]", format)
+		assert.Contains(t, buf.String(), "state=xyz", format)
+		assert.Contains(t, buf.String(), "country_code=SHOWN-country", format)
+	}
+
+	changes, err := config.Diff(cfg, load(t, "MARK2"))
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	assert.Equal(t, "callback", changes[0].Key)
+	assert.NotContains(t, changes[0].Old.Text, "MARK")
+	assert.NotContains(t, changes[0].New.Text, "MARK")
+
+	text := config.RedactText("exchanging https://idp.example.com/callback?code=MARK3-code&state=xyz: 400")
+	assert.Equal(t, "exchanging https://idp.example.com/callback?code=[REDACTED]&state=xyz: 400", text)
+}
+
 func TestCredentialDefaultsAreWithheldInsteadOfChangingTemplates(t *testing.T) {
 	type settings struct {
 		Endpoint string `config:"endpoint" default:"https://alice:example-password@api.test/path"`

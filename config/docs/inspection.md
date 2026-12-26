@@ -75,8 +75,9 @@ with a password keeps its username, host and path
 (`postgres://alice:[REDACTED]@db.internal/app`); userinfo with no password
 is withheld because it may itself be a token (`https://[REDACTED]@api.internal/`).
 A URL without a scheme (`//alice:[REDACTED]@db.internal/app`) is treated alike.
-A URL's query keeps its parameters and loses the value of each one a
-[credential word](schema.md) names, as a signed URL's `sig` is:
+A URL's query keeps its parameters and loses the value of each one whose name
+is a [credential's](schema.md), as a signed URL's `sig` and an OAuth
+callback's `code` are:
 `https://account.blob.internal/backups?sp=rw&sig=[REDACTED]`. Nothing else in
 the URL is re-encoded or reordered. In running text a URL ends at the next
 space or quote, so punctuation straight after one is masked with its last

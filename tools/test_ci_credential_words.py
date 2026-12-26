@@ -5,7 +5,8 @@ test is the wrong place to read the other module's source: the test cache does
 not see files outside the test's module, so it would replay a stale pass, and
 that source is absent from a module archive. This check reads both tables
 instead. It fails when config's query-parameter words, credentialWords followed
-by queryParamWords, are not httpx's credentialWords, in the same order.
+by queryParamWords, are not httpx's credentialWords, in the same order, and
+when a whole name in config's queryParamNames is not one of httpx's QueryParams.
 """
 from pathlib import Path
 import re
@@ -51,6 +52,13 @@ def query_word_differences(config_source, httpx_source):
     return differences
 
 
+def whole_name_differences(config_source, httpx_source):
+    """config's whole query-parameter names that httpx does not take for a credential's."""
+    httpx = string_table(httpx_source, "QueryParams")
+    return [f"{name}: in config's queryParamNames, not in httpx's QueryParams"
+            for name in string_table(config_source, "queryParamNames") if name not in httpx]
+
+
 class CredentialWords(unittest.TestCase):
     def test_config_and_httpx_judge_a_query_parameter_by_the_same_words(self):
         self.assertEqual(query_word_differences(CONFIG.read_text(), HTTPX.read_text()), [])
@@ -72,6 +80,14 @@ class CredentialWords(unittest.TestCase):
         config, httpx = CONFIG.read_text(), HTTPX.read_text()
         moved = with_word(httpx.replace('"cookie",', "", 1), "credentialWords", "cookie")
         self.assertNotEqual(query_word_differences(config, moved), [])
+
+    def test_config_whole_names_are_httpx_query_params(self):
+        self.assertEqual(whole_name_differences(CONFIG.read_text(), HTTPX.read_text()), [])
+
+    def test_a_whole_name_httpx_lacks_is_reported(self):
+        config = with_word(CONFIG.read_text(), "queryParamNames", "state")
+        self.assertEqual(whole_name_differences(config, HTTPX.read_text()),
+                         ["state: in config's queryParamNames, not in httpx's QueryParams"])
 
     def test_a_table_is_read_without_its_comments(self):
         source = 'var words = [...]string{ //nolint:x // "not a word"\n\t"a", "b", // "nor this"\n\t"c",\n}\n'
