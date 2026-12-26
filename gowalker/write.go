@@ -414,9 +414,10 @@ func (a *Accessor) derefWrite(slot writeSlot, shape *Shape, settings writeSettin
 
 var errUntypedNil = errors.New("the input is an untyped nil")
 
-// assignment prepares input for a location of type target. When it refuses,
-// kind is the sentinel that classifies the failure and cause names the input's
-// type, never its value, which can be a secret.
+// assignment prepares input for a location of type target: the result has that
+// type or, when target is an interface, one that implements it. When it
+// refuses, kind is the sentinel that classifies the failure and cause names the
+// input's type, never its value, which can be a secret.
 func assignment(input reflect.Value, target reflect.Type, checked bool) (prepared reflect.Value, kind, cause error) {
 	if !input.IsValid() {
 		return reflect.Value{}, ErrType, errUntypedNil
@@ -426,7 +427,14 @@ func assignment(input reflect.Value, target reflect.Type, checked bool) (prepare
 	}
 	inputType := input.Type()
 	if inputType.AssignableTo(target) {
-		return input, nil, nil
+		targetKind := target.Kind()
+		if inputType == target || targetKind == reflect.Interface {
+			return input, nil, nil
+		}
+		// A slot inside an interface is stored through the interface, which
+		// would take the input's own type in place of the one it holds.
+		held := input.Convert(target)
+		return held, nil, nil
 	}
 	converted, exact := convertNumber(input, target)
 	if checked && exact {
