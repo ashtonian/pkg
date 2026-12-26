@@ -127,6 +127,7 @@ package under it, and each optional dependency is a module of its own.
 | `limit/rate.go` | `limit.RateTransport`, a token bucket per origin |
 | `logging/logging.go` | `logging.Transport`, redaction, `logging.StructuredHook`, `logging.Entry` |
 | `logging/slog.go` | `logging.NewSlogHook`: the snapshots as `log/slog` entries |
+| `logging/urlheader.go` | The headers whose URLs are redacted, and the `Link` and `Refresh` forms |
 | `metrics/hook.go` | `metrics.Hook`, `metrics.BaseHook` |
 | `metrics/metrics.go` | `metrics.Transport`, `metrics.CountingHook`, `metrics.LatencyHook`, `metrics.MultiHook` |
 | `origin/origin.go` | `origin.Origin`, `origin.Parse`, `origin.Of`, and the origin a request's authority names |
