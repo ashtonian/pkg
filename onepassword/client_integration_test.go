@@ -109,7 +109,7 @@ func TestNativeProcessOutputLimitKeepsItsClass(t *testing.T) {
 }
 
 // Metadata larger than process.New's default 1 MiB capture limit, within the
-// default policy's 16 MiB: the runner NewRunner sizes from the policy reads
+// default policy's 16 MiB: the runner NewRunner or New sizes from the policy reads
 // it, whatever capture limit the caller's options set, where a default
 // supervisor refuses it.
 func TestNewRunnerAppliesThePolicyBounds(t *testing.T) {
@@ -129,9 +129,21 @@ awk 'BEGIN { t = sprintf("%1000s", ""); gsub(/ /, "x", t); printf "["; for (i = 
 
 	sized, err := NewRunner(policy, process.WithMaxOutputBytes(8), process.WithGrace(time.Second))
 	require.NoError(t, err)
-	client, err = New(WithRunner(sized), WithExecutable(executable), WithPolicy(policy))
+	for name, options := range map[string][]Option{
+		"runner sized by NewRunner": {WithRunner(sized), WithPolicy(policy)},
+		"runner New builds":         {WithPolicy(policy)},
+		"nil runner":                {WithRunner(nil)},
+	} {
+		client, err = New(append(options, WithExecutable(executable))...)
+		require.NoError(t, err, name)
+		items, listErr := client.List(t.Context(), "example-vault")
+		require.NoError(t, listErr, name)
+		require.Len(t, items, 1500, name)
+	}
+
+	policy.MaxNativeBytes = 1 << 20
+	client, err = New(WithExecutable(executable), WithPolicy(policy))
 	require.NoError(t, err)
-	items, err := client.List(t.Context(), "example-vault")
-	require.NoError(t, err)
-	require.Len(t, items, 1500)
+	_, err = client.List(t.Context(), "example-vault")
+	require.ErrorIs(t, err, process.ErrOutputLimit)
 }

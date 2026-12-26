@@ -1,8 +1,8 @@
 // Package onepassword reads 1Password vaults through the op CLI, read-only
 // and within time and size bounds: List a vault's item metadata, Get selected
-// items in batches, and Read secret references. A [Runner], normally the
-// process supervisor [NewRunner] returns, runs each op command. Client is
-// immutable after New and safe for concurrent use.
+// items in batches, and Read secret references. [New] runs each op command
+// through a process supervisor sized from its [Policy], or through the [Runner]
+// it is given. Client is immutable after New and safe for concurrent use.
 package onepassword
 
 import (
@@ -32,13 +32,13 @@ import (
 //     exec.ErrNotFound, fs.ErrNotExist or fs.ErrPermission with a zero
 //     Result.PID for one that could not be started.
 //
-// The *process.Supervisor [NewRunner] returns meets this contract on Linux
-// and macOS.
+// The *process.Supervisor that New builds, and that [NewRunner] returns, meets
+// this contract on Linux and macOS.
 type Runner interface {
 	Run(context.Context, process.Command) (process.Result, error)
 }
 
-// Client owns read-only native metadata and exact selected-ID batch observations.
+// Client reads vaults through op. It never writes to one.
 type Client struct {
 	runner      Runner
 	environment []string
@@ -47,45 +47,62 @@ type Client struct {
 	policy      Policy
 }
 
-// Option configures a native observation dependency or bound.
+// Option configures a Client.
 type Option func(*Client)
 
-// WithRunner supplies the bounded process owner.
+// WithRunner replaces the process supervisor New builds: with a test's fixture,
+// or a supervisor [NewRunner] returned with options of its own. The runner's
+// bounds apply beside the policy's, and New cannot check them: allow at least
+// the policy's timeouts and MaxNativeBytes. A nil runner keeps New's.
 func WithRunner(runner Runner) Option {
 	option := func(c *Client) { c.runner = runner }
 	return option
 }
 
-// WithExecutable selects the installed native 1Password CLI.
+// WithExecutable selects the op to run: a name looked up in PATH, or a path. The
+// default is op.
 func WithExecutable(value string) Option {
 	option := func(c *Client) { c.executable = value }
 	return option
 }
 
-// WithPolicy selects the complete observation bounds.
+// WithPolicy replaces [DefaultPolicy], which bounds each call.
 func WithPolicy(policy Policy) Option {
 	option := func(c *Client) { c.policy = policy }
 	return option
 }
 
-// New validates dependencies before any vault access.
+// New returns a client that runs op with the bounds of its policy. It checks its
+// options and runs nothing: whether op is installed and signed in shows on the
+// first call.
 func New(options ...Option) (*Client, error) {
 	c := &Client{executable: "op", policy: DefaultPolicy()}
 	for _, option := range options {
 		option(c)
 	}
-	if c.runner == nil || c.executable == "" || c.account != "" && !validLabel(c.account) {
-		err := errors.New("native 1Password requires a bounded native runner and executable")
+	if c.executable == "" {
+		err := errors.New("onepassword: executable must not be empty (WithExecutable)")
+		return nil, err
+	}
+	if c.account != "" && !validLabel(c.account) {
+		err := fmt.Errorf("onepassword: account %q is not a valid label (WithAccount)", c.account)
 		return nil, err
 	}
 	err := c.policy.Validate()
 	if err != nil {
 		return nil, err
 	}
+	if c.runner == nil {
+		runner, runnerErr := NewRunner(c.policy)
+		if runnerErr != nil {
+			return nil, runnerErr
+		}
+		c.runner = runner
+	}
 	return c, nil
 }
 
-// ItemMetadata binds an item title/version to its native vault and item IDs.
+// ItemMetadata identifies an item and the version of it that was listed.
 type ItemMetadata struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
@@ -93,17 +110,8 @@ type ItemMetadata struct {
 	Vault   Vault  `json:"vault"`
 }
 
-// Field retains native field identity, location and value; callers must not log it.
-type Field struct {
-	ID        string   `json:"id"`
-	Type      string   `json:"type"`
-	Reference string   `json:"reference"`
-	Section   *Section `json:"section,omitempty"`
-	Label     string   `json:"label"`
-	Value     string   `json:"value"`
-}
-
-// Item contains exact observed metadata and sensitive native field values.
+// Item is one item as op returned it. Its fields' values are secrets, which
+// printing, logging or JSON-encoding the item leaves out, as [Field] describes.
 type Item struct {
 	ItemMetadata
 	Fields   []Field   `json:"fields"`
@@ -116,11 +124,10 @@ func completeJSON(decoder *json.Decoder) bool {
 	return ok
 }
 
-func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, args []string, input []byte) ([]byte, error) {
-	if len(input) > c.policy.MaxNativeBytes {
-		err := errors.New("native vault selected-ID input exceeds its byte bound")
-		return nil, err
-	}
+// call runs op with args and input, and returns what it wrote to stdout. Its
+// error carries nothing op wrote and none of the runner's own text: both can
+// hold secrets.
+func (c *Client) call(ctx context.Context, timeout time.Duration, args []string, input []byte) ([]byte, error) {
 	work, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err := work.Err()
@@ -132,41 +139,11 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 	}
 	result, err := c.runner.Run(work, process.Command{Name: c.executable, Args: args, Input: input, Env: c.environment})
 	if err != nil {
-		// A runner that stops a command for its output may also report that
-		// stop as cancellation, as process v0.1.0 does: the cap decides.
-		if errors.Is(err, process.ErrOutputLimit) {
-			err = outputLimit(stage)
-			return nil, err
-		}
-		// Native diagnostics can contain secret values; expose only bounded failure classes.
-		failure := fmt.Errorf("native vault %s failed; verify op authentication and vault access", stage)
-		if errors.Is(err, context.Canceled) {
-			err = errors.Join(failure, context.Canceled)
-			return nil, err
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = errors.Join(failure, context.DeadlineExceeded)
-			return nil, err
-		}
-		if errors.Is(err, process.ErrUnsupportedPlatform) {
-			err = errors.Join(failure, process.ErrUnsupportedPlatform)
-			return nil, err
-		}
-		exit, exited := errors.AsType[*exec.ExitError](err)
-		if exited {
-			err = fmt.Errorf("%w: %w", failure, &ExitError{code: exit.ExitCode()})
-			return nil, err
-		}
-		cause := startFailure(result, err)
-		if cause != nil {
-			err = fmt.Errorf("native vault %s: %w: %s: %w", stage, ErrNotRunnable, c.executable, cause)
-			return nil, err
-		}
-		err = errors.Join(failure, work.Err())
+		err = c.classify(work, result, err)
 		return nil, err
 	}
 	if len(result.Stdout) > c.policy.MaxNativeBytes || len(result.Stderr) > c.policy.MaxNativeBytes {
-		err = outputLimit(stage)
+		err = c.outputLimit()
 		return nil, err
 	}
 	err = work.Err()
@@ -175,6 +152,46 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 	}
 	return result.Stdout, nil
 }
+
+// classify returns the error a caller sees for a runner's failure: one of the
+// classes that need no diagnostics from op, or advice for the usual causes.
+func (c *Client) classify(work context.Context, result process.Result, failure error) error {
+	// A runner that stops a command for its output may also report that stop as
+	// cancellation, as process v0.1.0 does: the cap decides.
+	if errors.Is(failure, process.ErrOutputLimit) {
+		err := c.outputLimit()
+		return err
+	}
+	for _, ended := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(failure, ended) {
+			err := fmt.Errorf("op did not finish: %w", ended)
+			return err
+		}
+	}
+	if errors.Is(failure, process.ErrUnsupportedPlatform) {
+		err := fmt.Errorf("op did not run: %w", process.ErrUnsupportedPlatform)
+		return err
+	}
+	exit, exited := errors.AsType[*exec.ExitError](failure)
+	if exited {
+		err := fmt.Errorf("%w; %s", &ExitError{code: exit.ExitCode()}, accessAdvice)
+		return err
+	}
+	cause := startFailure(result, failure)
+	if cause != nil {
+		err := fmt.Errorf("%w: %s: %w", ErrNotRunnable, c.executable, cause)
+		return err
+	}
+	ended := work.Err()
+	if ended != nil {
+		err := fmt.Errorf("op did not finish: %w", ended)
+		return err
+	}
+	err := errors.New("op failed; " + accessAdvice)
+	return err
+}
+
+const accessAdvice = "verify op authentication and vault access"
 
 // startFailure returns the standard error that says why the runner started no
 // process, or nil when it started one or gave no reason op's caller can act on.
@@ -192,53 +209,93 @@ func startFailure(result process.Result, err error) error {
 	return nil
 }
 
-// outputLimit reports a native stream larger than the runner's capture limit
-// or Policy.MaxNativeBytes; the stream itself can hold secrets.
-func outputLimit(stage string) error {
-	err := fmt.Errorf("native vault %s output exceeds its byte bound; raise Policy.MaxNativeBytes and the runner's capture limit: %w", stage, process.ErrOutputLimit)
+// outputLimit reports a stream larger than the policy or the runner allows.
+func (c *Client) outputLimit() error {
+	err := fmt.Errorf("op wrote more than Policy.MaxNativeBytes (%d) or the runner's own cap allows; raise the lower: %w", c.policy.MaxNativeBytes, process.ErrOutputLimit)
 	return err
 }
 
-// List observes complete metadata for one explicit vault.
+// identities checks items one after another: each is complete, none repeats an
+// earlier one, and all are in one vault.
+type identities struct {
+	seen    map[string]bool
+	vaultID string
+}
+
+func (s *identities) add(item ItemMetadata) error {
+	if !validID(item.ID) || !validTitle(item.Title) || !validID(item.Vault.ID) || item.Version != nil && *item.Version < 1 {
+		err := errors.New("has no valid ID, title, vault ID or version")
+		return err
+	}
+	if s.seen[item.ID] {
+		err := errors.New("repeats an earlier item's ID")
+		return err
+	}
+	if s.vaultID != "" && item.Vault.ID != s.vaultID {
+		err := errors.New("is in another vault than the items before it")
+		return err
+	}
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	s.seen[item.ID], s.vaultID = true, item.Vault.ID
+	return nil
+}
+
+var errVault = errors.New("the vault is not a valid name or ID: it is blank, longer than 1024 bytes or holds a control character")
+
+// List returns the metadata of every item in vault, a name or an ID, or an
+// error and no items. More than Policy.MaxItems items is an error.
 func (c *Client) List(ctx context.Context, vault string) ([]ItemMetadata, error) {
-	if !validLabel(vault) {
-		err := errors.New("native metadata requires an exact vault name or ID")
+	items, err := c.list(ctx, vault)
+	if err != nil {
+		err = fmt.Errorf("onepassword: list vault: %w", err)
 		return nil, err
 	}
-	data, err := c.call(ctx, "metadata observation", c.policy.ListTimeout, []string{"item", "list", "--vault", vault, "--format", "json"}, nil)
+	return items, nil
+}
+
+func (c *Client) list(ctx context.Context, vault string) ([]ItemMetadata, error) {
+	if !validLabel(vault) {
+		return nil, errVault
+	}
+	data, err := c.call(ctx, c.policy.ListTimeout, []string{"item", "list", "--vault", vault, "--format", "json"}, nil)
 	if err != nil {
 		return nil, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('[') {
-		err = errors.New("native vault metadata is not a complete item array")
+		err = errors.New("the response is not a JSON array of items")
 		return nil, err
 	}
 	items := []ItemMetadata{}
-	seen := map[string]bool{}
-	vaultID := ""
+	var listed identities
 	for decoder.More() {
 		err = ctx.Err()
 		if err != nil {
 			return nil, err
 		}
 		if len(items) >= c.policy.MaxItems {
-			err = errors.New("native vault metadata exceeds the complete item bound")
+			err = fmt.Errorf("the vault has more items than Policy.MaxItems (%d)", c.policy.MaxItems)
 			return nil, err
 		}
 		var item ItemMetadata
 		err = decoder.Decode(&item)
-		if err != nil || !validID(item.ID) || !validTitle(item.Title) || !validID(item.Vault.ID) || seen[item.ID] || vaultID != "" && item.Vault.ID != vaultID || item.Version != nil && *item.Version < 1 {
-			err = errors.New("native vault metadata has malformed, duplicate or conflicting identities")
+		if err != nil {
+			err = fmt.Errorf("item %d of the response is not complete JSON of the expected shape", len(items)+1)
 			return nil, err
 		}
-		seen[item.ID], vaultID = true, item.Vault.ID
+		err = listed.add(item)
+		if err != nil {
+			err = fmt.Errorf("item %d of the response %w", len(items)+1, err)
+			return nil, err
+		}
 		items = append(items, item)
 	}
 	token, err = decoder.Token()
 	if err != nil || token != json.Delim(']') || !completeJSON(decoder) {
-		err = errors.New("native vault metadata is incomplete or has trailing data")
+		err = errors.New("the response is incomplete or has trailing data")
 		return nil, err
 	}
 	err = ctx.Err()
@@ -248,7 +305,8 @@ func (c *Client) List(ctx context.Context, vault string) ([]ItemMetadata, error)
 	return items, nil
 }
 
-func decodeRows[T any](ctx context.Context, raw json.RawMessage, maximum int) ([]T, error) {
+// decodeRows decodes one of an item's arrays, which name names.
+func decodeRows[T any](ctx context.Context, name string, raw json.RawMessage, maximum int) ([]T, error) {
 	result := []T{}
 	matched := len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 	if matched {
@@ -257,7 +315,7 @@ func decodeRows[T any](ctx context.Context, raw json.RawMessage, maximum int) ([
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('[') {
-		err = errors.New("native item rows are not an array")
+		err = fmt.Errorf("an item's %s are not a JSON array", name)
 		return nil, err
 	}
 	for decoder.More() {
@@ -266,26 +324,26 @@ func decodeRows[T any](ctx context.Context, raw json.RawMessage, maximum int) ([
 			return nil, err
 		}
 		if len(result) >= maximum {
-			err = errors.New("native item exceeds the complete field bound")
+			err = fmt.Errorf("an item has more %s than Policy.MaxFields (%d)", name, maximum)
 			return nil, err
 		}
 		var row T
 		err = decoder.Decode(&row)
 		if err != nil {
-			err = errors.New("native item row is not supported JSON")
+			err = fmt.Errorf("one of an item's %s has an unexpected shape", name)
 			return nil, err
 		}
 		result = append(result, row)
 	}
 	token, err = decoder.Token()
 	if err != nil || token != json.Delim(']') || !completeJSON(decoder) {
-		err = errors.New("native item row array is incomplete")
+		err = fmt.Errorf("an item's %s are incomplete", name)
 		return nil, err
 	}
 	return result, nil
 }
 
-func decodeNativeItem(ctx context.Context, decoder *json.Decoder, maximum int) (Item, error) {
+func (c *Client) decodeItem(ctx context.Context, decoder *json.Decoder) (Item, error) {
 	var raw struct {
 		ItemMetadata
 		Fields   json.RawMessage `json:"fields"`
@@ -294,110 +352,62 @@ func decodeNativeItem(ctx context.Context, decoder *json.Decoder, maximum int) (
 	}
 	err := decoder.Decode(&raw)
 	if err != nil {
-		err = errors.New("native item is not complete supported JSON")
+		err = errors.New("an item in the response is not complete JSON of the expected shape")
 		return Item{}, err
 	}
-	fields, err := decodeRows[Field](ctx, raw.Fields, maximum)
+	fields, err := decodeRows[Field](ctx, "fields", raw.Fields, c.policy.MaxFields)
 	if err != nil {
 		return Item{}, err
 	}
-	files, err := decodeRows[File](ctx, raw.Files, maximum)
+	files, err := decodeRows[File](ctx, "files", raw.Files, c.policy.MaxFields)
 	if err != nil {
 		return Item{}, err
 	}
-	sections, err := decodeRows[Section](ctx, raw.Sections, maximum)
+	sections, err := decodeRows[Section](ctx, "sections", raw.Sections, c.policy.MaxFields)
 	if err != nil {
 		return Item{}, err
 	}
-	nativeItem := Item{ItemMetadata: raw.ItemMetadata, Fields: fields, Files: files, Sections: sections}
-	return nativeItem, nil
+	item := Item{ItemMetadata: raw.ItemMetadata, Fields: fields, Files: files, Sections: sections}
+	return item, nil
 }
 
-// Get reads exact selected metadata identities in bounded native batches.
+// Get returns the selected items of vault by ID, with their secret values. It
+// asks op for Policy.BatchSize at a time, and fails, returning none, unless
+// every selected item comes back with the ID, title, vault and version it was
+// listed with. An empty selection runs nothing.
 func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata) (map[string]Item, error) {
-	if !validLabel(vault) || len(selected) > c.policy.MaxItems {
-		err := errors.New("native item selection lacks exact bounded vault scope")
+	items, err := c.get(ctx, vault, selected)
+	if err != nil {
+		err = fmt.Errorf("onepassword: get items: %w", err)
 		return nil, err
 	}
-	seen := map[string]bool{}
-	vaultID := ""
-	for _, item := range selected {
-		if !validID(item.ID) || !validID(item.Vault.ID) || !validTitle(item.Title) || seen[item.ID] || vaultID != "" && vaultID != item.Vault.ID || item.Version != nil && *item.Version < 1 {
-			err := errors.New("native item selection has invalid or repeated identities")
+	return items, nil
+}
+
+func (c *Client) get(ctx context.Context, vault string, selected []ItemMetadata) (map[string]Item, error) {
+	if !validLabel(vault) {
+		return nil, errVault
+	}
+	if len(selected) > c.policy.MaxItems {
+		err := fmt.Errorf("%d items are selected, more than Policy.MaxItems (%d)", len(selected), c.policy.MaxItems)
+		return nil, err
+	}
+	var checked identities
+	for i, item := range selected {
+		err := checked.add(item)
+		if err != nil {
+			err = fmt.Errorf("selected item %d %w", i+1, err)
 			return nil, err
 		}
-		seen[item.ID] = true
-		vaultID = item.Vault.ID
 	}
 	result := map[string]Item{}
 	remaining := c.policy.MaxNativeBytes
 	for batch := range slices.Chunk(selected, c.policy.BatchSize) {
-		input := make([]map[string]string, len(batch))
-		expected := map[string]ItemMetadata{}
-		for i, item := range batch {
-			input[i] = map[string]string{"id": item.ID}
-			expected[item.ID] = item
-		}
-		payload, err := json.Marshal(input)
+		size, err := c.getBatch(ctx, vault, batch, remaining, result)
 		if err != nil {
 			return nil, err
 		}
-		data, err := c.call(ctx, "selected item observation", c.policy.ItemTimeout, []string{"item", "get", "-", "--vault", vault, "--format", "json", "--reveal"}, payload)
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > remaining {
-			err = errors.New("native item batches exceed the complete aggregate observation byte bound")
-			return nil, err
-		}
-		remaining -= len(data)
-		data = bytes.TrimSpace(data)
-		if len(data) == 0 {
-			err = errors.New("native vault item batch is empty")
-			return nil, err
-		}
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		array := data[0] == '['
-		if array {
-			_, err = decoder.Token()
-			if err != nil {
-				err = errors.New("native vault item batch is malformed")
-				return nil, err
-			}
-		}
-		count := 0
-		for count < len(batch) {
-			if array && !decoder.More() {
-				break
-			}
-			item, err := decodeNativeItem(ctx, decoder, c.policy.MaxFields)
-			if err != nil {
-				return nil, err
-			}
-			before, exists := expected[item.ID]
-			if !exists || item.Title != before.Title || item.Vault.ID != before.Vault.ID || item.Version != nil && *item.Version < 1 || before.Version != nil && (item.Version == nil || *item.Version != *before.Version) {
-				err = errors.New("native vault item identity changed or is outside the selected batch")
-				return nil, err
-			}
-			_, exists = result[item.ID]
-			if exists {
-				err = errors.New("native vault item batch repeats an observed identity")
-				return nil, err
-			}
-			result[item.ID] = item
-			count++
-		}
-		if array {
-			token, tokenErr := decoder.Token()
-			if tokenErr != nil || token != json.Delim(']') {
-				coverageErr := errors.New("native vault item batch is incomplete")
-				return nil, coverageErr
-			}
-		}
-		if count != len(batch) || !completeJSON(decoder) {
-			coverageErr := errors.New("native vault item batch lacks complete exact selected-ID coverage")
-			return nil, coverageErr
-		}
+		remaining -= size
 	}
 	err := ctx.Err()
 	if err != nil {
@@ -406,7 +416,94 @@ func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata)
 	return result, nil
 }
 
-// Section identifies a native item's optional field section.
+// getBatch adds the batch's items to result and returns the size of op's
+// response, which may be at most remaining.
+func (c *Client) getBatch(ctx context.Context, vault string, batch []ItemMetadata, remaining int, result map[string]Item) (int, error) {
+	input := make([]map[string]string, len(batch))
+	expected := map[string]ItemMetadata{}
+	for i, item := range batch {
+		input[i] = map[string]string{"id": item.ID}
+		expected[item.ID] = item
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return 0, err
+	}
+	if len(payload) > c.policy.MaxNativeBytes {
+		err = fmt.Errorf("the IDs of a batch of %d items take more than Policy.MaxNativeBytes (%d); lower Policy.BatchSize", len(batch), c.policy.MaxNativeBytes)
+		return 0, err
+	}
+	data, err := c.call(ctx, c.policy.ItemTimeout, []string{"item", "get", "-", "--vault", vault, "--format", "json", "--reveal"}, payload)
+	if err != nil {
+		return 0, err
+	}
+	size := len(data)
+	if size > remaining {
+		err = fmt.Errorf("the responses take more than Policy.MaxNativeBytes (%d) in total; raise it or select fewer items", c.policy.MaxNativeBytes)
+		return 0, err
+	}
+	err = c.decodeBatch(ctx, data, expected, result)
+	if err != nil {
+		return 0, err
+	}
+	return size, nil
+}
+
+// decodeBatch adds the items in data, a JSON array or a stream of objects, to
+// result. They must be the expected ones, each once and unchanged.
+func (c *Client) decodeBatch(ctx context.Context, data []byte, expected map[string]ItemMetadata, result map[string]Item) error {
+	data = bytes.TrimSpace(data)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	array := bytes.HasPrefix(data, []byte("["))
+	if array {
+		_, err := decoder.Token()
+		if err != nil {
+			err = errors.New("the response is not valid JSON")
+			return err
+		}
+	}
+	count := 0
+	for count < len(expected) && decoder.More() {
+		item, err := c.decodeItem(ctx, decoder)
+		if err != nil {
+			return err
+		}
+		listed, selected := expected[item.ID]
+		if !selected {
+			err = errors.New("the response has an item that was not selected")
+			return err
+		}
+		if item.Title != listed.Title || item.Vault.ID != listed.Vault.ID || item.Version != nil && *item.Version < 1 || listed.Version != nil && (item.Version == nil || *item.Version != *listed.Version) {
+			err = errors.New("an item's title, vault or version is not the one it was listed with; list the vault again")
+			return err
+		}
+		_, repeated := result[item.ID]
+		if repeated {
+			err = errors.New("the response repeats an item")
+			return err
+		}
+		result[item.ID] = item
+		count++
+	}
+	if count < len(expected) {
+		err := fmt.Errorf("the response is missing %d of the %d selected items in its batch", len(expected)-count, len(expected))
+		return err
+	}
+	if array {
+		token, err := decoder.Token()
+		if err != nil || token != json.Delim(']') {
+			err = errors.New("the response is incomplete or has more items than were selected")
+			return err
+		}
+	}
+	if !completeJSON(decoder) {
+		err := errors.New("the response has data after the selected items")
+		return err
+	}
+	return nil
+}
+
+// Section is a group of an item's fields.
 type Section struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -436,36 +533,53 @@ func validID(value string) bool {
 	return true
 }
 
-// WithEnvironment supplies a complete native child environment; nil inherits the caller's environment.
+// WithEnvironment sets op's whole environment, copied here. Nil, the default,
+// inherits the caller's, and an empty slice passes none.
 func WithEnvironment(value []string) Option {
 	option := func(c *Client) { c.environment = slices.Clone(value) }
 	return option
 }
 
-// WithAccount selects a native account name or ID; empty retains native account selection.
+// WithAccount passes op --account, a name or an ID. Empty, the default, leaves
+// the choice to op.
 func WithAccount(value string) Option {
 	option := func(c *Client) { c.account = value }
 	return option
 }
 
-// Read resolves one operator-approved native reference without trimming or interpreting its bytes.
-// Field-level reads preserve native binary/format/query semantics; callers should batch ordinary item observations with Get.
+// Read returns the exact bytes an op:// secret reference resolves to, binary
+// included and with no newline added. They are the secret itself. To read
+// several fields of an item, or several items, use Get, which asks op once.
 func (c *Client) Read(ctx context.Context, reference string) ([]byte, error) {
-	if !strings.HasPrefix(reference, "op://") || len(reference) <= len("op://") || len(reference) > c.policy.MaxNativeBytes || strings.ContainsFunc(reference, unicode.IsControl) {
-		err := errors.New("native read requires a bounded explicit op reference")
+	data, err := c.read(ctx, reference)
+	if err != nil {
+		err = fmt.Errorf("onepassword: read reference: %w", err)
 		return nil, err
 	}
-	data, err := c.call(ctx, "reference observation", c.policy.ItemTimeout, []string{"read", "--no-newline", reference}, nil)
+	return data, nil
+}
+
+func (c *Client) read(ctx context.Context, reference string) ([]byte, error) {
+	if !strings.HasPrefix(reference, "op://") || len(reference) <= len("op://") || strings.ContainsFunc(reference, unicode.IsControl) {
+		err := errors.New("the reference must start with op://, name a field and hold no control characters")
+		return nil, err
+	}
+	if len(reference) > c.policy.MaxNativeBytes {
+		err := fmt.Errorf("the reference is longer than Policy.MaxNativeBytes (%d)", c.policy.MaxNativeBytes)
+		return nil, err
+	}
+	data, err := c.call(ctx, c.policy.ItemTimeout, []string{"read", "--no-newline", reference}, nil)
 	return data, err
 }
 
-// Vault identifies the native vault selected by a complete observation.
+// Vault identifies the vault an item is in.
 type Vault struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 }
 
-// File retains attachment metadata; content is resolved only by an explicit Read.
+// File describes a file attached to an item. Pass Reference to Read for its
+// content.
 type File struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
