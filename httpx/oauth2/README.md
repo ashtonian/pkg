@@ -9,7 +9,7 @@ valid on its own: refresh tokens it stores, or client credentials.
 
 - **Refresh on rejection.** `Source` refreshes after a 401 even when the
   token has not expired, then replays the request once.
-- **Rotation persisted before replay.** Your `onRotate` callback stores a
+- **Rotation persisted before replay.** Your `WithOnRotate` callback stores a
   rotated refresh token before any waiting request uses the new access token.
 - **Client credentials.** `Reacquire` builds a fresh grant on expiry or
   rejection, for grants without a refresh token.
@@ -37,6 +37,17 @@ replays the request. This is [`ExampleSource`](example_test.go) without its
 local issuer and API: `saved` is the `*oauth2.Token` stored at sign-in, and
 `tokenURL` and `apiURL` point at the local servers.
 
+The package is named `oauth2`, as the library it adapts is, and a caller needs
+both. Import each under a name of its own; the examples here use:
+
+```go
+"github.com/ashtonian/pkg/httpx"
+"github.com/ashtonian/pkg/httpx/auth"
+httpxoauth2 "github.com/ashtonian/pkg/httpx/oauth2"
+xoauth2 "golang.org/x/oauth2"
+"golang.org/x/oauth2/clientcredentials"
+```
+
 ```go
 // Token requests get their own bounded client. It must not use the
 // source it serves.
@@ -63,7 +74,9 @@ countFailures := auth.WithOnRefresh(func(_ context.Context, err error) {
 		refreshFailures.Add(1)
 	}
 })
-source, err := httpxoauth2.Source(grantClient, cfg, saved, persist, countFailures)
+source, err := httpxoauth2.Source(grantClient, cfg, saved,
+	httpxoauth2.WithOnRotate(persist),
+	httpxoauth2.WithTokenOptions(countFailures))
 if err != nil {
 	fmt.Println(err)
 	return
@@ -134,12 +147,12 @@ request once.
 
 ### Persist rotated credentials
 
-`onRotate` receives a copy of each new grant and runs before waiting requests
-resume. If it returns an error, those requests fail with `auth.ErrRefresh`,
-but the new access and refresh tokens stay installed and later requests use
-them. Repair persistence before a restart, or before another process uses the
-old grant. Never restore the invalidated refresh token. A nil `onRotate` keeps
-rotated grants in memory only.
+The `WithOnRotate` callback receives a copy of each new grant and runs before
+waiting requests resume. If it returns an error, those requests fail with
+`auth.ErrRefresh`, but the new access and refresh tokens stay installed and
+later requests use them. Repair persistence before a restart, or before another
+process uses the old grant. Never restore the invalidated refresh token. Without
+the option, rotated grants stay in memory only.
 
 ### Handle a revoked grant
 
@@ -193,13 +206,14 @@ individual requests.
 | `grantClient` | `*http.Client` | required | Carries every token request; the source names it on each grant's context, replacing any `oauth2.HTTPClient` value from the request that started the refresh. Use a separate bounded `httpx` client, never one that authenticates with this source |
 | `cfg` (`Source`) | `*oauth2.Config` | required | Issuer endpoint and client credentials; its public fields are copied at construction |
 | `tok` (`Source`) | `*oauth2.Token` | required | The stored grant: a bearer token with a refresh token. The source owns a copy |
-| `onRotate` (`Source`) | `func(context.Context, *oauth2.Token) error` | nil | Persists each new grant before waiting requests resume |
+| `WithOnRotate(persist)` (`Source`) | `func(context.Context, *oauth2.Token) error` | none | Persists each new grant before waiting requests resume |
+| `WithTokenOptions(opts...)` (`Source`) | `...auth.TokenOption` | core defaults | The options of the token source, listed under `opts`; repeated options add |
 | `newSource` (`Reacquire`) | `func(context.Context) oauth2.TokenSource` | required | Builds a fresh grant from the refresh context |
-| `opts` | `...auth.TokenOption` | core defaults | `auth.WithRefreshMargin` (30 s), `auth.WithRefreshTimeout` (30 s), `auth.WithTokenClock`, `auth.WithOnRefresh` and `auth.WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
+| `opts` (`Reacquire`) | `...auth.TokenOption` | core defaults | `auth.WithRefreshMargin` (30 s), `auth.WithRefreshTimeout` (30 s), `auth.WithTokenClock`, `auth.WithOnRefresh` and `auth.WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
 
 `auth.WithRefreshTimeout` bounds each refresh, including the grant client's
-request and `onRotate`. Context values from the first request that waits
-reach the grant and `onRotate`.
+request and the `WithOnRotate` callback. Context values from the first request
+that waits reach both.
 
 ## Operations
 
@@ -214,7 +228,7 @@ Troubleshooting, by the error `client.Do` returns:
   `ErrorCode == "invalid_grant"`.** The refresh token is revoked, expired or
   already used. Retrying cannot help; authorize the client again and store the
   new grant. If replicas share the grant, check that only one rotates it.
-- **`auth.ErrRefresh` wrapping your `onRotate` error.** The new grant is
+- **`auth.ErrRefresh` wrapping your `WithOnRotate` callback's error.** The new grant is
   installed, but persisting it failed. Fix storage before the process
   restarts; the stored grant is now stale.
 - **`auth.ErrRefresh` saying the token type is not bearer.** The issuer
@@ -257,7 +271,7 @@ run the tests; plain `go test ./...` runs the examples. See the
 
 | File | Responsibility |
 |---|---|
-| `oauth2.go` | `Source`, `Reacquire`, the grant client on each grant's context, bearer validation and rotation persistence |
+| `oauth2.go` | `Source` and its options, `Reacquire`, the grant client on each grant's context, bearer validation and rotation persistence |
 | `example_test.go` | Refresh after 401 with persistence, client credentials, and a revoked grant, against local servers |
 | `oauth2_test.go`, `oauth2_integration_test.go` | Unit tests, and loopback-server tests of the token request path and refresh failures |
 

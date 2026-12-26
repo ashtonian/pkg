@@ -51,7 +51,7 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 	ctx := t.Context()
 	tok := &xoauth2.Token{AccessToken: "access-old", RefreshToken: "refresh-old", Expiry: time.Now().Add(time.Hour)}
 	cfg := &xoauth2.Config{ClientID: "test", Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
-	source, err := Source(client, cfg, tok, func(_ context.Context, token *xoauth2.Token) error {
+	source, err := Source(client, cfg, tok, WithOnRotate(func(_ context.Context, token *xoauth2.Token) error {
 		rotations++
 		if token.RefreshToken != "refresh-new" {
 			t.Error("rotation snapshot")
@@ -61,7 +61,7 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 			return storageErr
 		}
 		return nil
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +85,34 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 	}
 	if tok.AccessToken != "access-old" || tok.RefreshToken != "refresh-old" {
 		t.Fatal("mutated caller token")
+	}
+}
+
+// A nil option is a callback the caller does not have, and every
+// WithTokenOptions reaches the token source.
+func TestSourceOptions(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"access-new","token_type":"Bearer","expires_in":3600}`))}
+		return response, nil
+	})}
+	now := time.Now()
+	tok := &xoauth2.Token{AccessToken: "access-old", RefreshToken: "refresh", Expiry: now.Add(time.Minute)}
+	cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
+	refreshes := 0
+	source, err := Source(client, cfg, tok, nil,
+		WithTokenOptions(auth.WithOnRefresh(func(context.Context, error) { refreshes++ })),
+		WithOnRotate(nil),
+		WithTokenOptions(auth.WithTokenClock(func() time.Time {
+			expired := now.Add(2 * time.Minute)
+			return expired
+		})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	token, _, err := source.Token(t.Context())
+	if err != nil || token != "access-new" || refreshes != 1 {
+		t.Fatalf("token %q, %v after %d observed refreshes; want access-new after 1", token, err, refreshes)
 	}
 }
 
@@ -140,11 +168,11 @@ func TestInvalidSourceConfiguration(t *testing.T) {
 		new  func() error
 	}{
 		{"Source without a grant client", func() error {
-			_, err := Source(nil, cfg, tok, nil)
+			_, err := Source(nil, cfg, tok)
 			return err
 		}},
 		{"Source without config or token", func() error {
-			_, err := Source(grantClient, nil, nil, nil)
+			_, err := Source(grantClient, nil, nil)
 			return err
 		}},
 		{"Reacquire without a grant client", func() error {

@@ -55,7 +55,7 @@ func TestTokenEndpointAndAPIWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer grantClient.CloseIdleConnections()
-	source, err := Source(grantClient, &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}, &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}, func(context.Context, *xoauth2.Token) error { persisted.Store(true); return nil })
+	source, err := Source(grantClient, &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}, &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}, WithOnRotate(func(context.Context, *xoauth2.Token) error { persisted.Store(true); return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestTokenRequestsUseTheGrantClient(t *testing.T) {
 		{"Source", func() (*auth.RefreshingTokenSource, error) {
 			cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}
 			tok := &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}
-			source, err := Source(grantClient, cfg, tok, nil)
+			source, err := Source(grantClient, cfg, tok)
 			return source, err
 		}},
 		{"Reacquire", func() (*auth.RefreshingTokenSource, error) {
@@ -264,7 +264,7 @@ func TestRefreshFailuresReachTheCaller(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}
 			tok := &xoauth2.Token{AccessToken: "old", RefreshToken: tc.refreshToken, Expiry: time.Now().Add(time.Hour)}
-			source, err := Source(grantClient, cfg, tok, nil)
+			source, err := Source(grantClient, cfg, tok)
 			if err != nil {
 				t.Fatal(err)
 			}
