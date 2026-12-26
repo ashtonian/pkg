@@ -93,7 +93,8 @@ An empty initial token acquires on first use. Zero expiry means unknown and
 refreshes only on rejection. Otherwise `Token` refreshes before expiry by
 30 seconds, capped at 10% of remaining lifetime when the token is installed.
 Configure zero margin to refresh at expiry. A rejected token is refreshed even
-when its expiry is still in the future. If another call already installed a
+when its expiry is still in the future, unless a refresh has [just
+failed](#when-a-refresh-fails). If another call already installed a
 newer usable token, `Refresh(ctx, stale)` returns it without another callback.
 
 Share a source across clients that represent the same credential. The owner
@@ -135,6 +136,24 @@ every waiter leaves or the source closes. A later
 caller waits for an abandoned callback to finish before starting another.
 The callback and `auth.WithOnRefresh` observer must not call back into their source.
 
+## When a refresh fails
+
+- **Before the token expires**, `Token` returns the held token and no error, so
+  an issuer outage shorter than the refresh margin reaches no request. The
+  failure still reaches `auth.WithOnRefresh`; watch it there.
+- **After it expires, or once the origin has rejected it with a 401**, the call
+  returns the failure. A rejected token is not sent again: `Token` returns the
+  failure too, until a refresh succeeds.
+
+A refresh that produces no token, because the callback returned an error or an
+empty token or ran out of time, starts a hold-off in which no call starts
+another. The calls in it get the held token or the last failure by the two rules
+above. It lasts one second and doubles with each consecutive failure up to
+thirty; `auth.WithRefreshBackoff` sets both, and a refresh that produces a token
+ends it. A refresh canceled because every waiter left says nothing about the
+issuer, so it starts no hold-off: callers that each give up before the callback
+answers can still start one apiece.
+
 Callback failures wrap `auth.ErrRefresh` and preserve causes for `errors.Is` /
 `errors.As`; their text omits callback messages that might contain credentials.
 `auth.WithOnRefresh` observes one result per callback before waiters resume. Keep it
@@ -143,7 +162,8 @@ without redaction.
 
 A callback may return a nonempty new token with an error when rotation succeeded
 but persistence failed. The source retains that token while returning the error
-to current waiters. Subsequent calls can use the installed token. Persistence
+to current waiters, and starts no hold-off. Subsequent calls can use the
+installed token. Persistence
 recovery remains application-owned; do not fall back to an invalidated old
 refresh credential.
 
