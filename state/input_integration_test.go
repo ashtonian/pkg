@@ -57,3 +57,51 @@ func TestManagedFileReadKeepsBoundedRegularSource(t *testing.T) {
 	_, err = ReadFile(ctx, link, 64)
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// The context ends at each of a read's checks in turn, until one read outlasts
+// them all. Every context error must come without data, and the read that
+// reached the end of the file must return it.
+func TestAContextErrorMeansNothingWasRead(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, root.Close()) }()
+	content := []byte(`{"owner":"a"}`)
+	file := filepath.Join(root.Name(), "claim.json")
+	require.NoError(t, os.WriteFile(file, content, 0o600))
+	tests := []struct {
+		name string
+		read func(ctx context.Context) ([]byte, error)
+	}{
+		{"ReadFile", func(ctx context.Context) ([]byte, error) {
+			data, err := ReadFile(ctx, file, 1024)
+			return data, err
+		}},
+		{"ReadFileAt", func(ctx context.Context) ([]byte, error) {
+			data, err := ReadFileAt(ctx, root, "claim.json", 1024)
+			return data, err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const enough = 20
+			for check := 1; ; check++ {
+				require.Less(t, check, enough, "the read never outlasted its context checks")
+				ctx := &endsAtCheck{Context: t.Context(), check: check}
+				data, readErr := tt.read(ctx)
+				if readErr != nil {
+					require.ErrorIs(t, readErr, context.Canceled)
+					require.Nil(t, data, "the context ended at check %d", check)
+					continue
+				}
+				require.Equal(t, content, data)
+
+				// ReadJSON checks once more, between the read and the decode.
+				ctx = &endsAtCheck{Context: t.Context(), check: check}
+				target := map[string]string{"owner": "untouched"}
+				require.ErrorIs(t, ReadJSON(ctx, file, 1024, &target), context.Canceled)
+				require.Equal(t, map[string]string{"owner": "untouched"}, target)
+				return
+			}
+		})
+	}
+}

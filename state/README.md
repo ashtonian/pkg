@@ -173,7 +173,7 @@ format.
 | `os.ErrNotExist` | A read found no file |
 | `ErrLocked` | `LockFile` found the lock held |
 | `errors.ErrUnsupported` | A write or `SyncRoot` on Windows, or `LockFile` outside Linux and macOS; nothing was created |
-| `context.Canceled`, `context.DeadlineExceeded` | The context ended before or during the operation |
+| `context.Canceled`, `context.DeadlineExceeded` | The context ended first: a write published nothing, and a read returned nothing |
 
 Size, name and format failures have their own messages. A read that fails
 returns nothing to use: discard `target`.
@@ -199,7 +199,9 @@ outside input.
 ## Operations
 
 The package has no goroutines, logs or metrics. Each call checks its context
-between steps.
+between steps, until a write has published its document or a read has the
+whole file; a JSON read checks once more before it decodes. A context that ends
+after that does not fail the call.
 
 - **An error after publication:** syncing the directory, or removing the
   temporary file after an exclusive link, can fail after the document is in

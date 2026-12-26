@@ -10,7 +10,8 @@ import (
 
 // ReadFile returns the exact bytes of the regular file at path, at most
 // maximum long, following symlinks. It refuses a FIFO, device or directory
-// without blocking. A missing file's error matches os.ErrNotExist.
+// without blocking. A missing file's error matches os.ErrNotExist. A context
+// that ends before the end of the file is reached returns its error and no data.
 func ReadFile(ctx context.Context, path string, maximum int64) (data []byte, err error) {
 	ctxErr := ctx.Err()
 	if ctxErr != nil {
@@ -93,8 +94,7 @@ func readBytes(ctx context.Context, input io.Reader, maximum int64) ([]byte, err
 			return nil, err
 		}
 		if errors.Is(err, io.EOF) {
-			err = ctx.Err()
-			return data, err
+			return data, nil
 		}
 		if err != nil {
 			err = fmt.Errorf("read input: %w", err)

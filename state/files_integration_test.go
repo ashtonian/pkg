@@ -13,6 +13,90 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// endsAtCheck is a context that ends when its error is read for the check-th
+// time, as a deadline that passes partway through a call does.
+type endsAtCheck struct {
+	context.Context
+	check, checks int
+}
+
+func (c *endsAtCheck) Err() error {
+	c.checks++
+	if c.checks >= c.check {
+		return context.Canceled
+	}
+	return nil
+}
+
+// The context ends at each of a write's checks in turn, until one write
+// outlasts them all. Every context error must mean nothing was published.
+func TestAContextErrorMeansNothingWasPublished(t *testing.T) {
+	document := map[string]string{"owner": "a"}
+	content := []byte("a\n")
+	tests := []struct {
+		name  string
+		write func(ctx context.Context, root *os.Root) error
+	}{
+		{"WriteJSON", func(ctx context.Context, root *os.Root) error {
+			err := WriteJSON(ctx, filepath.Join(root.Name(), "claim"), document)
+			return err
+		}},
+		{"WriteJSONBounded", func(ctx context.Context, root *os.Root) error {
+			err := WriteJSONBounded(ctx, filepath.Join(root.Name(), "claim"), 1024, document)
+			return err
+		}},
+		{"CreateJSONBounded", func(ctx context.Context, root *os.Root) error {
+			err := CreateJSONBounded(ctx, filepath.Join(root.Name(), "claim"), 1024, document)
+			return err
+		}},
+		{"WriteJSONAt", func(ctx context.Context, root *os.Root) error {
+			err := WriteJSONAt(ctx, root, "claim", 1024, document)
+			return err
+		}},
+		{"CreateJSONAt", func(ctx context.Context, root *os.Root) error {
+			err := CreateJSONAt(ctx, root, "claim", 1024, document)
+			return err
+		}},
+		{"WriteBytesAt", func(ctx context.Context, root *os.Root) error {
+			err := WriteBytesAt(ctx, root, "claim", 1024, content)
+			return err
+		}},
+		{"CreateBytesAt", func(ctx context.Context, root *os.Root) error {
+			err := CreateBytesAt(ctx, root, "claim", 1024, content)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, root.Close()) }()
+			const enough = 20
+			for check := 1; ; check++ {
+				require.Less(t, check, enough, "the write never outlasted its context checks")
+				writeErr := tt.write(&endsAtCheck{Context: t.Context(), check: check}, root)
+				entries, readErr := os.ReadDir(root.Name())
+				require.NoError(t, readErr)
+				if writeErr == nil {
+					require.Greater(t, check, 1, "the write never checked its context")
+					require.Len(t, entries, 1)
+					return
+				}
+				require.ErrorIs(t, writeErr, context.Canceled)
+				require.Empty(t, entries, "the context ended at check %d", check)
+			}
+		})
+	}
+}
+
+func TestSyncRootChecksItsContextOnceBeforeItStarts(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, root.Close()) }()
+	require.ErrorIs(t, SyncRoot(&endsAtCheck{Context: t.Context(), check: 1}, root), context.Canceled)
+	require.NoError(t, SyncRoot(&endsAtCheck{Context: t.Context(), check: 2}, root))
+}
+
 func TestDurableStateReplacement(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "state", "cache.json")
 	var target map[string]string
