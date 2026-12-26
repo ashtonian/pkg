@@ -45,6 +45,13 @@
 // [Reloader.Snapshot] returns the config, its generation and the stats from one
 // moment, and encodes to JSON for a status endpoint.
 //
+// A reload that Run starts ends at a deadline ([WithReloadTimeout], 30
+// seconds unless set), so a source that never answers fails it with
+// [ErrTimeout] and does not hold the reloads behind it. One that failed in a
+// source, in the secret populator or at its deadline is tried again
+// ([WithRetry]). A manual Reload keeps its caller's context and returns its
+// error.
+//
 // Reloads are serialized: an automatic trigger waits for one in flight and then
 // reads the sources again, while a manual Reload returns [ErrInProgress]. For a
 // source the reloader cannot watch, call [Reloader.SourceChanged]. [NewFunc]
@@ -69,8 +76,9 @@
 // # Errors
 //
 // A reload's error wraps [ErrFailed] and, beneath it, the config category of
-// what failed. A config that is live but that an applier did not apply is
-// [ErrApply]. A NewFunc loader's own error is wrapped as it was returned, and
+// what failed; one its deadline ended is [ErrTimeout]. A config that is live
+// but that an applier did not apply is [ErrApply]. A NewFunc loader's own
+// error is wrapped as it was returned, and
 // [ErrInProgress], [ErrStopped] and [ErrRunning] stand alone. An option that
 // cannot be honoured fails construction with [config.ErrOption].
 //

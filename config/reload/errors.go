@@ -1,7 +1,9 @@
 package reload
 
 import (
+	"context"
 	"errors"
+	"time"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
 )
@@ -22,6 +24,12 @@ var (
 	// the appliers that applied it are to be rolled back. An [ApplyError]
 	// carries it, naming the appliers that failed and those that applied.
 	ErrApply = cfgerr.ErrApply
+	// ErrTimeout reports an automatic reload that its deadline
+	// ([WithReloadTimeout]) ended before it published a config, and a
+	// reload that found a provider still in the read an earlier one gave up
+	// on. The previous config stays live and the error wraps ErrFailed. It
+	// matches context.DeadlineExceeded too.
+	ErrTimeout = cfgerr.ErrTimeout
 	// ErrInProgress reports a manual Reload that found another reload
 	// in flight. No pipeline ran and nothing failed, so it does NOT wrap
 	// ErrFailed: a burst of operator requests must not read as failures.
@@ -32,3 +40,20 @@ var (
 	// Reloader runs. It does NOT wrap ErrFailed.
 	ErrRunning = errors.New("configuration reloader is already running")
 )
+
+// overdueError is the cause of a context the reload deadline ended. It is
+// not [ErrTimeout], which says the config stayed: the appliers of a config
+// already published run on the same context.
+type overdueError struct{ after time.Duration }
+
+func (e *overdueError) Error() string {
+	text := "the reload deadline of " + e.after.String() + " passed"
+	return text
+}
+
+// Is reports the ending as the deadline's it is, to code that asks a
+// context's cause why it ended.
+func (*overdueError) Is(target error) bool {
+	matches := target == context.DeadlineExceeded
+	return matches
+}

@@ -183,7 +183,8 @@ func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []input.U
 // readProvider reads a provider — a map, or bytes through parser — or an
 // entry source, and prepares it. A read that fails or panics is ErrSource
 // with the provider's error; bytes the parser rejects are ErrSource with a
-// *ParseError. When the load attributes values, an OriginProvider's
+// *ParseError; a read that takes no context is left behind when ctx ends
+// (see callRead). When the load attributes values, an OriginProvider's
 // annotations name the source of each value; any other provider is src's
 // own.
 func (l *merger) readProvider(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
@@ -213,24 +214,14 @@ func (l *merger) readProvider(ctx context.Context, name string, p providerSource
 	pr := bind(ctx, p.provider)
 	var data map[string]any
 	if p.parser == nil {
-		err := cfgerr.Recover(ctx, l.logger, name, func() error {
-			var readErr error
-			data, readErr = pr.Read()
-			return readErr
-		})
+		read, err := callRead(ctx, l.logger, name, p, pr.Read)
 		if err != nil {
-			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
 		}
+		data = read
 	} else {
-		var b []byte
-		err := cfgerr.Recover(ctx, l.logger, name, func() error {
-			var readErr error
-			b, readErr = pr.ReadBytes()
-			return readErr
-		})
+		b, err := callRead(ctx, l.logger, name, p, pr.ReadBytes)
 		if err != nil {
-			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
 		}
 		parsed, parseErr := l.parse(ctx, name, p.parser, b)

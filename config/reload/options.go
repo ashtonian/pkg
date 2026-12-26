@@ -29,6 +29,9 @@ type options struct {
 	watched         []string
 	pollInterval    time.Duration
 	signals         []os.Signal
+	reloadTimeout   time.Duration
+	retryInitial    time.Duration
+	retryMax        time.Duration
 	clock           clock.Clock
 }
 
@@ -41,11 +44,33 @@ type successHook struct {
 }
 
 func buildOptions(opts []Option) *options {
-	o := &options{clock: clock.System{}}
+	o := &options{
+		reloadTimeout: DefaultReloadTimeout,
+		retryInitial:  DefaultRetryInitial,
+		retryMax:      DefaultRetryMax,
+		clock:         clock.System{},
+	}
 	for _, opt := range opts {
 		opt(o)
 	}
 	return o
+}
+
+// checkTimes reports a reload deadline or a retry wait that cannot be kept.
+func (o *options) checkTimes() error {
+	if o.reloadTimeout < 0 {
+		err := fmt.Errorf("%w: WithReloadTimeout(%s) is negative; zero turns the deadline off", config.ErrOption, o.reloadTimeout)
+		return err
+	}
+	off := o.retryInitial == 0 && o.retryMax == 0
+	if off {
+		return nil
+	}
+	if o.retryInitial <= 0 || o.retryMax < o.retryInitial {
+		err := fmt.Errorf("%w: WithRetry(%s, %s) needs a first wait above zero and a longest wait no shorter; WithRetry(0, 0) turns retries off", config.ErrOption, o.retryInitial, o.retryMax)
+		return err
+	}
+	return nil
 }
 
 // checkHookTypes reports a callback or applier written for a type other than
@@ -193,6 +218,73 @@ func WithSignal(signals ...os.Signal) Option {
 	owned := slices.Clone(signals)
 	option := func(o *options) {
 		o.signals = append(o.signals, owned...)
+	}
+	return option
+}
+
+// DefaultReloadTimeout is the deadline of an automatic reload when
+// [WithReloadTimeout] sets none. It is long enough for a secret store or a
+// remote provider that answers slowly, and short enough that a source that
+// hangs is reported within one scrape of most alerting.
+const DefaultReloadTimeout = 30 * time.Second
+
+// WithReloadTimeout gives every automatic reload, the ones [Reloader.Run]
+// starts, a deadline of d from the moment it starts loading:
+// [DefaultReloadTimeout] without this option, and none when d is zero. A
+// negative d fails construction with [config.ErrOption]. A manual
+// [Reloader.Reload] keeps its caller's context and gets no deadline.
+//
+// The deadline ends the reload's context. A reload it ends before a config
+// is published has failed: the previous config stays live, the attempt
+// counts, and [WithOnError], [Reloader.Stats] and the log report an error
+// wrapping [ErrFailed] and [ErrTimeout]. The deadline covers the appliers and
+// [WithOnSuccess] callbacks too, which run after the config is published; one
+// that ends there leaves the config published, and an applier it kept from
+// being called is reported under [ErrApply] and called on the next reload.
+//
+// It bounds what honours a context: an entries function, a
+// [config.ContextProvider], the secret populator, a post-load hook, a
+// [NewFunc] loader. One that ignores its context still holds the reload up.
+// A plain [config.Provider], whose reads take none, is left behind instead:
+// the reload fails at the deadline, the read goes on alone, and until it
+// returns every reload fails at once with ErrTimeout without calling the
+// provider again. [Reloader.Stop] does not wait for such a read.
+func WithReloadTimeout(d time.Duration) Option {
+	option := func(o *options) {
+		o.reloadTimeout = d
+	}
+	return option
+}
+
+// DefaultRetryInitial and DefaultRetryMax are the first and the longest wait
+// before an automatic reload that failed in passing is tried again, when
+// [WithRetry] sets none.
+const (
+	DefaultRetryInitial = time.Second
+	DefaultRetryMax     = time.Minute
+)
+
+// WithRetry sets how long the reloader waits before it tries again an
+// automatic reload that failed for a reason that may pass: a source or the
+// secret populator failed ([config.ErrSource], [config.ErrSecretProvider]),
+// or the reload timed out ([ErrTimeout]). The first retry follows initial
+// after the failure, and the wait doubles after each further failure, up to
+// longest, until a reload succeeds. Without this option the waits are
+// [DefaultRetryInitial] and [DefaultRetryMax]. WithRetry(0, 0) turns retries
+// off; any other value that is not above zero, or a longest below initial,
+// fails construction with [config.ErrOption].
+//
+// A retry reads every source again and reports the trigger [TriggerRetry]. A
+// reload any other trigger starts takes the place of the retry that was
+// waiting. A failure only an edit fixes is not retried: a value that does
+// not decode or validate, a file or a provider's bytes that do not parse, a
+// post-load hook's error. Neither is a manual [Reloader.Reload], whose error
+// goes to its caller. A [NewFunc] loader's own error is judged by the
+// sentinels it wraps.
+func WithRetry(initial, longest time.Duration) Option {
+	option := func(o *options) {
+		o.retryInitial = initial
+		o.retryMax = longest
 	}
 	return option
 }

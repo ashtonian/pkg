@@ -11,9 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -128,6 +131,138 @@ func TestLoad_ContextProviderGetsTheLoadContext(t *testing.T) {
 	_, err = Load[layered](cancelled, WithOverrideProvider(ctxProvider{got: &got, during: cancel}, nil), WithSkipValidation())
 	require.ErrorIs(t, err, ErrSource)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// gatedProvider is a provider whose reads take no context. Each read reports
+// on entered and returns once the test sends it how.
+type gatedProvider struct {
+	entered chan struct{}
+	finish  chan func() (map[string]any, error)
+}
+
+func (p gatedProvider) Read() (map[string]any, error) {
+	p.entered <- struct{}{}
+	finish := <-p.finish
+	entries, err := finish()
+	return entries, err
+}
+
+func (gatedProvider) ReadBytes() ([]byte, error) {
+	err := errors.New("not used")
+	return nil, err
+}
+
+// lockedLog is a log a test reads while a load may still write it.
+type lockedLog struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, err := l.text.Write(p)
+	return n, err
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	text := l.text.String()
+	return text
+}
+
+// A provider's Read takes no context, so a load whose context ends stops
+// waiting for it and leaves it running. Until that read returns, a load
+// fails at once and does not call the provider again; what the read returns
+// in the end is dropped, a panic included.
+func TestLoad_PlainProviderReadIsLeftBehindWhenTheContextEnds(t *testing.T) {
+	synctest.Test(t, testPlainProviderReadIsLeftBehind)
+}
+
+func testPlainProviderReadIsLeftBehind(t *testing.T) {
+	provider := gatedProvider{entered: make(chan struct{}), finish: make(chan func() (map[string]any, error))}
+	remote := func() (map[string]any, error) {
+		entries := map[string]any{"a": "remote"}
+		return entries, nil
+	}
+	var logs lockedLog
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	loader := NewLoader[layered](WithBaseProvider(provider, nil), WithSkipValidation(), WithLogger(logger))
+
+	type loadResult struct {
+		loaded *Loaded[layered]
+		err    error
+	}
+	load := func(ctx context.Context) <-chan loadResult {
+		done := make(chan loadResult, 1)
+		go func() {
+			loaded, err := loader.Load(ctx)
+			done <- loadResult{loaded: loaded, err: err}
+		}()
+		return done
+	}
+
+	first := load(t.Context())
+	<-provider.entered
+	provider.finish <- remote
+	result := <-first
+	require.NoError(t, result.err)
+	assert.Equal(t, "remote", result.loaded.Snapshot.Config.A)
+
+	why := errors.New("the caller gave up")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	abandoned := load(ctx)
+	<-provider.entered
+	cancel(why)
+	result = <-abandoned
+	require.ErrorIs(t, result.err, context.Canceled)
+	require.ErrorIs(t, result.err, why)
+	require.NotErrorIs(t, result.err, ErrSource, "the source did not fail: the load stopped waiting for it")
+	require.ErrorContains(t, result.err, "loading base provider 0: its read has not returned")
+
+	// The read is still out: this load cannot reach entered, which nothing
+	// receives from.
+	result = <-load(t.Context())
+	require.ErrorIs(t, result.err, context.DeadlineExceeded)
+	assert.Equal(t, KindTimeout, Diagnose(result.err).Kind)
+	require.EqualError(t, result.err, "loading base provider 0: config timeout: its read for an earlier load has not returned")
+
+	provider.finish <- func() (map[string]any, error) { panic("the store answered after all") }
+	synctest.Wait()
+	assert.Contains(t, logs.String(), "config source panicked", "the panic of a read left behind is recovered and logged")
+
+	again := load(t.Context())
+	<-provider.entered
+	provider.finish <- remote
+	result = <-again
+	require.NoError(t, result.err)
+	assert.Equal(t, "remote", result.loaded.Snapshot.Config.A)
+}
+
+// exitingProvider is a provider whose read ends its goroutine, as a test
+// double that fails its test from inside Read does.
+type exitingProvider struct{}
+
+func (exitingProvider) Read() (map[string]any, error) {
+	runtime.Goexit()
+	return nil, nil
+}
+
+func (exitingProvider) ReadBytes() ([]byte, error) {
+	err := errors.New("not used")
+	return nil, err
+}
+
+// A read that ends its goroutine fails the load, which does not wait for it
+// for ever, and leaves the provider free for the next load.
+func TestLoad_PlainProviderReadThatEndsItsGoroutineFailsTheLoad(t *testing.T) {
+	loader := NewLoader[layered](WithBaseProvider(exitingProvider{}, nil), WithSkipValidation())
+	for range 2 {
+		_, err := loader.Load(t.Context())
+		require.ErrorIs(t, err, ErrSource)
+		require.EqualError(t, err, "loading base provider 0: config source: its read ended without returning")
+	}
 }
 
 // A caller's decode hook runs before the built-ins, so it can take over a

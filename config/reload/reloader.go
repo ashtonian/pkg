@@ -36,6 +36,9 @@ import (
 // [WithOnError] and [Reloader.Stats]. A reload Run starts logs its
 // outcome; Reload logs neither outcome and returns them to its caller.
 //
+// A reload Run starts has a deadline ([WithReloadTimeout]), and one that
+// fails for a reason that may pass is tried again ([WithRetry]).
+//
 // Reloads are serialized. A manual Reload that finds another reload in flight
 // returns [ErrInProgress]; an automatic trigger instead waits for it and
 // then reloads, so a change that lands while another reload is reading the
@@ -63,6 +66,14 @@ type Reloader[T any] struct {
 	debounce     time.Duration
 	pollInterval time.Duration
 	signals      []os.Signal
+	// reloadTimeout bounds an automatic reload; zero bounds none. overdue is
+	// the cause of a context it ended, nil without a deadline.
+	reloadTimeout time.Duration
+	overdue       error
+	// retryInitial and retryMax are the first and the longest wait before a
+	// failed automatic reload is tried again; zero for no retries.
+	retryInitial time.Duration
+	retryMax     time.Duration
 	// paths are the files the watch covers; extra are those of them the
 	// loader does not report on, whose digests the reloader takes itself.
 	paths []string
@@ -105,6 +116,7 @@ const (
 	TriggerPoll          = "poll"           // WithPollInterval ticked
 	TriggerSignal        = "signal"         // WithSignal received one of its signals
 	TriggerSourceChanged = "source_changed" // the caller reported a change via SourceChanged
+	TriggerRetry         = "retry"          // WithRetry tried again an automatic reload that failed in passing
 )
 
 var (
@@ -114,8 +126,8 @@ var (
 
 // New loads the initial config with loader and returns a Reloader that loads it
 // again on every reload. Each reload uses the ctx passed to Reload, or Run's
-// for automatic triggers. The file watch covers the loader's files, and any
-// [WithWatchedFiles] adds.
+// for automatic triggers, under the deadline of [WithReloadTimeout]. The file
+// watch covers the loader's files, and any [WithWatchedFiles] adds.
 //
 // logger gets the reload events: a reload [Reloader.Run] triggers fails with
 // no caller to return the error to, so a program that wants silence asks for
@@ -207,6 +219,10 @@ func newReloader[T any](ro *options, logger *slog.Logger, configFiles []string) 
 	if checkHookTypesErr != nil {
 		return nil, checkHookTypesErr
 	}
+	checkTimesErr := ro.checkTimes()
+	if checkTimesErr != nil {
+		return nil, checkTimesErr
+	}
 	var app *application
 	policy := ro.reloadTags && hasTags(root)
 	if len(ro.appliers) > 0 || policy {
@@ -236,25 +252,33 @@ func newReloader[T any](ro *options, logger *slog.Logger, configFiles []string) 
 		err = fmt.Errorf("%w: WithFileWatch has no files to watch; name them with WithFile or WithWatchedFiles", config.ErrOption)
 		return nil, err
 	}
+	var overdue error
+	if ro.reloadTimeout > 0 {
+		overdue = &overdueError{after: ro.reloadTimeout}
+	}
 	reloader := &Reloader[T]{
-		root:         root,
-		app:          app,
-		logger:       logger,
-		clock:        ro.clock,
-		onSuccess:    ro.onSuccess,
-		onError:      ro.onError,
-		fileWatch:    ro.fileWatch,
-		debounce:     ro.debounce,
-		pollInterval: ro.pollInterval,
-		signals:      ro.signals,
-		paths:        paths,
-		extra:        extra,
-		slot:         make(chan struct{}, 1),
-		armSem:       make(chan struct{}, 1),
-		stopCh:       make(chan struct{}),
-		changed:      make(chan struct{}, 1),
-		quiesced:     make(chan struct{}),
-		disarmed:     make(chan struct{}),
+		root:          root,
+		app:           app,
+		logger:        logger,
+		clock:         ro.clock,
+		onSuccess:     ro.onSuccess,
+		onError:       ro.onError,
+		fileWatch:     ro.fileWatch,
+		debounce:      ro.debounce,
+		pollInterval:  ro.pollInterval,
+		signals:       ro.signals,
+		reloadTimeout: ro.reloadTimeout,
+		overdue:       overdue,
+		retryInitial:  ro.retryInitial,
+		retryMax:      ro.retryMax,
+		paths:         paths,
+		extra:         extra,
+		slot:          make(chan struct{}, 1),
+		armSem:        make(chan struct{}, 1),
+		stopCh:        make(chan struct{}),
+		changed:       make(chan struct{}, 1),
+		quiesced:      make(chan struct{}),
+		disarmed:      make(chan struct{}),
 	}
 	return reloader, nil
 }
@@ -395,6 +419,9 @@ func (r *Reloader[T]) Snapshot() Snapshot[T] {
 // [ErrStopped]. If ctx ends while the reload runs, the reload is
 // abandoned: the error carries ctx.Err(), not ErrFailed, and nothing is
 // recorded. Callers that alert on breakage check ErrFailed alone.
+//
+// ctx is the only bound on a manual reload: [WithReloadTimeout] and
+// [WithRetry] are for the reloads Run starts.
 func (r *Reloader[T]) Reload(ctx context.Context) (*Result[T], error) {
 	err := r.acquire(ctx, TriggerManual, false)
 	if err != nil {
@@ -476,24 +503,18 @@ func (r *Reloader[T]) release() { <-r.slot }
 // A reload whose context has ended is abandoned, not refuted: it publishes
 // nothing, counts as neither success nor failure and fires no callback — even
 // when the context ends after the sources were read, say inside a post-load
-// hook that went on to return nil.
+// hook that went on to return nil. The one ending that is a verdict is the
+// reloader's own deadline: a reload it ends before publishing has failed.
 func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*Result[T], error) {
-	err := cfgerr.Ended(ctx)
+	err := r.ended(ctx, trigger, nil)
 	if err != nil {
-		err = fmt.Errorf("config reload abandoned: %w", err)
 		return nil, err
 	}
 	a, err := r.runLoad(ctx)
 	cfg := a.cfg
-	ctxErr := cfgerr.Ended(ctx)
-	if ctxErr != nil {
-		// Say nothing about the sources, which may be fine.
-		matched := err != nil && !errors.Is(err, ctx.Err())
-		if matched {
-			ctxErr = errors.Join(ctxErr, err)
-		}
-		err = fmt.Errorf("config reload abandoned: %w", ctxErr)
-		return nil, err
+	endedErr := r.ended(ctx, trigger, err)
+	if endedErr != nil {
+		return nil, endedErr
 	}
 	prev := r.state.Load()
 	var changes []config.Change
@@ -514,16 +535,13 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*Result[T
 		acks, err = r.app.rebase(diff.RootValue(prev.Config), diff.RootValue(cfg), pubs)
 	}
 	if err != nil {
-		reloadErr := fmt.Errorf("%w: %w", ErrFailed, err)
-		r.publishFailure(prev, trigger, reloadErr)
-		r.notifyReloadError(ctx, trigger, reloadErr)
+		reloadErr := r.fail(ctx, trigger, err)
 		return nil, reloadErr
 	}
-	ctxErr = cfgerr.Ended(ctx)
-	if ctxErr != nil {
-		// Ended while the configs were compared: still nothing published.
-		err = fmt.Errorf("config reload abandoned: %w", ctxErr)
-		return nil, err
+	// Ended while the configs were compared: still nothing published.
+	endedErr = r.ended(ctx, trigger, nil)
+	if endedErr != nil {
+		return nil, endedErr
 	}
 
 	r.last, r.extraLoaded = a.loaded, a.extra
@@ -578,6 +596,49 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*Result[T
 	}
 	reloadHeld := &out
 	return reloadHeld, nil
+}
+
+// ended is why a reload on ctx goes no further, nil while ctx has not ended.
+// loadErr is what the load returned, nil before it ran or when it returned
+// none.
+//
+// A reload its own deadline ended has failed with [ErrTimeout], and is
+// recorded and reported as that. What the load said as its context ended is
+// text there, not a cause: it says where the load was when the deadline
+// passed, and a timeout that matched context.Canceled or a source's category
+// would be taken for those. Any other ending abandons the reload.
+func (r *Reloader[T]) ended(ctx context.Context, trigger string, loadErr error) error {
+	ctxErr := cfgerr.Ended(ctx)
+	if ctxErr == nil {
+		return nil
+	}
+	overdue := r.overdue != nil && errors.Is(context.Cause(ctx), r.overdue)
+	if overdue {
+		timeout := fmt.Errorf("%w after %s", ErrTimeout, r.reloadTimeout)
+		if loadErr != nil {
+			timeout = fmt.Errorf("%w: %s", timeout, loadErr.Error())
+		}
+		reloadErr := r.fail(ctx, trigger, timeout)
+		return reloadErr
+	}
+	// Say nothing about the sources, which may be fine.
+	unrelated := loadErr != nil && !errors.Is(loadErr, ctx.Err())
+	if unrelated {
+		ctxErr = errors.Join(ctxErr, loadErr)
+	}
+	err := fmt.Errorf("config reload abandoned: %w", ctxErr)
+	return err
+}
+
+// fail records the reload trigger started as failed with err, reports it to
+// the WithOnError callbacks and returns it as the reload's error. The config
+// and generation stay.
+func (r *Reloader[T]) fail(ctx context.Context, trigger string, err error) error {
+	reloadErr := fmt.Errorf("%w: %w", ErrFailed, err)
+	prev := r.state.Load()
+	r.publishFailure(prev, trigger, reloadErr)
+	r.notifyReloadError(ctx, trigger, reloadErr)
+	return reloadErr
 }
 
 // publishFailure records a rejected reload; the config and generation stay.
@@ -769,8 +830,9 @@ func (r *Reloader[T]) stopped() bool {
 // because its ctx ended, Run may be called again.
 //
 // Every automatic reload runs on Run's goroutine with a context that Stop
-// also cancels, and the file-watch debounce timer is owned by the same loop,
-// so no automatic reload can begin once Run has returned.
+// also cancels, and the file-watch debounce timer and the retry timer are
+// owned by the same loop, so no automatic reload can begin once Run has
+// returned.
 func (r *Reloader[T]) Run(ctx context.Context) error {
 	if r.stopped() {
 		return nil
@@ -810,9 +872,12 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 		recheckTicker := r.clock.NewTicker(t.watch.RecheckEvery)
 		defer recheckTicker.Stop()
 		recheck = recheckTicker.C()
-		if t.stale {
-			r.catchUp(runCtx)
-		}
+	}
+
+	retry := newRetries(r.clock, r.retryInitial, r.retryMax)
+	defer retry.stop()
+	if t.stale {
+		r.catchUp(runCtx, retry)
 	}
 
 	var tickCh <-chan time.Time
@@ -835,14 +900,24 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 			return err
 
 		case <-tickCh:
-			r.autoReload(runCtx, TriggerPoll)
+			r.autoReload(runCtx, retry, TriggerPoll)
 
 		case <-r.changed:
-			r.autoReload(runCtx, TriggerSourceChanged)
+			r.autoReload(runCtx, retry, TriggerSourceChanged)
 
 		case sig := <-t.signals:
 			r.logger.InfoContext(ctx, "config reload triggered by signal", slog.Any("signal", sig))
-			r.autoReload(runCtx, TriggerSignal)
+			r.autoReload(runCtx, retry, TriggerSignal)
+
+		case <-retry.due():
+			// A manual reload that succeeded since the failure read every
+			// source after it: nothing is left to try again.
+			succeeded := r.state.Load().Stats.LastError == nil
+			if succeeded {
+				retry.clear()
+				continue
+			}
+			r.autoReload(runCtx, retry, TriggerRetry)
 
 		case ev, ok := <-events:
 			if !ok {
@@ -860,23 +935,23 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 			r.logger.ErrorContext(ctx, "config file watcher error", slog.Any("error", err))
 
 		case <-settled:
-			r.fileChanged(ctx, runCtx)(t.watch.Settle())
+			r.fileChanged(ctx, runCtx, retry)(t.watch.Settle())
 
 		case <-recheck:
-			r.fileChanged(ctx, runCtx)(t.watch.Recheck())
+			r.fileChanged(ctx, runCtx, retry)(t.watch.Recheck())
 		}
 	}
 }
 
 // fileChanged acts on a file watch's verdict: reloads when something the
 // reloader reads changed, and logs a directory it can no longer watch.
-func (r *Reloader[T]) fileChanged(ctx, runCtx context.Context) func(path string, changed bool, err error) {
+func (r *Reloader[T]) fileChanged(ctx, runCtx context.Context, retry *retries) func(path string, changed bool, err error) {
 	fileChanged := func(path string, changed bool, err error) {
 		if err != nil {
 			r.logger.ErrorContext(ctx, "config file watch is missing directories; changes there will not reload", slog.Any("error", err))
 		}
 		if changed {
-			r.autoReload(runCtx, TriggerFileChange, slog.String("path", path))
+			r.autoReload(runCtx, retry, TriggerFileChange, slog.String("path", path))
 		}
 	}
 	return fileChanged
@@ -896,18 +971,18 @@ func (r *Reloader[T]) exit(ctx context.Context) error {
 
 // autoReload runs one watcher-driven reload, waiting for any reload already in
 // flight so the change that triggered this one is read after it lands.
-func (r *Reloader[T]) autoReload(ctx context.Context, trigger string, attrs ...slog.Attr) {
+func (r *Reloader[T]) autoReload(ctx context.Context, retry *retries, trigger string, attrs ...slog.Attr) {
 	err := r.acquire(ctx, trigger, true)
 	if err != nil {
 		return // stopping: Stop or ctx ended, and Run's loop exits next
 	}
 	defer r.release()
-	r.reloadAndLog(ctx, trigger, attrs...)
+	r.reloadAndLog(ctx, retry, trigger, attrs...)
 }
 
 // catchUp reloads if a config file still differs from what the last load
 // read; a reload since arming may already have read it.
-func (r *Reloader[T]) catchUp(ctx context.Context) {
+func (r *Reloader[T]) catchUp(ctx context.Context, retry *retries) {
 	err := r.acquire(ctx, TriggerFileChange, true)
 	if err != nil {
 		return
@@ -915,8 +990,35 @@ func (r *Reloader[T]) catchUp(ctx context.Context) {
 	defer r.release()
 	path, changed := r.changedSinceLoad()
 	if changed {
-		r.reloadAndLog(ctx, TriggerFileChange, slog.String("path", path), slog.String("changed", "before the watch started"))
+		r.reloadAndLog(ctx, retry, TriggerFileChange, slog.String("path", path), slog.String("changed", "before the watch started"))
 	}
+}
+
+// withDeadline is ctx for one automatic reload: the reloader's clock ends it,
+// with r.overdue as its cause, once the reload timeout has passed. The
+// caller calls release when the reload has returned.
+func (r *Reloader[T]) withDeadline(ctx context.Context) (context.Context, func()) {
+	if r.reloadTimeout == 0 {
+		release := func() {}
+		return ctx, release
+	}
+	bounded, cancel := context.WithCancelCause(ctx)
+	timer := r.clock.NewTimer(clock.Deadline, r.reloadTimeout)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-timer.C():
+			cancel(r.overdue)
+		case <-bounded.Done():
+		}
+	}()
+	release := func() {
+		cancel(nil)
+		<-watched
+		timer.Stop()
+	}
+	return bounded, release
 }
 
 // changedSinceLoad compares every watched path with what it held at the last
@@ -946,19 +1048,26 @@ func (r *Reloader[T]) heldAtLoad(path string) ([sha256.Size]byte, bool) {
 	return was, ok
 }
 
-// reloadAndLog runs one automatic reload and logs its outcome. The caller
+// reloadAndLog runs one automatic reload under the reload deadline, logs its
+// outcome and arms the retry a failure that may pass is owed. The caller
 // holds the slot.
-func (r *Reloader[T]) reloadAndLog(ctx context.Context, trigger string, attrs ...slog.Attr) {
+func (r *Reloader[T]) reloadAndLog(ctx context.Context, retry *retries, trigger string, attrs ...slog.Attr) {
 	attrs = append([]slog.Attr{slog.String("trigger", trigger)}, attrs...)
-	res, err := r.reloadHeld(ctx, trigger)
+	reloadCtx, release := r.withDeadline(ctx)
+	res, err := r.reloadHeld(reloadCtx, trigger)
+	release()
 	if res == nil {
-		ctxErr := ctx.Err()
-		if ctxErr != nil {
-			return
+		if !errors.Is(err, ErrFailed) {
+			return // abandoned: Stop was called, or Run's context ended
+		}
+		wait := retry.failed(err)
+		if wait > 0 {
+			attrs = append(attrs, slog.Duration("retry_in", wait))
 		}
 		r.logger.LogAttrs(ctx, slog.LevelError, "config reload failed", append(attrs, slog.Any("error", err))...)
 		return
 	}
+	retry.clear()
 	keys := make([]string, len(res.Changes))
 	for i, ch := range res.Changes {
 		keys[i] = ch.Key
@@ -994,6 +1103,10 @@ func (r *Reloader[T]) reloadAndLog(ctx context.Context, trigger string, attrs ..
 // context; if ctx ends first, Stop returns ctx's error and that guarantee is
 // not yet given: the reloader finishes stopping in the background once the
 // reload returns, and a later Stop call waits for it again.
+//
+// The one thing Stop does not wait for is the read of a [config.Provider]
+// that a reload stopped waiting for: it takes no context, and what it
+// returns is dropped.
 //
 // Stop is idempotent and safe for concurrent use, but must not be called from
 // a WithOnSuccess or WithOnError callback: those run holding the slot

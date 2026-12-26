@@ -193,7 +193,7 @@ func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 		require.NoError(t, r.acquire(t.Context(), TriggerPoll, true))
 		defer r.release()
 		before := len(logs.String())
-		r.reloadAndLog(t.Context(), TriggerPoll)
+		r.reloadAndLog(t.Context(), newRetries(r.clock, 0, 0), TriggerPoll)
 		poll := logs.String()[before:]
 		return poll
 	}
