@@ -313,8 +313,12 @@ func (w *typeWalk) visit(shape *Shape, route []TypeEdge, inlined bool) error {
 	if err != nil {
 		return err
 	}
-	w.active[shape.typ] = true
-	defer delete(w.active, shape.typ)
+	// A leaf has no children to guard, and its type can be an ancestor's, whose
+	// mark deleting it would erase.
+	if !leaf {
+		w.active[shape.typ] = true
+		defer delete(w.active, shape.typ)
+	}
 	if control != SkipChildren && !leaf {
 		kind := shape.Kind()
 		switch kind {
@@ -499,7 +503,9 @@ func (w *valueWalk) visit(v reflect.Value, shape *Shape, field *Field, p path.Pa
 	if err != nil {
 		return err
 	}
-	if reference {
+	// An atomic value has no children to guard, and it can be an ancestor, whose
+	// mark deleting it would erase.
+	if reference && !shape.atomic {
 		w.active[id] = true
 		defer delete(w.active, id)
 	}
