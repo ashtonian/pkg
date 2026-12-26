@@ -34,8 +34,10 @@ type RefreshFunc func(context.Context) (string, time.Time, error)
 
 // Token refresh defaults.
 const (
-	DefaultRefreshMargin  = 30 * time.Second
-	DefaultRefreshTimeout = 30 * time.Second
+	DefaultRefreshMargin         = 30 * time.Second
+	DefaultRefreshTimeout        = 30 * time.Second
+	DefaultRefreshBackoffInitial = time.Second
+	DefaultRefreshBackoffMax     = 30 * time.Second
 )
 
 // ErrTokenSourceClosed reports a Token or Refresh call after Close.
@@ -44,10 +46,17 @@ var ErrTokenSourceClosed = errors.New("httpx: token source is closed")
 // RefreshingTokenSource shares refresh work across callers. Each caller can
 // cancel its own wait. The refresh retains the first waiter's context values,
 // has its own timeout, and is canceled when every waiter leaves or Close runs.
+//
+// A refresh that produces no token starts a hold-off, set by WithRefreshBackoff,
+// in which no other refresh starts. Until it expires, a token the origin has not
+// rejected is served through a failed early refresh and the hold-off after it;
+// any other call returns the last failure.
 type RefreshingTokenSource struct {
 	mu                sync.Mutex
 	token             string
 	expiry, refreshAt time.Time
+	rejected          bool // a refresh forced for the held token failed
+	holdOff           refreshHoldOff
 	refresh           RefreshFunc
 	margin, timeout   time.Duration
 	now               func() time.Time
@@ -62,6 +71,7 @@ type tokenFlight struct {
 	cancel    context.CancelFunc
 	waiters   int
 	abandoned bool
+	rejected  bool // a waiter's origin rejected the held token
 	token     string
 	expiry    time.Time
 	err       error
@@ -91,7 +101,18 @@ func WithRefreshTimeout(d time.Duration) TokenOption {
 	return tokenOption
 }
 
-// WithTokenClock sets the clock used to evaluate token expiry.
+// WithRefreshBackoff paces refreshes that fail. After one that produced no
+// token, no other starts for initial, a wait that doubles with each consecutive
+// failure up to max and resets once a refresh produces a token, even one
+// returned with an error. A refresh canceled because every waiter left does not
+// count as a failure.
+func WithRefreshBackoff(initial, max time.Duration) TokenOption {
+	tokenOption := func(s *RefreshingTokenSource) { s.holdOff.initial, s.holdOff.max = initial, max }
+	return tokenOption
+}
+
+// WithTokenClock sets the clock used to evaluate token expiry and the hold-off
+// after a failed refresh.
 func WithTokenClock(now func() time.Time) TokenOption {
 	tokenOption := func(s *RefreshingTokenSource) { s.now = now }
 	return tokenOption
@@ -108,12 +129,22 @@ func WithOnRefresh(fn func(context.Context, error)) TokenOption {
 // token. An empty token triggers acquisition on the first Token call unless
 // WithDeferredAcquisition is set.
 func NewTokenSource(token string, expiry time.Time, refresh RefreshFunc, opts ...TokenOption) (*RefreshingTokenSource, error) {
-	s := &RefreshingTokenSource{refresh: refresh, margin: DefaultRefreshMargin, timeout: DefaultRefreshTimeout, now: time.Now}
+	s := &RefreshingTokenSource{
+		refresh: refresh,
+		margin:  DefaultRefreshMargin,
+		timeout: DefaultRefreshTimeout,
+		holdOff: refreshHoldOff{initial: DefaultRefreshBackoffInitial, max: DefaultRefreshBackoffMax},
+		now:     time.Now,
+	}
 	for _, opt := range opts {
 		opt(s)
 	}
 	if refresh == nil || s.now == nil || s.margin < 0 || s.timeout <= 0 {
 		err := cfgerr.Invalid("token source: refresh and clock are required, margin must be nonnegative and timeout positive")
+		return nil, err
+	}
+	if s.holdOff.initial <= 0 || s.holdOff.max < s.holdOff.initial {
+		err := cfgerr.Invalid("token source: WithRefreshBackoff initial wait must be > 0 and max wait no less, got %s and %s", s.holdOff.initial, s.holdOff.max)
 		return nil, err
 	}
 	s.install(token, expiry)
@@ -122,6 +153,7 @@ func NewTokenSource(token string, expiry time.Time, refresh RefreshFunc, opts ..
 
 func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
 	s.token, s.expiry = token, expiry
+	s.rejected = false
 	s.refreshAt = expiry
 	if !expiry.IsZero() {
 		margin := min(s.margin, max(expiry.Sub(s.now()), 0)/10)
@@ -129,14 +161,33 @@ func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
 	}
 }
 
-// Token returns a usable token, refreshing before expiry when necessary.
+// usable reports whether the held token answers a call. One that expired, that
+// the origin rejected, or that a Refresh call replaces does not.
+func (s *RefreshingTokenSource) usable(stale string, force bool) bool {
+	if s.token == "" || s.rejected || s.replaces(stale, force) {
+		return false
+	}
+	usable := s.expiry.IsZero() || s.now().Before(s.expiry)
+	return usable
+}
+
+// replaces reports whether the call is a Refresh of the held token.
+func (s *RefreshingTokenSource) replaces(stale string, force bool) bool {
+	replaces := force && s.token != "" && s.token == stale
+	return replaces
+}
+
+// Token returns a usable token, refreshing before expiry when necessary. When
+// that early refresh fails, the held token is returned without the error until
+// it expires.
 func (s *RefreshingTokenSource) Token(ctx context.Context) (string, time.Time, error) {
 	text, t, err := s.get(ctx, "", false)
 	return text, t, err
 }
 
 // Refresh replaces stale after rejection, or returns a newer usable token
-// already installed by another caller.
+// already installed by another caller. In the hold-off after a failed refresh
+// it returns that failure.
 func (s *RefreshingTokenSource) Refresh(ctx context.Context, stale string) (string, time.Time, error) {
 	text, t, err := s.get(ctx, stale, true)
 	return text, t, err
@@ -157,11 +208,22 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			s.mu.Unlock()
 			return "", time.Time{}, nil
 		}
-		matched := s.flight == nil && s.token != "" && (!force || s.token != stale) && (s.expiry.IsZero() || s.now().Before(s.refreshAt))
-		if matched {
-			token, expiry := s.token, s.expiry
-			s.mu.Unlock()
-			return token, expiry, nil
+		if s.flight == nil {
+			now := s.now()
+			usable := s.usable(stale, force)
+			current := s.expiry.IsZero() || now.Before(s.refreshAt)
+			holdingOff := now.Before(s.holdOff.until)
+			if usable && (current || holdingOff) {
+				token, expiry := s.token, s.expiry
+				s.mu.Unlock()
+				return token, expiry, nil
+			}
+			if holdingOff {
+				s.rejected = s.rejected || s.replaces(stale, force)
+				err = s.holdOff.err
+				s.mu.Unlock()
+				return "", time.Time{}, err
+			}
 		}
 		f := s.flight
 		if f != nil && f.abandoned {
@@ -184,6 +246,7 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			go s.run(refreshCtx, f)
 		}
 		f.waiters++
+		f.rejected = f.rejected || s.replaces(stale, force)
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -201,7 +264,17 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			if err != nil {
 				return "", time.Time{}, err
 			}
-			return f.token, f.expiry, f.err
+			if f.err == nil || f.token != "" {
+				return f.token, f.expiry, f.err
+			}
+			s.mu.Lock()
+			usable := !s.closed && s.usable(stale, force)
+			token, expiry := s.token, s.expiry
+			s.mu.Unlock()
+			if usable {
+				return token, expiry, nil
+			}
+			return "", time.Time{}, f.err
 		}
 	}
 }
@@ -209,6 +282,9 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 func (s *RefreshingTokenSource) run(ctx context.Context, f *tokenFlight) {
 	defer f.cancel()
 	token, expiry, err := s.refresh(ctx)
+	// Canceled means that every waiter left or the source is closing, which says
+	// nothing about the issuer. A refresh that ran out of time is a failure.
+	canceled := errors.Is(ctx.Err(), context.Canceled)
 	if err == nil && token == "" {
 		err = errors.New("empty access token")
 	}
@@ -224,6 +300,13 @@ func (s *RefreshingTokenSource) run(ctx context.Context, f *tokenFlight) {
 	s.mu.Lock()
 	if token != "" && !s.closed {
 		s.install(token, expiry)
+	}
+	switch {
+	case token != "": // the issuer answered, whatever failed after it did
+		s.holdOff.end()
+	case !canceled:
+		s.holdOff.begin(s.now(), err)
+		s.rejected = s.rejected || f.rejected
 	}
 	f.token, f.expiry, f.err = token, expiry, err
 	s.flight = nil
@@ -245,6 +328,30 @@ func (s *RefreshingTokenSource) Close() error {
 		<-f.done
 	}
 	return nil
+}
+
+// refreshHoldOff is the time after a failed refresh in which none starts.
+type refreshHoldOff struct {
+	initial, max time.Duration
+	wait         time.Duration // the latest wait; zero once a refresh produced a token
+	until        time.Time
+	err          error // the failure that began it
+}
+
+func (h *refreshHoldOff) begin(now time.Time, err error) {
+	switch {
+	case h.wait == 0:
+		h.wait = h.initial
+	case h.wait > h.max/2:
+		h.wait = h.max
+	default:
+		h.wait *= 2
+	}
+	h.until, h.err = now.Add(h.wait), err
+}
+
+func (h *refreshHoldOff) end() {
+	h.wait, h.until, h.err = 0, time.Time{}, nil
 }
 
 type tokenRefreshError struct{ cause error }

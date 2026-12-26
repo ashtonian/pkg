@@ -254,11 +254,13 @@ A provider's credential goes only to requests whose origin and effective
 | `auth.WithDeferredAcquisition()` | none | disabled | An empty initial token waits for explicit refresh or a 401; active refreshes are still joined |
 | `auth.WithRefreshMargin(d)` | `time.Duration` | `auth.DefaultRefreshMargin` (30 s) | Nonnegative early refresh margin, capped at 10% of remaining lifetime on installation; zero disables early refresh |
 | `auth.WithRefreshTimeout(d)` | `time.Duration` | `auth.DefaultRefreshTimeout` (30 s) | Positive timeout for shared refresh work, independent of caller wait deadlines |
-| `auth.WithTokenClock(now)` | `func() time.Time` | `time.Now` | Clock for expiry and margin; nil is rejected |
+| `auth.WithRefreshBackoff(initial, max)` | `time.Duration`, `time.Duration` | `auth.DefaultRefreshBackoffInitial` (1 s), `auth.DefaultRefreshBackoffMax` (30 s) | How long no refresh starts [after one that produced no token](authentication.md#when-a-refresh-fails), doubling with each consecutive failure; `initial` must be positive and `max` no less |
+| `auth.WithTokenClock(now)` | `func() time.Time` | `time.Now` | Clock for expiry, margin and hold-off; nil is rejected |
 | `auth.WithOnRefresh(fn)` | `func(context.Context, error)` | nil | Observe each completed callback before waiters resume; quick and non-reentrant; error text excludes secrets |
 
 [Bearer tokens that expire](authentication.md#bearer-tokens-that-expire) covers
-acquisition, concurrent refresh, replay after a 401 and who closes a source.
+acquisition, concurrent and failed refreshes, replay after a 401 and who closes
+a source.
 
 ### Metrics and logging
 
@@ -371,7 +373,7 @@ recovers; that is separate from retrying the current call.
 - `retry.IdempotencyKeyHeader` — the header that makes a POST or PATCH replayable
 - `cache.OpRead`, `cache.OpWrite`, `cache.OpDelete` — the `cache.Operation` a `cache.Error` reports
 - `retry.CauseStatus`, `retry.CauseNetwork`, `retry.CauseTimeout`, `retry.CauseUnknown` — the causes `OnRetry` receives
-- Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `retry.DefaultMaxReplayBytes`, `breaker.DefaultFailureThreshold`, `breaker.DefaultSuccessThreshold`, `breaker.DefaultOpenTimeout`, `breaker.DefaultMaxBreakers`, `limit.DefaultMaxBuckets`, `retry.DefaultBudgetMaxOrigins`, `retry.DefaultBudgetWindow`, `cache.DefaultMaxBodyBytes`, `cache.DefaultMaxRetention`, `cache.DefaultRevalidateTimeout`, `cache.DefaultMaxConcurrentRevalidates`, `cache.DefaultMaxVaryVariants`, `cache.DefaultCoalesceTimeout`, `cache.DefaultMemoryMaxEntries`, `cache.DefaultMemoryMaxBytes`, `metrics.DefaultLatencyWindow`, `auth.DefaultRefreshMargin`, `auth.DefaultRefreshTimeout`
+- Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `retry.DefaultMaxReplayBytes`, `breaker.DefaultFailureThreshold`, `breaker.DefaultSuccessThreshold`, `breaker.DefaultOpenTimeout`, `breaker.DefaultMaxBreakers`, `limit.DefaultMaxBuckets`, `retry.DefaultBudgetMaxOrigins`, `retry.DefaultBudgetWindow`, `cache.DefaultMaxBodyBytes`, `cache.DefaultMaxRetention`, `cache.DefaultRevalidateTimeout`, `cache.DefaultMaxConcurrentRevalidates`, `cache.DefaultMaxVaryVariants`, `cache.DefaultCoalesceTimeout`, `cache.DefaultMemoryMaxEntries`, `cache.DefaultMemoryMaxBytes`, `metrics.DefaultLatencyWindow`, `auth.DefaultRefreshMargin`, `auth.DefaultRefreshTimeout`, `auth.DefaultRefreshBackoffInitial`, `auth.DefaultRefreshBackoffMax`
 
 ### Interfaces
 
