@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -605,4 +607,165 @@ func TestCommands_OneTypeTwiceOnThePathBindsTheDeeper(t *testing.T) {
 	assert.Equal(t, "sub-env", cli.Sub.Region.Name)
 	require.NotNil(t, cli.Sub.ran)
 	assert.Same(t, &cli.Sub.Region, cli.Sub.ran)
+}
+
+type tenantConfig struct {
+	Name string `koanf:"name" config:"name" default:"none" desc:"Tenant name."`
+}
+
+// tenantLeafCmd binds a config it holds no flag of: the flags are its
+// parent command's.
+type tenantLeafCmd struct {
+	cfg *tenantConfig
+	ran *tenantConfig
+}
+
+func (c *tenantLeafCmd) ConfigBinding() Binding {
+	b := Bind(c.cfg, []string{"TENANT"})
+	return b
+}
+
+func (c *tenantLeafCmd) Run(cfg *tenantConfig) error {
+	c.ran = cfg
+	return nil
+}
+
+type tenantVersionCmd struct{}
+
+func (tenantVersionCmd) Run() error { return nil }
+
+type tenantCLI struct {
+	Tenant struct {
+		Config tenantConfig  `embed:""`
+		Show   tenantLeafCmd `cmd:""`
+	} `cmd:""`
+	Version tenantVersionCmd `cmd:""`
+}
+
+// A config is found by the flags that write into it wherever they sit in
+// the CLI: one a parent command's flags write loads when a node on the
+// parsed path holds them, and not for a command beside it.
+func TestCommands_ConfigWrittenByAParentCommandsFlags(t *testing.T) {
+	parse := func(t *testing.T, args ...string) (*tenantCLI, int, string) {
+		t.Helper()
+		cli := &tenantCLI{}
+		cli.Tenant.Show.cfg = &cli.Tenant.Config
+		loads := 0
+		environ := func(*kong.Context) ([]config.Option, error) {
+			loads++
+			opts := []config.Option{config.WithEnviron(func() []string {
+				environ := []string{"TENANT_NAME=from-env"}
+				return environ
+			})}
+			return opts, nil
+		}
+		var help bytes.Buffer
+		parser, err := kong.New(cli, Commands(t.Context(), environ), kong.Writers(&help, &help), kong.Exit(func(int) {}))
+		require.NoError(t, err)
+		kctx, err := parser.Parse(args)
+		if slices.Contains(args, "--help") {
+			printed := help.String()
+			return cli, loads, printed
+		}
+		require.NoError(t, err)
+		require.NoError(t, kctx.Run())
+		return cli, loads, ""
+	}
+
+	t.Run("the environment", func(t *testing.T) {
+		cli, loads, _ := parse(t, "tenant", "show")
+		assert.Equal(t, 1, loads)
+		assert.Equal(t, "from-env", cli.Tenant.Config.Name)
+		assert.Same(t, &cli.Tenant.Config, cli.Tenant.Show.ran)
+	})
+	t.Run("the parent's flag, typed after the command", func(t *testing.T) {
+		cli, _, _ := parse(t, "tenant", "show", "--name", "typed")
+		assert.Equal(t, "typed", cli.Tenant.Config.Name)
+	})
+	t.Run("a command beside it", func(t *testing.T) {
+		cli, loads, _ := parse(t, "version")
+		assert.Zero(t, loads)
+		assert.Equal(t, "none", cli.Tenant.Config.Name, "Kong's default, not the load's")
+	})
+	t.Run("the help", func(t *testing.T) {
+		_, _, help := parse(t, "tenant", "show", "--help")
+		assert.Contains(t, help, "config: name; env: TENANT_NAME")
+	})
+}
+
+type accountConfig struct {
+	Name string `koanf:"name" config:"name" default:"none" desc:"Account name."`
+}
+
+// accountCmd embeds its config through an interface, the one embedded field
+// Kong follows to a struct the CLI already holds and does not allocate.
+type accountCmd struct {
+	Account any `embed:""`
+}
+
+func (c *accountCmd) ConfigBinding() Binding {
+	cfg, _ := c.Account.(*accountConfig)
+	b := Bind(cfg, []string{"ACCOUNT"})
+	return b
+}
+
+func (c *accountCmd) Run() error { return nil }
+
+type accountCLI struct {
+	Create accountCmd `cmd:""`
+	Delete accountCmd `cmd:""`
+}
+
+// Two commands that hold one config each have a flag that writes the same
+// field. Both flags are described, and either loads the config.
+func TestCommands_FlagsThatShareAnAddress(t *testing.T) {
+	for _, command := range []string{"create", "delete"} {
+		t.Run(command, func(t *testing.T) {
+			shared := &accountConfig{}
+			cli := &accountCLI{Create: accountCmd{Account: shared}, Delete: accountCmd{Account: shared}}
+			var help bytes.Buffer
+			parser, err := kong.New(cli, Commands(t.Context(), nil), kong.Writers(&help, &help), kong.Exit(func(int) {}))
+			require.NoError(t, err)
+			var targets []uintptr
+			for _, fl := range allFlags(parser.Model.Node) {
+				if fl.Name == "name" {
+					targets = append(targets, fl.Target.UnsafeAddr())
+				}
+			}
+			require.Len(t, targets, 2)
+			require.Equal(t, targets[0], targets[1], "the two flags write one field")
+
+			_, _ = parser.Parse([]string{command, "--help"})
+			assert.Contains(t, help.String(), "Account name. (config: name; env: ACCOUNT_NAME", "the help of %s", command)
+
+			kctx, err := parser.Parse([]string{command, "--name", "typed"})
+			require.NoError(t, err)
+			require.NoError(t, kctx.Run())
+			assert.Equal(t, "typed", shared.Name)
+		})
+	}
+}
+
+// The work of a start follows the CLI's flags: one index of the flags
+// serves every command's config, and only the selected command's config
+// loads. Twice the commands allocate twice as often; matching every config
+// against every flag would allocate three times as often here.
+func TestCommands_AStartCostsItsFlags(t *testing.T) {
+	allocsOf := func(commands int) float64 {
+		cliType := benchCLI(commands)
+		allocs := testing.AllocsPerRun(3, func() {
+			cli := reflect.New(cliType).Interface()
+			parser, err := kong.New(cli, kong.Writers(io.Discard, io.Discard), Commands(t.Context(), nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = parser.Parse([]string{"c0"})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+		return allocs
+	}
+	growth := allocsOf(160) / allocsOf(80)
+	assert.Less(t, growth, 2.2, "allocations of a start, 160 commands over 80")
 }

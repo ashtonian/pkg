@@ -76,7 +76,7 @@ func TestUsageFlags_NamesMatchKongHelp(t *testing.T) {
 	parser, err := kong.New(&cli, kong.Writers(&help, &help), kong.Exit(func(int) {}))
 	require.NoError(t, err)
 	_, _ = parser.Parse([]string{"serve", "--help"})
-	fields, err := fieldsOfFlags(&cli.Serve.App, allFlags(parser.Model.Node))
+	fields, err := fieldsOfFlags(&cli.Serve.App, indexFlags(parser.Model))
 	require.NoError(t, err)
 	for fl := range fields {
 		if !fl.Hidden {

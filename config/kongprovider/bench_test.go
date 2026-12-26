@@ -46,6 +46,8 @@ func benchCLI(n int) reflect.Type {
 // BenchmarkStart is the start of a CLI whose every command declares a config:
 // Kong builds the parser, which describes each config's flags, and parses a
 // command line that selects one command, which loads that command's config.
+// Its time and its bytes follow the CLI's flags: twice the commands, twice
+// of each.
 func BenchmarkStart(b *testing.B) {
 	for _, commands := range []int{10, 20, 40, 80, 160} {
 		b.Run(fmt.Sprintf("%d commands", commands), func(b *testing.B) {
