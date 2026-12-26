@@ -8,22 +8,28 @@ import (
 	"runtime"
 )
 
-// SyncRoot syncs root's directory, making its entry changes durable. It does
-// not close root. On Windows, which syncs only a directory opened for
-// writing, its error matches [errors.ErrUnsupported], as every write's does.
-func SyncRoot(ctx context.Context, root *os.Root) (err error) {
+// SyncRoot syncs root's directory, making its entry changes durable. It checks
+// ctx before it starts and not again, and does not close root. On Windows,
+// which syncs only a directory opened for writing, its error matches
+// [errors.ErrUnsupported], as every write's does.
+func SyncRoot(ctx context.Context, root *os.Root) error {
 	if root == nil {
-		err = errors.New("directory sync requires a root handle")
+		err := errors.New("directory sync requires a root handle")
 		return err
 	}
-	err = writePlatform()
+	err := writePlatform()
 	if err != nil {
 		return err
 	}
-	ctxErr := ctx.Err()
-	if ctxErr != nil {
-		return ctxErr
+	err = ctx.Err()
+	if err != nil {
+		return err
 	}
+	err = syncDirectory(root)
+	return err
+}
+
+func syncDirectory(root *os.Root) (err error) {
 	directory, err := root.Open(".")
 	if err != nil {
 		err = fmt.Errorf("open state directory: %w", err)
@@ -35,8 +41,7 @@ func SyncRoot(ctx context.Context, root *os.Root) (err error) {
 		err = fmt.Errorf("sync state directory: %w", syncErr)
 		return err
 	}
-	err = ctx.Err()
-	return err
+	return nil
 }
 
 // writePlatform refuses a write before it creates anything. Windows syncs

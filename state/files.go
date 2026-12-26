@@ -6,7 +6,9 @@
 //
 // Writes stage a mode-0600 temporary file, sync it, publish it by rename or
 // by an exclusive link, then sync the directory. An error after publication
-// leaves the new document in place, so read it before acting on the error.
+// leaves the new document in place, so read it before acting on the error. A
+// context's error is never one of those: it means nothing was published, or
+// that a read returned nothing.
 package state
 
 import (
@@ -283,7 +285,9 @@ func commitAt(ctx context.Context, root *os.Root, name string, data []byte, repl
 		}
 	}
 	temporary = ""
-	err = SyncRoot(ctx, root)
+	// The document is published: finish making it durable whatever ctx says, so
+	// that ctx's error keeps meaning nothing was written.
+	err = syncDirectory(root)
 	return err
 }
 
