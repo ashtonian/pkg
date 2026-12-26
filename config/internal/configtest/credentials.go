@@ -23,6 +23,7 @@ func CredentialExamples() []CredentialExample {
 		{"webhook", "webhook_url=https://hooks.test/services/example-hook retries=3", "example-hook", "retries=3"},
 		{"passcode", "passcode: example-code, name: alice", "example-code", "name: alice"},
 		{"signed URL", "https://blobs.test/a?X-Amz-Signature=example-signature&X-Amz-Expires=60", "example-signature", "X-Amz-Expires=60"},
+		{"SAS URL", "https://account.blob.test/backups?sp=rw&sig=example-signature", "example-signature", "sp=rw&sig="},
 		{"short bearer", "Authorization: Bearer abc", "abc", "Authorization: Bearer "},
 		{"basic", "Proxy-Authorization: Basic YWxpY2U6cGFzc3dvcmQ=", "YWxpY2U6cGFzc3dvcmQ=", "Basic "},
 		{"PEM", "start\n-----BEGIN PRIVATE KEY-----\nexample-key\n-----END PRIVATE KEY-----\nend", "example-key", "\nend"},

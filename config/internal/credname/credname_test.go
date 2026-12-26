@@ -1,4 +1,4 @@
-package schema
+package credname
 
 import (
 	"os"
@@ -111,6 +111,48 @@ func TestIsSensitiveName(t *testing.T) {
 	}
 }
 
+// A URL's query parameter is judged by the field-name words and by those an
+// HTTP message adds, whole: sig is not the sig of design or assign.
+func TestIsSensitiveQueryParam(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"sig", true},
+		{"Sig", true},
+		{"sigs", true},
+		{"upload_sig", true},
+		{"session", true},
+		{"sessionid", true},
+		{"jsessionid", true},
+		{"sid", true},
+		{"cookie", true},
+		{"cookies", true},
+		{"X-Amz-Signature", true},
+		{"access_token", true},
+		{"api_key", true},
+		{"pin", true},
+
+		{"design", false},
+		{"assign", false},
+		{"signal", false},
+		{"side", false},
+		{"page", false},
+		{"sv", false},
+		{"se", false},
+		{"sp", false},
+		{"state", false},
+		{"code", false},
+		{"country_code", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsSensitiveQueryParam(tt.name))
+		})
+	}
+}
+
 func TestCaseWords(t *testing.T) {
 	tests := []struct {
 		run  string
@@ -142,25 +184,40 @@ func TestIsSensitiveName_DoesNotAllocate(t *testing.T) {
 	for _, name := range []string{"AWSAccessKeyID", "Keyspace", "db_password", "ÜberKey", "MyAPIkey", "UserJWTs", "webhook_url", "TOTP", "Spinning"} {
 		assert.Zero(t, testing.AllocsPerRun(100, func() { IsSensitiveName(name) }), name)
 	}
+	for _, name := range []string{"sig", "X-Amz-Signature", "design", "jsessionid"} {
+		assert.Zero(t, testing.AllocsPerRun(100, func() { IsSensitiveQueryParam(name) }), name)
+	}
 }
 
 // Both credential sets are fixed-size arrays: a slice could be appended to or
 // resliced at run time, changing what is redacted for every caller.
 func TestCredentialSetsAreArrays(t *testing.T) {
 	assert.Equal(t, reflect.Array, reflect.TypeOf(credentialWords).Kind())
+	assert.Equal(t, reflect.Array, reflect.TypeOf(queryParamWords).Kind())
 }
 
-// docs/schema.md lists the credential words in prose, in the table's order.
+// docs/schema.md lists each table's words in prose, in the table's order.
 func TestCredentialWords_MatchTheDocs(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/schema.md")
 	require.NoError(t, err)
-	_, rest, found := strings.Cut(string(doc), "one of its words is a credential word — ")
-	require.True(t, found, "docs/schema.md no longer introduces the list of credential words")
-	list, _, found := strings.Cut(rest, " — ")
-	require.True(t, found, "docs/schema.md no longer ends the list of credential words with a dash")
-	var documented []string
-	for _, quoted := range regexp.MustCompile("`[a-z]+`").FindAllString(list, -1) {
-		documented = append(documented, strings.Trim(quoted, "`"))
+	tests := []struct {
+		intro string
+		want  []string
+	}{
+		{"one of its words is a credential word — ", credentialWords[:]},
+		{"that name a credential in an HTTP message — ", queryParamWords[:]},
 	}
-	assert.Equal(t, credentialWords[:], documented)
+	for _, tt := range tests {
+		t.Run(tt.intro, func(t *testing.T) {
+			_, rest, found := strings.Cut(string(doc), tt.intro)
+			require.True(t, found, "docs/schema.md no longer introduces the list")
+			list, _, found := strings.Cut(rest, " — ")
+			require.True(t, found, "docs/schema.md no longer ends the list with a dash")
+			var documented []string
+			for _, quoted := range regexp.MustCompile("`[a-z]+`").FindAllString(list, -1) {
+				documented = append(documented, strings.Trim(quoted, "`"))
+			}
+			assert.Equal(t, tt.want, documented)
+		})
+	}
 }

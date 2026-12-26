@@ -74,7 +74,13 @@ Basic/Bearer credentials and JWTs while keeping non-secret context. A URL
 with a password keeps its username, host and path
 (`postgres://alice:[REDACTED]@db.internal/app`); userinfo with no password
 is withheld because it may itself be a token (`https://[REDACTED]@api.internal/`).
-A URL without a scheme (`//alice:[REDACTED]@db.internal/app`) is treated alike. `RedactText` exposes the same
+A URL without a scheme (`//alice:[REDACTED]@db.internal/app`) is treated alike.
+A URL's query keeps its parameters and loses the value of each one a
+[credential word](schema.md) names, as a signed URL's `sig` is:
+`https://account.blob.internal/backups?sp=rw&sig=[REDACTED]`. Nothing else in
+the URL is re-encoded or reordered. In running text a URL ends at the next
+space or quote, so punctuation straight after one is masked with its last
+value. `RedactText` exposes the same
 policy for environment listings or logs. Shape matching is not a complete
 secret detector; retain explicit sensitivity declarations. Raw `inspect.Tree` and
 `inspect.TreeFunc` do not apply it.

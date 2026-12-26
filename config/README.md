@@ -204,6 +204,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, an ended context's, and a panicking source's |
 | `internal/keypath` | The key grammar: parsed, spelled and compared |
 | `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
+| `internal/credname` | The words that make a field name, a map key or a URL's query parameter a credential's |
 | `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
 | `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch, and the digest that says whether a path changed |
 | `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; the built-in decode hooks, which refuse a number or bool its field cannot hold; a value read along the type; why a key is not one of the type's |
