@@ -64,7 +64,7 @@ What a reloader guarantees:
 - **No change is lost.** Reloads are serialized; an automatic trigger arriving during a reload waits and reads the sources again. Signal a change with `SourceChanged`, not by calling `Reload` from an event handler.
 - **A source that hangs or is down does not stop reloading.** A reload `Run` starts ends at a deadline and, when it failed for a reason that may pass, is tried again. See [timeouts and retries](#timeouts-and-retries).
 - **One moment, one snapshot.** The config, its generation (1 at boot, +1 per successful reload), accepted `UnknownKeys` report, `Shadowed` inputs and stats are published together. A clean publication clears the report; refused or canceled loads keep the prior one. An applier failure keeps the new publication and its report.
-- **A source that panics is a refused reload.** The config stays live, the error matches `config.ErrSource` (or `config.ErrSecretProvider`), and `config source panicked` logs the stack. See [any koanf provider](sources.md#any-koanf-provider).
+- **Code that panics is a refused reload.** A source's and your own: the config stays live, the error carries the category of where it happened, and the stack is logged. See [panics](#panics).
 - **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.
 
 `reload.WithOnSuccess` callbacks run after each swap with the old and new configs and the changed keys. `reload.NewFunc` gives a loader of your own the same lifecycle; name the files it reads with `reload.WithWatchedFiles`. `ExampleNew` shows a valid edit swapped in and an invalid one refused.
@@ -181,6 +181,16 @@ level=ERROR msg="config reload failed" trigger=poll retry_in=1s error="config re
 - **Retried:** a source or the secret populator failed (`ErrSource`, `ErrSecretProvider`), or the reload timed out.
 - **Not retried:** what only an edit fixes. A value that does not decode or validate, a file that cannot be read or parsed, a provider's bytes that do not parse, a post-load hook's error.
 
+## Panics
+
+A reload recovers a panic in any code it runs, so an edit cannot end the process that reads it.
+
+- **A source** that panics fails every load it is in, the first included: see [any koanf provider](sources.md#any-koanf-provider).
+- **Your other code** is recovered by a reload: a decode hook, an `UnmarshalText`, `SetDefaults`, a post-load hook, `Validate`, a `WithValidator` validator, the `WithUnknownKeys`, `WithUnknownEntries`, `WithInvalidEntries` and `WithShadowedInputs` handlers, and `WithVariableFilter`'s function. So is the package's own.
+- **The error** has the category an error from the same stage carries: `config.ErrPostLoad` for a post-load hook, `config.ErrSource` for a `WithInvalidEntries` report, and `config.ErrValidation` for the others, `SetDefaults` and a decode hook included. It names the stage, which is what the reload was doing (`validating`, `decoding`, `setting defaults`, `running hook 0` for the first post-load hook), and never what the code panicked with, which may quote a value: `config reload: config validation: panicked while validating`.
+- **The stack** is in the Error entry `config reload panicked`, beside the same stage. The loader writes it, so give the loader `config.WithLogger`: see [observability](reference.md#observability).
+- **The first load is not recovered.** `config.Load`, `Loader.Load` and `reload.New` pass the panic on: a process that cannot build the config it starts with should not start. `Loaded.Reload` recovers it as a reloader's reload does.
+
 ## A reload endpoint
 
 The package mounts no HTTP routes; authentication is yours. Every result type encodes to JSON as is, with the config itself left out:
@@ -237,7 +247,7 @@ if current != held {
 
 - **A file that was read is required.** `Reload` fails with `ErrFileRead` when a config file the earlier load read is gone, as a reloader's reload does. `Loader.Load` starts over and requires only `WithRequiredFile`.
 - **`ShadowedChanges` names the edits that did nothing:** each input that changed since the load it reloaded, while a higher-precedence source holds its key.
-- **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again.
+- **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again. That holds for code of yours that [panics](#panics) too.
 - **`Files` and `FileDigest`** say what to watch, and whether a file has changed since the load read it.
 - **No source's value is kept.** A `Loaded` remembers keyed digests of what each source set, under a key made for its `Loader`.
 

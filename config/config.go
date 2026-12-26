@@ -70,7 +70,7 @@ import (
 func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
 	o := buildOptions(opts)
 	o.provenance = false // Load returns no snapshot to carry it
-	l, err := load[T](ctx, o)
+	l, err := load[T](ctx, o, nil)
 	return l.cfg, err
 }
 
@@ -123,6 +123,8 @@ type merger struct {
 	keyClaims keyClaims
 	// logger logs where a source that panicked was (see cfgerr.Recover).
 	logger *slog.Logger
+	// at is told the stages the merge enters; nil where no load follows them.
+	at *progress
 }
 
 // newMerger returns a merger that has merged nothing.
@@ -322,13 +324,14 @@ func loadSchema(t reflect.Type, o *options) (*schema.Node, error) {
 // environ function, decode hooks, the variable filter, a report callback,
 // the secret populator, a post-load hook, the validator — so a load whose
 // context has ended starts none of them, and one that ends inside such a
-// stage fails as abandoned.
-func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
+// stage fails as abandoned. at is told each stage as the load enters it.
+func load[T any](ctx context.Context, o *options, at *progress) (loadResult[T], error) {
 	none := loadResult[T]{}
 	err := abandoned(ctx)
 	if err != nil {
 		return none, err
 	}
+	at.enter(schemaStage)
 	root := reflect.TypeFor[T]()
 	node, err := loadSchema(root, o)
 	if err != nil {
@@ -353,6 +356,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	// deleted from a file, say) can survive into this one.
 	l := newMerger(root, node, o.log())
 	l.keyClaims = o.keyClaims
+	l.at = at
 	var rec *originRecorder
 	switch {
 	case o.provenance:
@@ -364,6 +368,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if o.findsShadowed() {
 		l.inputs = newInputs(node, l.origins, o.inputDigests)
 	}
+	at.enter(defaultsStage)
 	hook := o.decodeHook(nil)
 	err = l.addSchemaDefaults(hook)
 	if err != nil {
@@ -379,11 +384,13 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		return none, err
 	}
+	at.enter(sourcesStage)
 	layers, read, err := l.readLayers(ctx, o)
 	if err != nil {
 		return none, err
 	}
 	files, env, unmatchedEnv := read.files, read.env, read.unmatchedEnv
+	at.enter(entriesStage)
 	verdicts, err := l.judgeEntries(ctx, o, layers)
 	if err != nil {
 		return none, err
@@ -407,6 +414,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		if err != nil {
 			return none, err
 		}
+		at.enter(shadowedStage)
 		shadowed, err = o.judgeShadowed(ctx, root, l.inputs)
 		if err != nil {
 			return none, err
@@ -417,6 +425,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, err
 	}
 
+	at.enter(defaultsStage)
 	merged := l.merged
 	elements := defaults.NewElements(hook, rec != nil)
 	err = elements.Fill(root, merged)
@@ -433,6 +442,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if rec != nil {
 		hook = o.decodeHook(rec.observeHook)
 	}
+	at.enter(decodeStage)
 	md, err := input.Decode(hook, node, merged, cfg)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
@@ -443,6 +453,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		return none, err
 	}
+	at.enter(unknownStage)
 	if len(read.emptyEnv) > 0 {
 		o.log().DebugContext(ctx, "environment variables are empty and set nothing", slog.Any("names", read.emptyEnv))
 	}
@@ -491,6 +502,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		stageErr := rec.stage(cv, src, run)
 		return stageErr
 	}
+	at.enter(secretsStage)
 	if o.secrets != nil {
 		stageErr := stage(Source{Kind: SourceSecrets}, func() error {
 			secretsErr := cfgerr.Recover(ctx, l.logger, "secret populator", func() error {
@@ -517,6 +529,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	// After secrets, so a hook can derive from resolved credentials; before
 	// validation, so the validator judges the normalized struct.
 	for i, hook := range o.postLoad {
+		at.enter(postLoadStage(i))
 		stageErr := stage(positionSource(SourcePostLoad, i), func() error {
 			runErr := hook.run(ctx, cfg)
 			if runErr != nil {
@@ -530,6 +543,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		}
 	}
 
+	at.enter(validateStage)
 	validateConfigErr := o.validateConfig(ctx, cfg)
 	if validateConfigErr != nil {
 		stopped := abandoned(ctx)
@@ -541,6 +555,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 
 	out := loadResult[T]{cfg: cfg, files: files, unknown: unknown, shadowed: shadowed, former: sortedFormerKeys(l.aliased), inputs: l.inputs}
 	if rec != nil {
+		at.enter(provenanceStage)
 		out.origins, err = rec.origins(cv)
 		if err != nil {
 			err = fmt.Errorf("recording provenance: %w", err)
@@ -881,6 +896,7 @@ type refusal struct {
 // the others; any other source's entry that cannot be set fails the load.
 func (l *merger) mergeLayers(ctx context.Context, layers []*layer, verdicts []entryVerdict) error {
 	for i, y := range layers {
+		l.at.enter(mergeStage)
 		v := verdicts[i]
 		y.unknown = append(y.unknown, v.unknown...)
 		y.rank = len(l.sources)

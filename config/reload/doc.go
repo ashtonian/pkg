@@ -52,6 +52,13 @@
 // ([WithRetry]). A manual Reload keeps its caller's context and returns its
 // error.
 //
+// A reload does not end the process over a panic in the code it runs. A
+// source's fails it as [config.ErrSource]; the caller's own hooks, handlers
+// and validation fail it in the category of the stage that panicked, as
+// [config.Loaded.Reload] describes. The first load, in [New], passes such a
+// panic on: a process that cannot build the config it starts with should not
+// start.
+//
 // Reloads are serialized: an automatic trigger waits for one in flight and then
 // reads the sources again, while a manual Reload returns [ErrInProgress]. For a
 // source the reloader cannot watch, call [Reloader.SourceChanged]. [NewFunc]

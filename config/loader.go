@@ -48,22 +48,24 @@ func (l *Loader[T]) Logger() *slog.Logger {
 	return l.logger
 }
 
-// Load runs the pipeline as [Load] does and fails as it does. The result's
-// Snapshot lists the inputs a higher-precedence source outranks.
+// Load runs the pipeline as [Load] does and fails as it does, a panic in the
+// caller's code included. The result's Snapshot lists the inputs a
+// higher-precedence source outranks.
 func (l *Loader[T]) Load(ctx context.Context) (*Loaded[T], error) {
-	loaded, err := l.load(ctx, nil)
+	loaded, err := l.load(ctx, nil, nil)
 	return loaded, err
 }
 
 // load runs the pipeline and, after prev, requires the files prev read and
-// lists what changed since; prev is nil for a first load.
-func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T]) (*Loaded[T], error) {
+// lists what changed since; prev is nil for a first load. at follows the
+// load's stages for a load that recovers a panic (see reload).
+func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T], at *progress) (*Loaded[T], error) {
 	o := buildOptions(l.opts)
 	o.inputDigests = l.digestKey
 	if prev != nil {
 		o.requireFiles(prev.files)
 	}
-	result, err := load[T](ctx, o)
+	result, err := load[T](ctx, o, at)
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +77,7 @@ func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T]) (*Loaded[T], erro
 	if result.inputs == nil {
 		return loaded, nil // a zero Loader's: no options, so no source to compare
 	}
+	at.enter(compareStage)
 	if prev != nil {
 		loaded.ShadowedChanges = result.inputs.changedSince(prev.inputs)
 	}
@@ -106,12 +109,22 @@ type Loaded[T any] struct {
 // A config file l read is required: a reload that finds it gone fails with
 // [ErrFileRead] rather than quietly reverting its keys to lower-precedence
 // values.
+//
+// A panic is an error here, where [Loader.Load] passes it on: the caller
+// holds a config to keep using. Whatever panics in the pipeline, a hook, a
+// handler or a method of the caller's or this package's own code, fails the
+// reload with the category an error from the same stage carries:
+// [ErrPostLoad] for a post-load hook, [ErrSource] for a [WithInvalidEntries]
+// report, [ErrValidation] for decoding, a SetDefaults and validation. The
+// error names the stage and not what the code panicked with, which may quote
+// a value. The stack is logged at Error, as "config reload panicked", to the
+// logger [WithLogger] gave.
 func (l *Loaded[T]) Reload(ctx context.Context) (*Loaded[T], error) {
 	if l.loader == nil {
 		err := fmt.Errorf("%w: Reload of a Loaded that no Loader returned", ErrOption)
 		return nil, err
 	}
-	loaded, err := l.loader.load(ctx, l)
+	loaded, err := l.loader.reload(ctx, l)
 	return loaded, err
 }
 
