@@ -297,6 +297,8 @@ A cache the caller constructs with `cache.New` is the caller's to close.
 [Builders and lifecycle](composition.md#optional-builders-and-lifecycle) lists
 what `Close` releases and what it leaves to its owner.
 
+## Custom stores
+
 A custom `cache.Store` implements one context-aware, error-bearing contract:
 
 ```go
@@ -306,6 +308,33 @@ type Store interface {
 	Delete(ctx context.Context, key string) error
 }
 ```
+
+**Values are opaque.** Persist every field of the `cache.Response` and return it
+as it was given, and do not validate, normalize or filter values. A store that
+drops the times or `VaryHeaders` fails no call, and none of its entries is
+served. One that refuses a value because its status is not an HTTP status refuses
+the index of every response with `Vary`, which takes the key's
+[stripe](#storage-failures) out of the cache.
+
+**Check it with `cachetest`.** The suite in `httpx/cache/cachetest` holds a store
+to this contract from the store's own tests, and names the field or the value a
+store gets wrong. `cache.Memory` is held to it the same way:
+
+<!-- excerpt: ../cache/conformance_test.go -->
+```go
+cachetest.TestStore(t, func(t *testing.T) cache.Store {
+	store := newMemory(t)
+	return store
+}, cachetest.WithSynctest(), cachetest.WithOversizedBody(1<<17))
+```
+
+- The function returns an empty store for each check: a new database schema or
+  key prefix, say. `cachetest.TestQueryStore` takes a `cache.QueryStore`.
+- Expiry waits on the wall clock, two seconds a check, unless
+  `cachetest.WithWait` moves the store's own clock. `cachetest.WithSynctest`
+  makes that wait instant for a store that does no I/O.
+- `cachetest.WithOversizedBody` adds the check of `cache.ErrCapacity`, for a
+  store that bounds an entry's size.
 
 The store sees two kinds of entry for a response with `Vary`: an index under the
 key itself, with status 0 and a JSON body that lists the variants, and each
