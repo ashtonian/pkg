@@ -600,3 +600,89 @@ func TestWalkType_CycleThroughAPointer(t *testing.T) {
 		})
 	}
 }
+
+// The two declare the same fields in either order; the leaf rule below makes
+// Leaf a terminal, so only Next leads back to an ancestor.
+type leafThenNext struct{ Leaf, Next *leafThenNext }
+
+type nextThenLeaf struct{ Next, Leaf *nextThenLeaf }
+
+func leafRule(field reflect.StructField) (gowalker.FieldRule, error) {
+	rule := gowalker.FieldRule{Atomic: field.Name == "Leaf"}
+	return rule, nil
+}
+
+// An atomic value that is an ancestor is a terminal beside the cycle: visiting
+// it leaves the ancestor marked, so the walk still closes at Next.
+func TestWalkValue_CycleBesideAnAtomicBackReference(t *testing.T) {
+	leafFirst := &leafThenNext{}
+	leafFirst.Leaf, leafFirst.Next = leafFirst, leafFirst
+	leafLast := &nextThenLeaf{}
+	leafLast.Leaf, leafLast.Next = leafLast, leafLast
+	e := engine(t, gowalker.WithFieldResolver(leafRule))
+	tests := []struct {
+		name    string
+		schema  *gowalker.Schema
+		root    any
+		entered []string
+	}{
+		{"leaf first", schemaFor[leafThenNext](t, e), leafFirst, []string{"", "Leaf", "Next", "Next*", "Next*.Leaf"}},
+		{"leaf last", schemaFor[nextThenLeaf](t, e), leafLast, []string{"", "Next", "Next*", "Next*.Leaf", "Leaf"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var entered, cycles []string
+			err := tt.schema.WalkValue(tt.root, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+				route := textPath(v)
+				if v.Kind == gowalker.Cycle {
+					cycles = append(cycles, route)
+				} else {
+					entered = append(entered, route)
+				}
+				return gowalker.Continue, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(entered, tt.entered) {
+				t.Errorf("entered %q, want %q", entered, tt.entered)
+			}
+			want := []string{"Next*.Next"}
+			if !slices.Equal(cycles, want) {
+				t.Errorf("cycles %q, want %q", cycles, want)
+			}
+		})
+	}
+}
+
+// The type walk closes the same cycle on the pointer, as it does without the
+// leaf rule.
+func TestWalkType_CycleBesideAnAtomicBackReference(t *testing.T) {
+	e := engine(t, gowalker.WithFieldResolver(leafRule))
+	tests := []struct {
+		name   string
+		schema *gowalker.Schema
+		want   string
+	}{
+		{"leaf first", schemaFor[struct{ N *leafThenNext }](t, e), "N*.Next *gowalker_test.leafThenNext"},
+		{"leaf last", schemaFor[struct{ N *nextThenLeaf }](t, e), "N*.Next *gowalker_test.nextThenLeaf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var references []string
+			err := tt.schema.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
+				if v.Kind == gowalker.Reference {
+					references = append(references, typeRoute(v)+" "+v.Shape.Type().String())
+				}
+				return gowalker.Continue, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{tt.want}
+			if !slices.Equal(references, want) {
+				t.Errorf("references %q, want %q", references, want)
+			}
+		})
+	}
+}
