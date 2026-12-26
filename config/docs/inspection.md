@@ -51,6 +51,18 @@ match. Ambiguous addresses return `ErrKey`, and an invalid schema returns
 instance: call again after replacing pointers or targets. No addresses are
 stored in the global metadata cache.
 
+To match several configs against the same targets, such as each command's
+config against every flag of a CLI, index the targets once with
+`IndexTargets(targets)`, which returns a `*TargetIndex`, and call
+`MatchTargets(&cfg, index)` for each config. It returns a `[]TargetMatch`,
+each a target's position and its `Field`, for the targets that are fields of
+that config, by ascending position. It matches and fails as `MatchFields`
+does. Building the index costs time and memory in proportion to the number of
+targets, and each match in proportion to the config's own fields, whatever
+the number of targets. A `TargetIndex` never changes, is safe for concurrent
+use and holds its targets: build another after replacing a target or a
+pointer that leads to one.
+
 ## Printing and usage
 
 `inspect.PrintRedacted(cfg)` writes a config as a table, JSON or YAML;
@@ -306,6 +318,7 @@ schema. Schema errors support `errors.Is(err, config.ErrSchema)`; malformed keys
 |---|---|---|
 | `FieldsChecked[T]()` | `([]Field, error)` in declaration order | Rejects a root that is no struct, a pointer to one included, and invalid or ambiguous keys |
 | `MatchFields(&cfg, targets)` | `([]Field, error)` in target order | Matches addresses in one traversal; empty Path means no match; ambiguous addresses are ErrKey |
+| `MatchTargets(&cfg, index)` | `([]TargetMatch, error)` by ascending target position | Matches the targets of an `IndexTargets` index in one traversal; a target that is no field of cfg has no match; ambiguous addresses are ErrKey |
 | `inspect.RedactedMapChecked(cfg)` | `(map[string]string, error)` with text values keyed by path | Returns nil on structural errors and misspelt tag keys, including reached dynamic types |
 | `inspect.Usage[T](prefixes...)` | `([]inspect.UsageEntry, error)` with safe printable metadata | Reports the schema errors a load reports; keeps raw struct tags only in the non-JSON Field member |
 | `ParseKey(text)` | `(Key, error)` | Reports malformed keys with ErrKey |
@@ -346,7 +359,7 @@ config type refuses a pointer to a struct there at every tier; `Fields` and
 
 | Tier | Checks | Entry points |
 |---|---|---|
-| Structural | The graph builds: keys valid and unique, tags readable, reload tags valid | `Fields`, `FieldsChecked`, `FieldFor`, `KeyOf`, `KeyOfValue`, `MatchFields`, `inspect.Tree`, `inspect.TreeFunc` without a callback, `DefaultsFromTags` |
+| Structural | The graph builds: keys valid and unique, tags readable, reload tags valid | `Fields`, `FieldsChecked`, `FieldFor`, `KeyOf`, `KeyOfValue`, `MatchFields`, `MatchTargets`, `inspect.Tree`, `inspect.TreeFunc` without a callback, `DefaultsFromTags` |
 | Declared | Structural, and no tag key misspells one config reads | `inspect.PrintRedacted`, `inspect.RedactedMap`, `inspect.RedactedMapChecked`, `inspect.RedactedTree`, `inspect.RedactedTreeChecked`, `inspect.TreeFunc` with a callback |
 | Schema | Declared, every config tag's value is one config can use, and no unexported field has one | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, reloaders, `inspect.Usage`, `inspect.PrintUsage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `inspect.PrintEnv`, `inspect.PrintExplain`, `Diff` |
 | Load | Schema, and the default validator parses every `validate` tag it reads on every validation, and can take each of its dives | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `reload.New` |

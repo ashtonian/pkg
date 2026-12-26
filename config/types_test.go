@@ -64,7 +64,8 @@ func TestPointerConfigTypeIsRefused(t *testing.T) {
 			_, err := config.KeyOfValue(&cfg, reflect.ValueOf(cfg).Elem().Field(0))
 			return err
 		},
-		"MatchFields": func(context.Context) error { _, err := config.MatchFields(&cfg, nil); return err },
+		"MatchFields":  func(context.Context) error { _, err := config.MatchFields(&cfg, nil); return err },
+		"MatchTargets": func(context.Context) error { _, err := config.MatchTargets(&cfg, nil); return err },
 		"WithKeysOf": func(ctx context.Context) error {
 			err := load(ctx, config.WithKeysOf[*pointedCfg]())
 			return err

@@ -7,7 +7,8 @@
 //   - [Configs] is that walk as a list of changes, and [Delta.Change] one
 //     delta described: its key, the field that owns it, and both sides, with
 //     sensitive values withheld.
-//   - [KeyOf] and [MatchFields] go from the address of a field to its key.
+//   - [KeyOf] and [MatchFields] go from the address of a field to its key,
+//     and [MatchTargets] does so for many configs over one [Targets] index.
 //
 // It imports cfgerr, keypath, redact and schema, and no other package of
 // config.

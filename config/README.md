@@ -119,7 +119,7 @@ the runnable examples the guides quote.
 | Reload and apply | `reload.New`, `reload.NewFunc`, `reload.Applier`; a `reload.Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
 | Print and generate | `inspect.PrintRedacted`, `inspect.PrintUsage`, `inspect.PrintEnv`, `inspect.PrintTemplate`, `inspect.PrintExplain`, `inspect.JSONSchema`, `Diff`, `RedactText` |
 | Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
-| Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `inspect.Usage`, `inspect.Tree`, `inspect.TreeFunc`, `inspect.RedactedMapChecked` |
+| Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `MatchTargets`, `inspect.Usage`, `inspect.Tree`, `inspect.TreeFunc`, `inspect.RedactedMapChecked` |
 | Errors | One category sentinel per error (`ErrValidation`, `ErrSource`, …); `Diagnose` turns an error into a `Problem` for a status endpoint |
 
 [`config/inspect`](inspect/doc.go) is the package that prints and documents a config; it reads one and never loads it.
@@ -220,7 +220,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `key.go`, `check_key.go`, `edits.go` | `Key`, `ParseKey` and `FormerKey`; key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
 | `errors.go` | Error categories, `Validatable`, `UnknownKeysError`, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, and `Diagnose` and its kinds |
 | `field.go` | `Field` and the functions that return it, the reload classes, `FieldName`, `DefaultsFromTags`, `ListElements`, `ForeignTagDeclarer` and `Defaulter`, over `internal/schema` and `internal/defaults` |
-| `diff.go` | `Diff`, `RestartChanges`, `KeyOf`, `KeyOfValue`, `MatchFields` and the types they return, over `internal/diff` |
+| `diff.go` | `Diff`, `RestartChanges`, `KeyOf`, `KeyOfValue`, `MatchFields`, `IndexTargets`, `MatchTargets` and the types they return, over `internal/diff` |
 | `provenance.go`, `shadow.go` | Value origins; shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
 | `secrets.go` | `SecretsFrom`, secret tags and their population, and `RedactText` |
 | `inspect/` | Everything that prints or documents a config: values as trees and tables with secrets redacted (`print.go`, `render.go`), as environment variables (`envout.go`) and with where each came from (`explain.go`); a type's usage (`usage.go`, `constraints.go`, `read_defaults.go`), starter files (`template.go`) and JSON Schema (`jsonschema.go`) |

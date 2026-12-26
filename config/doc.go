@@ -30,7 +30,9 @@
 // ambiguous schemas. [Fields] returns the same catalog, or nil on failure.
 // [MatchFields] associates reflected targets with config fields in one traversal,
 // for integrations such as CLI flag bridges. Unmatched targets have an empty
-// Field.Path; ambiguous addresses return ErrKey.
+// Field.Path; ambiguous addresses return ErrKey. [IndexTargets] and
+// [MatchTargets] match several configs against one set of targets, each at
+// the cost of its own fields.
 //
 // The config tag
 // names a segment (",squash" merges into the parent, "-" skips, ",remain"

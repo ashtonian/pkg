@@ -375,6 +375,33 @@ func ExampleMatchFields() {
 	// true
 }
 
+func ExampleMatchTargets() {
+	type Settings struct {
+		Port int `config:"port" desc:"HTTP port"`
+	}
+	serve, admin := Settings{Port: 8080}, Settings{Port: 9090}
+	verbose := false
+	// The targets of a whole CLI are indexed once, and each command's config
+	// is matched against the index.
+	index := config.IndexTargets([]reflect.Value{
+		reflect.ValueOf(&verbose).Elem(),
+		reflect.ValueOf(&serve.Port).Elem(),
+		reflect.ValueOf(&admin.Port).Elem(),
+	})
+	for _, cfg := range []*Settings{&serve, &admin} {
+		matches, err := config.MatchTargets(cfg, index)
+		if err != nil {
+			panic(err)
+		}
+		for _, match := range matches {
+			fmt.Println(match.Target, match.Field.Path, match.Field.Tag.Get("desc"))
+		}
+	}
+	// Output:
+	// 1 port HTTP port
+	// 2 port HTTP port
+}
+
 // The examples in this file are the code the guides in docs/ quote: every Go
 // block there is a run of whole lines from this file, example_test.go or
 // reload/example_test.go.
