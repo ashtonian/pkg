@@ -51,6 +51,9 @@ each layer does with a failure.
 - **`ErrNoCodec`.** Check the response's content type, which may be missing
   or malformed, and the codecs the call passes with `WithResponseCodecs`:
   without it, JSON and XML. See [codecs](typed-calls.md#codecs).
+- **`ErrDecode`.** The body is malformed, or does not fit the type the call
+  decodes into. The error names the status, the media type and the codec's
+  reason; read `resp.Body`, which replays the whole body, to see what was sent.
 
 ## Shutdown waits
 
