@@ -37,6 +37,14 @@ var queryParamWords = [...]string{ //nolint:gochecknoglobals // immutable table
 	"sig", "session", "sessionid", "sid", "cookie",
 }
 
+// queryParamNames make a URL's query parameter a credential's as its whole
+// name only, in any letter case, and are no word of a longer one: code is the
+// name OAuth gives an authorization code, and a word of country_code. Each is
+// one of httpx's QueryParams, which tools/test_ci_credential_words.py holds.
+var queryParamNames = [...]string{ //nolint:gochecknoglobals // immutable table
+	"code",
+}
+
 // compoundSuffixMin is the shortest credential word an unsplit compound may
 // end with and still match. Below it, suffixes are ordinary words: monkey,
 // turkey.
@@ -54,10 +62,15 @@ func IsSensitiveName(name string) bool {
 }
 
 // IsSensitiveQueryParam reports whether name, a URL query parameter's name
-// unescaped, names a credential: whether one of its words, split as
-// IsSensitiveName splits them, is a credential word or one of
-// queryParamWords. It allocates nothing.
+// unescaped, names a credential: whether it is one of queryParamNames, or one
+// of its words, split as IsSensitiveName splits them, is a credential word or
+// one of queryParamWords. It allocates nothing.
 func IsSensitiveQueryParam(name string) bool {
+	for _, whole := range queryParamNames {
+		if strings.EqualFold(name, whole) {
+			return true
+		}
+	}
 	ok := hasCredentialWord(name, queryParamWords[:])
 	return ok
 }

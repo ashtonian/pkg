@@ -320,9 +320,10 @@ func memberText(v any) string {
 // A URL's query keeps its parameters and loses the value of each one whose
 // name has a credential word among its words, the words that make a field
 // name a credential's and sig, session, sessionid, sid and cookie:
-// https://account.blob.internal/backups?sp=rw&sig=[REDACTED]. A name is
-// judged unescaped, an empty value stays empty, and nothing else in the URL
-// is re-encoded or reordered. In running text a URL ends at the next space
+// https://account.blob.internal/backups?sp=rw&sig=[REDACTED]. So does one
+// whose whole name is code, in any letter case, as an OAuth callback's is. A
+// name is judged unescaped, an empty value stays empty, and nothing else in
+// the URL is re-encoded or reordered. In running text a URL ends at the next space
 // or quote, so punctuation straight after one is masked with its last value.
 //
 // Other text is retained. This is a diagnostic filter, not a secret
