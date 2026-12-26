@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.13.0](https://github.com/ashtonian/pkg/compare/httpx/v0.12.0...httpx/v0.13.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx:** a typed helper and DecodeResponse return a *DecodeError in place of the codec's own error. Match a codec's error with errors.Is or errors.As instead of comparing the returned error with it.
+* **httpx:** a Bearer, Basic, APIKey, QueryParam or Chain marshaled to JSON holds [REDACTED] in place of its credential, so one stored that way can no longer be read back. A struct that embeds a provider now takes its String, Format, LogValue and MarshalJSON, and prints and marshals as the provider alone unless it defines its own.
+* **httpx:** RefreshingTokenSource.Token returns the held token and no error when a refresh inside the margin fails; WithOnRefresh still reports the failure. For auth.DefaultRefreshBackoffInitial (1 s), doubling up to auth.DefaultRefreshBackoffMax (30 s), after a refresh that produced no token, Token and Refresh return that failure without calling the RefreshFunc when no usable token is held. auth.WithRefreshBackoff sets shorter waits.
+
+### Features
+
+* **httpx:** a body that does not decode is a *DecodeError matching ErrDecode ([#804](https://github.com/ashtonian/pkg/issues/804)) ([9698492](https://github.com/ashtonian/pkg/commit/9698492df9aa9d2e9d5e5b2dba494bf51cd8b461)), refs [#776](https://github.com/ashtonian/pkg/issues/776)
+* **httpx:** a token source serves its valid token when an early refresh fails, and holds off after a failure ([#796](https://github.com/ashtonian/pkg/issues/796)) ([ec92395](https://github.com/ashtonian/pkg/commit/ec9239566d7da416119fd0ab9634468827d9d8ec)), refs [#770](https://github.com/ashtonian/pkg/issues/770)
+* **httpx:** cache/cachetest checks a custom Store against the cache's contract ([#803](https://github.com/ashtonian/pkg/issues/803)) ([f137f76](https://github.com/ashtonian/pkg/commit/f137f763991c5fcd5ab9b3adfe07e17a21b56a88)), refs [#783](https://github.com/ashtonian/pkg/issues/783)
+* **httpx:** the auth providers and the token source print without their credential ([#798](https://github.com/ashtonian/pkg/issues/798)) ([46b29b1](https://github.com/ashtonian/pkg/commit/46b29b1b16d886ecaa8f0f5e31f2ea0655c41929)), refs [#775](https://github.com/ashtonian/pkg/issues/775)
+
+
+### Bug Fixes
+
+* **httpx:** auth.QueryParam leaves the caller's query as it was written ([#789](https://github.com/ashtonian/pkg/issues/789)) ([714ef42](https://github.com/ashtonian/pkg/commit/714ef4287adb8f77043e36bbe058d17a76d7c567)), refs [#765](https://github.com/ashtonian/pkg/issues/765)
+* **httpx:** logging redacts the URLs in Link and Refresh headers ([#787](https://github.com/ashtonian/pkg/issues/787)) ([f440780](https://github.com/ashtonian/pkg/commit/f440780bbaa967ce9faa71d56265697bdc3f8ef8)), refs [#766](https://github.com/ashtonian/pkg/issues/766)
+
 ## [0.12.0](https://github.com/ashtonian/pkg/compare/httpx/v0.11.0...httpx/v0.12.0) (2026-12-25)
 
 

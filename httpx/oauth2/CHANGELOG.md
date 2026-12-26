@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.3.2...httpx/oauth2/v0.4.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx/oauth2:** Source no longer takes onRotate and auth.TokenOption directly. Pass the callback as WithOnRotate(fn), and wrap token options in WithTokenOptions. A nil passed for the callback still compiles and is ignored.
+
+### Features
+
+* **httpx/oauth2:** Source takes its rotate callback as an option ([#805](https://github.com/ashtonian/pkg/issues/805)) ([218736d](https://github.com/ashtonian/pkg/commit/218736d642afebce9196ab5b9d9a22434971a95b)), refs [#778](https://github.com/ashtonian/pkg/issues/778)
+
 ## [0.3.2](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.3.1...httpx/oauth2/v0.3.2) (2026-12-25)
 
 
