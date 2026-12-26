@@ -182,7 +182,7 @@ func TestSecretTagWithoutPopulator(t *testing.T) {
 	}
 	_, err := config.Load[cfg](t.Context(), config.WithDefaults(map[string]any{"db.password": "SECRET_FROM_A_FILE"}))
 	require.ErrorIs(t, err, config.ErrSecretProvider)
-	require.EqualError(t, err, `populating secrets: secret provider error: [*].password: secret "db/password", [*].replica: secret "db/password", `+
+	require.EqualError(t, err, `config secret provider: [*].password: secret "db/password", [*].replica: secret "db/password", `+
 		`backup.password: secret "db/password", backup.replica: secret "db/password", db.password: secret "db/password", db.replica: secret "db/password", `+
 		`items[*].key: secret "opt/key", opt.key: secret "opt/key", tree.key: secret "tree", user: secret "prod/db#username" `+
 		`have no populator; add WithSecretPopulator, or mark the tags ,optional to take the values from the sources`)

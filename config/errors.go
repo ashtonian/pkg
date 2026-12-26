@@ -18,7 +18,9 @@ import (
 
 // Category sentinels. Every error Load returns wraps one of them together with
 // its cause, so errors.Is tells the categories apart and errors.As reaches the
-// cause. An ended context is reported as its own error. Codes, HTTP statuses
+// cause. A sentinel's text names its category ("config source") and stands
+// before the cause in the error's text; match the sentinel, not the text.
+// An ended context is reported as its own error. Codes, HTTP statuses
 // and retry classes are the caller's to assign: match a sentinel and map it to
 // your own error vocabulary. The reload package adds its own, beside these.
 var (
@@ -30,21 +32,21 @@ var (
 	ErrValidation = cfgerr.ErrValidation
 	// ErrFileRead reports a config file that could not be read: a required
 	// file that is missing, or any file that exists but cannot be opened.
-	ErrFileRead = errors.New("failed to read configuration file")
+	ErrFileRead = errors.New("config file read")
 	// ErrFileParse reports a config file its parser (chosen by the file's
 	// suffix; see WithFileParser) rejects, as distinct from one that could
 	// not be read.
-	ErrFileParse = errors.New("configuration file could not be parsed")
+	ErrFileParse = errors.New("config file syntax")
 	// ErrSecretProvider reports a failure of the WithSecretPopulator function,
 	// or a secret tag that needs one in a load that has none.
-	ErrSecretProvider = errors.New("secret provider error")
+	ErrSecretProvider = errors.New("config secret provider")
 	// ErrPostLoad reports a WithPostLoad hook that returned an error.
-	ErrPostLoad = errors.New("configuration post-load hook failed")
+	ErrPostLoad = errors.New("config post-load hook")
 	// ErrSource reports a source that failed to load — the defaults, the
 	// environment, or a base or override provider, its read returning an
 	// error or panicking — as opposed to a file (ErrFileRead, ErrFileParse)
 	// or the secret populator (ErrSecretProvider).
-	ErrSource = errors.New("configuration source failed to load")
+	ErrSource = errors.New("config source")
 	// ErrSchema reports a config type the package cannot address: a struct
 	// key holding a character keys use for structure (".", "[", "]", "*", a
 	// backslash, a quote or a control character), two fields with one key, a

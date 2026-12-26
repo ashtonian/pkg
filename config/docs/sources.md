@@ -160,7 +160,7 @@ A variable that two keys could read — `db.port` and `db_port`, a field and a m
 A variable under the prefix that names no key fails the load with `ErrValidation`, as an [unknown key](schema.md#unknown-keys) in a file does, naming the variable it most likely misspells:
 
 ```txt
-unmarshaling config: configuration validation failed: environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
+config validation: environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
 ```
 
 - **Outside the prefix** nothing is looked at: `APPLE` is not under `APP`. An empty variable is not set, so it is never unknown.

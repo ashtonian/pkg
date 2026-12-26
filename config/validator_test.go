@@ -675,13 +675,13 @@ func TestValidation_NamesFieldsUnderAnyRootTypeName(t *testing.T) {
 		"port": 5, "min": 3, "max": 1, "db": map[string]any{"port": 0},
 	}))
 	require.ErrorIs(t, err, ErrValidation)
-	assert.Contains(t, err.Error(), "configuration validation failed: max(gtefield=min), db.port(min=1)")
+	assert.Contains(t, err.Error(), "config validation: max(gtefield=min), db.port(min=1)")
 
 	_, err = Load[genericRoot[time.Duration]](t.Context(), WithDefaults(map[string]any{
 		"port": 5, "db": map[string]any{"port": 0},
 	}))
 	require.ErrorIs(t, err, ErrValidation)
-	assert.Contains(t, err.Error(), "configuration validation failed: db.port(min=1)")
+	assert.Contains(t, err.Error(), "config validation: db.port(min=1)")
 
 	_, err = Load[unnamedRoot](t.Context(), WithDefaults(map[string]any{
 		"max": 1, "db": map[string]any{"port": 1}, "section": map[string]any{"count": 1},

@@ -13,7 +13,7 @@ import (
 var (
 	// ErrFailed wraps every reload that ran the pipeline and failed; the
 	// previous config stays live. The failure's own category is wrapped too.
-	ErrFailed = errors.New("configuration reload failed")
+	ErrFailed = errors.New("config reload")
 	// ErrApply reports a config some [Applier] did not apply. After a
 	// reload the config is published and live, and the appliers that failed
 	// are called again on the next one; it does NOT wrap ErrFailed, which
