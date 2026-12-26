@@ -311,6 +311,7 @@ httpx defines sentinels, not E-codes; match them with `errors.Is`.
 | `limit.ErrAcquireTimeout` | `limit.ConcurrencyTransport` | Release open bodies, reduce concurrency or revise the acquisition budget |
 | `ErrResponseTooLarge` | `Get`, `Query`, `Post`, `Put`, `Patch`, `Do`, `Delete`, `DecodeResponse`, `DecodeProblem`, `ReadAtMost` | Use a deliberate larger bound or stream the body |
 | `ErrNoCodec` | typed request helpers | Select the response media type's codec with `WithResponseCodecs`, or decode explicitly; a malformed `Content-Type`, or a body without one, also returns it |
+| `ErrDecode` | `Get`, `Query`, `Post`, `Put`, `Patch`, `Do`, `DecodeResponse` | The `*DecodeError` has the status and media type and wraps the codec's error; inspect the body, which `resp.Body` replays whole |
 | `transport.ErrDestinationRefused` | `transport.EgressPolicy` and guarded dialing | Review destination and trusted network configuration; never retried or counted as a circuit failure |
 | `auth.ErrRefresh` | token acquisition and refresh | Classify the wrapped cause; repair credentials or persistence; error text excludes callback details |
 | `auth.ErrTokenSourceClosed` | a closed token source | Stop using the source or construct an owned replacement |

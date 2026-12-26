@@ -4,6 +4,7 @@ package httpx
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -418,5 +419,104 @@ func TestDecodeIntoDefinedPointer(t *testing.T) {
 	got, err := decodeInto[itemPtr](JSON, []byte(`{"name":"ok"}`))
 	if err != nil || got == nil || got.Name != "ok" {
 		t.Fatalf("decodeInto[itemPtr] = (%v, %v)", got, err)
+	}
+}
+
+// The codec's own text names no HTTP call, so the helpers and DecodeResponse
+// say what was being decoded around it.
+func TestADecodeErrorSaysWhatWasBeingDecoded(t *testing.T) {
+	const body = `{"name":"a"} {"name":"b"}`
+	typed := func(client *http.Client) (*http.Response, error) {
+		v, resp, err := Get[named](context.Background(), client, itemEndpoint+"?token=secret")
+		if v.Name != "" {
+			t.Errorf("a failed decode returned %+v, want zero T", v)
+		}
+		return resp, err
+	}
+	explicit := func(client *http.Client) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, itemEndpoint+"?token=secret", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v named
+		err = DecodeResponse(resp, JSON, &v)
+		return resp, err
+	}
+	const cause = "invalid character '{' after top-level value"
+	tests := []struct {
+		name        string
+		status      int
+		contentType string
+		call        func(*http.Client) (*http.Response, error)
+		want        DecodeError
+		text        string
+	}{
+		{"typed helper", 200, "application/json", typed, DecodeError{StatusCode: 200, MediaType: "application/json"}, "httpx: decoding 200 application/json response: " + cause},
+		{"typed helper, +json", 201, "Application/HAL+json; charset=utf-8", typed, DecodeError{StatusCode: 201, MediaType: "application/hal+json"}, "httpx: decoding 201 application/hal+json response: " + cause},
+		{"DecodeResponse", 404, "text/plain", explicit, DecodeError{StatusCode: 404, MediaType: "text/plain"}, "httpx: decoding 404 text/plain response: " + cause},
+		{"DecodeResponse, no Content-Type", 200, "", explicit, DecodeError{StatusCode: 200}, "httpx: decoding 200 response: " + cause},
+		{"DecodeResponse, malformed Content-Type", 200, "json; \x00", explicit, DecodeError{StatusCode: 200}, "httpx: decoding 200 response: " + cause},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := tt.call(fixedResponse(tt.status, tt.contentType, body, nil))
+			if !errors.Is(err, ErrDecode) {
+				t.Fatalf("err = %v, want ErrDecode", err)
+			}
+			decodeErr, matched := errors.AsType[*DecodeError](err)
+			unexpected := !matched || decodeErr.StatusCode != tt.want.StatusCode || decodeErr.MediaType != tt.want.MediaType
+			if unexpected {
+				t.Errorf("err = %+v, want status %d and media type %q", decodeErr, tt.want.StatusCode, tt.want.MediaType)
+			}
+			text := err.Error()
+			if text != tt.text {
+				t.Errorf("text %q, want %q", text, tt.text)
+			}
+			_, reached := errors.AsType[*json.SyntaxError](err)
+			if !reached {
+				t.Errorf("errors.As does not reach the codec's error through %v", err)
+			}
+			replayed, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if string(replayed) != body || readErr != nil {
+				t.Errorf("resp.Body replays %q, %v", replayed, readErr)
+			}
+		})
+	}
+}
+
+// Every other failure of a call with a response keeps its own identity.
+func TestOnlyADecodeFailureIsErrDecode(t *testing.T) {
+	tests := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		opts        []DecodeOption
+		want        error
+	}{
+		{"no codec", 200, "text/plain", "text", nil, ErrNoCodec},
+		{"too large", 200, ContentTypeJSON, `{"name":"abc"}`, []DecodeOption{WithMaxResponseBytes(4)}, ErrResponseTooLarge},
+		{"status", 500, ContentTypeJSON, "{", nil, nil},
+		{"problem that does not decode", 422, ContentTypeProblemJSON, "{", []DecodeOption{WithProblemErrors()}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := Get[named](context.Background(), fixedResponse(tt.status, tt.contentType, tt.body, nil), itemEndpoint, tt.opts...)
+			if err == nil || errors.Is(err, ErrDecode) {
+				t.Fatalf("err = %v, want an error that is not ErrDecode", err)
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			_, isStatus := errors.AsType[*StatusError](err)
+			if isStatus != (tt.want == nil) {
+				t.Errorf("err = %v, *StatusError %t", err, isStatus)
+			}
+		})
 	}
 }

@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
 	"github.com/ashtonian/pkg/httpx/internal/httpbody"
+	"github.com/ashtonian/pkg/httpx/internal/semantics"
 )
 
 // DefaultMaxResponseBytes bounds how much of a response body the decoding
@@ -239,6 +241,56 @@ func finishBody(resp *http.Response, data []byte, err error) {
 func tooLarge(limit int64) error {
 	err := fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
 	return err
+}
+
+// ErrDecode matches a [*DecodeError].
+var ErrDecode = errors.New("httpx: decoding response")
+
+// DecodeError is the error the typed request helpers and [DecodeResponse]
+// return for a body the codec could not decode. It matches [ErrDecode], and
+// Unwrap returns the codec's error.
+type DecodeError struct {
+	StatusCode int
+	// MediaType is the response's, lowercase and without parameters. It is
+	// empty from DecodeResponse for a missing or malformed Content-Type.
+	MediaType string
+
+	cause error
+}
+
+func newDecodeError(status int, mediaType string, cause error) *DecodeError {
+	err := &DecodeError{StatusCode: status, MediaType: mediaType, cause: cause}
+	return err
+}
+
+// Error names the status and the media type and ends in the codec's text. It
+// leaves out the URL, which can carry credentials in its query.
+func (e *DecodeError) Error() string {
+	response := "response"
+	if e.MediaType != "" {
+		response = e.MediaType + " response"
+	}
+	msg := fmt.Sprintf("httpx: decoding %d %s: %v", e.StatusCode, response, e.cause)
+	return msg
+}
+
+// Unwrap returns the codec's error.
+func (e *DecodeError) Unwrap() error { return e.cause }
+
+// Is matches ErrDecode.
+func (e *DecodeError) Is(target error) bool {
+	ok := target == ErrDecode
+	return ok
+}
+
+// responseMediaType returns the media type resp declares, or "" when it
+// declares none that parses.
+func responseMediaType(resp *http.Response) string {
+	mediaType, err := semantics.MediaTypeKey(resp.Header.Get("Content-Type"))
+	if err != nil {
+		return ""
+	}
+	return mediaType
 }
 
 // decodeInto decodes data into a new T through a pointer to it, as

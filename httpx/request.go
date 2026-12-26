@@ -113,7 +113,8 @@ func Delete(ctx context.Context, client *http.Client, url string, opts ...Decode
 // +xml type or text/xml with the one for application/xml. Any other type, a
 // malformed Content-Type, or a body with none is ErrNoCodec; an empty body
 // with none returns zero T. T is decoded through a *T, as
-// DecodeResponse would: a JSON null leaves a pointer T nil. HEAD, 204 and 205
+// DecodeResponse would: a JSON null leaves a pointer T nil, and a body the
+// codec cannot decode is a [*DecodeError]. HEAD, 204 and 205
 // responses return zero T without decoding, even when their headers include
 // a Content-Type.
 //
@@ -170,6 +171,7 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 	}
 	result, err := decodeInto[T](codec, body.data)
 	if err != nil {
+		err = newDecodeError(resp.StatusCode, mediaType, err)
 		return zero, resp, err
 	}
 	return result, resp, nil

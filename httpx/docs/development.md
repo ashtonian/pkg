@@ -100,7 +100,7 @@ package under it, and each optional dependency is a module of its own.
 | `lifecycle.go` | `Lifecycle`, `WithLifecycle`: what a build owns and how it is released |
 | `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]`, `Body`, `NewBody`, `NewFormBody` |
 | `query.go` | `MethodQuery`, `Query[T]`, `CheckQueryRedirect`, `ParseAcceptQuery` |
-| `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, `WithResponseCodecs`, the bounded read |
+| `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, `WithResponseCodecs`, the bounded read, `DecodeError` |
 | `status.go` | `StatusError`, `WithAcceptedStatus` |
 | `problem.go` | `Problem`, `DecodeProblem`, `WithProblemErrors` |
 | `codec.go` | `Codec`, the JSON and XML codecs, `EncodeRequest`, `DecodeResponse`, media type matching |

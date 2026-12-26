@@ -79,10 +79,14 @@ connection and any limiter slot are free, so you may drop the response.
 | Accepted status | nil | The whole body, or what arrived of it, then the error that cut it short |
 | Any other status | `*StatusError` | The same; nothing for a 101, whose connection is closed unread |
 | No codec for the media type | `ErrNoCodec` | The same |
-| Decoding failed | The codec's | The whole body |
+| Decoding failed | `*DecodeError`, which matches `ErrDecode` | The whole body |
 | Body over the limit | `ErrResponseTooLarge` | The first `n` bytes, then the same error. The rest is gone |
 | Body read failed after the headers arrived | The read's, unchanged for `errors.Is` | The bytes that arrived, then the same error |
 | No response | The transport's | The response is nil |
+
+A `*DecodeError` has the status and the media type, and wraps the codec's error,
+so `errors.As` still reaches a `*json.SyntaxError`. Its text leaves out the URL
+and ends in the codec's text, which can quote a value from the body.
 
 The `bodyclose` linter cannot see that a helper closed the body, so it reports
 a response you drop. Exclude the helpers' calls, in golangci-lint with a
