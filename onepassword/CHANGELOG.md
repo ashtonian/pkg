@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/ashtonian/pkg/compare/onepassword/v0.3.0...onepassword/v0.4.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **onepassword:** New no longer refuses a client without a runner: it runs op through a supervisor sized from the policy. The text of every error the package words itself has changed; the errors they match have not. Printing, logging or JSON-encoding a Field, or an Item that holds it, now shows [REDACTED] in place of the value, so code that encoded an Item to keep its values must copy Field.Value itself. A struct that embeds Field takes on its formatting and encoding methods.
+
+### Features
+
+* **onepassword:** ErrNotRunnable and ErrExit tell a missing op from one that failed ([#795](https://github.com/ashtonian/pkg/issues/795)) ([50a6101](https://github.com/ashtonian/pkg/commit/50a610196d52c684d825ffda4888ec86d905d9ba))
+* **onepassword:** New runs op without a runner, errors name the call, and a printed Field withholds its value ([#799](https://github.com/ashtonian/pkg/issues/799)) ([edf6ce5](https://github.com/ashtonian/pkg/commit/edf6ce5accaf7a56b1aeb2876bba3b3b59e64b8a))
+
 ## [0.3.0](https://github.com/ashtonian/pkg/compare/onepassword/v0.2.0...onepassword/v0.3.0) (2026-12-24)
 
 
