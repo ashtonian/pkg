@@ -118,6 +118,8 @@ package under it, and each optional dependency is a module of its own.
 | `cache/variants.go` | `Vary` variants: the index under a key, the choice of a variant, and its bound |
 | `cache/flight.go` | Coalescing: the one origin request per key that others wait for |
 | `cache/store.go` | `cache.Store`, `cache.Response`, `cache.Error`, and `cache.Memory`, the bounded LRU store |
+| `cache/cachetest/cachetest.go` | The conformance suite's entry points and options, for a custom store's own tests |
+| `cache/cachetest/checks.go` | What the suite checks, one requirement of `cache.Store` or `cache.QueryStore` each |
 | `compress/compress.go` | `compress.Transport`, lazy decoding, the gzip and deflate compressors |
 | `compress/pool.go` | `compress.BufferPool` |
 | `auth/auth.go` | `auth.Transport`, `auth.Binding` and the providers |

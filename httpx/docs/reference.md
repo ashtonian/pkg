@@ -144,7 +144,7 @@ decoded and which responses stay encoded.
 [Caching](caching.md) covers the [cache key](caching.md#identity-and-authority),
 the [HTTP policy](caching.md#supported-http-policy),
 [invalidation](caching.md#invalidation), the
-[store contract](caching.md#background-work-and-stores) and
+[store contract](caching.md#custom-stores) and
 [storage failures](caching.md#storage-failures).
 
 ### Retry
@@ -380,8 +380,8 @@ recovers; that is separate from retrying the current call.
 
 | Interface | Methods | Implement to |
 |-----------|---------|--------------|
-| `cache.Store` | `Get(ctx, key) (*cache.Response, bool, error)`, `Set(ctx, key, value, ttl) error`, `Delete(ctx, key) error` | Back the cache with context-aware storage; values are immutable |
-| `cache.QueryStore` | `cache.Store` plus `SetQuery(ctx, target, key, value, ttl) error` and `DeleteEntry(ctx, key) error` | [Revalidate one entry or invalidate a target](caching.md#query-responses) |
+| `cache.Store` | `Get(ctx, key) (*cache.Response, bool, error)`, `Set(ctx, key, value, ttl) error`, `Delete(ctx, key) error` | Back the cache with context-aware storage; values are opaque and immutable. [`cachetest`](caching.md#custom-stores) checks an implementation |
+| `cache.QueryStore` | `cache.Store` plus `SetQuery(ctx, target, key, value, ttl) error` and `DeleteEntry(ctx, key) error` | [Revalidate one entry or invalidate a target](caching.md#query-responses); [`cachetest`](caching.md#custom-stores) checks an implementation |
 | `auth.TokenSource` | `Token(ctx) (string, time.Time, error)`, `Refresh(ctx, stale) (string, time.Time, error)` | Supply bearer credentials from a source of your own: safe for concurrent callers, honoring cancellation and coalescing refreshes of one stale token. `Token` may return an empty token before acquisition; a successful `Refresh` returns a nonempty one |
 | `compress.Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |

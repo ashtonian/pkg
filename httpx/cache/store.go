@@ -80,12 +80,25 @@ func (s *cacheStripe) lock(ctx context.Context) error {
 
 func (s *cacheStripe) unlock() { <-s.gate }
 
-// Store is the storage behind Transport. Implementations must be
+// Store is the storage behind Transport.
+//
+// A key and a value are opaque to it. Get returns every field of the Response
+// that Set was given under exactly that key: the times, and in VaryHeaders the
+// names that have no values. Not every value is an HTTP response: the index of a
+// resource's Vary variants has StatusCode 0, a nil Header and a Body of its own
+// format. So a store does not validate, normalize or filter values. One that
+// refuses an index takes its key's stripe out of the cache, and one that drops a
+// field makes the transport read its entries as misses, or serve the wrong one.
+//
+// Implementations must be
 // safe for concurrent use and must treat stored values as immutable. ttl > 0
 // bounds how long an entry may be returned; ttl <= 0 means no expiry.
 // Calls must honor ctx and preserve atomic values. A miss is (nil, false, nil);
 // a nil Set/Delete error confirms the operation completed. Stores must not
 // retain per-request contexts. Shared stores own cross-process invalidation.
+//
+// Package [github.com/ashtonian/pkg/httpx/cache/cachetest] checks an
+// implementation against this contract from the implementation's own tests.
 type Store interface {
 	Get(ctx context.Context, key string) (*Response, bool, error)
 	Set(ctx context.Context, key string, value *Response, ttl time.Duration) error

@@ -112,6 +112,9 @@ func copySetCookies(to, from http.Header) {
 // QueryStore stores and indexes each opaque key atomically by target.
 // DeleteEntry removes one key. Delete atomically removes the entire target.
 // Eviction must also remove index entries.
+//
+// Values given to SetQuery are opaque as those given to Set are: see [Store].
+// They include indexes of Vary variants, which are not HTTP responses.
 type QueryStore interface {
 	Store
 	SetQuery(ctx context.Context, target, key string, value *Response, ttl time.Duration) error
