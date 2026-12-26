@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -25,7 +27,10 @@ import (
 //   - stop and reap every process the command started before it returns;
 //   - cap each captured stream at no less than Policy.MaxNativeBytes, and
 //     report an overflow with an error matching process.ErrOutputLimit;
-//   - return an error, never output, for a command that failed.
+//   - return an error, never output, for a command that failed. To class the
+//     failure, that error matches *exec.ExitError for a command that ran, and
+//     exec.ErrNotFound, fs.ErrNotExist or fs.ErrPermission with a zero
+//     Result.PID for one that could not be started.
 //
 // The *process.Supervisor [NewRunner] returns meets this contract on Linux
 // and macOS.
@@ -147,6 +152,16 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 			err = errors.Join(failure, process.ErrUnsupportedPlatform)
 			return nil, err
 		}
+		exit, exited := errors.AsType[*exec.ExitError](err)
+		if exited {
+			err = fmt.Errorf("%w: %w", failure, &ExitError{code: exit.ExitCode()})
+			return nil, err
+		}
+		cause := startFailure(result, err)
+		if cause != nil {
+			err = fmt.Errorf("native vault %s: %w: %s: %w", stage, ErrNotRunnable, c.executable, cause)
+			return nil, err
+		}
 		err = errors.Join(failure, work.Err())
 		return nil, err
 	}
@@ -159,6 +174,22 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 		return nil, err
 	}
 	return result.Stdout, nil
+}
+
+// startFailure returns the standard error that says why the runner started no
+// process, or nil when it started one or gave no reason op's caller can act on.
+// A process that did start can carry a permission error too, from a signal its
+// group refused, so the PID decides first.
+func startFailure(result process.Result, err error) error {
+	if result.PID != 0 {
+		return nil
+	}
+	for _, cause := range []error{exec.ErrNotFound, fs.ErrNotExist, fs.ErrPermission} {
+		if errors.Is(err, cause) {
+			return cause
+		}
+	}
+	return nil
 }
 
 // outputLimit reports a native stream larger than the runner's capture limit

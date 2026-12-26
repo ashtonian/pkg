@@ -5,7 +5,9 @@ package onepassword
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -49,6 +51,45 @@ esac
 	require.Error(t, err)
 	require.Nil(t, value)
 	require.NotContains(t, err.Error(), "credential-canary")
+}
+
+// The real supervisor's failures reach the caller by class: a missing op is not
+// an access failure, and op's exit code is the only thing its exit reveals.
+func TestNativeProcessFailuresTellTheirCausesApart(t *testing.T) {
+	root := t.TempDir()
+	plain := filepath.Join(root, "plain")
+	require.NoError(t, os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o600))
+	exits := filepath.Join(root, "exits")
+	require.NoError(t, os.WriteFile(exits, []byte("#!/bin/sh\nprintf credential-canary >&2\nexit 6\n"), 0o700))
+	killed := filepath.Join(root, "killed")
+	require.NoError(t, os.WriteFile(killed, []byte("#!/bin/sh\nkill -KILL $$\n"), 0o700))
+	runner, err := NewRunner(DefaultPolicy())
+	require.NoError(t, err)
+
+	for executable, cause := range map[string]error{
+		"onepassword-test-no-such-op": exec.ErrNotFound,
+		filepath.Join(root, "absent"): fs.ErrNotExist,
+		plain:                         fs.ErrPermission,
+	} {
+		client, newErr := New(WithRunner(runner), WithExecutable(executable))
+		require.NoError(t, newErr)
+		_, listErr := client.List(t.Context(), "example-vault")
+		require.ErrorIs(t, listErr, ErrNotRunnable)
+		require.ErrorIs(t, listErr, cause)
+		require.NotErrorIs(t, listErr, ErrExit)
+		require.ErrorContains(t, listErr, executable)
+	}
+	for executable, code := range map[string]int{exits: 6, killed: -1} {
+		client, newErr := New(WithRunner(runner), WithExecutable(executable))
+		require.NoError(t, newErr)
+		_, listErr := client.List(t.Context(), "example-vault")
+		require.ErrorIs(t, listErr, ErrExit)
+		require.NotErrorIs(t, listErr, ErrNotRunnable)
+		var exit *ExitError
+		require.ErrorAs(t, listErr, &exit)
+		require.Equal(t, code, exit.ExitCode())
+		require.NotContains(t, listErr.Error(), "credential-canary")
+	}
 }
 
 // The real supervisor's capture limit reaches the caller as the output-limit

@@ -36,8 +36,8 @@ func (overflowingRunner) Run(context.Context, process.Command) (process.Result, 
 	return process.Result{}, process.ErrOutputLimit
 }
 
-// Branch on the failure classes. Any other native failure reads as an access
-// error, without op's diagnostics, which can hold secrets.
+// Branch on the failure classes. None carries op's diagnostics, which can hold
+// secrets; an ErrExit is an *ExitError with op's exit code.
 func ExampleClient_List_errors() {
 	client, err := onepassword.New(onepassword.WithRunner(overflowingRunner{}))
 	if err != nil {
@@ -51,8 +51,12 @@ func ExampleClient_List_errors() {
 		fmt.Println("raise Policy.ListTimeout, or unlock op sooner")
 	case errors.Is(err, process.ErrUnsupportedPlatform):
 		fmt.Println("run on Linux or macOS")
-	case err != nil:
+	case errors.Is(err, onepassword.ErrNotRunnable):
+		fmt.Println("install op, or correct WithExecutable")
+	case errors.Is(err, onepassword.ErrExit):
 		fmt.Println("check op sign-in and vault access")
+	case err != nil:
+		fmt.Println("list the vault:", err)
 	}
 	// Output: raise Policy.MaxNativeBytes
 }

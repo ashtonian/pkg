@@ -6,7 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ashtonian/pkg/process"
@@ -182,6 +186,63 @@ func TestOutputLimitFailuresKeepTheirClass(t *testing.T) {
 			require.ErrorIs(t, err, process.ErrOutputLimit)
 			require.NotErrorIs(t, err, context.Canceled)
 			require.Contains(t, err.Error(), "native vault metadata observation output exceeds its byte bound")
+		})
+	}
+}
+
+// Every call classes the runner's failure by what it says about the process,
+// never by its text, which can hold what op was given or wrote.
+func TestFailuresTellTheirCausesApart(t *testing.T) {
+	const canary = "credential-847192"
+	classes := []error{ErrNotRunnable, ErrExit, exec.ErrNotFound, fs.ErrNotExist, fs.ErrPermission, process.ErrOutputLimit, process.ErrUnsupportedPlatform, context.Canceled, context.DeadlineExceeded}
+	const access = "failed; verify op authentication and vault access"
+	exited := &exec.ExitError{Stderr: []byte(canary)}
+	tests := []struct {
+		name    string
+		pid     int
+		err     error
+		matches []error
+		message string
+	}{
+		{"name not in PATH", 0, exec.ErrNotFound, []error{ErrNotRunnable, exec.ErrNotFound}, "op could not be started: /opt/op: " + exec.ErrNotFound.Error()},
+		{"no such file", 0, syscall.ENOENT, []error{ErrNotRunnable, fs.ErrNotExist}, "op could not be started: /opt/op: file does not exist"},
+		{"not executable", 0, syscall.EACCES, []error{ErrNotRunnable, fs.ErrPermission}, "op could not be started: /opt/op: permission denied"},
+		{"exit", 7, exited, []error{ErrExit}, access + ": op was ended by a signal"},
+		{"exit and a refused group signal", 7, errors.Join(exited, syscall.EPERM), []error{ErrExit}, access},
+		{"refused group signal", 7, syscall.EPERM, nil, access},
+		{"start failure of another kind", 0, syscall.ENOEXEC, nil, access},
+		{"output limit", 7, errors.Join(exited, process.ErrOutputLimit), []error{process.ErrOutputLimit}, "output exceeds its byte bound"},
+		{"cancelled", 7, errors.Join(exited, context.Canceled), []error{context.Canceled}, access},
+		{"deadline", 7, errors.Join(exited, context.DeadlineExceeded), []error{context.DeadlineExceeded}, access},
+		{"unsupported platform", 0, process.ErrUnsupportedPlatform, []error{process.ErrUnsupportedPlatform}, access},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client, err := New(WithExecutable("/opt/op"), WithRunner(runnerFunc(func(context.Context, process.Command) (process.Result, error) {
+				result := process.Result{PID: tt.pid, Stdout: []byte(canary), Stderr: []byte(canary)}
+				failure := fmt.Errorf("execute op %s: %w", canary, tt.err)
+				return result, failure
+			})))
+			require.NoError(t, err)
+			listed, listErr := client.List(t.Context(), "example")
+			require.Nil(t, listed)
+			items, getErr := client.Get(t.Context(), "example", []ItemMetadata{{ID: "a", Title: "a", Vault: Vault{ID: "v"}}})
+			require.Nil(t, items)
+			value, readErr := client.Read(t.Context(), "op://v/a/password")
+			require.Nil(t, value)
+			for _, callErr := range []error{listErr, getErr, readErr} {
+				require.ErrorContains(t, callErr, tt.message)
+				require.NotContains(t, callErr.Error(), canary)
+				var matched []error
+				for _, class := range classes {
+					if errors.Is(callErr, class) {
+						matched = append(matched, class)
+					}
+				}
+				require.ElementsMatch(t, tt.matches, matched)
+				_, leaked := errors.AsType[*exec.ExitError](callErr)
+				require.False(t, leaked, "the runner's exit error can hold stderr")
+			}
 		})
 	}
 }
