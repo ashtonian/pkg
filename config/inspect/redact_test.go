@@ -60,6 +60,53 @@ func TestCredentialShapesAcrossDiagnostics(t *testing.T) {
 	}
 }
 
+// A URL held in an ordinary field prints and diffs without the credentials
+// its query holds, and with the parameters that are not.
+func TestURLQueryCredentialsAreRedacted(t *testing.T) {
+	type settings struct {
+		StorageURL string `config:"storage_url"`
+		Mirror     string `config:"mirror"`
+		Catalog    string `config:"catalog"`
+	}
+	load := func(t *testing.T, mark string) *settings {
+		t.Helper()
+		environ := func() []string {
+			vars := []string{
+				"APP_STORAGE_URL=https://account.blob.example.net/backups?sv=2024-11-04&se=2027-01-01&sp=rw&sig=" + mark + "-sig",
+				"APP_MIRROR=https://s3.example.com/bucket/key?X-Amz-Credential=AKIAEXAMPLE&X-Amz-Signature=" + mark + "-amz",
+				"APP_CATALOG=https://api.example.com/items?page=2&design=SHOWN-design",
+			}
+			return vars
+		}
+		cfg, err := config.Load[settings](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(environ))
+		require.NoError(t, err)
+		return cfg
+	}
+	cfg := load(t, "MARK1")
+
+	for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
+		var buf bytes.Buffer
+		require.NoError(t, PrintRedacted(cfg, WithWriter(&buf), WithFormat(format)))
+		assert.NotContains(t, buf.String(), "MARK", format)
+		assert.Contains(t, buf.String(), "sig=[REDACTED]", format)
+		assert.Contains(t, buf.String(), "sp=rw", format)
+		assert.Contains(t, buf.String(), "design=SHOWN-design", format)
+	}
+
+	changes, err := config.Diff(cfg, load(t, "MARK2"))
+	require.NoError(t, err)
+	require.Len(t, changes, 2)
+	for _, change := range changes {
+		assert.NotContains(t, change.Old.Text, "MARK", change.Key)
+		assert.NotContains(t, change.New.Text, "MARK", change.Key)
+		assert.True(t, change.Old.Redacted, change.Key)
+		assert.True(t, change.New.Redacted, change.Key)
+	}
+
+	text := config.RedactText("fetching https://account.blob.example.net/backups?sp=r&sig=MARK3-sig: 403")
+	assert.Equal(t, "fetching https://account.blob.example.net/backups?sp=r&sig=[REDACTED] 403", text)
+}
+
 func TestCredentialDefaultsAreWithheldInsteadOfChangingTemplates(t *testing.T) {
 	type settings struct {
 		Endpoint string `config:"endpoint" default:"https://alice:example-password@api.test/path"`

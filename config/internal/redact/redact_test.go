@@ -52,6 +52,39 @@ func TestRedactText_URLUserinfo(t *testing.T) {
 	}
 }
 
+// A query parameter with a credential's name loses its value and keeps its
+// name. The rest of the URL reads as written, and a URL with nothing to mask
+// comes back byte for byte.
+func TestRedactText_URLQuery(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{"signature", "https://account.blob.test/backups?sv=2024-11-04&sp=rw&sig=example-signature", "https://account.blob.test/backups?sv=2024-11-04&sp=rw&sig=[REDACTED]"},
+		{"two credentials", "https://blobs.test/a?sig=example-signature&sp=r&sid=example-session", "https://blobs.test/a?sig=[REDACTED]&sp=r&sid=[REDACTED]"},
+		{"empty value", "https://blobs.test/a?sig=&sp=r&cookie=example-cookie", "https://blobs.test/a?sig=&sp=r&cookie=[REDACTED]"},
+		{"no value", "https://blobs.test/a?sig&sp=r", "https://blobs.test/a?sig&sp=r"},
+		{"value with an equals sign", "https://blobs.test/a?sig=ZXhhbXBsZQ==&sp=r", "https://blobs.test/a?sig=[REDACTED]&sp=r"},
+		{"escaped name", "https://blobs.test/a?s%69g=example-signature", "https://blobs.test/a?s%69g=[REDACTED]"},
+		{"name that does not unescape", "https://blobs.test/a?sig%zz=example-signature", "https://blobs.test/a?sig%zz=[REDACTED]"},
+		{"fragment", "https://blobs.test/a?sig=example-signature#part", "https://blobs.test/a?sig=[REDACTED]#part"},
+		{"in a sentence", "fetching https://blobs.test/a?sp=r&sig=example-signature: 403", "fetching https://blobs.test/a?sp=r&sig=[REDACTED] 403"},
+		{"does not parse", "https://blobs.test:port/a?sig=example-signature&sp=r", "https://blobs.test:port/a?sig=[REDACTED]&sp=r"},
+		{"userinfo too", "https://alice:example-password@blobs.test/a?sig=example-signature", "https://alice:[REDACTED]@blobs.test/a?sig=[REDACTED]"},
+		{"no scheme", "//blobs.test/a?session=example-session", "//blobs.test/a?session=[REDACTED]"},
+		{"already redacted", "https://blobs.test/a?sig=[REDACTED]&sp=r", "https://blobs.test/a?sig=[REDACTED]&sp=r"},
+		{"ordinary names", "https://api.test/items?page=2&design=blue&sv=2024-11-04&se=2027-01-01&sp=rw", "https://api.test/items?page=2&design=blue&sv=2024-11-04&se=2027-01-01&sp=rw"},
+		{"as written", "https://api.test/items?z=%7e&a=b+c&&=x&a=1#top", "https://api.test/items?z=%7e&a=b+c&&=x&a=1#top"},
+		{"a question mark in the fragment", "https://api.test/items#/route?sig=shown", "https://api.test/items#/route?sig=shown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Text(tt.input)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, Text(got))
+		})
+	}
+}
+
 // The patterns are an array, not a slice: a slice could be reassigned or
 // resliced at run time, changing what is redacted for every caller.
 func TestCredentialSetsAreArrays(t *testing.T) {

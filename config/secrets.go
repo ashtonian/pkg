@@ -315,9 +315,19 @@ func memberText(v any) string {
 // URLs keep their username, host and path when a password is present,
 // postgres://alice:[REDACTED]@db.internal/app; userinfo without one is
 // withheld whole, https://[REDACTED]@api.internal/. A URL without a scheme,
-// //alice:[REDACTED]@db.internal/app, is treated alike. Other text is
-// retained. This is a diagnostic filter, not a secret detector: keep
-// sensitive tags on fields whose values need protection regardless of shape.
+// //alice:[REDACTED]@db.internal/app, is treated alike.
+//
+// A URL's query keeps its parameters and loses the value of each one whose
+// name has a credential word among its words, the words that make a field
+// name a credential's and sig, session, sessionid, sid and cookie:
+// https://account.blob.internal/backups?sp=rw&sig=[REDACTED]. A name is
+// judged unescaped, an empty value stays empty, and nothing else in the URL
+// is re-encoded or reordered. In running text a URL ends at the next space
+// or quote, so punctuation straight after one is masked with its last value.
+//
+// Other text is retained. This is a diagnostic filter, not a secret
+// detector: keep sensitive tags on fields whose values need protection
+// regardless of shape.
 func RedactText(text string) string {
 	masked := redact.Text(text)
 	return masked

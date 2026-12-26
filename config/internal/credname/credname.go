@@ -1,4 +1,8 @@
-package schema
+// Package credname decides, by its name, whether a field, a map key or a URL's
+// query parameter holds a credential.
+//
+// It imports no other package of config.
+package credname
 
 import (
 	"iter"
@@ -24,6 +28,15 @@ var credentialWords = [...]string{ //nolint:gochecknoglobals // immutable table
 	"otp", "totp", "passcode", "pin", "license", "assertion",
 }
 
+// queryParamWords are the words that, with credentialWords, make a URL's query
+// parameter a credential's. They name ordinary settings in a field name
+// (cookie_name) and credentials in an HTTP message. httpx judges the URLs it
+// logs by the same words: tools/test_ci_credential_words.py holds the two
+// modules' tables to each other.
+var queryParamWords = [...]string{ //nolint:gochecknoglobals // immutable table
+	"sig", "session", "sessionid", "sid", "cookie",
+}
+
 // compoundSuffixMin is the shortest credential word an unsplit compound may
 // end with and still match. Below it, suffixes are ordinary words: monkey,
 // turkey.
@@ -36,12 +49,28 @@ const compoundSuffixMin = 5
 // spells (see caseWords). It allocates nothing: map keys are judged on every
 // diff and redacted print.
 func IsSensitiveName(name string) bool {
+	ok := hasCredentialWord(name, nil)
+	return ok
+}
+
+// IsSensitiveQueryParam reports whether name, a URL query parameter's name
+// unescaped, names a credential: whether one of its words, split as
+// IsSensitiveName splits them, is a credential word or one of
+// queryParamWords. It allocates nothing.
+func IsSensitiveQueryParam(name string) bool {
+	ok := hasCredentialWord(name, queryParamWords[:])
+	return ok
+}
+
+// hasCredentialWord reports whether one of name's words is one of
+// credentialWords or of more.
+func hasCredentialWord(name string, more []string) bool {
 	for run := range strings.FieldsFuncSeq(name, separatesWords) {
-		if credentialWord(run) {
+		if credentialWord(run, more) {
 			return true
 		}
 		for word := range caseWords(run) {
-			if credentialWord(word) {
+			if credentialWord(word, more) {
 				return true
 			}
 		}
@@ -54,20 +83,23 @@ func separatesWords(r rune) bool {
 	return ok
 }
 
-// credentialWord reports whether word, in any case, is a credential word or
-// its plural, or ends with one of compoundSuffixMin letters or more.
-func credentialWord(word string) bool {
+// credentialWord reports whether word, in any case, is one of credentialWords
+// or of more, or its plural, or ends with one of compoundSuffixMin letters or
+// more.
+func credentialWord(word string, more []string) bool {
 	singular, plural := word, false
 	n := len(word)
 	if n > 1 && (word[n-1] == 's' || word[n-1] == 'S') {
 		singular, plural = word[:n-1], true
 	}
-	for _, w := range credentialWords {
-		if strings.EqualFold(word, w) || plural && strings.EqualFold(singular, w) {
-			return true
-		}
-		if len(w) >= compoundSuffixMin && (hasSuffixFold(word, w) || plural && hasSuffixFold(singular, w)) {
-			return true
+	for _, words := range [...][]string{credentialWords[:], more} {
+		for _, w := range words {
+			if strings.EqualFold(word, w) || plural && strings.EqualFold(singular, w) {
+				return true
+			}
+			if len(w) >= compoundSuffixMin && (hasSuffixFold(word, w) || plural && hasSuffixFold(singular, w)) {
+				return true
+			}
 		}
 	}
 	return false

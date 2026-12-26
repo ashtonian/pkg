@@ -3,6 +3,7 @@ package schema
 import (
 	"reflect"
 
+	"github.com/ashtonian/pkg/config/internal/credname"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -46,6 +47,13 @@ func taggedSensitive(tag reflect.StructTag) bool {
 	v, ok := tag.Lookup("sensitive")
 	matched := ok && v != "false" || secret != "" && secret != "-"
 	return matched
+}
+
+// IsSensitiveName reports whether name, a Go field name or a map key, names a
+// credential, by the words of credname.IsSensitiveName.
+func IsSensitiveName(name string) bool {
+	ok := credname.IsSensitiveName(name)
+	return ok
 }
 
 // nameSensitive reports a field its name makes sensitive: one named like a

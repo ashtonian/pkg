@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/credname"
 )
 
 // ByteText is v's text redacted, and whether anything was, for a byte slice or
@@ -76,8 +78,15 @@ func Text(text string) string {
 }
 
 // redactURL is text, a URL with or without a scheme before its "//", without
-// its userinfo's credential.
+// the credentials its userinfo and its query hold.
 func redactURL(text string) string {
+	withoutUserinfo := redactUserinfo(text)
+	redacted := redactQuery(withoutUserinfo)
+	return redacted
+}
+
+// redactUserinfo is text, a URL, without its userinfo's credential.
+func redactUserinfo(text string) string {
 	u, err := url.Parse(text)
 	if err == nil {
 		if u.User == nil {
@@ -119,8 +128,57 @@ func redactURL(text string) string {
 	return text
 }
 
-// redactedUserinfo reports userinfo redactURL wrote: the marker alone, or an
-// escaped username and the marker as its password.
+// redactQuery is rawURL with the marker in place of the value of each query
+// parameter whose name is a credential's. The scan reads the text and needs no
+// parse, so a URL that does not parse is redacted alike. The marker is spliced
+// into the query as written: set through url.Values its brackets would be
+// percent-escaped and the other parameters re-encoded and sorted.
+//
+// In free text the URL runs to the next space or quote, so punctuation after
+// it is part of its last value and is masked with it.
+func redactQuery(rawURL string) string {
+	beforeFragment, fragment, hasFragment := strings.Cut(rawURL, "#")
+	beforeQuery, query, hasQuery := strings.Cut(beforeFragment, "?")
+	if !hasQuery {
+		return rawURL
+	}
+	params := strings.Split(query, "&")
+	masked := false
+	for i, param := range params {
+		name, value, hasValue := strings.Cut(param, "=")
+		if !hasValue || value == "" || value == Placeholder {
+			continue
+		}
+		if !sensitiveQueryParam(name) {
+			continue
+		}
+		params[i] = name + "=" + Placeholder
+		masked = true
+	}
+	if !masked {
+		return rawURL
+	}
+	redacted := beforeQuery + "?" + strings.Join(params, "&")
+	if hasFragment {
+		redacted += "#" + fragment
+	}
+	return redacted
+}
+
+// sensitiveQueryParam reports whether name, a query parameter's as the URL
+// writes it, is a credential's. It is judged unescaped, and as written when it
+// does not unescape.
+func sensitiveQueryParam(name string) bool {
+	unescaped, err := url.QueryUnescape(name)
+	if err != nil {
+		unescaped = name
+	}
+	ok := credname.IsSensitiveQueryParam(unescaped)
+	return ok
+}
+
+// redactedUserinfo reports userinfo redactUserinfo wrote: the marker alone, or
+// an escaped username and the marker as its password.
 func redactedUserinfo(userinfo string) bool {
 	if userinfo == Placeholder {
 		return true
@@ -142,10 +200,10 @@ const CyclePlaceholder = "[CYCLE]"
 // credential's for [Text]: text is not split into words, so the
 // patterns match anywhere in a key. A short credential word (pin, otp, sas,
 // salt) is left out: it lies inside ordinary ones, as pin does in mapping.
-// Field names and map keys are judged by whole words instead (see
-// credentialWords). This is a fixed-size array (not a slice) so it cannot be
-// appended to or reassigned — safe for concurrent reads without
-// synchronisation.
+// Field names, map keys and a URL's query parameters are judged by whole
+// words instead (see package credname). This is a fixed-size array (not a
+// slice) so it cannot be appended to or reassigned — safe for concurrent
+// reads without synchronisation.
 var sensitivePatterns = [...]string{ //nolint:gochecknoglobals // immutable table
 	"password", "secret", "token", "key", "credential",
 	"auth", "private", "apikey", "api_key", "dsn",
