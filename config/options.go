@@ -44,6 +44,7 @@ type options struct {
 	envPrefixes    []string // an schema.EnvPrefixList; empty: the environment is not read
 	environ        func() []string
 	files          []fileSource
+	maxFileBytes   int64             // the most a load reads of one config file
 	fileParsers    map[string]Parser // by lower-case name suffix; nil removes one
 	defaults       map[string]any
 	base           []providerSource
@@ -109,7 +110,7 @@ type postLoadHook struct {
 }
 
 func buildOptions(opts []Option) *options {
-	o := &options{}
+	o := &options{maxFileBytes: DefaultMaxFileBytes}
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -161,7 +162,7 @@ func (o *options) fileParser(path string) (p Parser, registered bool) {
 
 // requireFiles marks every configured file that loaded as required, so that
 // a file that loaded once cannot silently drop out of a reload.
-func (o *options) requireFiles(loaded fileDigests) {
+func (o *options) requireFiles(loaded loadedFiles) {
 	for i := range o.files {
 		_, ok := loaded[o.files[i].path]
 		if ok {
@@ -186,6 +187,18 @@ func (o *options) filePaths() []string {
 // Under a reloader, a file that loaded once is required from then on: a
 // reload that finds it gone fails and keeps the previous config rather than
 // quietly reverting its keys to lower-precedence values.
+//
+// A load reads at most [WithMaxFileBytes] of a file and fails with
+// [ErrFileRead] on one that holds more.
+//
+// The path may be other than a regular file, a pipe say. A load waits for
+// what writes it; one whose context ends first fails as any load its context
+// stops does, not with [ErrFileRead]. Its read is left behind, a goroutine
+// and a descriptor once the pipe is open, until a writer has opened the pipe
+// and closed it, and takes what that writer sends: a later load of the same
+// pipe can read part of the file or none. Such a path yields its bytes once:
+// a load keeps no digest of it ([Loaded.FileDigest]) and a reloader does not
+// watch it.
 func WithFile(path string) Option {
 	option := func(o *options) {
 		o.files = append(o.files, fileSource{path: path})

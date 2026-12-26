@@ -98,7 +98,7 @@ type Loaded[T any] struct {
 	ShadowedChanges []Shadow
 
 	loader *Loader[T]
-	files  fileDigests
+	files  loadedFiles
 	inputs map[string]sourceInputs
 }
 
@@ -129,10 +129,12 @@ func (l *Loaded[T]) Reload(ctx context.Context) (*Loaded[T], error) {
 }
 
 // FileDigest returns the SHA-256 of the bytes the load parsed from the config
-// file at path, one of [Loader.Files], and whether the load read that file.
-// Comparing it with the file now tells whether the file has changed since,
+// file at path, one of [Loader.Files], and whether the load holds one: it
+// read that file, and the path is a regular file. Any other path, a pipe
+// say, yields its bytes once, so the load keeps no digest of it. Comparing
+// the digest with the file now tells whether the file has changed since,
 // which a watch started after the load cannot.
 func (l *Loaded[T]) FileDigest(path string) ([sha256.Size]byte, bool) {
-	digest, read := l.files[path]
-	return digest, read
+	file := l.files[path]
+	return file.digest, file.regular
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -95,10 +94,6 @@ func Decode[T any](ctx context.Context, data map[string]any, opts ...Option) (*T
 	p, err := Load[T](ctx, append([]Option{WithBaseProvider(src, nil)}, opts...)...)
 	return p, err
 }
-
-// fileDigests maps each config file a load read to the SHA-256 of the exact
-// bytes it parsed.
-type fileDigests map[string][sha256.Size]byte
 
 // merger collects one load's sources into merged. Each source's tree is read
 // whole and its struct keys rewritten into the fields' own spelling
@@ -283,7 +278,7 @@ func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) error {
 // them, the shadowed inputs and every source's inputs.
 type loadResult[T any] struct {
 	cfg      *T
-	files    fileDigests
+	files    loadedFiles
 	origins  map[string]Origin
 	unknown  *UnknownKeysError
 	shadowed []Shadow
@@ -348,6 +343,11 @@ func load[T any](ctx context.Context, o *options, at *progress) (loadResult[T], 
 		return none, err
 	}
 	err = o.keyClaims.check()
+	if err != nil {
+		err = fmt.Errorf("loading config: %w", err)
+		return none, err
+	}
+	err = o.checkMaxFileBytes()
 	if err != nil {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
@@ -619,7 +619,7 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 // variables under its prefixes that it did not match and the empty ones,
 // which set nothing.
 type sourcesRead struct {
-	files        fileDigests
+	files        loadedFiles
 	env          schema.Env
 	unmatchedEnv []string
 	emptyEnv     []string
@@ -630,7 +630,7 @@ type sourcesRead struct {
 // override providers. Nothing merges until every source is read (see
 // mergeLayers).
 func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesRead, error) {
-	read := sourcesRead{files: fileDigests{}}
+	read := sourcesRead{files: loadedFiles{}}
 	var layers []*layer
 	for i, src := range o.base {
 		err := abandoned(ctx)
@@ -648,17 +648,20 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		if err != nil {
 			return nil, read, err
 		}
-		raw, err := os.ReadFile(f.path)
+		file, err := readConfigFile(ctx, f.path, o.maxFileBytes)
+		if err != nil {
+			return nil, read, err
+		}
 		switch {
-		case err == nil:
-		case !f.required && errors.Is(err, fs.ErrNotExist):
+		case file.err == nil:
+		case !f.required && errors.Is(file.err, fs.ErrNotExist):
 			continue // absence is the one failure an optional file is allowed
 		default:
-			err = fmt.Errorf("%w: %w", ErrFileRead, err)
+			err = fmt.Errorf("%w: %w", ErrFileRead, file.err)
 			return nil, read, err
 		}
 		parser, registered := o.fileParser(f.path)
-		data, parseErr := l.parse(ctx, f.path, parser, raw)
+		data, parseErr := l.parse(ctx, f.path, parser, file.data)
 		if parseErr != nil {
 			parseErr.Unregistered = !registered
 			err = fmt.Errorf("%w: %w", ErrFileParse, parseErr)
@@ -669,7 +672,11 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 			return nil, read, err
 		}
 		layers = append(layers, y)
-		read.files[f.path] = sha256.Sum256(raw)
+		loaded := loadedFile{regular: file.regular}
+		if file.regular {
+			loaded.digest = sha256.Sum256(file.data)
+		}
+		read.files[f.path] = loaded
 	}
 	stopped := abandoned(ctx)
 	if stopped != nil {

@@ -45,6 +45,17 @@ An optional file may be absent, but one that exists and cannot be read or parsed
 
 Keys match fields in any letter case, as decoding does, and each source's keys are respelled as the fields are before the merge — so precedence holds whatever case a source used. A source that spells one field two ways (`port` and `Port`) fails the load.
 
+## File size and pipes
+
+A load reads at most 16 MiB of one config file (`DefaultMaxFileBytes`). A file that holds more fails with `ErrFileRead` before any of it is parsed: `config file read: app.yaml holds more than 16777216 bytes, the most a load reads of one config file (see WithMaxFileBytes)`. `WithMaxFileBytes(n)` raises the bound; it cannot be removed, and an `n` below one fails the load with `ErrOption`.
+
+A config path need not be a regular file: `--config <(decrypt app.yaml.enc)` hands the program a pipe. A path that is not a regular file is read as its writer delivers it, and a load waits for a writer that has not started:
+
+- **The load's context bounds the wait.** A load whose context ends first fails as any load stopped by its context does, with `loading config abandoned: …` and not `ErrFileRead`. Give a load from a pipe a deadline.
+- **The read is left behind.** A load that stops waiting does not end its read. For every load that gave up, one goroutine stays until a writer has opened the pipe and closed it, with an OS thread while it waits for the pipe to open and a descriptor once it has. It can outlive the load and a reloader's `Stop`.
+- **A read left behind takes what the writer sends.** A later load of the same pipe shares the writer's bytes with it and can read part of the file or none, and a file that reads as empty loads without error. After a load from a pipe gives up, have a writer open and close the pipe, which ends the reads left behind, before loading from it again.
+- **A pipe is read once for each load and never watched.** Its bytes are gone once read, so a load keeps no digest of it (`Loaded.FileDigest` reports none) and a reloader's file watch does not open it or report it changed.
+
 ## Empty YAML values
 
 In a YAML file, a key with nothing after it sets nothing, at any depth, so commenting out the last line of a section leaves the section's defaults in force:
