@@ -31,7 +31,8 @@ var (
 	// WithUnknownKeys handler accepts it).
 	ErrValidation = cfgerr.ErrValidation
 	// ErrFileRead reports a config file that could not be read: a required
-	// file that is missing, or any file that exists but cannot be opened.
+	// file that is missing, or any file that exists but cannot be opened or
+	// holds more than [WithMaxFileBytes] allows.
 	ErrFileRead = errors.New("config file read")
 	// ErrFileParse reports a config file its parser (chosen by the file's
 	// suffix; see WithFileParser) rejects, as distinct from one that could
@@ -64,7 +65,8 @@ var (
 	// prefix twice or as specific as another applier's; an applier or
 	// success callback for another config type; a file watch with no file to
 	// watch; a reload timeout or retry wait it cannot keep; or a nil Loader.
-	// It fails construction, before the first load.
+	// It fails construction, before the first load. A load fails with it,
+	// before reading any source, for a [WithMaxFileBytes] below one.
 	ErrOption = errors.New("invalid configuration option")
 )
 

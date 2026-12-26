@@ -451,6 +451,57 @@ func TestLoad_RequiredFiles(t *testing.T) {
 	assert.Equal(t, "two", got.A, "a later file wins")
 }
 
+// A directory given as a config file fails as it did before files were read
+// through a bound: by its first read.
+func TestLoad_DirectoryGivenAsAFile(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Load[layered](t.Context(), WithFile(dir))
+	require.ErrorIs(t, err, ErrFileRead)
+	require.EqualError(t, err, "config file read: read "+dir+": is a directory")
+}
+
+// A load reads at most WithMaxFileBytes of a config file and fails with
+// ErrFileRead, before parsing, on one that holds more. The bound is raised,
+// never removed.
+func TestLoad_BoundsTheFileItReads(t *testing.T) {
+	const content = "port: 9001\n"
+	file := configtest.WriteYAML(t, content)
+	size := int64(len(content))
+
+	got, err := Load[configtest.PortConfig](t.Context(), WithFile(file), WithMaxFileBytes(size))
+	require.NoError(t, err, "a file of exactly the bound loads")
+	assert.Equal(t, 9001, got.Port)
+
+	_, err = Load[configtest.PortConfig](t.Context(), WithFile(file), WithMaxFileBytes(size-1))
+	require.ErrorIs(t, err, ErrFileRead)
+	want := fmt.Sprintf("config file read: %s holds more than %d bytes, the most a load reads of one config file (see WithMaxFileBytes)", file, size-1)
+	require.EqualError(t, err, want)
+
+	for _, n := range []int64{0, -1} {
+		_, err = Load[configtest.PortConfig](t.Context(), WithFile(file), WithMaxFileBytes(n))
+		require.ErrorIs(t, err, ErrOption)
+		want = fmt.Sprintf("loading config: invalid configuration option: WithMaxFileBytes(%d) is below one byte; the bound can be raised, not removed", n)
+		require.EqualError(t, err, want)
+	}
+}
+
+// Without the option the bound is DefaultMaxFileBytes, and the option raises
+// it.
+func TestLoad_DefaultFileBound(t *testing.T) {
+	// One key, then blanks past the default bound that cost nothing to parse.
+	file := filepath.Join(t.TempDir(), "app.kv")
+	configtest.WriteFile(t, file, "a=file\n"+strings.Repeat(" ", int(DefaultMaxFileBytes)))
+	parser := WithFileParser(".kv", kvParser{})
+
+	_, err := Load[layered](t.Context(), WithFile(file), parser)
+	require.ErrorIs(t, err, ErrFileRead)
+	require.ErrorContains(t, err, "holds more than 16777216 bytes")
+
+	got, err := Load[layered](t.Context(), WithFile(file), parser, WithMaxFileBytes(2*DefaultMaxFileBytes))
+	require.NoError(t, err)
+	assert.Equal(t, "file", got.A)
+}
+
 // Strict keys follow decoding exactly: keys inside slice elements and map
 // entries of structs are checked against the element; a map's own keys, a
 // weakly typed map-for-slice and input a decode hook consumes are not keys.
