@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -54,6 +55,33 @@ func TestCancellationStopsOwnedDescendants(t *testing.T) {
 	}
 	childState := processState(t, strconv.Itoa(child))
 	require.True(t, childState == "" || strings.HasPrefix(childState, "Z"), "child remains active: %s", childState)
+}
+
+func TestAnEndedContextStartsNothing(t *testing.T) {
+	supervisor, err := New()
+	require.NoError(t, err)
+	marker := filepath.Join(t.TempDir(), "started")
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelExpired := context.WithTimeout(t.Context(), 0)
+	defer cancelExpired()
+	tests := []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"cancelled", cancelled, context.Canceled},
+		{"expired", expired, context.DeadlineExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, runErr := supervisor.Run(tt.ctx, Command{Name: "touch", Args: []string{marker}})
+			require.ErrorIs(t, runErr, tt.want)
+			require.EqualError(t, runErr, "execute touch: "+tt.want.Error())
+			require.Zero(t, result)
+			require.NoFileExists(t, marker)
+		})
+	}
 }
 
 func TestOutputLimitAndFailure(t *testing.T) {

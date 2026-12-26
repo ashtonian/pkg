@@ -83,8 +83,9 @@ fmt.Println(string(result.Stdout))
 
 When the deadline passes or the caller's context is done, `Run` sends SIGTERM
 to the process group, waits up to the grace period, then kills it: `Run` can
-return as late as the timeout plus the grace period. A `Supervisor` is safe
-for concurrent use.
+return as late as the timeout plus the grace period. A context that is done
+before `Run` is called starts nothing: `Run` returns its error and an empty
+`Result`. A `Supervisor` is safe for concurrent use.
 
 ### Cap the output
 
@@ -135,7 +136,7 @@ if isExit {
 | `WithGrace` | `time.Duration` | `2s` | Wait after SIGTERM before SIGKILL, and for the pipes to close after exit; positive |
 | `WithMaxOutputBytes` | int | `1048576` | Cap on stdout and on stderr, each on its own; 1 byte to 64 MiB |
 
-`New` refuses values outside those ranges.
+`New` refuses a value outside those ranges, and its error names the first one.
 
 | `Command` field | Type | Default | Description |
 |---|---|---|---|
@@ -193,6 +194,7 @@ of the development loop.
 | `group_linux.go`, `group_darwin.go` | Waiting for the command to exit without reaping it (`waitid` with `WNOWAIT`, kqueue `NOTE_EXIT`), and what a group kill's error means |
 | `supervise_other.go` | `ErrUnsupportedPlatform` elsewhere |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
+| `run_test.go` | The options `New` refuses |
 | `run_integration_test.go` | Real processes: cancellation, descendants, overflow, exit status and error identities |
 
 ## License
