@@ -118,8 +118,8 @@ if err != nil {
 
 ### Handle failures
 
-A failed call returns no partial result. Branch on these classes; any other
-failure from `op` reads as an access error without `op`'s diagnostics:
+A failed call returns no partial result, and no error carries `op`'s
+diagnostics. Branch on these classes:
 
 ```go
 _, err = client.List(context.Background(), "example-vault")
@@ -130,11 +130,18 @@ case errors.Is(err, context.DeadlineExceeded):
 	fmt.Println("raise Policy.ListTimeout, or unlock op sooner")
 case errors.Is(err, process.ErrUnsupportedPlatform):
 	fmt.Println("run on Linux or macOS")
-case err != nil:
+case errors.Is(err, onepassword.ErrNotRunnable):
+	fmt.Println("install op, or correct WithExecutable")
+case errors.Is(err, onepassword.ErrExit):
 	fmt.Println("check op sign-in and vault access")
+case err != nil:
+	fmt.Println("list the vault:", err)
 }
 ```
 
+`ErrNotRunnable` names the executable and also matches the reason:
+`exec.ErrNotFound`, `fs.ErrNotExist` or `fs.ErrPermission`. `ErrExit` is an
+`*ExitError`, whose `ExitCode` is `op`'s, or -1 when a signal ended it.
 `context.Canceled` reports the caller's cancellation. Malformed, duplicate,
 incomplete or changed observations fail with their own message.
 
@@ -188,7 +195,10 @@ It must:
 - stop and reap every process the command started before it returns;
 - cap each captured stream at no less than `MaxNativeBytes`, and report an
   overflow with an error matching `process.ErrOutputLimit`;
-- return an error, never output, for a command that failed.
+- return an error, never output, for a command that failed. The failure is
+  classed only when that error matches `*exec.ExitError` for a command that ran,
+  or `exec.ErrNotFound`, `fs.ErrNotExist` or `fs.ErrPermission`, with a zero
+  `Result.PID`, for one that could not be started.
 
 ## Operations
 
@@ -199,9 +209,12 @@ calls.
 
 When a call fails:
 
-- **Access error:** run `op whoami` and `op vault list` as the same user and
-  environment. The library never signs in, retries or reads an access failure
-  as an empty vault.
+- **`ErrNotRunnable`:** `op` is not installed, not in this process's `PATH`, or
+  not executable by its user. Run the executable the error names with `--version`,
+  as the same user and environment.
+- **`ErrExit`:** `op` ran and refused. Run `op whoami` and `op vault list` as the
+  same user and environment. The library never signs in, retries or reads an
+  access failure as an empty vault.
 - **`process.ErrOutputLimit`:** the vault or item is larger than
   `MaxNativeBytes`; raise it, or split the selection.
 - **`context.DeadlineExceeded`:** `op` waited for an unlock longer than
@@ -243,6 +256,7 @@ of the development loop.
 | File | Responsibility |
 |---|---|
 | `client.go` | `Client`, options, `Runner`, the `op` protocols for `List`, `Get` and `Read`, and sanitised failures |
+| `errors.go` | `ErrNotRunnable`, `ErrExit` and `ExitError` |
 | `runner.go` | `NewRunner`, the process supervisor sized from a `Policy` |
 | `policy.go` | `Policy`, its config tags, defaults and validation |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
