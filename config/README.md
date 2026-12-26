@@ -231,4 +231,4 @@ The packages under `internal/` and the files of the root form layers. A row uses
 
 ## License
 
-[MIT](../LICENSE).
+[MIT](LICENSE).
