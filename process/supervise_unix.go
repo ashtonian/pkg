@@ -21,6 +21,11 @@ import (
 // group ID, and a signal cannot reach a group that reused the ID.
 func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	var result Result
+	err := ctx.Err()
+	if err != nil {
+		err = fmt.Errorf("execute %s: %w", command.Name, err)
+		return result, err
+	}
 	deadline, cancelDeadline := context.WithTimeout(ctx, s.timeout)
 	defer cancelDeadline()
 	// work also ends when a stream overflows; only deadline's error is the
@@ -63,6 +68,9 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	input.Go(func() { inputErr = feed(pipes.stdin, command.Input) })
 
 	outcome := s.supervise(work, cmd.Process, exited, outputClosed)
+	// Read once, here: a deadline that passes during the cleanup below did not
+	// end the command.
+	endedErr := deadline.Err()
 	killErr := signalGroup(result.PID, syscall.SIGKILL)
 	cutErr := pipes.cut()
 	<-outputClosed
@@ -78,7 +86,7 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 		outputErr = ErrOutputLimit
 	}
 	cleanupErr := errors.Join(outcome.err, killErr, cutErr, childCloseErr, stdout.err, stderr.err, inputErr)
-	err = errors.Join(waitErr, deadline.Err(), lingerErr, outputErr, cleanupErr)
+	err = errors.Join(waitErr, endedErr, lingerErr, outputErr, cleanupErr)
 	if err != nil {
 		err = fmt.Errorf("execute %s: %w", command.Name, err)
 		return result, err

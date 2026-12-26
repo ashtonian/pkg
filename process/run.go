@@ -7,6 +7,7 @@ package process
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 )
@@ -78,14 +79,26 @@ func WithMaxOutputBytes(limit int) Option {
 	return option
 }
 
-// New validates the policy. Defaults are 30s execution, 2s cleanup and 1 MiB per stream.
+// maxOutputLimit is the most WithMaxOutputBytes accepts.
+const maxOutputLimit = 64 << 20
+
+// New validates the policy, naming the first option it refuses. Defaults are
+// 30s execution, 2s cleanup and 1 MiB per stream.
 func New(options ...Option) (*Supervisor, error) {
 	s := &Supervisor{timeout: 30 * time.Second, grace: 2 * time.Second, maxBytes: 1 << 20}
 	for _, option := range options {
 		option(s)
 	}
-	if s.timeout <= 0 || s.grace <= 0 || s.maxBytes <= 0 || s.maxBytes > 64<<20 {
-		err := errors.New("subprocess deadlines and capture limits must be positive and bounded")
+	if s.timeout <= 0 {
+		err := fmt.Errorf("process: timeout must be positive, got %s", s.timeout)
+		return nil, err
+	}
+	if s.grace <= 0 {
+		err := fmt.Errorf("process: grace must be positive, got %s", s.grace)
+		return nil, err
+	}
+	if s.maxBytes < 1 || s.maxBytes > maxOutputLimit {
+		err := fmt.Errorf("process: max output bytes must be between 1 and %d, got %d", maxOutputLimit, s.maxBytes)
 		return nil, err
 	}
 	return s, nil
@@ -97,7 +110,8 @@ func New(options ...Option) (*Supervisor, error) {
 // Its error matches:
 //   - *exec.ExitError when the command exits nonzero or by a signal;
 //   - ctx's error when ctx is done, and context.DeadlineExceeded when the
-//     supervisor's timeout passes;
+//     supervisor's timeout passes; a ctx that is done already starts nothing,
+//     and the Result is zero;
 //   - [ErrOutputLimit] when a stream exceeds the cap;
 //   - exec.ErrWaitDelay when the command exits but a process it started
 //     still holds its output after the grace period;
