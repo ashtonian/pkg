@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/ashtonian/pkg/onepassword"
 	"github.com/ashtonian/pkg/process"
@@ -16,7 +17,7 @@ func (fixtureRunner) Run(context.Context, process.Command) (process.Result, erro
 	return r, nil
 }
 
-// A fixture runner stands in for the native CLI, as in tests.
+// A fixture runner stands in for op, as in tests.
 func ExampleClient_List() {
 	client, err := onepassword.New(onepassword.WithRunner(fixtureRunner{}))
 	if err != nil {
@@ -61,17 +62,11 @@ func ExampleClient_List_errors() {
 	// Output: raise Policy.MaxNativeBytes
 }
 
-// Native use: size the process supervisor from the same policy the client
-// enforces, then read metadata, items and references. It needs an installed,
-// signed-in op CLI, so it is compiled but not run.
-func ExampleNewRunner() {
+// With no options, New runs the op in PATH with the default policy. This needs an
+// installed, signed-in op, so it is compiled but not run.
+func ExampleNew() {
 	ctx := context.Background()
-	policy := onepassword.DefaultPolicy()
-	runner, err := onepassword.NewRunner(policy)
-	if err != nil {
-		panic(err)
-	}
-	client, err := onepassword.New(onepassword.WithRunner(runner), onepassword.WithPolicy(policy))
+	client, err := onepassword.New()
 	if err != nil {
 		panic(err)
 	}
@@ -91,4 +86,41 @@ func ExampleNewRunner() {
 		panic(err)
 	}
 	_ = token // sensitive: never log it
+}
+
+// New checks its options and runs nothing, so a policy that is out of bounds
+// fails before op is needed.
+func ExampleWithPolicy() {
+	policy := onepassword.DefaultPolicy()
+	policy.ListTimeout = 10 * time.Minute
+	policy.BatchSize = 500
+	_, err := onepassword.New(onepassword.WithPolicy(policy))
+	fmt.Println(err)
+	// Output: onepassword: Policy.BatchSize must be between 1 and 128, got 500
+}
+
+// Give New a supervisor of its own only to set what the policy does not, such
+// as the grace period between SIGTERM and SIGKILL.
+func ExampleNewRunner() {
+	policy := onepassword.DefaultPolicy()
+	runner, err := onepassword.NewRunner(policy, process.WithGrace(5*time.Second))
+	if err != nil {
+		panic(err)
+	}
+	client, err := onepassword.New(onepassword.WithRunner(runner), onepassword.WithPolicy(policy))
+	if err != nil {
+		panic(err)
+	}
+	_ = client
+}
+
+// A printed field shows [REDACTED] in place of its value, which code reads from
+// Value.
+func ExampleField() {
+	field := onepassword.Field{ID: "token", Label: "deploy token", Value: "example-secret"}
+	fmt.Println(field)
+	fmt.Println(len(field.Value))
+	// Output:
+	// {token   <nil> deploy token [REDACTED]}
+	// 14
 }

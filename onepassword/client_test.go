@@ -30,17 +30,21 @@ func TestExactSelectedBatchCoverageAndWireFormats(t *testing.T) {
 	second := `{"id":"b","title":"second","version":2,"vault":{"id":"v"},"fields":[]}`
 	for _, tc := range []struct {
 		name, response string
-		invalid        bool
+		message        string
 	}{
-		{"array", "[" + first + "," + second + "]", false},
-		{"stream", first + "\n" + second + "\n", false},
-		{"missing", "[" + first + "]", true},
-		{"repeated", "[" + first + "," + first + "]", true},
-		{"unexpected", "[" + first + "," + strings.Replace(second, `"id":"b"`, `"id":"another"`, 1) + "]", true},
-		{"changed version", "[" + strings.Replace(first, `"version":3`, `"version":4`, 1) + "," + second + "]", true},
-		{"changed vault", "[" + strings.Replace(first, `"id":"v"`, `"id":"other"`, 1) + "," + second + "]", true},
-		{"extra stream", first + second + "{}", true},
-		{"truncated", "[" + first + "," + second, true},
+		{"array", "[" + first + "," + second + "]", ""},
+		{"stream", first + "\n" + second + "\n", ""},
+		{"empty", "", "the response is missing 2 of the 2 selected items in its batch"},
+		{"missing", "[" + first + "]", "the response is missing 1 of the 2 selected items in its batch"},
+		{"missing from a stream", first + "\n", "the response is missing 1 of the 2 selected items in its batch"},
+		{"repeated", "[" + first + "," + first + "]", "the response repeats an item"},
+		{"unexpected", "[" + first + "," + strings.Replace(second, `"id":"b"`, `"id":"another"`, 1) + "]", "the response has an item that was not selected"},
+		{"changed title", "[" + strings.Replace(first, `"title":"first"`, `"title":"renamed"`, 1) + "," + second + "]", "an item's title, vault or version is not the one it was listed with; list the vault again"},
+		{"changed version", "[" + strings.Replace(first, `"version":3`, `"version":4`, 1) + "," + second + "]", "an item's title, vault or version is not the one it was listed with; list the vault again"},
+		{"changed vault", "[" + strings.Replace(first, `"id":"v"`, `"id":"other"`, 1) + "," + second + "]", "an item's title, vault or version is not the one it was listed with; list the vault again"},
+		{"extra item", "[" + first + "," + second + "," + second + "]", "the response is incomplete or has more items than were selected"},
+		{"extra stream", first + second + "{}", "the response has data after the selected items"},
+		{"truncated", "[" + first + "," + second, "the response is incomplete or has more items than were selected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -59,8 +63,8 @@ func TestExactSelectedBatchCoverageAndWireFormats(t *testing.T) {
 			selected, err := client.List(t.Context(), "example")
 			require.NoError(t, err)
 			items, err := client.Get(t.Context(), "example", selected)
-			if tc.invalid {
-				require.Error(t, err)
+			if tc.message != "" {
+				require.EqualError(t, err, "onepassword: get items: "+tc.message)
 				require.Nil(t, items)
 				return
 			}
@@ -156,7 +160,7 @@ func TestSelectedBatchesShareTheCompleteObservationByteBudget(t *testing.T) {
 	require.NoError(t, err)
 	selected := []ItemMetadata{{ID: "a", Title: "a", Vault: Vault{ID: "v"}}, {ID: "b", Title: "b", Vault: Vault{ID: "v"}}}
 	items, err := client.Get(t.Context(), "example-vault", selected)
-	require.ErrorContains(t, err, "aggregate observation byte bound")
+	require.EqualError(t, err, "onepassword: get items: the responses take more than Policy.MaxNativeBytes (128) in total; raise it or select fewer items")
 	require.Nil(t, items)
 	require.Equal(t, 2, calls)
 }
@@ -185,7 +189,7 @@ func TestOutputLimitFailuresKeepTheirClass(t *testing.T) {
 			_, err = client.List(t.Context(), "example-vault")
 			require.ErrorIs(t, err, process.ErrOutputLimit)
 			require.NotErrorIs(t, err, context.Canceled)
-			require.Contains(t, err.Error(), "native vault metadata observation output exceeds its byte bound")
+			require.ErrorContains(t, err, "onepassword: list vault: op wrote more than Policy.MaxNativeBytes (8) or the runner's own cap allows")
 		})
 	}
 }
@@ -195,7 +199,7 @@ func TestOutputLimitFailuresKeepTheirClass(t *testing.T) {
 func TestFailuresTellTheirCausesApart(t *testing.T) {
 	const canary = "credential-847192"
 	classes := []error{ErrNotRunnable, ErrExit, exec.ErrNotFound, fs.ErrNotExist, fs.ErrPermission, process.ErrOutputLimit, process.ErrUnsupportedPlatform, context.Canceled, context.DeadlineExceeded}
-	const access = "failed; verify op authentication and vault access"
+	const access = "; verify op authentication and vault access"
 	exited := &exec.ExitError{Stderr: []byte(canary)}
 	tests := []struct {
 		name    string
@@ -207,14 +211,14 @@ func TestFailuresTellTheirCausesApart(t *testing.T) {
 		{"name not in PATH", 0, exec.ErrNotFound, []error{ErrNotRunnable, exec.ErrNotFound}, "op could not be started: /opt/op: " + exec.ErrNotFound.Error()},
 		{"no such file", 0, syscall.ENOENT, []error{ErrNotRunnable, fs.ErrNotExist}, "op could not be started: /opt/op: file does not exist"},
 		{"not executable", 0, syscall.EACCES, []error{ErrNotRunnable, fs.ErrPermission}, "op could not be started: /opt/op: permission denied"},
-		{"exit", 7, exited, []error{ErrExit}, access + ": op was ended by a signal"},
-		{"exit and a refused group signal", 7, errors.Join(exited, syscall.EPERM), []error{ErrExit}, access},
-		{"refused group signal", 7, syscall.EPERM, nil, access},
-		{"start failure of another kind", 0, syscall.ENOEXEC, nil, access},
-		{"output limit", 7, errors.Join(exited, process.ErrOutputLimit), []error{process.ErrOutputLimit}, "output exceeds its byte bound"},
-		{"cancelled", 7, errors.Join(exited, context.Canceled), []error{context.Canceled}, access},
-		{"deadline", 7, errors.Join(exited, context.DeadlineExceeded), []error{context.DeadlineExceeded}, access},
-		{"unsupported platform", 0, process.ErrUnsupportedPlatform, []error{process.ErrUnsupportedPlatform}, access},
+		{"exit", 7, exited, []error{ErrExit}, "op was ended by a signal" + access},
+		{"exit and a refused group signal", 7, errors.Join(exited, syscall.EPERM), []error{ErrExit}, "op was ended by a signal" + access},
+		{"refused group signal", 7, syscall.EPERM, nil, "op failed" + access},
+		{"start failure of another kind", 0, syscall.ENOEXEC, nil, "op failed" + access},
+		{"output limit", 7, errors.Join(exited, process.ErrOutputLimit), []error{process.ErrOutputLimit}, "op wrote more than Policy.MaxNativeBytes (16777216) or the runner's own cap allows"},
+		{"cancelled", 7, errors.Join(exited, context.Canceled), []error{context.Canceled}, "op did not finish: context canceled"},
+		{"deadline", 7, errors.Join(exited, context.DeadlineExceeded), []error{context.DeadlineExceeded}, "op did not finish: context deadline exceeded"},
+		{"unsupported platform", 0, process.ErrUnsupportedPlatform, []error{process.ErrUnsupportedPlatform}, "op did not run: " + process.ErrUnsupportedPlatform.Error()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -230,8 +234,10 @@ func TestFailuresTellTheirCausesApart(t *testing.T) {
 			require.Nil(t, items)
 			value, readErr := client.Read(t.Context(), "op://v/a/password")
 			require.Nil(t, value)
+			require.ErrorContains(t, listErr, "onepassword: list vault: "+tt.message)
+			require.ErrorContains(t, getErr, "onepassword: get items: "+tt.message)
+			require.ErrorContains(t, readErr, "onepassword: read reference: "+tt.message)
 			for _, callErr := range []error{listErr, getErr, readErr} {
-				require.ErrorContains(t, callErr, tt.message)
 				require.NotContains(t, callErr.Error(), canary)
 				var matched []error
 				for _, class := range classes {
@@ -247,11 +253,110 @@ func TestFailuresTellTheirCausesApart(t *testing.T) {
 	}
 }
 
-func TestNewRunnerRefusesAnInvalidPolicy(t *testing.T) {
+// Each mistake has a message of its own that names what to change.
+func TestConstructorsNameTheMistake(t *testing.T) {
+	with := func(change func(*Policy)) Policy {
+		policy := DefaultPolicy()
+		change(&policy)
+		return policy
+	}
+	for name, tc := range map[string]struct {
+		option  Option
+		message string
+	}{
+		"executable":       {WithExecutable(""), "onepassword: executable must not be empty (WithExecutable)"},
+		"account":          {WithAccount(" "), `onepassword: account " " is not a valid label (WithAccount)`},
+		"list timeout":     {WithPolicy(with(func(p *Policy) { p.ListTimeout = 0 })), "onepassword: Policy.ListTimeout must be positive, got 0s"},
+		"item timeout":     {WithPolicy(with(func(p *Policy) { p.ItemTimeout = -1 })), "onepassword: Policy.ItemTimeout must be positive, got -1ns"},
+		"max items":        {WithPolicy(with(func(p *Policy) { p.MaxItems = 100001 })), "onepassword: Policy.MaxItems must be between 1 and 100000, got 100001"},
+		"max fields":       {WithPolicy(with(func(p *Policy) { p.MaxFields = 10001 })), "onepassword: Policy.MaxFields must be between 1 and 10000, got 10001"},
+		"batch size":       {WithPolicy(with(func(p *Policy) { p.BatchSize = 129 })), "onepassword: Policy.BatchSize must be between 1 and 128, got 129"},
+		"max native bytes": {WithPolicy(with(func(p *Policy) { p.MaxNativeBytes = 64<<20 + 1 })), "onepassword: Policy.MaxNativeBytes must be between 1 and 67108864, got 67108865"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, err := New(tc.option)
+			require.EqualError(t, err, tc.message)
+			require.Nil(t, client)
+		})
+	}
+	_, err := NewRunner(with(func(p *Policy) { p.MaxNativeBytes = 0 }))
+	require.EqualError(t, err, "onepassword: Policy.MaxNativeBytes must be between 1 and 67108864, got 0")
+}
+
+// A refused call says what was wrong with its arguments or op's response, by
+// position and count: titles, IDs and references can be private.
+func TestRefusalsSayWhatWasWrong(t *testing.T) {
 	policy := DefaultPolicy()
-	policy.MaxNativeBytes = 0
-	_, err := NewRunner(policy)
-	require.Error(t, err)
+	policy.MaxItems = 2
+	policy.MaxFields = 1
+	const private = "private-847192"
+	item := func(id, vault string) ItemMetadata {
+		metadata := ItemMetadata{ID: id, Title: private, Vault: Vault{ID: vault}}
+		return metadata
+	}
+	list := func(c *Client) error {
+		_, err := c.List(t.Context(), private)
+		return err
+	}
+	get := func(selected ...ItemMetadata) func(*Client) error {
+		call := func(c *Client) error {
+			_, err := c.Get(t.Context(), private, selected)
+			return err
+		}
+		return call
+	}
+	read := func(reference string) func(*Client) error {
+		call := func(c *Client) error {
+			_, err := c.Read(t.Context(), reference)
+			return err
+		}
+		return call
+	}
+	const row = `{"id":"a","title":"private-847192","vault":{"id":"v"}`
+	for name, tc := range map[string]struct {
+		response string
+		call     func(*Client) error
+		message  string
+	}{
+		"list a blank vault": {"", func(c *Client) error {
+			_, err := c.List(t.Context(), " ")
+			return err
+		}, "list vault: " + errVault.Error()},
+		"get from a blank vault": {"", func(c *Client) error {
+			_, err := c.Get(t.Context(), "", nil)
+			return err
+		}, "get items: " + errVault.Error()},
+		"listed not an array":       {`{}`, list, "list vault: the response is not a JSON array of items"},
+		"listed another shape":      {`[1]`, list, "list vault: item 1 of the response is not complete JSON of the expected shape"},
+		"listed without a title":    {`[{"id":"a","vault":{"id":"v"}}]`, list, "list vault: item 1 of the response has no valid ID, title, vault ID or version"},
+		"listed twice":              {"[" + row + "}," + row + "}]", list, "list vault: item 2 of the response repeats an earlier item's ID"},
+		"listed from two vaults":    {"[" + row + `},{"id":"b","title":"b","vault":{"id":"w"}}]`, list, "list vault: item 2 of the response is in another vault than the items before it"},
+		"listed over the bound":     {"[" + row + `},{"id":"b","title":"b","vault":{"id":"v"}},{}]`, list, "list vault: the vault has more items than Policy.MaxItems (2)"},
+		"listed incomplete":         {"[" + row, list, "list vault: item 1 of the response is not complete JSON of the expected shape"},
+		"listed with trailing data": {"[" + row + "}]{}", list, "list vault: the response is incomplete or has trailing data"},
+		"selected over the bound":   {"", get(item("a", "v"), item("b", "v"), item("c", "v")), "get items: 3 items are selected, more than Policy.MaxItems (2)"},
+		"selected without an ID":    {"", get(item("a", "v"), item("", "v")), "get items: selected item 2 has no valid ID, title, vault ID or version"},
+		"selected twice":            {"", get(item("a", "v"), item("a", "v")), "get items: selected item 2 repeats an earlier item's ID"},
+		"selected from two vaults":  {"", get(item("a", "v"), item("b", "w")), "get items: selected item 2 is in another vault than the items before it"},
+		"got another shape":         {`[1]`, get(item("a", "v")), "get items: an item in the response is not complete JSON of the expected shape"},
+		"got fields over the bound": {row + `,"fields":[{},{}]}`, get(item("a", "v")), "get items: an item has more fields than Policy.MaxFields (1)"},
+		"got files of another type": {row + `,"files":{}}`, get(item("a", "v")), "get items: an item's files are not a JSON array"},
+		"got a section of another":  {row + `,"sections":[1]}`, get(item("a", "v")), "get items: one of an item's sections has an unexpected shape"},
+		"read a bare name":          {"", read(private), "read reference: the reference must start with op://, name a field and hold no control characters"},
+		"read an empty reference":   {"", read("op://"), "read reference: the reference must start with op://, name a field and hold no control characters"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := runnerFunc(func(context.Context, process.Command) (process.Result, error) {
+				result := process.Result{Stdout: []byte(tc.response)}
+				return result, nil
+			})
+			client, err := New(WithRunner(runner), WithPolicy(policy))
+			require.NoError(t, err)
+			callErr := tc.call(client)
+			require.EqualError(t, callErr, "onepassword: "+tc.message)
+			require.NotContains(t, callErr.Error(), private)
+		})
+	}
 }
 
 // Get accepts every item List returns: a title is compared, never passed to

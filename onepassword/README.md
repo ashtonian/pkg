@@ -10,9 +10,11 @@ items or single secrets without shelling out to `op` themselves.
 - **Get** selected items in batches, checked against the metadata you listed.
 - **Read** one `op://` secret reference, byte for byte.
 - **Bounded:** every call has a deadline and byte limits, and fails closed.
-- **Quiet:** errors never carry `op`'s diagnostics, which can contain secrets.
+- **Quiet:** errors never carry `op`'s diagnostics, which can contain secrets,
+  and a printed or logged item shows `[REDACTED]` in place of its values.
 
-Requires Go 1.27 or later, and Linux or macOS for native use. The module is
+Requires Go 1.27 or later. Reading a real vault also needs Linux or macOS, and
+the 1Password CLI, `op`, 2.30.0 or later, installed and signed in. The module is
 pre-1.0: a minor version may change its API.
 
 ## Install
@@ -60,28 +62,21 @@ example
 
 ### Run the real op CLI
 
-`NewRunner` returns a process supervisor sized from the same `Policy` the
-client enforces. The runner's own deadline and capture limit bound every call,
-so a supervisor from `process.New` with its defaults (30 s, 1 MiB per stream)
-would cut `List` short of the 3 m unlock allowance and refuse metadata larger
-than 1 MiB.
+Without a runner, `New` runs the `op` in `PATH` through a process supervisor
+sized from its policy:
 
 ```go
 ctx := context.Background()
-policy := onepassword.DefaultPolicy()
-runner, err := onepassword.NewRunner(policy)
-if err != nil {
-	panic(err)
-}
-client, err := onepassword.New(onepassword.WithRunner(runner), onepassword.WithPolicy(policy))
+client, err := onepassword.New()
 if err != nil {
 	panic(err)
 }
 ```
 
-`op` must be installed and signed in. `WithExecutable`, `WithAccount` and
+`WithPolicy` changes the bounds, and `WithExecutable`, `WithAccount` and
 `WithEnvironment` choose which `op`, which account and the environment it runs
-with.
+with. `New` checks these options and runs nothing: a missing or signed-out `op`
+shows on the first call.
 
 ### List, Get and Read
 
@@ -108,7 +103,9 @@ if err != nil {
 ```
 
 - `Get` passes `--reveal`: concealed fields come back in plaintext in
-  `Field.Value`. Field values and `Read`'s bytes are secrets; never log them.
+  `Field.Value`. Printing, logging or JSON-encoding a `Field`, or an `Item` that
+  holds it, shows `[REDACTED]` there; `Value` itself and `Read`'s bytes are the
+  secret, so never log them.
 - `MaxNativeBytes` bounds the total of one `Get` call's responses, not each
   batch. At the defaults, selecting all 10,000 items allowed leaves about
   1.6 KiB per item; raise the bound or split a large selection.
@@ -142,8 +139,9 @@ case err != nil:
 `ErrNotRunnable` names the executable and also matches the reason:
 `exec.ErrNotFound`, `fs.ErrNotExist` or `fs.ErrPermission`. `ErrExit` is an
 `*ExitError`, whose `ExitCode` is `op`'s, or -1 when a signal ended it.
-`context.Canceled` reports the caller's cancellation. Malformed, duplicate,
-incomplete or changed observations fail with their own message.
+`context.Canceled` reports the caller's cancellation. Any other message says what
+was wrong with the arguments or with `op`'s response, by position and count,
+never by title or value.
 
 ## Documentation
 
@@ -156,8 +154,8 @@ incomplete or changed observations fail with their own message.
 
 | Option or policy field | Type | Default | Description |
 |---|---|---|---|
-| `WithRunner` | `Runner` | required | Runs each `op` command; `New` refuses a client without one |
-| `WithExecutable` | string | `op` | The `op` executable; empty is invalid |
+| `WithRunner` | `Runner` | `NewRunner(policy)` | Runs each `op` command; nil keeps the default |
+| `WithExecutable` | string | `op` | A name looked up in `PATH`, or a path; empty is invalid |
 | `WithAccount` | string | empty | `op --account` value; empty keeps `op`'s own account choice |
 | `WithEnvironment` | `[]string` | nil | The child's whole environment, copied; nil inherits, an empty slice passes none |
 | `WithPolicy` | `Policy` | `DefaultPolicy()` | Replaces all the bounds below |
@@ -168,9 +166,12 @@ incomplete or changed observations fail with their own message.
 | `Policy.BatchSize` | int | `32` | Item IDs per `Get` batch; at most 128 |
 | `Policy.MaxNativeBytes` | int | `16777216` | Each stream `op` writes, `Get`'s batch input, a `Read` reference, and the total of one `Get` call's responses; at most 67108864 |
 
-The runner must allow at least the policy: a deadline of at least the longer
-of `ListTimeout` and `ItemTimeout`, and a per-stream cap of at least
-`MaxNativeBytes`. Otherwise its own values win. `NewRunner` sizes it so.
+A runner you pass must allow at least the policy: a deadline of at least the
+longer of `ListTimeout` and `ItemTimeout`, and a per-stream cap of at least
+`MaxNativeBytes`. Otherwise its own values win, and `New` cannot tell. A
+supervisor from `process.New` keeps defaults of its own (30 s, 1 MiB per stream);
+`NewRunner(policy, options...)` returns one sized from the policy, with options
+such as `process.WithGrace` applied.
 
 `Policy` carries `config`, `default`, `validate` and `desc` tags, so
 [pkg/config](../config/README.md) and Kong can load it as a section with the
@@ -227,6 +228,10 @@ When a call fails:
 
 - No value, value hash, raw `op` output or stderr is logged or persisted, and
   errors withhold `op`'s diagnostics, which can contain credentials.
+- `Field` redacts its value for `fmt`, `log/slog` and `encoding/json`. It cannot
+  for a `Field` held by value in an unexported struct field or printed with `%p`,
+  where `fmt` calls no method, nor for an encoder that reads the struct itself, as
+  YAML packages do.
 - Metadata and references can reveal private names; choose where you report
   them.
 - Authentication environment values stay in process memory; `op` owns its
@@ -238,8 +243,11 @@ When a call fails:
 
 - [`github.com/ashtonian/pkg/process`](../process/README.md) at runtime, and
   the Go standard library.
-- For native use, an installed and signed-in 1Password CLI with `item list`,
-  `item get -` and `read --no-newline`.
+- To read a real vault, an installed and signed-in 1Password CLI, 2.30.0 or
+  later. In that release `item get --reveal` came to cover every sensitive field,
+  where before it covered SSH private keys; the other arguments passed
+  (`item list`, `item get -`, `read --no-newline` and `--account`) are in it too.
+  The version is not checked at run time.
 - Tests use Testify and never reach a real vault.
 
 ## Build and test
@@ -257,10 +265,11 @@ of the development loop.
 |---|---|
 | `client.go` | `Client`, options, `Runner`, the `op` protocols for `List`, `Get` and `Read`, and sanitised failures |
 | `errors.go` | `ErrNotRunnable`, `ErrExit` and `ExitError` |
+| `field.go` | `Field`, and the methods that withhold its value when it is printed, logged or encoded |
 | `runner.go` | `NewRunner`, the process supervisor sized from a `Policy` |
 | `policy.go` | `Policy`, its config tags, defaults and validation |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
-| `client_test.go`, `client_integration_test.go` | Protocol, bounds and failure tests; integration through the real supervisor and an `op` shim |
+| `client_test.go`, `field_test.go`, `client_integration_test.go` | Protocol, bounds, failure and redaction tests; integration through the real supervisor and an `op` shim |
 
 ## License
 
