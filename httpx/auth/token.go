@@ -53,7 +53,7 @@ var ErrTokenSourceClosed = errors.New("httpx: token source is closed")
 // any other call returns the last failure.
 type RefreshingTokenSource struct {
 	mu                sync.Mutex
-	token             string
+	token             secret
 	expiry, refreshAt time.Time
 	rejected          bool // a refresh forced for the held token failed
 	holdOff           refreshHoldOff
@@ -152,7 +152,7 @@ func NewTokenSource(token string, expiry time.Time, refresh RefreshFunc, opts ..
 }
 
 func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
-	s.token, s.expiry = token, expiry
+	s.token, s.expiry = newSecret(token), expiry
 	s.rejected = false
 	s.refreshAt = expiry
 	if !expiry.IsZero() {
@@ -164,7 +164,9 @@ func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
 // usable reports whether the held token answers a call. One that expired, that
 // the origin rejected, or that a Refresh call replaces does not.
 func (s *RefreshingTokenSource) usable(stale string, force bool) bool {
-	if s.token == "" || s.rejected || s.replaces(stale, force) {
+	held := s.token.reveal()
+	unusable := held == "" || s.rejected || s.replaces(stale, force)
+	if unusable {
 		return false
 	}
 	usable := s.expiry.IsZero() || s.now().Before(s.expiry)
@@ -173,7 +175,8 @@ func (s *RefreshingTokenSource) usable(stale string, force bool) bool {
 
 // replaces reports whether the call is a Refresh of the held token.
 func (s *RefreshingTokenSource) replaces(stale string, force bool) bool {
-	replaces := force && s.token != "" && s.token == stale
+	held := s.token.reveal()
+	replaces := force && held != "" && held == stale
 	return replaces
 }
 
@@ -204,7 +207,8 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			s.mu.Unlock()
 			return "", time.Time{}, ErrTokenSourceClosed
 		}
-		if s.flight == nil && s.token == "" && s.deferAcquisition && !force {
+		held := s.token.reveal()
+		if s.flight == nil && held == "" && s.deferAcquisition && !force {
 			s.mu.Unlock()
 			return "", time.Time{}, nil
 		}
@@ -214,9 +218,9 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			current := s.expiry.IsZero() || now.Before(s.refreshAt)
 			holdingOff := now.Before(s.holdOff.until)
 			if usable && (current || holdingOff) {
-				token, expiry := s.token, s.expiry
+				expiry := s.expiry
 				s.mu.Unlock()
-				return token, expiry, nil
+				return held, expiry, nil
 			}
 			if holdingOff {
 				s.rejected = s.rejected || s.replaces(stale, force)
@@ -269,7 +273,7 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			}
 			s.mu.Lock()
 			usable := !s.closed && s.usable(stale, force)
-			token, expiry := s.token, s.expiry
+			token, expiry := s.token.reveal(), s.expiry
 			s.mu.Unlock()
 			if usable {
 				return token, expiry, nil
