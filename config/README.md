@@ -174,8 +174,9 @@ process, never with a configuration value in it; see
 ## Security
 
 Diagnostic printers, diffs and usage metadata withhold sensitive values.
-Field names and map keys with a credential word among their words (`APIKey`,
-`db_password`; not `Keyspace`) redact text-capable values; numeric counters,
+A field whose Go name, key, `alias` or `env` variable has a credential word
+among its words (`APIKey`, `db_password`; not `Keyspace`), and a map key that
+has one, redact text-capable values; numeric counters,
 booleans and durations keep ordinary diagnostics. Explicit `sensitive:"true"` and
 `secret` tags remain authoritative. `RedactText` also removes recognizable
 credential shapes from text and bytes while retaining non-secret context. `inspect.Tree` and `inspect.TreeFunc` expose raw values

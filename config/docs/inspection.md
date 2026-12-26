@@ -56,7 +56,8 @@ stored in the global metadata cache.
 `inspect.PrintRedacted(cfg)` writes a config as a table, JSON or YAML;
 `inspect.RedactedMapChecked(cfg)` returns text values keyed by path. Explicit
 `sensitive`/`secret` tags and sensitive parents protect their values.
-Field names and map keys with a credential word among their words — `APIKey`,
+A field with a credential word among the words of its Go name, its key, an
+`alias` or an `env` variable, and a map key with one — `APIKey`,
 `db_password`, but not `Keyspace` (see
 [credential names](schema.md)) — also redact text-capable
 types, including strings, bytes, maps, interfaces and text decoders. Numeric counters, booleans and

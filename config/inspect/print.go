@@ -140,7 +140,9 @@ type printEntry struct {
 // hold text and a name it sits under has a credential word among its words
 // (password, secret, token, key, ...; Keyspace has none):
 // the leaf field's name, the name of any map or slice containing it, or any
-// map key above it. A struct field's name does not cover the struct it holds
+// map key above it. A field's names are its Go name, its key, the former keys
+// its alias tag lists and the variables its env tag lists, and any one of
+// them counts. A struct field's name does not cover the struct it holds
 // — an Auth block's fields are judged by their own names — but a map key's
 // covers everything beneath it. Maps and slices, including dynamic ones held
 // in interfaces and nested to any depth, are expanded element by element, so
