@@ -94,7 +94,10 @@ type providerSource struct {
 	unknown       func(context.Context, []UnknownKey) error
 	provider      Provider
 	parser        Parser
-	entries       func(context.Context) (map[string]any, error)
+	// reads keeps provider, when its reads take no context, to one read at
+	// a time across loads. An entry source has none: its read takes one.
+	reads   *plainReads
+	entries func(context.Context) (map[string]any, error)
 }
 
 // postLoadHook is a [WithPostLoad] callback with its config type erased, so
@@ -339,7 +342,7 @@ func WithDefaults(defaults map[string]any) Option {
 // logged at Error through [WithLogger]'s logger. Source options such as
 // [WithInvalidEntries] apply only to this provider.
 func WithBaseProvider(p Provider, parser Parser, opts ...SourceOption) Option {
-	s := providerSource{provider: p, parser: parser}
+	s := providerSource{provider: p, parser: parser, reads: newPlainReads()}
 	for _, opt := range opts {
 		opt(&s)
 	}
@@ -355,7 +358,7 @@ func WithBaseProvider(p Provider, parser Parser, opts ...SourceOption) Option {
 // load in the order added, a later one winning on a shared key. parser,
 // [ContextProvider] and failures follow [WithBaseProvider].
 func WithOverrideProvider(p Provider, parser Parser, opts ...SourceOption) Option {
-	s := providerSource{provider: p, parser: parser}
+	s := providerSource{provider: p, parser: parser, reads: newPlainReads()}
 	for _, opt := range opts {
 		opt(&s)
 	}

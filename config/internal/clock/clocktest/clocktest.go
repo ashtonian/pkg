@@ -40,8 +40,8 @@ func (c *Clock) Now() time.Time {
 	return c.now
 }
 
-func (c *Clock) NewTimer(d time.Duration) clock.Timer {
-	p := c.add(d, 0)
+func (c *Clock) NewTimer(purpose clock.Purpose, d time.Duration) clock.Timer {
+	p := c.add(purpose, d, 0)
 	return p
 }
 
@@ -49,14 +49,14 @@ func (c *Clock) NewTicker(d time.Duration) clock.Ticker {
 	if d <= 0 {
 		panic("fakeClock: non-positive ticker interval")
 	}
-	p := c.add(d, d)
+	p := c.add("", d, d)
 	return p
 }
 
-func (c *Clock) add(d, period time.Duration) *timer {
+func (c *Clock) add(purpose clock.Purpose, d, period time.Duration) *timer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t := &timer{clock: c, c: make(chan time.Time, 1), period: period}
+	t := &timer{clock: c, c: make(chan time.Time, 1), purpose: purpose, period: period}
 	c.timers = append(c.timers, t)
 	t.armAt(c.now.Add(d))
 	return t
@@ -85,17 +85,22 @@ func (c *Clock) Advance(d time.Duration) {
 	c.notify()
 }
 
-// Debounce reports when the armed one-shot timer is due, if one is: a
-// Reloader's only one is the file watch's debounce.
-func (c *Clock) Debounce() (time.Time, bool) {
+// Due reports when the armed timer made for purpose is due, if one is.
+func (c *Clock) Due(purpose clock.Purpose) (time.Time, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, t := range c.timers {
-		if t.active && t.period == 0 {
+		if t.active && t.purpose == purpose {
 			return t.deadline, true
 		}
 	}
 	return time.Time{}, false
+}
+
+// Debounce reports when the file watch's debounce is due, if it is armed.
+func (c *Clock) Debounce() (time.Time, bool) {
+	due, armed := c.Due(clock.Debounce)
+	return due, armed
 }
 
 func (c *Clock) ResetCount() int {
@@ -177,6 +182,7 @@ func Receive[V any](t *testing.T, clk *Clock, ch <-chan V, what string) V {
 type timer struct {
 	clock    *Clock
 	c        chan time.Time
+	purpose  clock.Purpose // empty for a ticker
 	period   time.Duration // a ticker's interval; zero for a timer
 	deadline time.Time
 	active   bool

@@ -140,6 +140,7 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md), [Post-load hooks](docs/schema.md#post-load-hooks), [Decoding](docs/schema.md#decoding-and-unknown-keys) |
 | Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
 | Reload triggers | `reload.WithFileWatch` (500ms debounce at 0), `reload.WithWatchedFiles`, `reload.WithPollInterval`, `reload.WithSignal` | [Hot reload](docs/reloading.md) |
+| Reload deadline and retry | `reload.WithReloadTimeout` (30s), `reload.WithRetry` (1s doubling to 1m) | [Timeouts and retries](docs/reloading.md#timeouts-and-retries) |
 | Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Hot reload](docs/reloading.md), [Applying changes](docs/reloading.md#applying-changes), [Declared reload classes](docs/reloading.md#declared-reload-classes) |
 | Logging | `WithLogger` (a load logs nothing without it); the logger `reload.New` and `reload.NewFunc` require | [Observability](docs/reference.md#observability) |
 

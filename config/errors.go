@@ -63,7 +63,8 @@ var (
 	// applier with no name, Apply or prefix, registered twice, listing a
 	// prefix twice or as specific as another applier's; an applier or
 	// success callback for another config type; a file watch with no file to
-	// watch; or a nil Loader. It fails construction, before the first load.
+	// watch; a reload timeout or retry wait it cannot keep; or a nil Loader.
+	// It fails construction, before the first load.
 	ErrOption = errors.New("invalid configuration option")
 )
 
@@ -337,6 +338,7 @@ type Problem struct {
 // Problem kinds: the category sentinel an error wraps.
 const (
 	KindApply          = "apply"           // ErrApply
+	KindTimeout        = "timeout"         // reload.ErrTimeout
 	KindValidation     = "validation"      // ErrValidation
 	KindFileRead       = "file_read"       // ErrFileRead
 	KindFileParse      = "file_parse"      // ErrFileParse
@@ -354,8 +356,9 @@ const (
 
 // Diagnose returns err as a [Problem]: the category of the sentinel it wraps
 // and its message. A reload's error is categorized by what failed beneath
-// reload.ErrFailed, and a reload.ApplyError is KindApply whatever its causes
-// wrap. A nil error has no problem.
+// reload.ErrFailed, a reload.ApplyError is KindApply whatever its causes
+// wrap, and a reload.ErrTimeout is KindTimeout whichever source it names. A
+// nil error has no problem.
 func Diagnose(err error) *Problem {
 	if err == nil {
 		return nil
@@ -366,6 +369,7 @@ func Diagnose(err error) *Problem {
 		kind     string
 	}{
 		{cfgerr.ErrApply, KindApply},
+		{cfgerr.ErrTimeout, KindTimeout},
 		{ErrValidation, KindValidation},
 		{ErrFileParse, KindFileParse},
 		{ErrFileRead, KindFileRead},

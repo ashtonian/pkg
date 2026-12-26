@@ -62,6 +62,7 @@ What a reloader guarantees:
 
 - **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `reload.WithOnError` and `Stats().LastError`, which carries its category. A reload `Run` starts also logs its outcome; `Reload` returns its result and error and logs neither, so its caller reports them.
 - **No change is lost.** Reloads are serialized; an automatic trigger arriving during a reload waits and reads the sources again. Signal a change with `SourceChanged`, not by calling `Reload` from an event handler.
+- **A source that hangs or is down does not stop reloading.** A reload `Run` starts ends at a deadline and, when it failed for a reason that may pass, is tried again. See [timeouts and retries](#timeouts-and-retries).
 - **One moment, one snapshot.** The config, its generation (1 at boot, +1 per successful reload), accepted `UnknownKeys` report, `Shadowed` inputs and stats are published together. A clean publication clears the report; refused or canceled loads keep the prior one. An applier failure keeps the new publication and its report.
 - **A source that panics is a refused reload.** The config stays live, the error matches `config.ErrSource` (or `config.ErrSecretProvider`), and `config source panicked` logs the stack. See [any koanf provider](sources.md#any-koanf-provider).
 - **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.
@@ -160,6 +161,25 @@ level=WARN msg="config input changed beneath a higher-precedence source; the cha
 ```
 
 `reload.Result.Shadowed` lists the same entries, `Snapshot().Shadowed` every input a higher source outranks at any time, and a `WithShadowedInputs` handler can refuse a load that has any. On a 2am page where an edit "did not apply": read `Snapshot().Shadowed` from the status endpoint, find the key, and remove the variable or flag its `by` names (or set the value there). See [shadowed inputs](sources.md#shadowed-inputs).
+
+## Timeouts and retries
+
+A reload that `Run` starts has a deadline, and one that fails for a reason that may pass is tried again. A manual `Reload` has neither: it keeps its caller's context and returns its error.
+
+**The deadline.** `reload.WithReloadTimeout(d)` ends an automatic reload's context after `d`: 30 seconds unless set, and never with `0`. A reload it ends before a config is published has failed with `reload.ErrTimeout`, which matches `context.DeadlineExceeded` too. The previous config stays live, the attempt counts, and the error says where the load was:
+
+```txt
+level=ERROR msg="config reload failed" trigger=poll retry_in=1s error="config reload: config timeout after 30s: loading override provider 0: config source: context canceled"
+```
+
+- **It ends what honours a context:** an entries function, a `ContextProvider`, the secret populator, a post-load hook, a `reload.NewFunc` loader. Code that ignores its context still holds the reload, and every reload behind it.
+- **A provider whose `Read` takes no context is left behind.** The reload fails at the deadline and the read goes on alone. Until it returns, each reload fails at once with `reload.ErrTimeout` and does not call the provider again, and `Stop` does not wait for it.
+- **Appliers and `reload.WithOnSuccess` callbacks run under the same deadline,** after the config is published. A deadline that passes there leaves the config live: an applier it kept from being called reports `reload.ErrApply` and is called on the next reload.
+
+**The retry.** `reload.WithRetry(initial, longest)` waits `initial` after an automatic reload fails and then reloads again, with the trigger `retry`. The wait doubles after each further failure, up to `longest`: one second up to one minute unless set, and no retry with `(0, 0)`. A reload that succeeds, whatever started it, ends the retries.
+
+- **Retried:** a source or the secret populator failed (`ErrSource`, `ErrSecretProvider`), or the reload timed out.
+- **Not retried:** what only an edit fixes. A value that does not decode or validate, a file that cannot be read or parsed, a provider's bytes that do not parse, a post-load hook's error.
 
 ## A reload endpoint
 
