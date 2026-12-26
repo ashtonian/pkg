@@ -32,6 +32,20 @@ go get github.com/ashtonian/pkg/httpx/metrics/prometheus
 Build the hook once, on the registry the service scrapes, and give it to the
 client. The lines are the start of [`Example`](example_test.go).
 
+The package is named `prometheus`, as the client library it wraps is, and a
+caller needs both. Import the library under another name; the examples here use
+`prom`:
+
+```go
+"github.com/ashtonian/pkg/httpx"
+"github.com/ashtonian/pkg/httpx/metrics/prometheus"
+"github.com/ashtonian/pkg/httpx/origin"
+prom "github.com/prometheus/client_golang/prometheus"
+```
+
+`registry` is the `prom.Registerer` the service scrapes, here a
+`prom.NewRegistry()`:
+
 ```go
 hook, err := prometheus.New(registry, "billing")
 if err != nil {
@@ -47,9 +61,7 @@ if err != nil {
 defer client.CloseIdleConnections()
 ```
 
-`"billing"` is the value of the `client` label on every metric. The package
-is named `prometheus`; import the Prometheus client under another name, as
-the example does with `prom`.
+`"billing"` is the value of the `client` label on every metric.
 
 ## Usage
 

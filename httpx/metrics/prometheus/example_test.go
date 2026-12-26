@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
-
 	"github.com/ashtonian/pkg/httpx/metrics/prometheus"
 	"github.com/ashtonian/pkg/httpx/origin"
 	prom "github.com/prometheus/client_golang/prometheus"

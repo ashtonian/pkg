@@ -72,7 +72,9 @@ func ExampleSource() {
 			refreshFailures.Add(1)
 		}
 	})
-	source, err := httpxoauth2.Source(grantClient, cfg, saved, persist, countFailures)
+	source, err := httpxoauth2.Source(grantClient, cfg, saved,
+		httpxoauth2.WithOnRotate(persist),
+		httpxoauth2.WithTokenOptions(countFailures))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -202,7 +204,7 @@ func ExampleSource_revokedGrant() {
 	defer grantClient.CloseIdleConnections()
 	cfg := &xoauth2.Config{ClientID: "example-client", Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL + "/token"}}
 	saved := &xoauth2.Token{AccessToken: "access-1", RefreshToken: "refresh-1", Expiry: time.Now().Add(time.Hour)}
-	source, err := httpxoauth2.Source(grantClient, cfg, saved, nil)
+	source, err := httpxoauth2.Source(grantClient, cfg, saved)
 	if err != nil {
 		fmt.Println(err)
 		return

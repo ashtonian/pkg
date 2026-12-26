@@ -24,11 +24,35 @@ import (
 	xoauth2 "golang.org/x/oauth2"
 )
 
+// SourceOption configures [Source].
+type SourceOption func(*sourceConfig)
+
+type sourceConfig struct {
+	onRotate     func(context.Context, *xoauth2.Token) error
+	tokenOptions []auth.TokenOption
+}
+
+// WithOnRotate sets the callback that persists each new grant. It receives a
+// copy, and runs before the source returns the new access token. When it
+// returns an error the refresh fails with that error, and the source keeps the
+// new grant in memory. Without it, new grants are kept in memory only.
+func WithOnRotate(persist func(ctx context.Context, grant *xoauth2.Token) error) SourceOption {
+	option := func(c *sourceConfig) { c.onRotate = persist }
+	return option
+}
+
+// WithTokenOptions passes opts to the token source that [Source] returns, such
+// as [auth.WithOnRefresh]. Repeated options add.
+func WithTokenOptions(opts ...auth.TokenOption) SourceOption {
+	opts = slices.Clone(opts)
+	option := func(c *sourceConfig) { c.tokenOptions = append(c.tokenOptions, opts...) }
+	return option
+}
+
 // Source refreshes cfg's grant even when a 401 rejects a token before expiry.
 // It owns copies of cfg and tok. grantClient carries every token endpoint
-// request. onRotate runs before returning a new token; persistence failure is
-// returned, and the rotated token remains in memory.
-func Source(grantClient *http.Client, cfg *xoauth2.Config, tok *xoauth2.Token, onRotate func(context.Context, *xoauth2.Token) error, opts ...auth.TokenOption) (*auth.RefreshingTokenSource, error) {
+// request. A nil option is ignored.
+func Source(grantClient *http.Client, cfg *xoauth2.Config, tok *xoauth2.Token, opts ...SourceOption) (*auth.RefreshingTokenSource, error) {
 	if grantClient == nil {
 		err := fmt.Errorf("%w: oauth2 source requires a token endpoint client", httpx.ErrInvalidConfig)
 		return nil, err
@@ -36,6 +60,12 @@ func Source(grantClient *http.Client, cfg *xoauth2.Config, tok *xoauth2.Token, o
 	if cfg == nil || tok == nil || tok.RefreshToken == "" || !bearer(tok) {
 		err := fmt.Errorf("%w: oauth2 source requires config and bearer refresh token", httpx.ErrInvalidConfig)
 		return nil, err
+	}
+	var options sourceConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
 	}
 	// Config contains an internal synchronization cache and must not be copied
 	// after use; copy public configuration into a fresh value instead.
@@ -55,15 +85,15 @@ func Source(grantClient *http.Client, cfg *xoauth2.Config, tok *xoauth2.Token, o
 			return "", time.Time{}, err
 		}
 		current = *next
-		if onRotate != nil {
+		if options.onRotate != nil {
 			snapshot := current
-			err = onRotate(ctx, &snapshot)
+			err = options.onRotate(ctx, &snapshot)
 			if err != nil {
 				return current.AccessToken, current.Expiry, err
 			}
 		}
 		return current.AccessToken, current.Expiry, nil
-	}, opts...)
+	}, options.tokenOptions...)
 	return source, err
 }
 
