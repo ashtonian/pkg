@@ -11,8 +11,8 @@ two runs both think they went first.
   into place and the directory synced.
 - **Create once:** creation refuses an existing entry, and says so with
   `fs.ErrExist`.
-- **Bounded reads:** every read has a byte limit and refuses FIFOs and devices
-  without blocking.
+- **Bounded:** every read and write has a byte limit, and a read refuses FIFOs
+  and devices without blocking.
 - **Directory handles:** the `...At` functions work through an `os.Root`, so
   renaming or replacing the directory's path cannot redirect them.
 - **Lock file:** one holder at a time across processes on a host.
@@ -23,7 +23,7 @@ Requires Go 1.27 or later, on Linux or macOS, the platforms its writes and
 lock are tested on. On Windows, which syncs only a directory opened for
 writing, every write and `SyncRoot` return an error matching
 `errors.ErrUnsupported` before they create anything; outside Linux and macOS,
-so does `LockFile`. Reads, digests and validation make no platform-specific
+so do `LockFile` and `LockFileWait`. Reads, digests and validation make no platform-specific
 call. The module is pre-1.0: a minor version may change its API.
 
 ## Install
@@ -52,7 +52,7 @@ func main() {
     defer os.RemoveAll(directory)
     file := filepath.Join(directory, "receipt.json")
     ctx := context.Background()
-    err = state.CreateJSONBounded(ctx, file, 1024, map[string]string{"phase": "prepared"})
+    err = state.CreateJSON(ctx, file, 1024, map[string]string{"phase": "prepared"})
     if err != nil { panic(err) }
     var receipt map[string]string
     err = state.ReadJSONStrict(ctx, file, 1024, &receipt)
@@ -66,6 +66,25 @@ prepared
 ```
 
 ## Usage
+
+### Choose a function
+
+Every operation takes a path, or an `os.Root` and a leaf name, and a byte bound,
+`maxBytes`:
+
+| Operation | By path | In an `os.Root` |
+|---|---|---|
+| Read bytes | `ReadFile` | `ReadFileAt` |
+| Read JSON | `ReadJSON` | `ReadJSONAt` |
+| Read JSON, refusing unknown fields and trailing data | `ReadJSONStrict` | `ReadJSONStrictAt` |
+| Replace with JSON | `WriteJSON` | `WriteJSONAt` |
+| Replace with bytes | `WriteBytes` | `WriteBytesAt` |
+| Create once from JSON | `CreateJSON` | `CreateJSONAt` |
+| Create once from bytes | `CreateBytes` | `CreateBytesAt` |
+
+By path, a read follows symlinks, and a write creates missing parent directories
+with mode 0700 and replaces a symlink at the path instead of writing through it.
+In a root, a read refuses a symlink.
 
 ### Write through a directory handle
 
@@ -89,11 +108,7 @@ if err != nil {
 }
 ```
 
-The path-based functions (`ReadJSON`, `WriteJSON`, `CreateJSONBounded`)
-do the same from a path, follow symlinks when reading, and create missing
-parent directories with mode 0700 when writing. A write replaces a symlink at
-the path with the document; it does not write through it. Open nested
-directories with `root.OpenRoot`.
+Open nested directories with `root.OpenRoot`.
 
 ### Create once
 
@@ -131,10 +146,23 @@ _, err = state.LockFile(ctx, root, "controller.lock")
 fmt.Println(errors.Is(err, state.ErrLocked))
 ```
 
-The lock lasts until the returned file is closed or the process exits. Keep
-the file referenced for as long as you need the lock: if it becomes
-unreachable, the garbage collector closes it and releases the lock. The lock
-file is created with mode 0600, and a symlink in its place is refused.
+The lock lasts until the returned `Lock` is closed or the process exits. A `Lock`
+dropped without `Close` stays held, and commands the process starts do not
+inherit it. The lock file is created with mode 0600 and left in place, and a
+symlink in its place is refused.
+
+`LockFileWait` waits while another holder has the lock, until its context ends:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+defer cancel()
+_, err = state.LockFileWait(ctx, root, "controller.lock")
+fmt.Println(errors.Is(err, context.DeadlineExceeded))
+```
+
+It tries at once, then after 10 ms, doubling up to 250 ms, with each wait drawn
+at random from the upper half of its step. A released lock goes to whoever tries
+first: waiters have no order. For another schedule, loop over `LockFile`.
 
 ### Digest a document
 
@@ -169,14 +197,17 @@ format.
 
 | The error matches | When |
 |---|---|
-| `fs.ErrExist` | `CreateJSONBounded`, `CreateJSONAt` or `CreateBytesAt` found an entry with the name |
+| `fs.ErrExist` | A `Create...` function found an entry with the name |
 | `os.ErrNotExist` | A read found no file |
+| `ErrTooLarge` | A read found a file over `maxBytes`, or a write's document is over it; the write created nothing |
+| `ErrNotRegular` | A read or a lock found a directory, FIFO, device or socket, or a symlink where it follows none |
 | `ErrLocked` | `LockFile` found the lock held |
-| `errors.ErrUnsupported` | A write or `SyncRoot` on Windows, or `LockFile` outside Linux and macOS; nothing was created |
-| `context.Canceled`, `context.DeadlineExceeded` | The context ended first: a write published nothing, and a read returned nothing |
+| `errors.ErrUnsupported` | A write or `SyncRoot` on Windows, or `LockFile` or `LockFileWait` outside Linux and macOS; nothing was created |
+| `context.Canceled`, `context.DeadlineExceeded` | The context ended first: a write published nothing, a read returned nothing, and `LockFileWait` holds no lock |
 
-Size, name and format failures have their own messages. A read that fails
-returns nothing to use: discard `target`.
+A size, file type or decode error names the file as you gave it. A name or a
+bound that is not accepted has its own message. A read that fails returns nothing
+to use: discard `target`.
 
 ## Documentation
 
@@ -189,12 +220,9 @@ call takes its own bounds:
 
 | Parameter | Accepted |
 |---|---|
-| `maxBytes` | 1 byte to 128 MiB, the most a read accepts or a bounded write produces |
+| `maxBytes` | 1 byte to 128 MiB, the most a read accepts or a write produces |
 | `name` (`...At` functions) | One leaf name: no separator, `.` or `..` |
 | `file` (path functions) | A path ending in a file name |
-
-`WriteJSON` alone has no bound; use `WriteJSONBounded` for values sized from
-outside input.
 
 ## Operations
 
@@ -246,7 +274,8 @@ of the development loop.
 | `files.go` | JSON and byte reads and writes, exclusive creation, atomic publication |
 | `input.go` | Bounded regular-file reads |
 | `sync.go` | `SyncRoot`, directory durability, and the platform writes refuse |
-| `lock.go` | `LockFile` and `ErrLocked` |
+| `lock.go` | `LockFile`, `LockFileWait`, `Lock` and `ErrLocked` |
+| `errors.go` | `ErrTooLarge`, `ErrNotRegular`, and the checks on bounds and leaf names |
 | `platform_unix.go`, `platform_other.go` | What Linux and macOS give the package and other platforms do not: `flock(2)` and the non-blocking open flag |
 | `digest.go` | `JSONDigest` and `ValidSHA256` |
 | `example_test.go`, `example_unix_test.go` | The examples on pkg.go.dev and in this README |

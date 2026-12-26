@@ -15,7 +15,12 @@ func lockPlatform() error {
 	return err
 }
 
-func lockController(*os.File) error {
+func lockDescriptor(*os.File) (int, error) {
+	err := lockPlatform()
+	return 0, err
+}
+
+func unlock(int) error {
 	err := lockPlatform()
 	return err
 }
