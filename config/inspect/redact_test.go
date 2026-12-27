@@ -3,6 +3,7 @@ package inspect
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -195,4 +196,19 @@ func TestCredentialByteRepresentations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer abc", raw["data"])
 	assert.Len(t, raw["fixed"], 10)
+}
+
+// A usage row leaves a sensitive default out of its columns, and out of the
+// field it carries when the row is printed.
+func TestUsage_PrintedRowsWithholdASensitiveDefault(t *testing.T) {
+	type settings struct {
+		Password string `config:"password" default:"hunter2"`
+	}
+	rows, err := Usage[settings]("APP")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "hunter2", rows[0].Field.Tag.Get("default"))
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		assert.NotContains(t, fmt.Sprintf(verb, rows), "hunter2", verb)
+	}
 }

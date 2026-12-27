@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"path/filepath"
@@ -1470,4 +1472,50 @@ func TestReloadTags_RecursiveSectionsAreShared(t *testing.T) {
 			assert.Contains(t, err.Error(), "is shared by "+tt.shared+";")
 		})
 	}
+}
+
+type printedFields struct {
+	Password string            `config:"password" default:"hunter2"`
+	Endpoint string            `config:"endpoint" default:"https://app:hunter2@db.test/"`
+	Proxy    string            `config:"proxy" example:"https://app:hunter2@proxy.test/"`
+	Labels   map[string]string `config:"labels" default:"team=hunter2"`
+	Mode     string            `config:"mode" default:"ephemeral" flag:"mode"`
+}
+
+// What may not be printed of a default stays out of a field however it is
+// printed, and with it out of all that holds one.
+func TestField_PrintsWithoutAWithheldDefault(t *testing.T) {
+	changes, err := Diff(&printedFields{Password: "a", Mode: "a"}, &printedFields{Password: "b", Mode: "b"})
+	require.NoError(t, err)
+	require.Len(t, changes, 2)
+	fields := Fields[printedFields]()
+	require.Len(t, fields, 5)
+
+	secret := "hunter2"
+	hexSecret := hex.EncodeToString([]byte(secret))
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "%30v"} {
+		for name, value := range map[string]any{"changes": changes, "fields": fields, "field": &fields[0]} {
+			text := fmt.Sprintf(verb, value)
+			assert.NotContains(t, text, secret, "%s of %s", verb, name)
+			assert.NotContains(t, text, hexSecret, "%s of %s", verb, name)
+		}
+	}
+
+	var logs bytes.Buffer
+	slog.New(slog.NewTextHandler(&logs, nil)).Info("reloaded", slog.Any("changes", changes), slog.Any("fields", fields))
+	slog.New(slog.NewJSONHandler(&logs, nil)).Info("reloaded", slog.Any("changes", changes), slog.Any("fields", fields))
+	assert.Contains(t, logs.String(), "password")
+	assert.NotContains(t, logs.String(), secret)
+}
+
+// Code reads the tag as declared, and a field with nothing to withhold
+// prints with it.
+func TestField_KeepsItsTag(t *testing.T) {
+	fields := Fields[printedFields]()
+	require.Len(t, fields, 5)
+	password, mode := fields[0], fields[4]
+	assert.Equal(t, "hunter2", password.Tag.Get("default"))
+	assert.Equal(t, `{Path:password Tag:[REDACTED] Type:string Sensitive:true EnvRef:false Reload:restart Index:[0]}`, fmt.Sprintf("%+v", password))
+	assert.Equal(t, `{Path:mode Tag:config:"mode" default:"ephemeral" flag:"mode" Type:string Sensitive:false EnvRef:false Reload:restart Index:[4]}`, fmt.Sprintf("%+v", mode))
+	assert.Equal(t, `{Path: Tag: Type:<nil> Sensitive:false EnvRef:false Reload: Index:[]}`, fmt.Sprintf("%+v", Field{}))
 }
