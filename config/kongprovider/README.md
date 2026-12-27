@@ -20,8 +20,6 @@ go get github.com/ashtonian/pkg/config/kongprovider
 
 ## Quick start
 
-The structs on this page carry each key in two tags. This module is built against `config` v0.18.0, which reads `koanf`, as well as v0.19.0, which reads `config`. With `config` v0.19.0 or later, write `config` alone.
-
 ```go
 package main
 
@@ -37,8 +35,8 @@ import (
 
 // AppConfig is the schema: Kong makes --port and --log-level of it.
 type AppConfig struct {
-	Port     int    `koanf:"port" config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
-	LogLevel string `koanf:"log_level" config:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Port     int    `config:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP listen port"`
+	LogLevel string `config:"log_level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
 }
 
 type CLI struct {
@@ -68,7 +66,7 @@ $ APP_PORT=9000 app --log-level debug
 port 9000, log level debug
 
 $ app --port 0
-app: error: validating config: configuration validation failed: port(min=1)
+app: error: config validation: port(min=1)
 ```
 
 The file sets `log_level`, `APP_PORT` overrides the default, and the typed `--log-level` overrides both; `--port 0` fails the struct's own rule before the program runs. The program is [`examples/minimal`](examples/minimal/main.go). A CLI with no commands holds the config at its root; one with commands puts it in the command that uses it, as below.
@@ -263,7 +261,7 @@ A `Run` method or `kctx.Call` function takes the bound value as a parameter: `Ru
 | `no flag of command … writes a field of the config its ConfigBinding binds` | The command's `ConfigBinding` receiver, and what it binds. | Declare it on a pointer receiver and bind a field of that receiver: `Bind(&c.Config, …)`. |
 | `no type of the CLI … implements Configured` | `Commands` was passed, but no command declares `ConfigBinding`. | Add the method to each command that loads a config, or drop `Commands`. |
 | `instance "…" is not declared; the instances are …` | The instance the command line names, and the list `WithInstance`'s `instances` returns. | Correct the name, or add the instance to the declared list. |
-| Building this module fails with `undefined: config.ReloadOption` or another `config` name, or with `not enough arguments in call to reload.New` or another mismatch there | The versions of `config` and `config/kongprovider` in your `go.mod`. | `config` v0.18.0 needs `config/kongprovider` v0.9.0 or later, and `config` v0.19.0 needs v0.10.0 or later. Upgrade both together. |
+| Building this module fails with `undefined: config.ReloadOption` or another `config` name, or with `not enough arguments in call to reload.New` or another mismatch there | The versions of `config` and `config/kongprovider` in your `go.mod`. | `config` v0.18.0 takes `config/kongprovider` v0.9.0 or v0.10.0, and `config` v0.19.0 or later takes v0.10.0 or later. Upgrade both together. |
 | A sibling's variable is reported as unknown | Is the sibling wired by `Commands`, and do its prefixes match what the deployment sets? | A config wired by `Load` instead is not claimed; move it to `Commands`, or claim it with `config.WithVariablesOf` in the options. |
 
 The module logs nothing and exports no metrics. Pass the program's own logger as `config.WithLogger` among `opts`: loads log to it, and a reloading command's reload events do too. `Load` works without one; `LoadReloader` and `BindReloader` require it, and Parse fails with `config.ErrOption` when it is missing, since a reload that fails in the background has nowhere else to say so. For silence, pass `slog.New(slog.DiscardHandler)`.

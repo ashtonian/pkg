@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"reflect"
 	"slices"
 
@@ -121,7 +120,11 @@ func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 	reloadOpts = slices.Clone(reloadOpts)
 	load := func(ctx context.Context, kctx *kong.Context, loadOpts []config.Option) (*T, error) {
 		loader := config.NewLoader[T](loadOpts...)
-		r, err := newReloader(ctx, loader, reloadOpts)
+		logger := loader.Logger()
+		if logger == nil {
+			return nil, errNoLogger
+		}
+		r, err := reload.New(ctx, loader, logger, reloadOpts...)
 		if err != nil {
 			return nil, err
 		}
@@ -135,31 +138,6 @@ func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 }
 
 var errNoLogger = fmt.Errorf("%w: a reloading command has no logger for its reload events; add config.WithLogger to its options, with slog.New(slog.DiscardHandler) to log nothing", config.ErrOption)
-
-// newReloader builds the reloader over loader, its events going to loader's
-// logger.
-//
-// reload.New takes that logger as a parameter from config v0.19.0 on, and
-// reads it from the loader in v0.18.0. This module is built against both, the
-// release it requires and the working tree, until it requires v0.19.0; then
-// this calls reload.New alone.
-func newReloader[T any](ctx context.Context, loader *config.Loader[T], opts []reload.Option) (*reload.Reloader[T], error) {
-	logger := loader.Logger()
-	if logger == nil {
-		return nil, errNoLogger
-	}
-	switch construct := any(reload.New[T]).(type) {
-	case func(context.Context, *config.Loader[T], *slog.Logger, ...reload.Option) (*reload.Reloader[T], error):
-		r, err := construct(ctx, loader, logger, opts...)
-		return r, err
-	case func(context.Context, *config.Loader[T], ...reload.Option) (*reload.Reloader[T], error):
-		r, err := construct(ctx, loader, opts...)
-		return r, err
-	default:
-		err := fmt.Errorf("kongprovider does not support this version of config: reload.New is a %T", construct)
-		return nil, err
-	}
-}
 
 // wire is Load and LoadReloader for the binding they build: its help, the
 // check that the CLI writes into its config, and the hook that loads it

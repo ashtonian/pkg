@@ -2,8 +2,6 @@
 
 [kongprovider](../../README.md) · [config](../../../README.md) · [Guides](../../../README.md#guides)
 
-The structs carry each key in a `koanf` and a `config` tag, for the reason the [quick start](../../README.md#quick-start) gives.
-
 A binary that runs several services as subcommands gives each its own config type and its own prefixes above a shared one. Each command declares its config on its type, by implementing `Configured`, and `Commands` wires every one it finds in the CLI, so adding a command adds its `ConfigBinding` method and no entry at the root:
 
 ```go
@@ -21,8 +19,8 @@ import (
 
 // WorkerConfig is the worker's schema. Kong makes a flag of each field.
 type WorkerConfig struct {
-	DBHost  string `koanf:"db_host" config:"db_host" default:"localhost" desc:"Database host."`
-	Workers int    `koanf:"workers" config:"workers" default:"4" validate:"min=1" desc:"Concurrent jobs."`
+	DBHost  string `config:"db_host" default:"localhost" desc:"Database host."`
+	Workers int    `config:"workers" default:"4" validate:"min=1" desc:"Concurrent jobs."`
 }
 
 type WorkerCmd struct {
@@ -51,7 +49,7 @@ func (c *WorkerCmd) Run(cfg *WorkerConfig) error {
 
 // PublisherConfig is the publisher's schema, a type of its own.
 type PublisherConfig struct {
-	QueueURL string `koanf:"queue_url" config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
+	QueueURL string `config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
 }
 
 type PublisherCmd struct {
@@ -123,7 +121,7 @@ $ app publisher
 publishing to nats://queue:4222
 
 $ APP_DB_HSOT=db app worker --instance blue
-app: error: unmarshaling config: configuration validation failed: environment variables no field of main.WorkerConfig reads: APP_DB_HSOT (did you mean APP_DB_HOST?)
+app: error: config validation: environment variables no field of main.WorkerConfig reads: APP_DB_HSOT (did you mean APP_DB_HOST?)
 
 $ app worker --instance bleu
 app: error: kongprovider: instance "bleu" is not declared; the instances are blue, green

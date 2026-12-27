@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/alecthomas/kong v1.17.0
-	github.com/ashtonian/pkg/config v0.18.0
+	github.com/ashtonian/pkg/config v0.20.0
 	github.com/stretchr/testify v1.12.1
 )
 
