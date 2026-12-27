@@ -41,12 +41,18 @@ func UsageFlags[T any](k *kong.Kong, cfg *T) (inspect.PrintOption, error) {
 		err := errors.New("kongprovider: nil config")
 		return nil, err
 	}
-	fields, err := fieldsOfFlags(cfg, allFlags(k.Model.Node))
+	option, err := usageFlags(indexFlags(k.Model), cfg)
+	return option, err
+}
+
+// usageFlags is UsageFlags over the flags of index.
+func usageFlags[T any](index *flagIndex, cfg *T) (inspect.PrintOption, error) {
+	fields, err := fieldsOfFlags(cfg, index)
 	if err != nil {
 		return nil, err
 	}
 	if len(fields) == 0 {
-		err = errNoFlag(k.Model.Name)
+		err = errNoFlag(index.cli)
 		return nil, err
 	}
 	names := make(map[string]string, len(fields))

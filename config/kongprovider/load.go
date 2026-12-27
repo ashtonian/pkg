@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"reflect"
 	"slices"
 
@@ -121,7 +120,11 @@ func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 	reloadOpts = slices.Clone(reloadOpts)
 	load := func(ctx context.Context, kctx *kong.Context, loadOpts []config.Option) (*T, error) {
 		loader := config.NewLoader[T](loadOpts...)
-		r, err := newReloader(ctx, loader, reloadOpts)
+		logger := loader.Logger()
+		if logger == nil {
+			return nil, errNoLogger
+		}
+		r, err := reload.New(ctx, loader, logger, reloadOpts...)
 		if err != nil {
 			return nil, err
 		}
@@ -136,31 +139,6 @@ func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 
 var errNoLogger = fmt.Errorf("%w: a reloading command has no logger for its reload events; add config.WithLogger to its options, with slog.New(slog.DiscardHandler) to log nothing", config.ErrOption)
 
-// newReloader builds the reloader over loader, its events going to loader's
-// logger.
-//
-// reload.New takes that logger as a parameter from config v0.19.0 on, and
-// reads it from the loader in v0.18.0. This module is built against both, the
-// release it requires and the working tree, until it requires v0.19.0; then
-// this calls reload.New alone.
-func newReloader[T any](ctx context.Context, loader *config.Loader[T], opts []reload.Option) (*reload.Reloader[T], error) {
-	logger := loader.Logger()
-	if logger == nil {
-		return nil, errNoLogger
-	}
-	switch construct := any(reload.New[T]).(type) {
-	case func(context.Context, *config.Loader[T], *slog.Logger, ...reload.Option) (*reload.Reloader[T], error):
-		r, err := construct(ctx, loader, logger, opts...)
-		return r, err
-	case func(context.Context, *config.Loader[T], ...reload.Option) (*reload.Reloader[T], error):
-		r, err := construct(ctx, loader, opts...)
-		return r, err
-	default:
-		err := fmt.Errorf("kongprovider does not support this version of config: reload.New is a %T", construct)
-		return nil, err
-	}
-}
-
 // wire is Load and LoadReloader for the binding they build: its help, the
 // check that the CLI writes into its config, and the hook that loads it
 // during Parse.
@@ -170,22 +148,26 @@ func wire[T any](ctx context.Context, b *binding[T]) kong.Option {
 		if err != nil {
 			return err
 		}
+		// The flags that write into the config, found when Kong builds this
+		// parser and kept for its parses.
+		var fields map[*kong.Flag]config.Field
 		build := kong.PostBuild(func(k *kong.Kong) error {
-			described, err := b.describe(k)
+			described, err := b.describe(indexFlags(k.Model))
 			if err != nil {
 				return err
 			}
-			if described == 0 {
+			if len(described) == 0 {
 				err = errNoFlag(k.Model.Name)
 				return err
 			}
+			fields = described
 			return nil
 		})
 		hook := kong.WithBeforeApply(func(kctx *kong.Context, at *kong.Path) error {
-			if !lastElement(kctx, at) {
+			if !lastElement(kctx, at) || !selected(kctx.Path, fields) {
 				return nil
 			}
-			err := b.loadInto(ctx, kctx, nil, nil)
+			err := b.loadInto(ctx, kctx, fields, nil, nil)
 			return err
 		})
 		for _, o := range []kong.Option{build, hook} {
@@ -229,13 +211,14 @@ func newBinding[T any](cfg *T, envPrefixes []string, load loadFunc[T]) *binding[
 type binder interface {
 	// check reports a binding that cannot be wired, before Kong builds.
 	check() error
-	// describe describes the config's flags in the help of the CLI k built,
-	// and returns how many it described.
-	describe(k *kong.Kong) (int, error)
-	// loadInto loads the config when the parse selects it. shared supplies
-	// the options every binding of the set takes, and set is the set, whose
-	// other members' variables the load claims.
-	loadInto(ctx context.Context, kctx *kong.Context, shared func(*kong.Context) ([]config.Option, error), set []binder) error
+	// describe describes, in the CLI's help, the flags of index that write
+	// into the config, and returns them with their fields.
+	describe(index *flagIndex) (map[*kong.Flag]config.Field, error)
+	// loadInto loads the config for a parse that selected it: fields are the
+	// flags describe returned. shared supplies the options every binding of
+	// the set takes, and set is the set, whose other members' variables the
+	// load claims.
+	loadInto(ctx context.Context, kctx *kong.Context, fields map[*kong.Flag]config.Field, shared func(*kong.Context) ([]config.Option, error), set []binder) error
 	// claim claims, for another binding's load, every variable this
 	// binding's config reads under its prefixes and every declared
 	// instance's.
@@ -243,8 +226,8 @@ type binder interface {
 	// prefixes are the environment prefixes the help names.
 	prefixes() []string
 	// printUsage prints the config's reference, as inspect.PrintUsage does,
-	// with each key's flag in the CLI k built.
-	printUsage(k *kong.Kong, opts []inspect.PrintOption) error
+	// with each key's flag among those of index.
+	printUsage(index *flagIndex, opts []inspect.PrintOption) error
 }
 
 func (b *binding[T]) check() error {
@@ -260,13 +243,9 @@ func (b *binding[T]) check() error {
 	return nil
 }
 
-func (b *binding[T]) describe(k *kong.Kong) (int, error) {
-	fields, err := describeFlags(k, b.cfg, b.envPrefixes)
-	if err != nil {
-		return 0, err
-	}
-	described := len(fields)
-	return described, nil
+func (b *binding[T]) describe(index *flagIndex) (map[*kong.Flag]config.Field, error) {
+	fields, err := describeFlags(index, b.cfg, b.envPrefixes)
+	return fields, err
 }
 
 func (b *binding[T]) prefixes() []string {
@@ -274,8 +253,8 @@ func (b *binding[T]) prefixes() []string {
 	return prefixes
 }
 
-// loadInto loads T for the parse kctx records, when its command path holds
-// one of the config's flags, and leaves Kong to apply the loaded values.
+// loadInto loads T for the parse kctx records, whose command path holds one
+// of the config's flags, and leaves Kong to apply the loaded values.
 //
 // Kong's Parse runs Reset, Resolve, the BeforeApply hooks, Apply, Validate,
 // then AfterApply, and offers no hook between Apply and Validate; loading
@@ -283,14 +262,7 @@ func (b *binding[T]) prefixes() []string {
 // load runs here, and the parsed values of the config's flags are replaced
 // with the loaded ones: Kong's Apply then writes the loaded config, and its
 // validators see it.
-func (b *binding[T]) loadInto(ctx context.Context, kctx *kong.Context, shared func(*kong.Context) ([]config.Option, error), set []binder) error {
-	fields, err := fieldsOfFlags(b.cfg, allFlags(kctx.Model.Node))
-	if err != nil {
-		return err
-	}
-	if !selected(kctx.Path, fields) {
-		return nil
-	}
+func (b *binding[T]) loadInto(ctx context.Context, kctx *kong.Context, fields map[*kong.Flag]config.Field, shared func(*kong.Context) ([]config.Option, error), set []binder) error {
 	// Applying what Kong parsed now, which its Apply repeats, gives the
 	// options functions the CLI's own values and WithOverridesFromStruct the
 	// typed flags'.
@@ -326,7 +298,7 @@ func (b *binding[T]) loadInto(ctx context.Context, kctx *kong.Context, shared fu
 	}
 	loadOpts = append(loadOpts,
 		config.WithEnvPrefixes(env.prefixes...),
-		WithOverridesFromStruct(kctx, b.cfg),
+		typedOverrides(kctx.Path, fields),
 	)
 	loaded, err := b.load(ctx, kctx, loadOpts)
 	if err != nil {

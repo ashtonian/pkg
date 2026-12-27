@@ -244,8 +244,8 @@ func (b *binding[T]) claim(kctx *kong.Context) (config.Option, error) {
 	return claim, nil
 }
 
-func (b *binding[T]) printUsage(k *kong.Kong, opts []inspect.PrintOption) error {
-	flags, err := UsageFlags(k, b.cfg)
+func (b *binding[T]) printUsage(index *flagIndex, opts []inspect.PrintOption) error {
+	flags, err := usageFlags(index, b.cfg)
 	if err != nil {
 		return err
 	}
@@ -309,7 +309,8 @@ func (b *binding[T]) printUsage(k *kong.Kong, opts []inspect.PrintOption) error 
 // Commands wires.
 func Commands(ctx context.Context, opts func(*kong.Context) ([]config.Option, error)) kong.Option {
 	optionFunc := kong.OptionFunc(func(k *kong.Kong) error {
-		var wired []binder
+		// What Kong's build of this parser wired, kept for its parses.
+		var wired wiring
 		build := kong.PostBuild(func(k *kong.Kong) error {
 			commands, err := CommandConfigs(k)
 			if err != nil {
@@ -320,16 +321,16 @@ func Commands(ctx context.Context, opts func(*kong.Context) ([]config.Option, er
 				return err
 			}
 			for _, c := range commands {
-				described, describeErr := c.binder.describe(k)
+				fields, describeErr := c.binder.describe(c.flags)
 				if describeErr != nil {
 					err = fmt.Errorf("%s: %w", c.name(k), describeErr)
 					return err
 				}
-				if described == 0 {
+				if len(fields) == 0 {
 					err = fmt.Errorf("kongprovider: no flag of %s writes a field of the config its ConfigBinding binds; bind a field of a pointer receiver", c.name(k))
 					return err
 				}
-				wired = append(wired, c.binder)
+				wired.add(c.binder, fields)
 			}
 			return nil
 		})
@@ -337,8 +338,8 @@ func Commands(ctx context.Context, opts func(*kong.Context) ([]config.Option, er
 			if !lastElement(kctx, at) {
 				return nil
 			}
-			for _, b := range wired {
-				err := b.loadInto(ctx, kctx, opts, wired)
+			for _, position := range wired.selected(kctx.Path) {
+				err := wired.binders[position].loadInto(ctx, kctx, wired.fields[position], opts, wired.binders)
 				if err != nil {
 					return err
 				}
@@ -356,6 +357,50 @@ func Commands(ctx context.Context, opts func(*kong.Context) ([]config.Option, er
 	return optionFunc
 }
 
+// wiring is the configs Commands wired for one parser, in the order it
+// loads them.
+type wiring struct {
+	binders []binder
+	// fields is, for each binder, the flags that write into its config.
+	fields []map[*kong.Flag]config.Field
+	// writes is the positions of the binders whose config a flag writes
+	// into, so a parse finds its configs from the flags on its path alone.
+	writes map[*kong.Flag][]int
+}
+
+func (w *wiring) add(b binder, fields map[*kong.Flag]config.Field) {
+	if w.writes == nil {
+		w.writes = map[*kong.Flag][]int{}
+	}
+	position := len(w.binders)
+	w.binders = append(w.binders, b)
+	w.fields = append(w.fields, fields)
+	for fl := range fields {
+		w.writes[fl] = append(w.writes[fl], position)
+	}
+}
+
+// selected returns the positions of the configs a node on path — the
+// application, a command, an argument — holds a flag of, ascending.
+func (w *wiring) selected(path []*kong.Path) []int {
+	var positions []int
+	for _, el := range path {
+		n := el.Node()
+		if n == nil {
+			continue
+		}
+		for _, fl := range n.Flags {
+			for _, position := range w.writes[fl] {
+				if !slices.Contains(positions, position) {
+					positions = append(positions, position)
+				}
+			}
+		}
+	}
+	slices.Sort(positions)
+	return positions
+}
+
 // CommandConfig is the config one command of a CLI declares by implementing
 // [Configured].
 type CommandConfig struct {
@@ -368,7 +413,8 @@ type CommandConfig struct {
 	EnvPrefixes []string
 
 	binder binder
-	k      *kong.Kong
+	// flags is every flag of the CLI the command belongs to.
+	flags *flagIndex
 }
 
 // PrintUsage prints the command's config reference as inspect.PrintUsage
@@ -376,7 +422,7 @@ type CommandConfig struct {
 // [UsageFlags]. opts are inspect.PrintUsage's: the format, the writer, more
 // columns.
 func (c CommandConfig) PrintUsage(opts ...inspect.PrintOption) error {
-	err := c.binder.printUsage(c.k, opts)
+	err := c.binder.printUsage(c.flags, opts)
 	return err
 }
 
@@ -410,13 +456,14 @@ func CommandConfigs(k *kong.Kong) ([]CommandConfig, error) {
 		err := errors.New("kongprovider: nil Kong parser")
 		return nil, err
 	}
+	flags := indexFlags(k.Model)
 	var commands []CommandConfig
 	var walk func(n *kong.Node) error
 	walk = func(n *kong.Node) error {
 		configured, ok := configuredBy(n)
 		if ok {
 			binding := configured.ConfigBinding()
-			c := CommandConfig{Command: commandPath(n), k: k, binder: binding.binder}
+			c := CommandConfig{Command: commandPath(n), flags: flags, binder: binding.binder}
 			if c.binder == nil {
 				err := fmt.Errorf("kongprovider: %s returned an empty Binding; make it with Bind or BindReloader", c.name(k))
 				return err

@@ -2,8 +2,6 @@
 
 [kongprovider](../../README.md) · [config](../../../README.md) · [Guides](../../../README.md#guides)
 
-The structs carry each key in a `koanf` and a `config` tag, for the reason the [quick start](../../README.md#quick-start) gives.
-
 `LoadReloader` builds a `reload.Reloader[T]` from the same sources and binds it for `Run`. The command owns its lifecycle — `Arm`, `go r.Run(ctx)` joined before it returns, and `Stop` under a shutdown deadline — and reads `r.Config()` wherever it needs a value that can change. The struct the command embeds holds a copy of the reloader's first snapshot: the startup config, which is what a key that waits for a restart holds for the life of the process, and what this listener's address is read from. The copy shares no storage with the published config — every map, slice and pointer it reaches, the fields an unexported embedded section promotes included, is its own — so changing it never changes `r.Config()`.
 
 ```go
@@ -30,9 +28,9 @@ import (
 // AppConfig: the listener's settings take effect at start, the greeting on
 // every request.
 type AppConfig struct {
-	Addr            string        `koanf:"addr" config:"addr" default:":8080" desc:"Listen address"`
-	ShutdownTimeout time.Duration `koanf:"shutdown_timeout" config:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
-	Greeting        string        `koanf:"greeting" config:"greeting" default:"hello" validate:"required" desc:"What GET / answers"`
+	Addr            string        `config:"addr" default:":8080" desc:"Listen address"`
+	ShutdownTimeout time.Duration `config:"shutdown_timeout" default:"15s" validate:"min=1ms" desc:"Drain deadline on SIGTERM"`
+	Greeting        string        `config:"greeting" default:"hello" validate:"required" desc:"What GET / answers"`
 }
 
 type ServeCmd struct {
@@ -109,7 +107,7 @@ func main() {
 The program is [`examples/reload`](main.go); run it with `cd examples/reload && go run .`, then edit `config.yaml` or send `SIGHUP`. A reload the config refuses keeps the last valid greeting, and the reloader logs it through the logger `config.WithLogger` gives it, in the program's JSON stream (time omitted):
 
 ```txt
-{"level":"ERROR","msg":"config reload failed","trigger":"file_change","path":"/srv/app/config.yaml","error":"configuration reload failed: validating config: configuration validation failed: greeting(required)"}
+{"level":"ERROR","msg":"config reload failed","trigger":"file_change","path":"/srv/app/config.yaml","error":"config reload: config validation: greeting(required)"}
 ```
 
 - **The reloader, not the config, is bound.** No `*AppConfig` is bound for `Run`: a reloading command asks for the reloader, so it cannot mistake the startup copy for the live config.

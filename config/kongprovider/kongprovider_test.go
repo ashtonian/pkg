@@ -55,8 +55,8 @@ func TestNew_NestedKeyUnflattens(t *testing.T) {
 
 	type cfg struct {
 		Listeners struct {
-			TCP int `koanf:"tcp" config:"tcp" default:"1883"`
-		} `koanf:"listeners" config:"listeners"`
+			TCP int `config:"tcp" default:"1883"`
+		} `config:"listeners"`
 	}
 	got, err := config.Load[cfg](context.Background(), WithOverrides(parseTestCLI(t, []string{"--port", "2000"}), map[string]string{"port": "listeners.tcp"}))
 	require.NoError(t, err)
@@ -83,11 +83,11 @@ func TestWithOverrides_PerCommandMapping(t *testing.T) {
 	}
 	type appCfg struct {
 		Server struct {
-			Port int `koanf:"port" config:"port" default:"8080"`
-		} `koanf:"server" config:"server"`
+			Port int `config:"port" default:"8080"`
+		} `config:"server"`
 		Admin struct {
-			Port int `koanf:"port" config:"port" default:"9090"`
-		} `koanf:"admin" config:"admin"`
+			Port int `config:"port" default:"9090"`
+		} `config:"admin"`
 	}
 	for _, tt := range []struct {
 		args              []string
@@ -169,17 +169,17 @@ func TestNew_DoesNotForwardUntypedValues(t *testing.T) {
 // --- WithOverridesFromStruct and HelpFromConfig: flags of the config struct ---
 
 type embeddedDB struct {
-	Host     string `koanf:"host" config:"host" default:"localhost" desc:"Database host"`
-	Password string `koanf:"password" config:"password" default:"dev-pass" kong:"-"`
+	Host     string `config:"host" default:"localhost" desc:"Database host"`
+	Password string `config:"password" default:"dev-pass" kong:"-"`
 }
 
 type embeddedCfg struct {
-	Port     int               `koanf:"port" config:"port" default:"8080" short:"p" desc:"HTTP listen port"`
-	APIKey   string            `koanf:"api_key" config:"api_key" default:"k-123"`
-	Metrics  bool              `koanf:"metrics" config:"metrics" default:"true" negatable:""`
-	Tags     []string          `koanf:"tags" config:"tags" default:"web"`
-	DB       embeddedDB        `koanf:"db" config:"db" embed:"" prefix:"db-"`
-	Features map[string]string `koanf:"features" config:"features" kong:"-"`
+	Port     int               `config:"port" default:"8080" short:"p" desc:"HTTP listen port"`
+	APIKey   string            `config:"api_key" default:"k-123"`
+	Metrics  bool              `config:"metrics" default:"true" negatable:""`
+	Tags     []string          `config:"tags" default:"web"`
+	DB       embeddedDB        `config:"db" embed:"" prefix:"db-"`
+	Features map[string]string `config:"features" kong:"-"`
 }
 
 type embeddingCLI struct {
@@ -249,15 +249,15 @@ func TestWithOverridesFromStruct_ProvenanceNamesTheFlag(t *testing.T) {
 	mapped := parseTestCLI(t, []string{"--host", "h"})
 	snap2, err := config.LoadSnapshot[struct {
 		Server struct {
-			Host string `koanf:"host" config:"host"`
-		} `koanf:"server" config:"server"`
+			Host string `config:"host"`
+		} `config:"server"`
 	}](context.Background(), WithOverrides(mapped, map[string]string{"host": "server.host"}), config.WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, flag("--host"), snap2.Provenance["server.host"])
 }
 
 type mergeFlagsCfg struct {
-	Labels map[string]string `koanf:"labels" config:"labels"`
+	Labels map[string]string `config:"labels"`
 }
 
 // A flag that sets a whole map hands on Kong's typed map, which replaces a
@@ -338,7 +338,7 @@ func TestWithOverridesFromStruct_CopiesTypedValues(t *testing.T) {
 // to what it points at after the option is built does not reach the load.
 func TestWithOverridesFromStruct_CopiesThroughPointers(t *testing.T) {
 	type cfg struct {
-		Port *int `koanf:"port" config:"port" name:"port"`
+		Port *int `config:"port" name:"port"`
 	}
 	var cli struct {
 		Config cfg `embed:""`
@@ -388,8 +388,8 @@ func TestHelpFromConfig_DescribesConfigFlags(t *testing.T) {
 // the field's env tag lists. Without a prefix it names none.
 func TestHelpFromConfig_NamesEveryPrefix(t *testing.T) {
 	type cfg struct {
-		Port int    `koanf:"port" config:"port" env:"PORT" desc:"HTTP listen port"`
-		Host string `koanf:"host" config:"host"`
+		Port int    `config:"port" env:"PORT" desc:"HTTP listen port"`
+		Host string `config:"host"`
 	}
 	help := func(prefixes ...string) map[string]string {
 		var cli cfg
@@ -411,8 +411,8 @@ func TestHelpFromConfig_NamesEveryPrefix(t *testing.T) {
 // nor the placeholder.
 func TestHelpFromConfig_WithholdsACompositeDefault(t *testing.T) {
 	type cfg struct {
-		Level    string            `koanf:"level" config:"level" desc:"Log level"`
-		Settings map[string]string `koanf:"settings" config:"settings" default:"password=FAKE_SECRET_VALUE"`
+		Level    string            `config:"level" desc:"Log level"`
+		Settings map[string]string `config:"settings" default:"password=FAKE_SECRET_VALUE"`
 	}
 	var cli cfg
 	parser, err := kong.New(&cli, HelpFromConfig(&cli, "APP"))
@@ -424,10 +424,10 @@ func TestHelpFromConfig_WithholdsACompositeDefault(t *testing.T) {
 }
 
 type dollarCfg struct {
-	Price  string `koanf:"price" config:"price" desc:"Charge per ${unit}, $$ escaped"`
-	Prompt string `koanf:"prompt" config:"prompt"`
-	Home   string `koanf:"home" config:"home" default:"/home"`
-	Budget int    `koanf:"budget" config:"budget" default:"10" help:"Budget (${default})"`
+	Price  string `config:"price" desc:"Charge per ${unit}, $$ escaped"`
+	Prompt string `config:"prompt"`
+	Home   string `config:"home" default:"/home"`
+	Budget int    `config:"budget" default:"10" help:"Budget (${default})"`
 }
 
 func (c *dollarCfg) SetDefaults() {
@@ -456,8 +456,8 @@ func TestHelpFromConfig_KeepsDollarSignsAsWritten(t *testing.T) {
 
 func TestConfigAdaptersRejectInvalidSchemaWithoutMatchingFlags(t *testing.T) {
 	type cfg struct {
-		Port  int `koanf:"port" config:"port"`
-		Other int `koanf:"PORT" config:"PORT"`
+		Port  int `config:"port"`
+		Other int `config:"PORT"`
 	}
 	var c cfg
 	var cli struct{ File string }
@@ -474,11 +474,11 @@ func TestConfigAdaptersRejectInvalidSchemaWithoutMatchingFlags(t *testing.T) {
 
 func TestConfigAdaptersRejectAmbiguousAddresses(t *testing.T) {
 	type section struct {
-		Port int `koanf:"port" config:"port"`
+		Port int `config:"port"`
 	}
 	type settings struct {
-		Primary   *section `koanf:"primary" config:"primary" embed:"" prefix:"primary-"`
-		Secondary *section `koanf:"secondary" config:"secondary" embed:"" prefix:"secondary-"`
+		Primary   *section `config:"primary" embed:"" prefix:"primary-"`
+		Secondary *section `config:"secondary" embed:"" prefix:"secondary-"`
 	}
 	var cli settings
 	// Kong allocates embedded pointers while building; alias them afterward.
@@ -507,16 +507,17 @@ func (*deferredDecode) UnmarshalText([]byte) error {
 
 func TestConfigAdaptersDoNotDecodeMetadata(t *testing.T) {
 	type settings struct {
-		Port   int            `koanf:"port" config:"port"`
-		Hidden deferredDecode `koanf:"hidden" config:"hidden" default:"value" kong:"-"`
+		Port   int            `config:"port"`
+		Hidden deferredDecode `config:"hidden" default:"value" kong:"-"`
 	}
 	var cli settings
 	parser, err := kong.New(&cli, HelpFromConfig(&cli, "APP"))
 	require.NoError(t, err)
 	ctx, err := parser.Parse([]string{"--port", "8080"})
 	require.NoError(t, err)
-	values, _, err := typedValues(ctx, &cli)
+	fields, err := writtenFields(ctx.Model, &cli)
 	require.NoError(t, err)
+	values, _ := typedValues(ctx.Path, fields)
 	assert.Equal(t, map[string]any{"port": 8080}, values)
 	_, err = config.Load[settings](context.Background(), WithOverridesFromStruct(ctx, &cli))
 	require.Error(t, err, "loading must still decode defaults")

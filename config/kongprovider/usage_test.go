@@ -13,17 +13,17 @@ import (
 )
 
 type usageDB struct {
-	Host     string `koanf:"host" config:"host" default:"localhost" desc:"Database host"`
-	Password string `koanf:"password" config:"password" kong:"-" desc:"Database password"`
+	Host     string `config:"host" default:"localhost" desc:"Database host"`
+	Password string `config:"password" kong:"-" desc:"Database password"`
 }
 
 type usageConfig struct {
-	Port    int               `koanf:"port" config:"port" default:"8080" short:"p" desc:"Listen port"`
-	Metrics bool              `koanf:"metrics" config:"metrics" default:"true" negatable:"" desc:"Serve metrics"`
-	Verbose bool              `koanf:"verbose" config:"verbose" negatable:"quiet" desc:"Log more"`
-	Debug   bool              `koanf:"debug" config:"debug" hidden:"" desc:"Debug endpoints"`
-	Labels  map[string]string `koanf:"labels" config:"labels" kong:"-" desc:"Labels"`
-	DB      usageDB           `koanf:"db" config:"db" embed:"" prefix:"db-"`
+	Port    int               `config:"port" default:"8080" short:"p" desc:"Listen port"`
+	Metrics bool              `config:"metrics" default:"true" negatable:"" desc:"Serve metrics"`
+	Verbose bool              `config:"verbose" negatable:"quiet" desc:"Log more"`
+	Debug   bool              `config:"debug" hidden:"" desc:"Debug endpoints"`
+	Labels  map[string]string `config:"labels" kong:"-" desc:"Labels"`
+	DB      usageDB           `config:"db" embed:"" prefix:"db-"`
 }
 
 type usageCLI struct {
@@ -76,7 +76,7 @@ func TestUsageFlags_NamesMatchKongHelp(t *testing.T) {
 	parser, err := kong.New(&cli, kong.Writers(&help, &help), kong.Exit(func(int) {}))
 	require.NoError(t, err)
 	_, _ = parser.Parse([]string{"serve", "--help"})
-	fields, err := fieldsOfFlags(&cli.Serve.App, allFlags(parser.Model.Node))
+	fields, err := fieldsOfFlags(&cli.Serve.App, indexFlags(parser.Model))
 	require.NoError(t, err)
 	for fl := range fields {
 		if !fl.Hidden {

@@ -26,8 +26,8 @@ func discardLogs() config.Option {
 }
 
 type DBSection struct {
-	Host     string `koanf:"host" config:"host" default:"localhost" desc:"Database host"`
-	Password string `koanf:"password" config:"password" kong:"-"`
+	Host     string `config:"host" default:"localhost" desc:"Database host"`
+	Password string `config:"password" kong:"-"`
 }
 
 // Validate is a section's rule. The config package does not call it — only
@@ -41,12 +41,12 @@ func (d *DBSection) Validate() error {
 }
 
 type ServeConfig struct {
-	Port    int            `koanf:"port" config:"port" default:"8080" short:"p" aliases:"listen-port" desc:"HTTP listen port"`
-	Metrics bool           `koanf:"metrics" config:"metrics" default:"true" negatable:""`
-	Level   string         `koanf:"level" config:"level" default:"info"`
-	Tags    []string       `koanf:"tags" config:"tags"`
-	DB      DBSection      `koanf:"db" config:"db" embed:"" prefix:"db-"`
-	Limits  map[string]int `koanf:"limits" config:"limits" kong:"-"`
+	Port    int            `config:"port" default:"8080" short:"p" aliases:"listen-port" desc:"HTTP listen port"`
+	Metrics bool           `config:"metrics" default:"true" negatable:""`
+	Level   string         `config:"level" default:"info"`
+	Tags    []string       `config:"tags"`
+	DB      DBSection      `config:"db" embed:"" prefix:"db-"`
+	Limits  map[string]int `config:"limits" kong:"-"`
 }
 
 // Validate is the cross-field rule of the issue: it refuses the config that
@@ -71,8 +71,8 @@ func (c *serveCmd) Run(cfg *ServeConfig) error {
 }
 
 type AdminConfig struct {
-	Listen string `koanf:"listen" config:"listen" default:":9090" desc:"Admin listen address"`
-	Token  string `koanf:"token" config:"token" validate:"required" kong:"-"`
+	Listen string `config:"listen" default:":9090" desc:"Admin listen address"`
+	Token  string `config:"token" validate:"required" kong:"-"`
 }
 
 type adminCmd struct {
@@ -278,7 +278,7 @@ func TestLoad_KongValidatesThePostLoadValue(t *testing.T) {
 }
 
 type normalized struct {
-	Level string `koanf:"level" config:"level" default:"info"`
+	Level string `config:"level" default:"info"`
 }
 
 func (n *normalized) Validate() error {
@@ -294,11 +294,11 @@ func (n *normalized) Validate() error {
 // write through that allocation, which the load keeps.
 func TestLoad_PointerSectionKeepsKongsAllocation(t *testing.T) {
 	type section struct {
-		Host string `koanf:"host" config:"host" default:"localhost"`
-		Port int    `koanf:"port" config:"port" kong:"-"`
+		Host string `config:"host" default:"localhost"`
+		Port int    `config:"port" kong:"-"`
 	}
 	type withPointer struct {
-		DB *section `koanf:"db" config:"db" embed:"" prefix:"db-"`
+		DB *section `config:"db" embed:"" prefix:"db-"`
 	}
 	var cli withPointer
 	parser, err := kong.New(&cli, Load(t.Context(), &cli, nil, func(*kong.Context) ([]config.Option, error) {
@@ -444,13 +444,13 @@ func TestLoadReloader(t *testing.T) {
 }
 
 type promotedState struct {
-	Hosts   []string       `koanf:"hosts" config:"hosts"`
-	Weights map[string]int `koanf:"weights" config:"weights"`
+	Hosts   []string       `config:"hosts"`
+	Weights map[string]int `config:"weights"`
 }
 
 type promotingConfig struct {
-	promotedState `koanf:",squash" config:",squash" kong:"-"`
-	Port          int `koanf:"port" config:"port" default:"8080"`
+	promotedState `config:",squash" kong:"-"`
+	Port          int `config:"port" default:"8080"`
 }
 
 type promotingCmd struct {
@@ -540,11 +540,11 @@ func TestLoadReloader_NeedsALogger(t *testing.T) {
 }
 
 type codeDefaulted struct {
-	Port  int    `koanf:"port" config:"port" default:"8080"`
-	Name  string `koanf:"name" config:"name"`
-	Mode  string `koanf:"mode" config:"mode" default:"fast"`
-	Token string `koanf:"token" config:"token"`
-	Level string `koanf:"level" config:"level" default:"info"`
+	Port  int    `config:"port" default:"8080"`
+	Name  string `config:"name"`
+	Mode  string `config:"mode" default:"fast"`
+	Token string `config:"token"`
+	Level string `config:"level" default:"info"`
 }
 
 func (c *codeDefaulted) SetDefaults() {

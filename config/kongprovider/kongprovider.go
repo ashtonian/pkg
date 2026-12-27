@@ -237,8 +237,38 @@ func WithOverrides(ctx *kong.Context, mapping map[string]string) config.Option {
 // when no CLI flag maps to the conflicting fields. Ambiguous field addresses
 // fail with config.ErrKey. Both errors also match config.ErrSource during loading.
 func WithOverridesFromStruct[T any](ctx *kong.Context, cfg *T) config.Option {
-	values, flags, err := typedValues(ctx, cfg)
-	option := config.WithOverrideProvider(provider{values: values, flags: flags, err: err}, nil)
+	fields, err := writtenFields(ctx.Model, cfg)
+	if err != nil {
+		option := config.WithOverrideProvider(provider{err: err}, nil)
+		return option
+	}
+	option := typedOverrides(ctx.Path, fields)
+	return option
+}
+
+// writtenFields returns the flags of the CLI model that write a field of
+// cfg, with their fields; a CLI with none is an error.
+func writtenFields[T any](model *kong.Application, cfg *T) (map[*kong.Flag]config.Field, error) {
+	if cfg == nil {
+		err := errors.New("kongprovider: nil config")
+		return nil, err
+	}
+	fields, err := fieldsOfFlags(cfg, indexFlags(model))
+	if err != nil {
+		return nil, err
+	}
+	if len(fields) == 0 {
+		err = errNoFlag(model.Name)
+		return nil, err
+	}
+	return fields, nil
+}
+
+// typedOverrides loads, as overrides, the flags of fields typed on the
+// command line path records.
+func typedOverrides(path []*kong.Path, fields map[*kong.Flag]config.Field) config.Option {
+	values, flags := typedValues(path, fields)
+	option := config.WithOverrideProvider(provider{values: values, flags: flags}, nil)
 	return option
 }
 
@@ -294,15 +324,14 @@ func DescribeFlags[T any](k *kong.Kong, cfg *T, envPrefixes ...string) error {
 		err := errors.New("kongprovider: nil config")
 		return err
 	}
-	_, err := describeFlags(k, cfg, envPrefixes)
+	_, err := describeFlags(indexFlags(k.Model), cfg, envPrefixes)
 	return err
 }
 
-// describeFlags describes every flag of the CLI k built that writes a field
-// of cfg, and returns those flags with their fields.
-func describeFlags[T any](k *kong.Kong, cfg *T, envPrefixes []string) (map[*kong.Flag]config.Field, error) {
-	flags := allFlags(k.Model.Node)
-	fields, err := fieldsOfFlags(cfg, flags)
+// describeFlags describes every flag of index that writes a field of cfg,
+// and returns those flags with their fields.
+func describeFlags[T any](index *flagIndex, cfg *T, envPrefixes []string) (map[*kong.Flag]config.Field, error) {
+	fields, err := fieldsOfFlags(cfg, index)
 	if err != nil {
 		return nil, err
 	}
@@ -310,11 +339,8 @@ func describeFlags[T any](k *kong.Kong, cfg *T, envPrefixes []string) (map[*kong
 	if err != nil {
 		return nil, err
 	}
-	for _, fl := range flags {
-		f, ok := fields[fl]
-		if ok {
-			describe(fl, f, defaults[f.Path], envPrefixes)
-		}
+	for fl, f := range fields {
+		describe(fl, f, defaults[f.Path], envPrefixes)
 	}
 	return fields, nil
 }
@@ -383,42 +409,45 @@ func kongText(s string) string {
 	return escaped
 }
 
-// fieldsOfFlags associates all targets in one traversal of this config instance.
-func fieldsOfFlags[T any](cfg *T, flags []*kong.Flag) (map[*kong.Flag]config.Field, error) {
+// flagIndex is every flag of one CLI, indexed by the address it writes.
+// Kong fixes a parser's flags and their targets when it builds, so one index
+// serves every config of the CLI, at build and at each parse: matching a
+// config costs its own fields, whatever the number of flags.
+type flagIndex struct {
+	cli     string
+	flags   []*kong.Flag
+	targets *config.TargetIndex
+}
+
+func indexFlags(model *kong.Application) *flagIndex {
+	flags := allFlags(model.Node)
 	targets := make([]reflect.Value, len(flags))
 	for i, fl := range flags {
 		targets[i] = fl.Target
 	}
-	matches, err := config.MatchFields(cfg, targets)
+	index := &flagIndex{cli: model.Name, flags: flags, targets: config.IndexTargets(targets)}
+	return index
+}
+
+// fieldsOfFlags returns the flags of index that write a field of cfg, with
+// their fields, in one traversal of cfg.
+func fieldsOfFlags[T any](cfg *T, index *flagIndex) (map[*kong.Flag]config.Field, error) {
+	matches, err := config.MatchTargets(cfg, index.targets)
 	if err != nil {
 		return nil, err
 	}
 	fields := make(map[*kong.Flag]config.Field, len(matches))
-	for i, match := range matches {
-		if match.Path != "" {
-			fields[flags[i]] = match
-		}
+	for _, match := range matches {
+		fields[index.flags[match.Target]] = match.Field
 	}
 	return fields, nil
 }
 
-// typedValues copies the value of every flag typed on the command line that
-// writes a field of cfg, keyed by that field's key, and names the flag.
-func typedValues[T any](ctx *kong.Context, cfg *T) (map[string]any, map[string]string, error) {
-	if cfg == nil {
-		err := errors.New("kongprovider: nil config")
-		return nil, nil, err
-	}
-	fields, err := fieldsOfFlags(cfg, allFlags(ctx.Model.Node))
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(fields) == 0 {
-		err = errNoFlag(ctx.Model.Name)
-		return nil, nil, err
-	}
+// typedValues copies the value of every flag of fields typed on the command
+// line path records, keyed by its field's key, and names the flag.
+func typedValues(path []*kong.Path, fields map[*kong.Flag]config.Field) (map[string]any, map[string]string) {
 	values, flags := make(map[string]any), make(map[string]string)
-	for _, el := range ctx.Path {
+	for _, el := range path {
 		if el.Flag == nil || el.Resolved {
 			continue
 		}
@@ -428,7 +457,7 @@ func typedValues[T any](ctx *kong.Context, cfg *T) (map[string]any, map[string]s
 			flags[f.Path] = el.Flag.Name
 		}
 	}
-	return values, flags, nil
+	return values, flags
 }
 
 // listElements is v, the value of flag fl, with the string elements of a
@@ -459,9 +488,14 @@ func listElements(fl *kong.Flag, v reflect.Value) reflect.Value {
 
 // allFlags returns every flag of the CLI rooted at n, subcommands included.
 func allFlags(n *kong.Node) []*kong.Flag {
-	flags := slices.Clone(n.Flags)
+	flags := appendFlags(nil, n)
+	return flags
+}
+
+func appendFlags(flags []*kong.Flag, n *kong.Node) []*kong.Flag {
+	flags = append(flags, n.Flags...)
 	for _, child := range n.Children {
-		flags = append(flags, allFlags(child)...)
+		flags = appendFlags(flags, child)
 	}
 	return flags
 }
