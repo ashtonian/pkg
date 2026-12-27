@@ -56,6 +56,7 @@ Loading, at every load and reload:
 | Level | Message | Meaning and action |
 |---|---|---|
 | Debug | `config sources loaded` | `sources`: every source the load read, in rank order. |
+| Warn | `config file pipe yielded nothing; keeping what it held` | A reload found the pipe at `path` spent and used the file it delivered before; logged once for each file. Expected of `--config <(cmd)`, whose file changes only at a restart. For a named pipe, its writer opened it and sent nothing: check the writer. See [pipes](sources.md#file-size-and-pipes). |
 | Warn | `config keys set under a former name; rename them` | A source used a field alias. `keys` names each former key, its current key and the source; rename them there. `Snapshot.FormerKeys` lists the same. |
 | Debug | `environment variables are empty and set nothing` | `names`. An empty variable is not set, so each named key keeps its default or a lower source's value. Give the variable a value, or unset it. |
 | Debug | `environment variables under the prefix name no config key` | `names`. A `WithUnknownKeys` or `WithAllowUnknownKeys` handler accepted them; without one they fail the load. Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
