@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -1154,7 +1155,7 @@ func (r *Reloader[T]) applyAll(ctx context.Context, trigger string, gen uint64, 
 			outcomes = append(outcomes, out)
 			continue
 		}
-		res, err := st.call(ctx, ApplyEvent[T]{
+		res, err := r.callApplier(ctx, st, ApplyEvent[T]{
 			Trigger:    trigger,
 			Generation: gen,
 			Retry:      len(st.unsure) > 0,
@@ -1210,14 +1211,18 @@ func (st *applierState) acknowledge(events []owed, restart map[string]bool) {
 	st.deferred = restart
 }
 
-// call runs the applier once, a panic turned into its error.
-func (st *applierState) call(ctx context.Context, ev any) (res ApplyResult, err error) {
+// callApplier runs st's applier once, a panic turned into its error and its
+// stack logged.
+func (r *Reloader[T]) callApplier(ctx context.Context, st *applierState, ev ApplyEvent[T]) (res ApplyResult, err error) {
 	st.status.Invocations++
 	defer func() {
 		p := recover()
-		if p != nil {
-			err = fmt.Errorf("panicked: %v", p)
+		if p == nil {
+			return
 		}
+		stack := debug.Stack()
+		r.logger.ErrorContext(ctx, "config applier panicked", slog.String("applier", st.hook.name), slog.String("trigger", ev.Trigger), slog.Uint64("generation", ev.Generation), slog.String("stack", string(stack)))
+		err = cfgerr.ErrPanicked
 	}()
 	res, err = st.hook.run(ctx, ev)
 	return res, err
@@ -1261,7 +1266,7 @@ func (r *Reloader[T]) applyInitial(ctx context.Context, cfg *T, p *applyPlan) ([
 			err = initialApplyError(applied, failures, err)
 			return applied, err
 		}
-		res, err := st.call(ctx, ApplyEvent[T]{
+		res, err := r.callApplier(ctx, st, ApplyEvent[T]{
 			Trigger:    TriggerInitial,
 			Generation: 1,
 			Desired:    cfg,

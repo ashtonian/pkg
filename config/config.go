@@ -773,8 +773,7 @@ func (e *ParseError) whyYAML() string {
 func (e *ParseError) Unwrap() error { return e.Err }
 
 // parse unmarshals the bytes of the source called name. A parser that
-// panics rejects them: the *ParseError keeps what it panicked with, which
-// may quote the bytes, out of its message.
+// panics rejects them.
 func (l *merger) parse(ctx context.Context, name string, parser Parser, b []byte) (map[string]any, *ParseError) {
 	var data map[string]any
 	err := cfgerr.Recover(ctx, l.logger, name, func() error {

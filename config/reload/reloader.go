@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -1163,7 +1164,7 @@ func (r *Reloader[T]) notifySuccess(ctx context.Context, ev Event[T]) {
 			defer func() {
 				p := recover()
 				if p != nil {
-					r.logger.ErrorContext(ctx, "config reload success callback panicked", slog.Any("panic", p))
+					r.logger.ErrorContext(ctx, "config reload success callback panicked", slog.String("stack", string(debug.Stack())))
 				}
 			}()
 			h.run(ctx, ev)
@@ -1179,7 +1180,7 @@ func (r *Reloader[T]) notifyReloadError(ctx context.Context, trigger string, err
 			defer func() {
 				p := recover()
 				if p != nil {
-					r.logger.ErrorContext(ctx, "config reload error callback panicked", slog.Any("panic", p))
+					r.logger.ErrorContext(ctx, "config reload error callback panicked", slog.String("stack", string(debug.Stack())))
 				}
 			}()
 			fn(trigger, err)

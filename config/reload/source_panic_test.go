@@ -81,7 +81,7 @@ func TestReloaderFunc_LoadPanicKeepsTheLiveConfig(t *testing.T) {
 	panics.Store(true)
 	_, err = r.Reload(t.Context())
 	require.ErrorIs(t, err, config.ErrSource)
-	assert.Contains(t, err.Error(), "the loader panicked: interface conversion")
+	require.EqualError(t, err, "config reload: config source: the loader panicked")
 	assert.Equal(t, 9000, r.Config().Port)
 	entries := logs.records(t, "ERROR")
 	require.Len(t, entries, 1)
