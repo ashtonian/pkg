@@ -117,11 +117,11 @@ func redactUserinfo(text string) string {
 	// apparent userinfo rather than echoing it in a diagnostic — unless it is
 	// already redacted, which URL parsing also refuses for its brackets.
 	scheme, rest, _ := strings.Cut(text, "//")
+	if redactedAuthority(rest) {
+		return text
+	}
 	at := strings.LastIndexByte(rest, '@')
 	if at >= 0 {
-		if redactedUserinfo(rest[:at]) {
-			return text
-		}
 		s := scheme + "//" + Placeholder + "@" + rest[at+1:]
 		return s
 	}
@@ -174,6 +174,24 @@ func sensitiveQueryParam(name string) bool {
 		unescaped = name
 	}
 	ok := credname.IsSensitiveQueryParam(unescaped)
+	return ok
+}
+
+// redactedAuthority reports whether rest, a URL after its "//", begins with
+// userinfo redactUserinfo wrote and the host. An @ past the host is the
+// path's or the query's. One before the host's end may close an unescaped
+// password that itself holds the marker and an @, so the answer is then no.
+func redactedAuthority(rest string) bool {
+	userinfo, afterUserinfo, found := strings.Cut(rest, "@")
+	if !found || !redactedUserinfo(userinfo) {
+		return false
+	}
+	host := afterUserinfo
+	end := strings.IndexAny(afterUserinfo, "/?#")
+	if end >= 0 {
+		host = afterUserinfo[:end]
+	}
+	ok := !strings.Contains(host, "@")
 	return ok
 }
 

@@ -42,6 +42,14 @@ func TestRedactText_URLUserinfo(t *testing.T) {
 		{"no scheme", "//alice:example-password@api.test/path", "//alice:[REDACTED]@api.test/path"},
 		{"no scheme, token alone", "at //example-token@api.test/path", "at //[REDACTED]@api.test/path"},
 		{"no scheme, unescaped password", "//alice:example/password@db.test/app", "//[REDACTED]@db.test/app"},
+		{"an @ in the query", "https://alice:example-password@api.test/p?to=a@b.test&page=2", "https://alice:[REDACTED]@api.test/p?to=a@b.test&page=2"},
+		{"token alone, an @ in the query", "https://example-token@api.test/p?to=a@b.test", "https://[REDACTED]@api.test/p?to=a@b.test"},
+		{"an @ in the path", "see https://alice:example-password@api.test/users/a@b.test for more", "see https://alice:[REDACTED]@api.test/users/a@b.test for more"},
+		{"an @ in the fragment", "https://alice:example-password@api.test#a@b.test", "https://alice:[REDACTED]@api.test#a@b.test"},
+		{"unescaped password with an @", "https://alice:example/pass?@word@api.test/", "https://[REDACTED]@api.test/"},
+		{"already redacted, credential in the query", "https://alice:[REDACTED]@api.test/p?to=a@b.test&sig=example-signature", "https://alice:[REDACTED]@api.test/p?to=a@b.test&sig=[REDACTED]"},
+		{"the marker, then a password", "https://[REDACTED]@alice:example-password@api.test/", "https://[REDACTED]@api.test/"},
+		{"a password that holds the marker", "https://alice:[REDACTED]@example-password@api.test/", "https://[REDACTED]@api.test/"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
