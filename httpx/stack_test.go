@@ -344,6 +344,28 @@ func TestClientMetricsHookSeesEveryLayer(t *testing.T) {
 			}
 		})
 	})
+	t.Run("a rate limit that waits", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hook := &metrics.CountingHook{}
+			answering := httpxtest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}
+				return response, nil
+			})
+			c := httpxtest.Must(NewClient(
+				WithTransport(answering),
+				WithRateLimit(1, 1, limit.WithWait()),
+				WithMetrics(hook),
+			))
+			// The second request finds the bucket empty and is held for
+			// the second its token takes.
+			getAndClose(t, c)
+			getAndClose(t, c)
+			waits, refused, failed := hook.RateWaits.Load(), hook.RateLimited.Load(), hook.Errors.Load()
+			if waits != 1 || refused != 0 || failed != 0 {
+				t.Fatalf("rate waits=%d rate limited=%d errors=%d, want 1, 0 and 0", waits, refused, failed)
+			}
+		})
+	})
 	t.Run("limiter and hedging", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			hook := &metrics.CountingHook{}

@@ -71,6 +71,9 @@ func (BaseHook) OnLimiterBlocked(*http.Request) {}
 // OnRateLimited does nothing.
 func (BaseHook) OnRateLimited(*http.Request) {}
 
+// OnRateWait does nothing.
+func (BaseHook) OnRateWait(*http.Request, time.Duration) {}
+
 // OnHedge does nothing.
 func (BaseHook) OnHedge(*http.Request, int) {}
 

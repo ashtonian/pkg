@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -161,8 +162,25 @@ func TestLimiterWaitEnds(t *testing.T) {
 type limitEvents struct {
 	LimiterBlocked atomic.Int64
 	RateLimited    atomic.Int64
+
+	mu        sync.Mutex
+	rateWaits []time.Duration
 }
 
 func (e *limitEvents) OnLimiterBlocked(*http.Request) { e.LimiterBlocked.Add(1) }
 
 func (e *limitEvents) OnRateLimited(*http.Request) { e.RateLimited.Add(1) }
+
+func (e *limitEvents) OnRateWait(_ *http.Request, wait time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rateWaits = append(e.rateWaits, wait)
+}
+
+// RateWaits is the length of each wait a RateTransport reported, in order.
+func (e *limitEvents) RateWaits() []time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	waits := slices.Clone(e.rateWaits)
+	return waits
+}

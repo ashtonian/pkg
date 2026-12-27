@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
 	"github.com/ashtonian/pkg/httpx/internal/httpbody"
@@ -32,7 +34,41 @@ type RateTransport struct {
 	maxBuckets int
 	hook       RateHook
 
-	buckets *originstate.States[*rate.Limiter]
+	buckets *originstate.States[*bucket]
+}
+
+// bucket is one origin's token bucket. Under WithWait its lock keeps a
+// reservation and its cancellation together: the limiter gives back a
+// cancelled token only as far as no reservation was made after it, so one
+// made in between would cost the origin a token that no request used.
+type bucket struct {
+	mu      sync.Mutex
+	limiter *rate.Limiter
+}
+
+// reserve takes a token at now for a request that can wait no longer than
+// limit, and returns the reservation and how long the request waits for it.
+// When that is longer than limit it takes nothing and reports false.
+func (b *bucket) reserve(now time.Time, limit time.Duration) (*rate.Reservation, time.Duration, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// NewRate refuses a burst below 1, so the limiter always grants one token.
+	reservation := b.limiter.ReserveN(now, 1)
+	wait := reservation.DelayFrom(now)
+	if wait > limit {
+		reservation.CancelAt(now)
+		return nil, wait, false
+	}
+	return reservation, wait, true
+}
+
+// giveBack cancels the reservation of a request that stopped waiting. Its
+// token returns to the bucket unless a later request reserved one behind it,
+// which keeps its place.
+func (b *bucket) giveBack(reservation *rate.Reservation) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reservation.Cancel()
 }
 
 // RateOption configures a RateTransport.
@@ -70,16 +106,17 @@ func NewRate(base http.RoundTripper, rps float64, burst int, opts ...RateOption)
 	if t.hook == nil {
 		t.hook = noopRateHook{}
 	}
-	t.buckets = originstate.New(t.maxBuckets, func(origin.Origin) *rate.Limiter {
-		limiter := rate.NewLimiter(t.rps, t.burst)
-		return limiter
+	t.buckets = originstate.New(t.maxBuckets, func(origin.Origin) *bucket {
+		b := &bucket{limiter: rate.NewLimiter(t.rps, t.burst)}
+		return b
 	}, nil)
 	return t, nil
 }
 
 // WithWait makes a request over the limit wait for a token instead of
 // failing. The wait honours the request context; a wait that would outlast
-// the context's deadline fails with ErrRateLimited at once.
+// the context's deadline fails with ErrRateLimited at once, and takes no
+// token. RateHook's OnRateWait reports each wait and its length.
 func WithWait() RateOption {
 	rateLimitOption := func(t *RateTransport) { t.wait = true }
 	return rateLimitOption
@@ -97,6 +134,11 @@ type RateHook interface {
 	// OnRateLimited reports a request the rate limiter refused with
 	// ErrRateLimited.
 	OnRateLimited(req *http.Request)
+	// OnRateWait reports a request that found no token free under WithWait,
+	// before it waits. wait is how long the limiter holds the request,
+	// unless its context ends first. A request whose wait would pass its
+	// deadline does not wait: OnRateLimited reports it.
+	OnRateWait(req *http.Request, wait time.Duration)
 }
 
 // noopRateHook is the hook of a transport given none.
@@ -104,7 +146,9 @@ type noopRateHook struct{}
 
 func (noopRateHook) OnRateLimited(*http.Request) {}
 
-// WithRateHook sets the hook that receives refused requests.
+func (noopRateHook) OnRateWait(*http.Request, time.Duration) {}
+
+// WithRateHook sets the hook that receives refused and waiting requests.
 func WithRateHook(hook RateHook) RateOption {
 	rateLimitOption := func(t *RateTransport) { t.hook = hook }
 	return rateLimitOption
@@ -113,9 +157,9 @@ func WithRateHook(hook RateHook) RateOption {
 // RoundTrip implements http.RoundTripper.
 func (t *RateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	o := origin.Of(req.URL)
-	bucket := t.buckets.Get(o)
+	b := t.buckets.Get(o)
 	if !t.wait {
-		if !bucket.Allow() {
+		if !b.limiter.Allow() {
 			httpbody.CloseRequestBody(req)
 			t.hook.OnRateLimited(req)
 			err := fmt.Errorf("%w: %s", ErrRateLimited, o)
@@ -124,20 +168,62 @@ func (t *RateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		roundTrip, err := t.base.RoundTrip(req)
 		return roundTrip, err
 	}
-	err := bucket.Wait(req.Context())
+	err := t.waitForToken(req, o, b)
 	if err != nil {
 		httpbody.CloseRequestBody(req)
-		ctxErr := req.Context().Err()
-		if ctxErr != nil {
-			err = fmt.Errorf("httpx: rate limit wait for %s: %w", o, ctxErr)
-			return nil, err
+		if errors.Is(err, ErrRateLimited) {
+			t.hook.OnRateLimited(req)
 		}
-		t.hook.OnRateLimited(req)
-		err = fmt.Errorf("%w: %s: %s", ErrRateLimited, o, err.Error())
 		return nil, err
 	}
 	roundTrip, err := t.base.RoundTrip(req)
 	return roundTrip, err
+}
+
+// waitForToken takes a token of b for req, waiting for it when none is free.
+// Its error matches ErrRateLimited when the wait would pass req's deadline,
+// and wraps the context's error when the context ended.
+func (t *RateTransport) waitForToken(req *http.Request, o origin.Origin, b *bucket) error {
+	ctx := req.Context()
+	ctxErr := ctx.Err()
+	if ctxErr != nil {
+		err := fmt.Errorf("httpx: rate limit wait for %s: %w", o, ctxErr)
+		return err
+	}
+	now := time.Now()
+	limit := rate.InfDuration
+	deadline, bounded := ctx.Deadline()
+	if bounded {
+		limit = deadline.Sub(now)
+	}
+	reservation, wait, reserved := b.reserve(now, limit)
+	if !reserved {
+		// The deadline can pass between the check above and the reservation.
+		ctxErr = ctx.Err()
+		if ctxErr != nil {
+			err := fmt.Errorf("httpx: rate limit wait for %s: %w", o, ctxErr)
+			return err
+		}
+		err := fmt.Errorf("%w: %s: the next token is %s away, past the request's deadline", ErrRateLimited, o, wait)
+		return err
+	}
+	if wait == 0 {
+		return nil
+	}
+	// The timer starts first, so the hook's own time is part of the wait it
+	// reports and not added to it.
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	t.hook.OnRateWait(req, wait)
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		b.giveBack(reservation)
+		ctxErr = ctx.Err()
+		err := fmt.Errorf("httpx: rate limit wait for %s: %w", o, ctxErr)
+		return err
+	}
 }
 
 // CloseIdleConnections forwards to the wrapped transport.

@@ -227,7 +227,7 @@ slot is released and what the cap spans.
 | `rps`, `burst` (arguments) | `float64`, `int` | — (required, `rps > 0`, `burst >= 1`) | Token bucket per origin |
 | `limit.WithWait()` | — | off (fail with `limit.ErrRateLimited`) | Wait for a token under the request context; a wait past the deadline fails at once |
 | `limit.WithMaxBuckets(n)` | `int` | `limit.DefaultMaxBuckets` (1024) | Origins that keep a bucket; the least recently used is dropped and restarts full |
-| `limit.WithRateHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnRateLimited` for each request refused with `limit.ErrRateLimited` |
+| `limit.WithRateHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnRateLimited` for each request refused with `limit.ErrRateLimited`, and `OnRateWait` with the length of the wait for each request `limit.WithWait` holds for a token |
 
 ### Auth
 
@@ -387,5 +387,5 @@ recovers; that is separate from retrying the current call.
 | `compress.Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |
 | `auth.Provider` | `AddAuth(*http.Request) error` | Add a credential scheme |
-| `metrics.Hook` | `OnRequest`, `OnResponse`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)`, `OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted` | Export metrics. Methods may be added: embed `metrics.BaseHook`, whose methods do nothing, and define the events wanted |
+| `metrics.Hook` | `OnRequest`, `OnResponse`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnRateWait(req, wait)`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)`, `OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted` | Export metrics. Methods may be added: embed `metrics.BaseHook`, whose methods do nothing, and define the events wanted |
 | `logging.Hook` | `LogRequest(req)`, `LogResponse(req, resp, duration, err)` | Log redacted snapshots; `logging.NewSlogHook(logger)` writes them to a `*slog.Logger`, and `logging.StructuredHook` adapts to a `func(logging.Entry)` |
