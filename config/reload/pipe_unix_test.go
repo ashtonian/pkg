@@ -112,13 +112,17 @@ func TestReloader_ReloadKeepsAFileReadFromAPipe(t *testing.T) {
 		return stored, nil
 	}, ".")
 	require.NoError(t, err)
+	path := fmt.Sprintf("/dev/fd/%d", r.Fd())
+	var logs jsonLog
 	loader := config.NewLoader[settings](
 		config.WithBaseProvider(store, nil),
-		config.WithRequiredFile(fmt.Sprintf("/dev/fd/%d", r.Fd())),
+		config.WithRequiredFile(path),
+		config.WithLogger(logs.logger()),
 	)
 	reloader, err := New(t.Context(), loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	require.Equal(t, settings{Mode: "durable", Level: "info"}, *reloader.Config())
+	require.Empty(t, logs.records(t, "WARN"))
 
 	for _, next := range []string{"debug", "error"} {
 		level = next
@@ -126,6 +130,12 @@ func TestReloader_ReloadKeepsAFileReadFromAPipe(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, settings{Mode: "durable", Level: next}, *reloader.Config())
 	}
+
+	// Every later reload finds the pipe spent as well; a poll would repeat it.
+	warnings := logs.records(t, "WARN")
+	require.Len(t, warnings, 1)
+	assert.Equal(t, "config file pipe yielded nothing; keeping what it held", warnings[0]["msg"])
+	assert.Equal(t, path, warnings[0]["path"])
 }
 
 // A named pipe can deliver again. A writer that opens it and sends nothing
@@ -151,20 +161,24 @@ func TestReloader_NamedPipeDeliversAgainAfterYieldingNothing(t *testing.T) {
 	defer cancel()
 
 	sent := send("port: 9001\n")
-	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path))
+	var logs jsonLog
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithLogger(logs.logger()))
 	r, err := New(ctx, loader, configtest.DiscardLogger())
 	require.NoError(t, err)
 	require.NoError(t, <-sent)
 	require.Equal(t, 9001, r.Config().Port)
 
+	// Each file the pipe delivers is reported kept once.
 	for _, delivery := range []struct {
-		file string
-		port int
-	}{{"", 9001}, {"port: 9002\n", 9002}, {"", 9002}} {
+		file     string
+		port     int
+		warnings int
+	}{{"", 9001, 1}, {"", 9001, 1}, {"port: 9002\n", 9002, 1}, {"", 9002, 2}} {
 		sent = send(delivery.file)
 		_, err = r.Reload(ctx)
 		require.NoError(t, err)
 		require.NoError(t, <-sent)
 		assert.Equal(t, delivery.port, r.Config().Port)
+		assert.Len(t, logs.records(t, "WARN"), delivery.warnings)
 	}
 }

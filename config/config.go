@@ -116,7 +116,8 @@ type merger struct {
 	unkeyed input.UnkeyedSections
 	// keyClaims drops the entries naming keys a WithKeysOf type reads.
 	keyClaims keyClaims
-	// logger logs where a source that panicked was (see cfgerr.Recover).
+	// logger logs where a source that panicked was (see cfgerr.Recover), and
+	// that a reload kept what a pipe held.
 	logger *slog.Logger
 	// at is told the stages the merge enters; nil where no load follows them.
 	at *progress
@@ -659,6 +660,9 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		default:
 			err = fmt.Errorf("%w: %w", ErrFileRead, file.err)
 			return nil, read, err
+		}
+		if file.spent && l.logger != nil {
+			l.logger.WarnContext(ctx, "config file pipe yielded nothing; keeping what it held", slog.String("path", f.path))
 		}
 		parser, registered := o.fileParser(f.path)
 		data, parseErr := l.parse(ctx, f.path, parser, file.data)
