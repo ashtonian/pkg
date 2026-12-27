@@ -2,6 +2,8 @@ package redact
 
 import (
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -92,6 +94,66 @@ func TestRedactText_URLQuery(t *testing.T) {
 			got := Text(tt.input)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, got, Text(got))
+		})
+	}
+}
+
+// A URL in another's path, query or fragment, or joined to it, is redacted as
+// one on its own is.
+func TestRedactText_NestedURL(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{"in the query", "https://api.test/login?next=https://bob:hunter2@db.test/x&page=2", "https://api.test/login?next=https://bob:[REDACTED]@db.test/x&page=2"},
+		{"in the path", "https://alice:hunter2@api.test/proxy/https://bob:hunter2@db.test/x", "https://alice:[REDACTED]@api.test/proxy/https://bob:[REDACTED]@db.test/x"},
+		{"in the fragment", "https://alice:hunter2@api.test/#https://hunter2@db.test/x", "https://alice:[REDACTED]@api.test/#https://[REDACTED]@db.test/x"},
+		{"without a scheme", "https://api.test/login?next=//bob:hunter2@db.test/x&page=2", "https://api.test/login?next=//bob:[REDACTED]@db.test/x&page=2"},
+		{"without a scheme, its query", "https://api.test/a//bob:hunter2@db.test/?sig=hunter2", "https://api.test/a//bob:[REDACTED]@db.test/?sig=[REDACTED]"},
+		{"a list with paths", "postgres://app:hunter2@db1.test/app,postgres://app:hunter2@db2.test/app", "postgres://app:[REDACTED]@db1.test/app,postgres://app:[REDACTED]@db2.test/app"},
+		{"a list of hosts", "http://app:hunter2@a.test,http://app:hunter2@b.test", "http://app:[REDACTED]@a.test,http://app:[REDACTED]@b.test"},
+		{"a list with ports", "nats://app:hunter2@n1.test:4222,nats://app:hunter2@n2.test:4222", "nats://app:[REDACTED]@n1.test:4222,nats://app:[REDACTED]@n2.test:4222"},
+		{"a list, the first without userinfo", "nats://n1.test:4222;nats://app:hunter2@n2.test:4222", "nats://n1.test:4222;nats://app:[REDACTED]@n2.test:4222"},
+		{"a list of two schemes", "http://app:hunter2@a.test,https://app:hunter2@b.test", "http://[REDACTED]@b.test"},
+		{"a list whose first does not parse", "nats://app:hunter2/x@n1.test,nats://app:hunter2@n2.test", "nats://[REDACTED]@n2.test"},
+		{"a list redacted in part", "nats://app:[REDACTED]@n1.test:4222,nats://app:hunter2@n2.test:4222", "nats://app:[REDACTED]@n1.test:4222,nats://app:[REDACTED]@n2.test:4222"},
+		{"its query", "https://api.test/login?next=https://b.test/?sig=hunter2&page=2", "https://api.test/login?next=https://b.test/?sig=[REDACTED]&page=2"},
+		{"its query, from a fragment", "https://api.test/#/r?next=https://b.test/?sig=hunter2", "https://api.test/#/r?next=https://b.test/?sig=[REDACTED]"},
+		{"a relative URL's query", "https://api.test/login?next=/callback?code=hunter2&page=2", "https://api.test/login?next=/callback?code=[REDACTED]&page=2"},
+		{"a sensitive parameter's value", "https://api.test/?sig=https://bob:hunter2@db.test/?x=hunter2&page=2", "https://api.test/?sig=[REDACTED]&page=2"},
+		{"escaped", "https://api.test/login?next=https%3A%2F%2Fbob%3Ahunter2%40db.test%2Fx&page=2", "https://api.test/login?next=[REDACTED]&page=2"},
+		{"escaped, its query", "https://api.test/login?next=https%3A%2F%2Fb.test%2F%3Fsig%3Dhunter2", "https://api.test/login?next=[REDACTED]"},
+		{"escaped twice", "https://api.test/login?next=https%3A%2F%2Fb.test%2F%3Fnext%3Dhttps%253A%252F%252Fbob%253Ahunter2%2540db.test", "https://api.test/login?next=[REDACTED]"},
+		{"in an unescaped password", "postgres://alice:hunter2/a://hunter2@db.test/app", "postgres://[REDACTED]@db.test/app"},
+		{"an unescaped password that begins as one", "https://alice:hunter2://x@db.test/", "https://[REDACTED]@db.test/"},
+		{"a token that begins as one", "https://hunter2://x@db.test/", "https://[REDACTED]@db.test/"},
+		{"an unescaped password that holds one without a scheme", "https://alice:hunter2//x:hunter2@db.test/", "https://[REDACTED]@db.test/"},
+		{"an unescaped password with an @ before one", "https://alice:x@hunter2://x@db.test/", "https://[REDACTED]@db.test/"},
+		{"a list, no credential", "https://a.test,https://b.test/@alice", "https://a.test,https://b.test/@alice"},
+		{"no credential", "https://web.test/save/https://blog.test/@alice?to=a@b.test", "https://web.test/save/https://blog.test/@alice?to=a@b.test"},
+		{"escaped, no credential", "https://api.test/login?next=https%3A%2F%2Fblog.test%2F%40alice+x", "https://api.test/login?next=https%3A%2F%2Fblog.test%2F%40alice+x"},
+		{"a double slash in a path", "https://api.test/a//b@c/d//e:f/g", "https://api.test/a//b@c/d//e:f/g"},
+		{"marks outside a query", "https://api.test/a&sig=shown/https://b.test/#x?sig=shown", "https://api.test/a&sig=shown/https://b.test/#x?sig=shown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Text(tt.input)
+			assert.Equal(t, tt.want, got)
+			assert.NotContains(t, got, "hunter2")
+			assert.Equal(t, got, Text(got))
+		})
+	}
+}
+
+// Redacting a text costs in proportion to it: twice as many nested URLs
+// allocate about twice as much.
+func BenchmarkText_NestedURLs(b *testing.B) {
+	for _, urls := range []int{1_000, 2_000, 4_000} {
+		text := strings.Repeat("https://api.test/?next=", urls)
+		b.Run(strconv.Itoa(urls), func(b *testing.B) {
+			b.SetBytes(int64(len(text)))
+			for b.Loop() {
+				Text(text)
+			}
 		})
 	}
 }
