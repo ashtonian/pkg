@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 )
@@ -35,10 +36,19 @@ type Command struct {
 	// ExtraFiles are inherited as descriptors 3 and up. The caller owns and
 	// closes them; Run does not.
 	ExtraFiles []*os.File
+	// Output, when set, takes stdout and stderr as the command writes them,
+	// for a command someone follows. The Result then holds neither, and
+	// WithMaxOutputBytes has no part in it. An *os.File, such as os.Stdout,
+	// goes to the command itself, which sees a terminal if it is one. Any other
+	// writer gets both streams from one goroutine, in the order they were
+	// written; its error stops the command, and Run waits for its Write to
+	// return.
+	Output io.Writer
 }
 
 // Result holds the command's captured output, each stream cut at the
-// supervisor's limit. Run fills it on failure too. Output is never logged.
+// supervisor's limit, or neither when the Command has an Output. Run fills it
+// on failure too. Output is never logged.
 type Result struct {
 	// PID is the process ID the command ran as. It has been reaped when Run
 	// returns, so the system may already have reused it.
@@ -113,8 +123,10 @@ func New(options ...Option) (*Supervisor, error) {
 //     supervisor's timeout passes; a ctx that is done already starts nothing,
 //     and the Result is zero;
 //   - [ErrOutputLimit] when a stream exceeds the cap;
+//   - the Output writer's error when a write to it fails;
 //   - exec.ErrWaitDelay when the command exits but a process it started
-//     still holds its output after the grace period;
+//     still holds its output after the grace period, which Run cannot tell
+//     when Output is an *os.File;
 //   - exec.ErrNotFound, among start errors, when Name is not found;
 //   - [ErrUnsupportedPlatform] outside Linux and macOS.
 //

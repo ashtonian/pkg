@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"time"
 
@@ -45,6 +46,26 @@ func ExampleSupervisor_Run_outputLimit() {
 	result, err := supervisor.Run(context.Background(), process.Command{Name: "printf", Args: []string{"123456789"}})
 	fmt.Println(errors.Is(err, process.ErrOutputLimit), string(result.Stdout))
 	// Output: true 1234
+}
+
+// Output shows a long command's progress to whoever started it; nothing is
+// kept in the result.
+func ExampleSupervisor_Run_follow() {
+	supervisor, err := process.New(process.WithTimeout(10 * time.Minute))
+	if err != nil {
+		panic(err)
+	}
+	_, err = supervisor.Run(context.Background(), process.Command{
+		Name:   "sh",
+		Args:   []string{"-c", "echo copying; echo done"},
+		Output: os.Stdout,
+	})
+	if err != nil {
+		panic(err)
+	}
+	// Output:
+	// copying
+	// done
 }
 
 // A nonzero exit is an *exec.ExitError; stderr is in the result.

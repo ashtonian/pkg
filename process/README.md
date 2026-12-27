@@ -10,7 +10,7 @@ without bound or leave children behind.
 - **Deadline:** SIGTERM to the whole process group, then SIGKILL after a
   grace period.
 - **Bounded output:** stdout and stderr captured separately, each cut at a
-  cap that stops the command.
+  cap that stops the command, or passed to a writer as the command runs.
 - **No leftovers:** every process left in the command's group is killed before
   `Run` returns, and the command is reaped only after that, so the signal
   cannot reach a group that reused its ID.
@@ -101,6 +101,33 @@ result, err := supervisor.Run(context.Background(), process.Command{Name: "print
 fmt.Println(errors.Is(err, process.ErrOutputLimit), string(result.Stdout))
 ```
 
+### Follow a long command
+
+Set `Output` when someone watches the command, or when it prints more than is
+worth keeping. It takes stdout and stderr as they are written; the result holds
+neither, and the cap does not apply:
+
+```go
+supervisor, err := process.New(process.WithTimeout(10 * time.Minute))
+if err != nil {
+	panic(err)
+}
+_, err = supervisor.Run(context.Background(), process.Command{
+	Name:   "sh",
+	Args:   []string{"-c", "echo copying; echo done"},
+	Output: os.Stdout,
+})
+```
+
+- **An `*os.File`** goes to the command itself, so with `os.Stdout` it sees
+  your terminal and keeps its colours. It can't prompt there: it runs in a
+  process group of its own, which is not the terminal's foreground one.
+- **Any other writer** gets both streams from one goroutine, in the order they
+  were written. If a write fails, `Run` stops the command and returns the
+  writer's error. A write that blocks holds `Run` up past its deadline.
+
+To keep the output as well, pass an `io.MultiWriter` with a buffer of your own.
+
 ### Read failures
 
 `Run` fills the result on failure too, so stderr explains a nonzero exit:
@@ -119,7 +146,8 @@ if isExit {
 | `context.Canceled` | The caller's context was cancelled |
 | `context.DeadlineExceeded` | The caller's deadline or the supervisor's timeout passed |
 | `ErrOutputLimit` | A stream exceeded the cap |
-| `exec.ErrWaitDelay` | The command exited, but a process it started still held its output after the grace period |
+| The writer's own error | A write to `Output` failed |
+| `exec.ErrWaitDelay` | The command exited, but a process it started still held its output after the grace period; never when `Output` is an `*os.File` |
 | `exec.ErrNotFound` | `Name` was not found in `PATH` |
 | `ErrUnsupportedPlatform` | Not Linux or macOS |
 
@@ -134,7 +162,7 @@ if isExit {
 |---|---|---|---|
 | `WithTimeout` | `time.Duration` | `30s` | Deadline for each `Run`; positive |
 | `WithGrace` | `time.Duration` | `2s` | Wait after SIGTERM before SIGKILL, and for the pipes to close after exit; positive |
-| `WithMaxOutputBytes` | int | `1048576` | Cap on stdout and on stderr, each on its own; 1 byte to 64 MiB |
+| `WithMaxOutputBytes` | int | `1048576` | Cap on captured stdout and on stderr, each on its own; 1 byte to 64 MiB |
 
 `New` refuses a value outside those ranges, and its error names the first one.
 
@@ -146,17 +174,20 @@ if isExit {
 | `Dir` | string | inherited | Working directory |
 | `Env` | `[]string` | inherited when nil | The whole environment; an empty slice passes none |
 | `ExtraFiles` | `[]*os.File` | nil | Inherited as descriptors 3 and up; the caller closes them |
+| `Output` | `io.Writer` | captured when nil | Takes stdout and stderr while the command runs; the caller closes it |
 
 ## Operations
 
 The package starts no goroutine that outlives `Run`, and has no logs, metrics
 or retries. Pass the caller's context to each `Run`.
 
-- **A timeout or output overflow can come after the command acted.** Check
-  what it did before running it again; never retry a side effect blindly.
+- **A timeout, an overflow or a failed `Output` can come after the command
+  acted.** Check what it did before running it again; never retry a side
+  effect blindly.
 - **`exec.ErrWaitDelay`:** the command started a background process that kept
   its stdout or stderr open. `Run` killed it; make the command wait for its
-  children, or close their output.
+  children, or close their output. With an `*os.File` as `Output`, `Run` kills
+  such a process as soon as the command exits, and reports nothing.
 - **A process outlives `Run`:** it left the process group, as a daemon does
   with `setsid`, or `Run` may not signal it, as with a setuid program.
   Cleanup covers only the group. Linux reports a kill the group refused with
@@ -190,12 +221,12 @@ of the development loop.
 | File | Responsibility |
 |---|---|
 | `run.go` | `Supervisor`, `Command`, `Result`, options and `Run` |
-| `supervise_unix.go` | Linux and macOS: the process group, pipes, bounded capture, SIGTERM then SIGKILL, and reaping last |
+| `supervise_unix.go` | Linux and macOS: the process group, pipes, bounded capture or the `Output` writer, SIGTERM then SIGKILL, and reaping last |
 | `group_linux.go`, `group_darwin.go` | Waiting for the command to exit without reaping it (`waitid` with `WNOWAIT`, kqueue `NOTE_EXIT`), and what a group kill's error means |
 | `supervise_other.go` | `ErrUnsupportedPlatform` elsewhere |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
 | `run_test.go` | The options `New` refuses |
-| `run_integration_test.go` | Real processes: cancellation, descendants, overflow, exit status and error identities |
+| `run_integration_test.go` | Real processes: cancellation, descendants, overflow, followed output, exit status and error identities |
 
 ## License
 
