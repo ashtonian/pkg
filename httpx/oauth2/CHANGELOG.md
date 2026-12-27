@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.4.0...httpx/oauth2/v0.4.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **httpx/oauth2:** require httpx v0.13.0, whose token source holds off after a failed refresh ([#816](https://github.com/ashtonian/pkg/issues/816)) ([d7da047](https://github.com/ashtonian/pkg/commit/d7da0473a750ad81271d39ff510f6e5b54874b30))
+
 ## [0.4.0](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.3.2...httpx/oauth2/v0.4.0) (2026-12-26)
 
 
