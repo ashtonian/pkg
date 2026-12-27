@@ -56,10 +56,16 @@ func Ended(ctx context.Context) error {
 	return err
 }
 
+// ErrPanicked is what a recovered panic becomes in an error's text. It does
+// not hold what the code panicked with, and neither does the log entry beside
+// it: a client that panics over a value it was handed may quote it, and the
+// error reaches every log and status page. The entry's stack locates it.
+var ErrPanicked = errors.New("panicked")
+
 // Recover calls read, which reads the source called source, and returns its
-// error, or the panic it raised as one: a client meeting a state of its store
-// it did not expect fails one load, and a reloader keeps its config. The
-// stack goes to logger rather than into an error every caller prints.
+// error, or ErrPanicked for a panic: a client meeting a state of its store it
+// did not expect fails one load, and a reloader keeps its config. The stack
+// goes to logger rather than into an error every caller prints.
 func Recover(ctx context.Context, logger *slog.Logger, source string, read func() error) (err error) {
 	defer func() {
 		p := recover()
@@ -68,7 +74,7 @@ func Recover(ctx context.Context, logger *slog.Logger, source string, read func(
 		}
 		stack := debug.Stack()
 		logger.ErrorContext(ctx, "config source panicked", slog.String("source", source), slog.String("stack", string(stack)))
-		err = fmt.Errorf("panicked: %v", p)
+		err = ErrPanicked
 	}()
 	err = read()
 	return err

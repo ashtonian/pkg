@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"runtime"
@@ -460,7 +461,7 @@ func TestApplier_UncertainStaysUncertainWithRestartKeys(t *testing.T) {
 	src.edit(func(c *appCfg) { c.DB.Host = "b" })
 	_, err := r.Reload(t.Context())
 	require.ErrorIs(t, err, ErrApply)
-	assert.Contains(t, err.Error(), "panicked: boom")
+	assert.Contains(t, err.Error(), "db: panicked")
 
 	rec.answer(func(ApplyEvent[appCfg]) (ApplyResult, error) {
 		applyResult := ApplyResult{RestartKeys: []string{"db.host"}}
@@ -931,4 +932,58 @@ func TestWriteHeld_FindsAnEntryByItsKeyText(t *testing.T) {
 	err := writeHeld(reflect.ValueOf(cfg).Elem(), port, heldValue{present: true, v: reflect.ValueOf(7)})
 	require.NoError(t, err)
 	assert.Equal(t, server{Port: 7}, cfg.ByText[2])
+}
+
+// What an applier panics with can quote the config it was handed. It stays out
+// of the error, the snapshot and the log, whose stack locates the panic.
+func TestApplier_PanicValueIsNotReported(t *testing.T) {
+	panicking := func(ev ApplyEvent[appCfg]) (ApplyResult, error) {
+		panic(errors.New("parsing dsn postgres://app/" + ev.Desired.DB.Host))
+	}
+
+	t.Run("a reload", func(t *testing.T) {
+		src := newAppSource()
+		var logs jsonLog
+		rec := &recorder{result: panicking}
+		r, err := NewFunc(t.Context(), src.load, logs.logger(), rec.applier("db", "db"))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = r.Stop(context.WithoutCancel(t.Context())) })
+
+		src.edit(func(c *appCfg) { c.DB.Host = "hunter2" })
+		res, err := r.Reload(t.Context())
+		require.ErrorIs(t, err, ErrApply)
+		assert.Regexp(t, "db: panicked$", err.Error())
+		require.NotNil(t, res.Snapshot.Appliers[0].LastError)
+		assert.Equal(t, "panicked", res.Snapshot.Appliers[0].LastError.Message)
+
+		entries := logs.records(t, "ERROR")
+		require.NotEmpty(t, entries)
+		panicked := entries[0]
+		assert.Equal(t, "config applier panicked", panicked["msg"])
+		assert.Equal(t, "db", panicked["applier"])
+		assert.Equal(t, TriggerManual, panicked["trigger"])
+		assert.InDelta(t, 2, panicked["generation"], 0)
+		assert.Contains(t, panicked["stack"], "TestApplier_PanicValueIsNotReported")
+		for _, entry := range entries {
+			assert.NotContains(t, fmt.Sprint(entry), "hunter2")
+		}
+	})
+
+	t.Run("a first apply", func(t *testing.T) {
+		src := newAppSource()
+		src.edit(func(c *appCfg) { c.DB.Host = "hunter2" })
+		var logs jsonLog
+		applier := WithApplier(Applier[appCfg]{Name: "db", Prefixes: []string{"db"}, ApplyInitial: true, Apply: func(_ context.Context, ev ApplyEvent[appCfg]) (ApplyResult, error) {
+			res, err := panicking(ev)
+			return res, err
+		}})
+		_, err := NewFunc(t.Context(), src.load, logs.logger(), applier)
+		require.ErrorIs(t, err, ErrApply)
+		assert.Contains(t, err.Error(), "panicked")
+		assert.NotContains(t, err.Error(), "hunter2")
+		entries := logs.records(t, "ERROR")
+		require.Len(t, entries, 1)
+		assert.Equal(t, "config applier panicked", entries[0]["msg"])
+		assert.Equal(t, TriggerInitial, entries[0]["trigger"])
+	})
 }
