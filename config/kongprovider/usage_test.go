@@ -42,13 +42,7 @@ func TestUsageFlags(t *testing.T) {
 	var md bytes.Buffer
 	require.NoError(t, inspect.PrintUsage[usageConfig]("APP", inspect.WithWriter(&md), inspect.WithFormat(inspect.FormatMarkdown), flags))
 
-	rows := map[string]string{}
-	for line := range strings.Lines(md.String()) {
-		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), " | ")
-		if len(cells) > 2 {
-			rows[strings.TrimSpace(cells[0])] = strings.TrimSpace(cells[2])
-		}
-	}
+	rows := flagCells(md.String())
 	assert.Equal(t, "Flag", rows["Key"])
 	tests := []struct{ key, flag string }{
 		{"port", "-p, --port"},
@@ -66,6 +60,81 @@ func TestUsageFlags(t *testing.T) {
 		assert.Equal(t, tt.flag, got, tt.key)
 	}
 	assert.NotContains(t, md.String(), "--config", "the CLI's own flags are not the config's")
+}
+
+// flagCells is the Flag cell of each row of a Markdown usage table, by key.
+func flagCells(markdown string) map[string]string {
+	rows := map[string]string{}
+	for line := range strings.Lines(markdown) {
+		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), " | ")
+		if len(cells) > 2 {
+			rows[strings.TrimSpace(cells[0])] = strings.TrimSpace(cells[2])
+		}
+	}
+	return rows
+}
+
+type sharedUsageConfig struct {
+	Mode  string `config:"mode" default:"ephemeral"`
+	Debug bool   `config:"debug" hidden:""`
+}
+
+type sharedUsageCmd struct {
+	Config any `embed:""`
+}
+
+type prefixedUsageCmd struct {
+	Config any `embed:"" prefix:"other-"`
+}
+
+// Commands that hold one config give each of its keys a flag apiece.
+func TestUsageFlags_NamesEveryFlagOfAKey(t *testing.T) {
+	shared := &sharedUsageConfig{}
+	tests := []struct {
+		name string
+		cli  any
+		mode string
+	}{
+		{
+			name: "flags that differ, in the order the CLI declares them",
+			cli: &struct {
+				A sharedUsageCmd   `cmd:""`
+				B prefixedUsageCmd `cmd:""`
+			}{sharedUsageCmd{shared}, prefixedUsageCmd{shared}},
+			mode: "--mode, --other-mode",
+		},
+		{
+			name: "the prefixed command declared first",
+			cli: &struct {
+				B prefixedUsageCmd `cmd:""`
+				A sharedUsageCmd   `cmd:""`
+			}{prefixedUsageCmd{shared}, sharedUsageCmd{shared}},
+			mode: "--other-mode, --mode",
+		},
+		{
+			name: "flags that read the same are listed once",
+			cli: &struct {
+				Create sharedUsageCmd `cmd:""`
+				Delete sharedUsageCmd `cmd:""`
+			}{sharedUsageCmd{shared}, sharedUsageCmd{shared}},
+			mode: "--mode",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parser, err := kong.New(tt.cli)
+			require.NoError(t, err)
+			flags, err := UsageFlags(parser, shared)
+			require.NoError(t, err)
+			var md bytes.Buffer
+			require.NoError(t, inspect.PrintUsage[sharedUsageConfig]("APP", inspect.WithWriter(&md), inspect.WithFormat(inspect.FormatMarkdown), flags))
+			rows := flagCells(md.String())
+			assert.Equal(t, tt.mode, rows["mode"])
+			debug, ok := rows["debug"]
+			assert.True(t, ok, "no row for debug")
+			assert.Empty(t, debug, "hidden flags are left out")
+		})
+	}
 }
 
 // A flag is named as Kong's own help names it, short name and negation

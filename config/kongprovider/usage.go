@@ -2,9 +2,12 @@ package kongprovider
 
 import (
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/alecthomas/kong"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
 )
 
@@ -18,9 +21,12 @@ const kongDefaultNegation = "_"
 // built that writes that field of cfg, named as Kong's help names it —
 // --db-host, -p, --port, --[no-]metrics. A key no flag sets has an empty
 // cell: a field tagged kong:"-", one whose flag is hidden, a map entry's or
-// list element's row. cfg is the config struct inside the CLI struct k was
-// built from, as [HelpFromConfig] takes it, and T the config PrintUsage
-// describes:
+// list element's row. A key several flags set, as when two commands hold
+// one config, lists each of them, in the order the CLI declares them,
+// separated by a comma and a space: --mode, --other-mode. Flags named alike,
+// such as the --name of two commands, are listed once. cfg is the config
+// struct inside the CLI struct k was built from, as [HelpFromConfig] takes
+// it, and T the config PrintUsage describes:
 //
 //	var cli CLI
 //	parser, err := kong.New(&cli)
@@ -47,23 +53,36 @@ func UsageFlags[T any](k *kong.Kong, cfg *T) (inspect.PrintOption, error) {
 
 // usageFlags is UsageFlags over the flags of index.
 func usageFlags[T any](index *flagIndex, cfg *T) (inspect.PrintOption, error) {
-	fields, err := fieldsOfFlags(cfg, index)
+	matches, err := config.MatchTargets(cfg, index.targets)
 	if err != nil {
 		return nil, err
 	}
-	if len(fields) == 0 {
+	if len(matches) == 0 {
 		err = errNoFlag(index.cli)
 		return nil, err
 	}
-	names := make(map[string]string, len(fields))
-	for fl, f := range fields {
-		if !fl.Hidden {
-			names[f.Path] = flagUsage(fl)
+	// MatchTargets returns the matches by position in index.flags, which is
+	// the order the CLI declares its flags: the order a key's cell lists them.
+	names := make(map[string][]string, len(matches))
+	for _, match := range matches {
+		fl := index.flags[match.Target]
+		if fl.Hidden {
+			continue
 		}
+		key := match.Field.Path
+		name := flagUsage(fl)
+		if slices.Contains(names[key], name) {
+			continue
+		}
+		names[key] = append(names[key], name)
+	}
+	cells := make(map[string]string, len(names))
+	for key, flags := range names {
+		cells[key] = strings.Join(flags, ", ")
 	}
 	usageFlags := inspect.WithUsageColumn("Flag", func(e inspect.UsageEntry) string {
-		name := names[e.Key]
-		return name
+		cell := cells[e.Key]
+		return cell
 	})
 	return usageFlags, nil
 }
