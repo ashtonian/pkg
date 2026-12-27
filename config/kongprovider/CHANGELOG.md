@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.11.0...config/kongprovider/v0.11.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **kongprovider:** UsageFlags lists every flag that writes a key, in the CLI's order ([#827](https://github.com/ashtonian/pkg/issues/827)) ([e4bd3a5](https://github.com/ashtonian/pkg/commit/e4bd3a5c8209e1442e7f046e123f357df1ca3e88)), refs [#823](https://github.com/ashtonian/pkg/issues/823)
+
 ## [0.11.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.10.0...config/kongprovider/v0.11.0) (2026-12-27)
 
 

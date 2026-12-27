@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/ashtonian/pkg/compare/process/v0.1.2...process/v0.2.0) (2026-12-27)
+
+
+### Features
+
+* **process:** Command.Output follows a command while it runs ([#837](https://github.com/ashtonian/pkg/issues/837)) ([0f6a0f2](https://github.com/ashtonian/pkg/commit/0f6a0f2664a3024d99fb8f40b4a84b963d2effe6)), refs [#825](https://github.com/ashtonian/pkg/issues/825)
+
 ## [0.1.2](https://github.com/ashtonian/pkg/compare/process/v0.1.1...process/v0.1.2) (2026-12-26)
 
 

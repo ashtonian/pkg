@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.22.0](https://github.com/ashtonian/pkg/compare/config/v0.21.0...config/v0.22.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** an error for a panic in a provider, an entries function, WithEnviron's function, the secret populator, reload.NewFunc's function or an applier ends "panicked", without what the code panicked with. The entries "config reload success callback panicked" and "config reload error callback panicked" have a stack attribute in place of panic. Find the cause from the stack in the log entry.
+
+### Bug Fixes
+
+* **config:** a reload that keeps a spent pipe's file says so in the log ([#833](https://github.com/ashtonian/pkg/issues/833)) ([0d98d67](https://github.com/ashtonian/pkg/commit/0d98d67d5226d2ea47ccf6069f67f6decfcc5958)), refs [#821](https://github.com/ashtonian/pkg/issues/821)
+* **config:** printing a field withholds a default that diagnostics may not show ([#826](https://github.com/ashtonian/pkg/issues/826)) ([86dbd22](https://github.com/ashtonian/pkg/commit/86dbd22534ce81aeb115ea25672b8dccee643d72)), refs [#819](https://github.com/ashtonian/pkg/issues/819)
+* **config:** RedactText leaves a URL it has already redacted as it is ([#834](https://github.com/ashtonian/pkg/issues/834)) ([2a6f58f](https://github.com/ashtonian/pkg/commit/2a6f58fbe066370bb741b8268bcd9bee5de52411)), refs [#822](https://github.com/ashtonian/pkg/issues/822)
+* **config:** RedactText redacts a URL inside another URL or joined to it ([#838](https://github.com/ashtonian/pkg/issues/838)) ([0ac8316](https://github.com/ashtonian/pkg/commit/0ac83164df6c61e52217596dbb64f88bf12b5867)), refs [#832](https://github.com/ashtonian/pkg/issues/832)
+* **config:** what recovered code panicked with stays out of errors and logs ([#828](https://github.com/ashtonian/pkg/issues/828)) ([07e3675](https://github.com/ashtonian/pkg/commit/07e3675f799b765922971473821e68ca7e2da081)), refs [#820](https://github.com/ashtonian/pkg/issues/820)
+
 ## [0.21.0](https://github.com/ashtonian/pkg/compare/config/v0.20.0...config/v0.21.0) (2026-12-27)
 
 
