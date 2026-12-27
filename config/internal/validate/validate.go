@@ -119,7 +119,7 @@ func RuleViolation(cfg reflect.Value, err error) error {
 		summary = fieldErrorSummary(cfg, ve)
 	}
 	violation := &Error{
-		Msg:   fmt.Sprintf("validating config: %s: %s", cfgerr.ErrValidation, summary),
+		Msg:   fmt.Sprintf("%s: %s", cfgerr.ErrValidation, summary),
 		Cause: err,
 	}
 	return violation

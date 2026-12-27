@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
@@ -645,4 +646,234 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	if at.After(bound) {
 		t.Errorf("the change applied %v after the burst began, past its %v bound", at.Sub(began), bound.Sub(began))
 	}
+}
+
+// An automatic reload that failed in a source is tried again after the
+// initial wait, as a reload of its own trigger, and the success ends the
+// retries.
+func TestReloader_FailedAutomaticReloadIsRetried(t *testing.T) {
+	synctest.Test(t, testFailedAutomaticReloadIsRetried)
+}
+
+func testFailedAutomaticReloadIsRetried(t *testing.T) {
+	store := newRemoteStore(9000)
+	var failures reloadFailures
+	var logs safeBuffer
+	r, err := New(t.Context(), store.loader(t), slog.New(slog.NewTextHandler(&logs, nil)), failures.option())
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- r.Run(context.Background()) }()
+
+	store.port.Store(9001)
+	store.down.Store(true)
+	r.SourceChanged()
+	synctest.Wait()
+	seen := failures.all()
+	require.Len(t, seen, 1)
+	require.ErrorIs(t, seen[0].err, config.ErrSource)
+	require.EqualError(t, seen[0].err, "config reload: loading override provider 0: config source: secret store: 503")
+	assert.Contains(t, logs.String(), `msg="config reload failed" trigger=source_changed retry_in=1s`)
+	assert.Equal(t, 9000, r.Config().Port)
+
+	store.down.Store(false)
+	time.Sleep(DefaultRetryInitial)
+	synctest.Wait()
+	assert.Equal(t, 9001, r.Config().Port, "the retry applied the change")
+	stats := r.Stats()
+	assert.Equal(t, uint64(2), stats.Attempts)
+	assert.Equal(t, uint64(1), stats.Successes)
+	assert.Equal(t, TriggerRetry, stats.LastTrigger)
+	assert.Nil(t, stats.LastError)
+
+	reads := store.reads.Load()
+	time.Sleep(time.Hour)
+	synctest.Wait()
+	assert.Equal(t, reads, store.reads.Load(), "a reload that succeeded is not tried again")
+	stopRun(t, r, done)
+}
+
+// The wait doubles after each failure up to the longest, and starts over
+// once a reload has succeeded.
+func TestReloader_RetryWaitDoublesToTheLongest(t *testing.T) {
+	synctest.Test(t, testRetryWaitDoublesToTheLongest)
+}
+
+func testRetryWaitDoublesToTheLongest(t *testing.T) {
+	store := newRemoteStore(9000)
+	var failures reloadFailures
+	r, err := New(t.Context(), store.loader(t), configtest.DiscardLogger(), WithRetry(time.Second, 8*time.Second), failures.option())
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- r.Run(context.Background()) }()
+
+	waits := func() []time.Duration {
+		seen := failures.all()
+		waits := make([]time.Duration, 0, len(seen))
+		for i := 1; i < len(seen); i++ {
+			waits = append(waits, seen[i].at.Sub(seen[i-1].at))
+		}
+		return waits
+	}
+	second := time.Second
+
+	store.down.Store(true)
+	r.SourceChanged()
+	time.Sleep(40 * second)
+	synctest.Wait()
+	assert.Equal(t, []time.Duration{second, 2 * second, 4 * second, 8 * second, 8 * second, 8 * second, 8 * second}, waits())
+	seen := failures.all()
+	assert.Equal(t, TriggerSourceChanged, seen[0].trigger)
+	assert.Equal(t, TriggerRetry, seen[1].trigger)
+
+	store.down.Store(false)
+	time.Sleep(8 * second)
+	synctest.Wait()
+	assert.Equal(t, uint64(1), r.Stats().Successes)
+
+	store.down.Store(true)
+	failedBefore := len(failures.all())
+	r.SourceChanged()
+	time.Sleep(second)
+	synctest.Wait()
+	seen = failures.all()
+	require.Len(t, seen, failedBefore+2, "the trigger's reload and its first retry")
+	assert.Equal(t, second, seen[failedBefore+1].at.Sub(seen[failedBefore].at), "the wait starts over after a success")
+	stopRun(t, r, done)
+}
+
+// textProvider is a provider of bytes that a test replaces.
+type textProvider struct{ text atomic.Pointer[string] }
+
+func (*textProvider) Read() (map[string]any, error) {
+	err := errors.New("not used")
+	return nil, err
+}
+
+func (p *textProvider) ReadBytes() ([]byte, error) {
+	text := []byte(*p.text.Load())
+	return text, nil
+}
+
+// invalidRange, unparsedRange and unavailableRange each load a
+// configtest.RangeConfig from a source, and return what makes its next read
+// fail: with a value that does not validate, with bytes that do not parse,
+// and with the store's own error.
+func invalidRange(t *testing.T) ([]config.Option, func()) {
+	t.Helper()
+	var low atomic.Int64
+	provider, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
+		entries := map[string]any{"min": int(low.Load()), "max": 5}
+		return entries, nil
+	}, "")
+	require.NoError(t, err)
+	opts := []config.Option{config.WithOverrideProvider(provider, nil)}
+	fail := func() { low.Store(9) }
+	return opts, fail
+}
+
+func unparsedRange(t *testing.T) ([]config.Option, func()) {
+	t.Helper()
+	provider := &textProvider{}
+	text := "min: 1\nmax: 5\n"
+	provider.text.Store(&text)
+	opts := []config.Option{config.WithOverrideProvider(provider, config.YAMLParser())}
+	fail := func() {
+		unclosed := "min: [1\n"
+		provider.text.Store(&unclosed)
+	}
+	return opts, fail
+}
+
+func unavailableRange(t *testing.T) ([]config.Option, func()) {
+	t.Helper()
+	var down atomic.Bool
+	provider, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
+		if down.Load() {
+			return nil, errUnavailable
+		}
+		entries := map[string]any{"min": 1, "max": 5}
+		return entries, nil
+	}, "")
+	require.NoError(t, err)
+	opts := []config.Option{config.WithOverrideProvider(provider, nil)}
+	fail := func() { down.Store(true) }
+	return opts, fail
+}
+
+// A failure that only an edit fixes is not tried again: a value that does
+// not validate, or bytes that do not parse, which are a source's failure
+// too. With retries off, neither is a store's.
+func TestReloader_FailuresThatAreNotRetried(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  func(t *testing.T) ([]config.Option, func())
+		options []Option
+		is      error
+		parse   bool
+	}{
+		{name: "a value that does not validate", source: invalidRange, is: config.ErrValidation},
+		{name: "bytes of a provider that do not parse", source: unparsedRange, is: config.ErrSource, parse: true},
+		{name: "a store that fails, with retries off", source: unavailableRange, options: []Option{WithRetry(0, 0)}, is: config.ErrSource},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts, fail := tt.source(t)
+				loader := config.NewLoader[configtest.RangeConfig](opts...)
+				var failures reloadFailures
+				var logs safeBuffer
+				options := append([]Option{failures.option()}, tt.options...)
+				r, err := New(t.Context(), loader, slog.New(slog.NewTextHandler(&logs, nil)), options...)
+				require.NoError(t, err)
+				done := make(chan error, 1)
+				go func() { done <- r.Run(context.Background()) }()
+
+				fail()
+				r.SourceChanged()
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				seen := failures.all()
+				require.Len(t, seen, 1, "the reload failed once and was not tried again")
+				require.ErrorIs(t, seen[0].err, tt.is)
+				if tt.parse {
+					var parse *config.ParseError
+					require.ErrorAs(t, seen[0].err, &parse)
+				}
+				assert.Equal(t, uint64(1), r.Stats().Attempts)
+				assert.Contains(t, logs.String(), "config reload failed")
+				assert.NotContains(t, logs.String(), "retry_in")
+				stopRun(t, r, done)
+			})
+		})
+	}
+}
+
+// A manual reload that succeeds while a retry waits has read every source
+// since the failure, so the retry does not reload again.
+func TestReloader_ManualSuccessEndsTheRetry(t *testing.T) {
+	synctest.Test(t, testManualSuccessEndsTheRetry)
+}
+
+func testManualSuccessEndsTheRetry(t *testing.T) {
+	store := newRemoteStore(9000)
+	r, err := New(t.Context(), store.loader(t), configtest.DiscardLogger())
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- r.Run(context.Background()) }()
+
+	store.port.Store(9001)
+	store.down.Store(true)
+	r.SourceChanged()
+	synctest.Wait()
+	require.Equal(t, uint64(1), r.Stats().Failures)
+
+	store.down.Store(false)
+	_, err = r.Reload(t.Context())
+	require.NoError(t, err)
+	reads := store.reads.Load()
+	time.Sleep(time.Hour)
+	synctest.Wait()
+	assert.Equal(t, reads, store.reads.Load())
+	assert.Equal(t, uint64(2), r.Stats().Attempts)
+	stopRun(t, r, done)
 }

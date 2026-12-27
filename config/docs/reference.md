@@ -4,27 +4,28 @@
 
 ## Errors
 
-Every error `Load` returns wraps one category sentinel together with its cause, so `errors.Is` and `errors.As` reach both. The rest of the package follows these rules:
+Every error `Load` returns wraps one category sentinel together with its cause, so `errors.Is` and `errors.As` reach both. Its text names each layer once, the category before its cause and a reload's category first: `config reload: loading override provider 0: config source: secret store: 503`. Match the sentinel, not the text. The rest of the package follows these rules:
 
 - **A reload's error** wraps `reload.ErrFailed` and, beneath it, the category of what failed. `Diagnose` reports the category beneath.
 - **A `reload.NewFunc` loader's own error** reaches you as the loader returned it, beneath `reload.ErrFailed` on a reload. A loader that returns a nil config without an error is `ErrSource`.
-- **Construction misuse** of a reloader is `ErrOption`, before any source is read.
+- **Construction misuse** of a reloader is `ErrOption`, before any source is read, as is a load option that cannot be honoured.
 - **`reload.ErrInProgress`, `reload.ErrStopped` and `reload.ErrRunning`** stand alone, and an ended context is reported as the context's own error.
 
 | Sentinel | Meaning |
 |---|---|
 | `ErrValidation` | Validation failed, a value has the wrong type (`routes: a list of structs takes one JSON value from a field tagged format:"json"`, or `a map of structs`, `a struct`: one string was set for it, so tag the field, or set it from a file or provider as a list or map), an unknown key or an [unknown variable](sources.md#unknown-variables) (an `*UnknownKeysError` lists them), an ambiguous environment variable, a field or map entry spelled two ways, or a value holding a cycle the default validator would walk forever (`<key> holds a cycle back to <key>`: check the code that set the second field — a post-load hook, `SetDefaults` or a typed default — and break the cycle or keep it out of the validator's walk with `validate:"-"`; see [validation](schema.md#validation)). |
-| `ErrFileRead` | A required (or previously loaded) file is missing or unreadable. |
+| `ErrFileRead` | A required (or previously loaded) file is missing or unreadable, or a file holds more than `WithMaxFileBytes` allows. `/dev/fd/63 is a pipe that yielded nothing: its writer failed, or an earlier load read it`: check the command that writes the pipe, and load the pipe once, through one `Loader` ([file size and pipes](sources.md#file-size-and-pipes)). |
 | `ErrFileParse` | The parser rejected a file; a `*ParseError` names the file and line. `it holds more than one YAML document, and a config file is one`: split the file and list each with `WithFiles`, or remove the second `---`. `it was read as YAML: no parser is registered for .toml (see WithFileParser)`, or `its name has no suffix`: the file is not YAML, so register a parser for its suffix, or for `""` ([sources](sources.md)). |
 | `ErrSource` | Defaults or a provider failed to load. |
 | `ErrSecretProvider` | The secret populator failed, or a `secret` tag that isn't `,optional` [has none](secrets.md#without-a-populator). |
 | `ErrPostLoad` | A post-load hook failed. |
 | `reload.ErrFailed` | A reload failed; the previous config is still live. Wraps one of the above. |
+| `reload.ErrTimeout` | An automatic reload ran past its [deadline](reloading.md#timeouts-and-retries) before it published a config, or a load found a provider still in the read an earlier load stopped waiting for. The previous config is still live. It matches `context.DeadlineExceeded` too. |
 | `reload.ErrApply` | An applier did not apply a config; a `*reload.ApplyError` names which in `Failures`, and the appliers that did in `Applied`. After a reload the config was published, and the failed appliers are called again on the next one. On a reloader's first load (`Initial`) nothing was published and the reloader was not built: roll back the appliers in `Applied`. |
 | `reload.ErrInProgress` | A manual reload found another running. Not a failure. |
 | `reload.ErrStopped` | A reload was requested after `Stop`. |
 | `reload.ErrRunning` | `Run` was called while another `Run` of the same reloader runs. |
-| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; `reload.New` without a `Loader`; `reload.New` or `reload.NewFunc` with a nil logger. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned. |
+| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; a negative `reload.WithReloadTimeout`; `reload.WithRetry` with a wait below zero, one wait of zero, or a longest below the first; `reload.New` without a `Loader`; `reload.New` or `reload.NewFunc` with a nil logger. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned, and a load given `WithMaxFileBytes` below one. |
 | `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. `*main.AppConfig is a pointer; use the struct type main.AppConfig`: pass the struct as the type parameter. `field Port of main.AppConfig is tagged koanf:"port", which config does not read; rename the tag to config:"port"`: a struct may carry both tags. `field port of main.AppConfig is tagged config, but decoding cannot set an unexported field; export it or drop the tag`: a tag there would be ignored ([struct tags](schema.md)). A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
 
 `Diagnose(err)` turns an error into a `Problem{Kind, Message}`, a bounded category for a metric label or a status endpoint. `Kind` is one of these:
@@ -32,6 +33,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | Kind | Sentinel |
 |---|---|
 | `apply` | `reload.ErrApply`, whatever its causes wrap |
+| `timeout` | `reload.ErrTimeout`, whichever source it names |
 | `validation` | `ErrValidation` |
 | `file_read` | `ErrFileRead` |
 | `file_parse` | `ErrFileParse` |
@@ -58,6 +60,7 @@ Loading, at every load and reload:
 | Debug | `environment variables are empty and set nothing` | `names`. An empty variable is not set, so each named key keeps its default or a lower source's value. Give the variable a value, or unset it. |
 | Debug | `environment variables under the prefix name no config key` | `names`. A `WithUnknownKeys` or `WithAllowUnknownKeys` handler accepted them; without one they fail the load. Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
 | Error | `config source panicked` | Code that reads a source panicked: `source`, `stack`. The load it was in failed with the source's error, which carries the panic's value unless a parser raised it; a reloader keeps its config. The stack's first frames beneath the panic name the client to fix or replace. |
+| Error | `config reload panicked` | Code a reload ran that reads no source panicked: `stage`, `stack`. The reload failed with the stage's category and the config in use stayed; neither the entry nor the error holds what the code panicked with. The stack's first frames beneath the panic name the hook, handler or method to fix. See [panics](reloading.md#panics). |
 | Debug | `config inputs a higher-precedence source outranks` | `shadowed`: every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
 
 The reloader's `Run`. Every reload entry carries `trigger` (see [types you will read](#types-you-will-read)), and a file change adds `path`:
@@ -67,7 +70,7 @@ The reloader's `Run`. Every reload entry carries `trigger` (see [types you will 
 | Info | `config reloader started` | `Run` armed its triggers: `file_watch`, `poll_interval`, `signal_count`. No such entry after startup means `Run` was never called, and nothing reloads on its own. |
 | Info | `config reload triggered by signal` | `signal`: a `reload.WithSignal` signal arrived; a reload follows. |
 | Info | `config reloaded` | A reload published a new config: `generation`, `changed_keys`, and `pending_restart` when changed keys wait for a restart. A poll that changed nothing logs it at Debug. |
-| Error | `config reload failed` | A reload was refused and the previous config is live. `error` names the key and the cause; fix that source. `Stats().LastError` carries its category. |
+| Error | `config reload failed` | A reload was refused and the previous config is live. `error` names the key and the cause; fix that source. `Stats().LastError` carries its category, and `retry_in` says when [a retry](reloading.md#timeouts-and-retries) follows. |
 | Error | `config published but not fully applied` | The new config is live but an applier failed on it: the attributes of `config reloaded` and `error`. The applier is offered the keys again with the next config; `Snapshot().Appliers` shows what it still owes. |
 | Error | `config applier failed` | An applier errored or panicked: `applier`, `trigger`, `generation`, `error`. It acknowledged nothing and is retried. |
 | Warn | `config input changed beneath a higher-precedence source; the change does not take effect` | A reload read an edit — a key set, changed or removed — that a higher source keeps from taking effect: `key`, the edited `source`, and `by`, the source kept. Remove `by`'s variable or flag, or change the value there. See [shadowed inputs](sources.md#shadowed-inputs). |
@@ -128,9 +131,9 @@ Values the package hands back that a caller switches on, logs or exports:
 
 | Name | Values or fields | Where it appears |
 |---|---|---|
-| `reload.TriggerManual`, `reload.TriggerFileChange`, `reload.TriggerPoll`, `reload.TriggerSignal`, `reload.TriggerSourceChanged` | `manual`, `file_change`, `poll`, `signal`, `source_changed`: a closed set, safe as a metric label | `reload.WithOnError`'s `trigger`, `reload.ApplyEvent.Trigger`, `Stats().LastTrigger`, the `trigger` log attribute |
+| `reload.TriggerManual`, `reload.TriggerFileChange`, `reload.TriggerPoll`, `reload.TriggerSignal`, `reload.TriggerSourceChanged`, `reload.TriggerRetry` | `manual`, `file_change`, `poll`, `signal`, `source_changed`, `retry`: a closed set, safe as a metric label | `reload.WithOnError`'s `trigger`, `reload.ApplyEvent.Trigger`, `Stats().LastTrigger`, the `trigger` log attribute |
 | `reload.TriggerInitial` | `initial` | `reload.ApplyEvent.Trigger` of an `ApplyInitial` applier's first call; never a reload |
-| `Problem`, `Kind*` | `Kind`: `apply`, `validation`, `file_read`, `file_parse`, `source`, `secret_provider`, `post_load`, `schema`, `key`, `option` or `unknown`; `Message`: the error's text | `Diagnose(err)`, `Stats().LastError`, `reload.ApplierStatus.LastError`, `reload.ApplyOutcome.Error` |
+| `Problem`, `Kind*` | `Kind`: `apply`, `timeout`, `validation`, `file_read`, `file_parse`, `source`, `secret_provider`, `post_load`, `schema`, `key`, `option` or `unknown`; `Message`: the error's text | `Diagnose(err)`, `Stats().LastError`, `reload.ApplierStatus.LastError`, `reload.ApplyOutcome.Error` |
 | `Snapshot` | `Config`, `UnknownKeys`, `Provenance`, `Shadowed`, `FormerKeys` | `LoadSnapshot`, `Loaded.Snapshot`: what one load read |
 | `reload.Snapshot` | The same five, with `Generation`, `Stats`, `Applying`, `Appliers` and `PendingRestart` | A reloader's `Snapshot()` and `reload.Result.Snapshot`: its state at one moment |
 | `reload.ApplierStatus` | `Name`, `Invocations`, `Failures`, `LastApplied`, `LastFailure`, `LastError`, `Uncertain`, `Pending` | `Snapshot().Appliers`: each applier's account |
@@ -145,6 +148,8 @@ Values the package hands back that a caller switches on, logs or exports:
 | `Key`, `Segment`, `SegmentKind` | `SegmentField`, `SegmentKey`, `SegmentIndex`, `SegmentAny` (`[*]`) | `ParseKey`; applier prefixes and `Change.Key` are spelled in this grammar |
 | `ReloadLive`, `ReloadRestart` | `live`, `restart` | `Field.Reload` and `reload` tags |
 | `reload.DefaultFileWatchDebounce` | 500ms | `reload.WithFileWatch` with zero or a negative window |
+| `reload.DefaultReloadTimeout` | 30s | An automatic reload's deadline without `reload.WithReloadTimeout` |
+| `reload.DefaultRetryInitial`, `reload.DefaultRetryMax` | 1s, 1m | The first and the longest wait before a retry without `reload.WithRetry` |
 | `inspect.JSONSchemaDraft` | `https://json-schema.org/draft/2020-12/schema` | The `$schema` of `inspect.JSONSchema`'s output |
 
 Interfaces you implement:
@@ -204,6 +209,7 @@ Load options (`Option`):
 |---|---|---|
 | `WithFile(path)`, `WithFiles(paths...)` | none | Optional config files, merged in order. |
 | `WithRequiredFile(path)`, `WithRequiredFiles(paths...)` | none | Required config files. |
+| `WithMaxFileBytes(n)` | `DefaultMaxFileBytes`, 16 MiB | The most a load reads of one config file; a larger file fails with `ErrFileRead`. It raises the bound and cannot remove it: `n` below one is `ErrOption`. See [file size and pipes](sources.md#file-size-and-pipes). |
 | `WithFileParser(suffix, p)` | `.yaml`, `.yml`: YAML; `.json`: JSON; others: YAML | The koanf parser for files whose names end in `suffix`; the longest matching suffix wins, `""` matches every file, and a nil parser removes one. YAML is one document per file, and [a key with nothing after it](sources.md#empty-yaml-values) is not set. |
 | `WithEnvPrefix(prefix)` | environment not read | Read `PREFIX_*` variables, an empty one as not set; the same as `WithEnvPrefixes(prefix)`. |
 | `WithEnvPrefixes(prefixes...)` | environment not read | Read each prefix's variables as one layer, most specific first; for each key the first prefix that sets it wins, then its `env` tag. Empty and repeated prefixes are left out; last call wins. |
@@ -247,11 +253,15 @@ Reload options (`reload.Option`):
 | `reload.WithWatchedFiles(paths...)` | none | More files to watch; for `reload.NewFunc`, the only ones. A directory stands for the files directly in it. |
 | `reload.WithPollInterval(d)` | off | Reload every `d`. |
 | `reload.WithSignal(sigs...)` | off | Reload on a signal, such as `SIGHUP`. |
+| `reload.WithReloadTimeout(d)` | 30s; `0` for none | End an automatic reload that has run for `d`, as a failure. |
+| `reload.WithRetry(initial, longest)` | 1s doubling to 1m; `(0, 0)` for none | Try again an automatic reload that failed in a source, in the secret populator or at its deadline. |
 | `reload.WithApplier(a)` | none | Push owned changes into the process; see [Applying changes](reloading.md#applying-changes). |
 | `reload.WithTags()` | off | Route by inherited reload classes; restart changes wait even beneath a broad applier. Untagged schemas retain prefix routing. |
 | `reload.WithTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
 | `reload.WithOnSuccess(fn)` | none | Called with a `reload.Event` after each successful reload: the trigger, the config replaced, the one published and the result. |
 | `reload.WithOnError(fn)` | none | Called after each failed reload. |
+
+The reload timeout ends only what honours a context: code that ignores its context still holds the reload, and a provider whose `Read` takes none is left behind. See [timeouts and retries](reloading.md#timeouts-and-retries).
 
 Print options (`inspect.PrintOption`):
 

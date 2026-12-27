@@ -87,5 +87,5 @@ BOOT_DATABASE_URL="$COOKBOOK_POSTGRES_DSN" bin/database
 A row naming no field, `INSERT INTO settings VALUES ('rate_limt', '10')`, fails each poll until it is deleted, and the settings stay as they were:
 
 ```txt
-{"time":"…","level":"ERROR","msg":"config reload failed","trigger":"poll","error":"configuration reload failed: unmarshaling config: configuration validation failed: keys no field of main.AppConfig decodes: rate_limt (did you mean rate_limit?)"}
+{"time":"…","level":"ERROR","msg":"config reload failed","trigger":"poll","error":"config reload: config validation: keys no field of main.AppConfig decodes: rate_limt (did you mean rate_limit?)"}
 ```

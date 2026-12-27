@@ -60,5 +60,5 @@ BOOT_CONFIG_DIR=config BOOT_SECRET_DIR=secrets bin/kubernetes
 Writing `max_conns: 0` into `config.yaml` is refused, and the previous config stays live:
 
 ```txt
-{"time":"…","level":"ERROR","msg":"config reload failed","trigger":"file_change","path":"/srv/app/config/config.yaml","error":"configuration reload failed: validating config: configuration validation failed: db.max_conns(min=1)"}
+{"time":"…","level":"ERROR","msg":"config reload failed","trigger":"file_change","path":"/srv/app/config/config.yaml","error":"config reload: config validation: db.max_conns(min=1)"}
 ```

@@ -2,13 +2,24 @@ package clock
 
 import "time"
 
-// Clock is where a Reloader reads the time and gets its debounce timer and
-// its recheck and poll tickers.
+// Clock is where a Reloader reads the time and gets its timers and its
+// recheck and poll tickers.
 type Clock interface {
 	Now() time.Time
-	NewTimer(d time.Duration) Timer
+	// NewTimer returns a timer armed to fire once d has passed. A clock
+	// that a test moves tells a Reloader's timers apart by purpose.
+	NewTimer(purpose Purpose, d time.Duration) Timer
 	NewTicker(d time.Duration) Ticker
 }
+
+// Purpose is what a Reloader's timer is for.
+type Purpose string
+
+const (
+	Debounce Purpose = "debounce" // the file watch's: a burst of changes has settled
+	Deadline Purpose = "deadline" // an automatic reload has run for the reload timeout
+	Retry    Purpose = "retry"    // an automatic reload that failed is due again
+)
 
 // Timer fires once each time it is armed.
 type Timer interface {
@@ -33,7 +44,7 @@ func (System) Now() time.Time {
 	now := time.Now()
 	return now
 }
-func (System) NewTimer(d time.Duration) Timer {
+func (System) NewTimer(_ Purpose, d time.Duration) Timer {
 	v := systemTimer{time.NewTimer(d)}
 	return v
 }

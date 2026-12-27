@@ -292,6 +292,7 @@ func (l *merger) reportWithheld(ctx context.Context, name string, report func(co
 	for i, ke := range sortKeyErrors(withheld) {
 		out[i] = *ke
 	}
+	l.at.enter(invalidEntriesStage)
 	err = report(ctx, out)
 	if err != nil {
 		err = fmt.Errorf("reporting invalid entries in %s: %w: %w", name, ErrSource, err)

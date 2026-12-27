@@ -126,7 +126,7 @@ func TestInitialTokenAuthBoundaries(t *testing.T) {
 					return cause
 				}
 				if mode == "query" {
-					err := (&QueryParam{Key: "key", Value: "secret"}).AddAuth(r)
+					err := NewQueryParam("key", "secret").AddAuth(r)
 					return err
 				}
 				r.Header.Set("X-API-Key", "secret")
@@ -660,13 +660,13 @@ func TestTheTokenSourceDoesNotPrintItsToken(t *testing.T) {
 	const secret = "credential-marker"
 	source := httpxtest.Must(NewTokenSource(secret, time.Now().Add(time.Hour), (&issuer{}).refresh))
 	defer httpxtest.Close(t, source)
+	transport := httpxtest.Must(NewTokenTransport(http.DefaultTransport, TokenBinding{URL: "https://api.example.com", Source: source}))
 	held := struct{ Source *RefreshingTokenSource }{source}
-	for _, value := range []any{source, held} {
-		for form, printed := range printedForms(t, value) {
-			if strings.Contains(printed, secret) {
-				t.Errorf("%s of %T prints the token it holds: %s", form, value, printed)
-			}
-		}
+	unexported := struct{ source *RefreshingTokenSource }{source}
+	for _, value := range []any{source, held, unexported, transport} {
+		t.Run(fmt.Sprintf("%T", value), func(t *testing.T) {
+			assertNotPrinted(t, value, secret)
+		})
 	}
 	text := fmt.Sprintf("%+v", source)
 	if text != "RefreshingTokenSource{[REDACTED]}" {

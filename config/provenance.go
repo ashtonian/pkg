@@ -144,7 +144,7 @@ func WithProvenance() Option {
 func LoadSnapshot[T any](ctx context.Context, opts ...Option) (Snapshot[T], error) {
 	o := buildOptions(opts)
 	o.provenance = true
-	l, err := load[T](ctx, o)
+	l, err := load[T](ctx, o, nil)
 	if err != nil {
 		return Snapshot[T]{}, err
 	}

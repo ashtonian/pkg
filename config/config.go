@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -70,7 +69,7 @@ import (
 func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
 	o := buildOptions(opts)
 	o.provenance = false // Load returns no snapshot to carry it
-	l, err := load[T](ctx, o)
+	l, err := load[T](ctx, o, nil)
 	return l.cfg, err
 }
 
@@ -96,10 +95,6 @@ func Decode[T any](ctx context.Context, data map[string]any, opts ...Option) (*T
 	return p, err
 }
 
-// fileDigests maps each config file a load read to the SHA-256 of the exact
-// bytes it parsed.
-type fileDigests map[string][sha256.Size]byte
-
 // merger collects one load's sources into merged. Each source's tree is read
 // whole and its struct keys rewritten into the fields' own spelling
 // (input.KeyWalk), so precedence holds whatever letter case a source used. Every
@@ -123,6 +118,8 @@ type merger struct {
 	keyClaims keyClaims
 	// logger logs where a source that panicked was (see cfgerr.Recover).
 	logger *slog.Logger
+	// at is told the stages the merge enters; nil where no load follows them.
+	at *progress
 }
 
 // newMerger returns a merger that has merged nothing.
@@ -183,7 +180,8 @@ func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []input.U
 // readProvider reads a provider — a map, or bytes through parser — or an
 // entry source, and prepares it. A read that fails or panics is ErrSource
 // with the provider's error; bytes the parser rejects are ErrSource with a
-// *ParseError. When the load attributes values, an OriginProvider's
+// *ParseError; a read that takes no context is left behind when ctx ends
+// (see callRead). When the load attributes values, an OriginProvider's
 // annotations name the source of each value; any other provider is src's
 // own.
 func (l *merger) readProvider(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
@@ -213,24 +211,14 @@ func (l *merger) readProvider(ctx context.Context, name string, p providerSource
 	pr := bind(ctx, p.provider)
 	var data map[string]any
 	if p.parser == nil {
-		err := cfgerr.Recover(ctx, l.logger, name, func() error {
-			var readErr error
-			data, readErr = pr.Read()
-			return readErr
-		})
+		read, err := callRead(ctx, l.logger, name, p, pr.Read)
 		if err != nil {
-			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
 		}
+		data = read
 	} else {
-		var b []byte
-		err := cfgerr.Recover(ctx, l.logger, name, func() error {
-			var readErr error
-			b, readErr = pr.ReadBytes()
-			return readErr
-		})
+		b, err := callRead(ctx, l.logger, name, p, pr.ReadBytes)
 		if err != nil {
-			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
 		}
 		parsed, parseErr := l.parse(ctx, name, p.parser, b)
@@ -290,7 +278,7 @@ func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) error {
 // them, the shadowed inputs and every source's inputs.
 type loadResult[T any] struct {
 	cfg      *T
-	files    fileDigests
+	files    loadedFiles
 	origins  map[string]Origin
 	unknown  *UnknownKeysError
 	shadowed []Shadow
@@ -331,13 +319,14 @@ func loadSchema(t reflect.Type, o *options) (*schema.Node, error) {
 // environ function, decode hooks, the variable filter, a report callback,
 // the secret populator, a post-load hook, the validator — so a load whose
 // context has ended starts none of them, and one that ends inside such a
-// stage fails as abandoned.
-func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
+// stage fails as abandoned. at is told each stage as the load enters it.
+func load[T any](ctx context.Context, o *options, at *progress) (loadResult[T], error) {
 	none := loadResult[T]{}
 	err := abandoned(ctx)
 	if err != nil {
 		return none, err
 	}
+	at.enter(schemaStage)
 	root := reflect.TypeFor[T]()
 	node, err := loadSchema(root, o)
 	if err != nil {
@@ -358,10 +347,16 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
 	}
+	err = o.checkMaxFileBytes()
+	if err != nil {
+		err = fmt.Errorf("loading config: %w", err)
+		return none, err
+	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
 	l := newMerger(root, node, o.log())
 	l.keyClaims = o.keyClaims
+	l.at = at
 	var rec *originRecorder
 	switch {
 	case o.provenance:
@@ -373,6 +368,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if o.findsShadowed() {
 		l.inputs = newInputs(node, l.origins, o.inputDigests)
 	}
+	at.enter(defaultsStage)
 	hook := o.decodeHook(nil)
 	err = l.addSchemaDefaults(hook)
 	if err != nil {
@@ -388,11 +384,13 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		return none, err
 	}
+	at.enter(sourcesStage)
 	layers, read, err := l.readLayers(ctx, o)
 	if err != nil {
 		return none, err
 	}
 	files, env, unmatchedEnv := read.files, read.env, read.unmatchedEnv
+	at.enter(entriesStage)
 	verdicts, err := l.judgeEntries(ctx, o, layers)
 	if err != nil {
 		return none, err
@@ -416,6 +414,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		if err != nil {
 			return none, err
 		}
+		at.enter(shadowedStage)
 		shadowed, err = o.judgeShadowed(ctx, root, l.inputs)
 		if err != nil {
 			return none, err
@@ -426,6 +425,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, err
 	}
 
+	at.enter(defaultsStage)
 	merged := l.merged
 	elements := defaults.NewElements(hook, rec != nil)
 	err = elements.Fill(root, merged)
@@ -442,9 +442,10 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if rec != nil {
 		hook = o.decodeHook(rec.observeHook)
 	}
+	at.enter(decodeStage)
 	md, err := input.Decode(hook, node, merged, cfg)
 	if err != nil {
-		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		err = fmt.Errorf("%w: %w", ErrValidation, err)
 		return none, err
 	}
 	l.unkeyed.Apply(node, reflect.ValueOf(cfg).Elem())
@@ -452,6 +453,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		return none, err
 	}
+	at.enter(unknownStage)
 	if len(read.emptyEnv) > 0 {
 		o.log().DebugContext(ctx, "environment variables are empty and set nothing", slog.Any("names", read.emptyEnv))
 	}
@@ -473,7 +475,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	claimed, unused, additional := l.claimUnknown(merged, below, unclaimed, layers)
 	unknown, err := o.unknownInput(ctx, root, node, merged, unused, env, unmatchedEnv, additional)
 	if err != nil {
-		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		err = fmt.Errorf("%w: %w", ErrValidation, err)
 		return none, err
 	}
 	if len(unmatchedEnv) > 0 {
@@ -500,6 +502,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		stageErr := rec.stage(cv, src, run)
 		return stageErr
 	}
+	at.enter(secretsStage)
 	if o.secrets != nil {
 		stageErr := stage(Source{Kind: SourceSecrets}, func() error {
 			secretsErr := cfgerr.Recover(ctx, l.logger, "secret populator", func() error {
@@ -507,7 +510,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 				return populateErr
 			})
 			if secretsErr != nil {
-				secretsErr = fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, secretsErr)
+				secretsErr = fmt.Errorf("%w: %w", ErrSecretProvider, secretsErr)
 				return secretsErr
 			}
 			return nil
@@ -518,7 +521,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	} else {
 		unpopulatedErr := checkSecretsPopulated(node)
 		if unpopulatedErr != nil {
-			unpopulatedErr = fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, unpopulatedErr)
+			unpopulatedErr = fmt.Errorf("%w: %w", ErrSecretProvider, unpopulatedErr)
 			return none, unpopulatedErr
 		}
 	}
@@ -526,10 +529,11 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	// After secrets, so a hook can derive from resolved credentials; before
 	// validation, so the validator judges the normalized struct.
 	for i, hook := range o.postLoad {
+		at.enter(postLoadStage(i))
 		stageErr := stage(positionSource(SourcePostLoad, i), func() error {
 			runErr := hook.run(ctx, cfg)
 			if runErr != nil {
-				runErr = fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, runErr)
+				runErr = fmt.Errorf("%w %d: %w", ErrPostLoad, i, runErr)
 				return runErr
 			}
 			return nil
@@ -539,6 +543,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		}
 	}
 
+	at.enter(validateStage)
 	validateConfigErr := o.validateConfig(ctx, cfg)
 	if validateConfigErr != nil {
 		stopped := abandoned(ctx)
@@ -550,6 +555,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 
 	out := loadResult[T]{cfg: cfg, files: files, unknown: unknown, shadowed: shadowed, former: sortedFormerKeys(l.aliased), inputs: l.inputs}
 	if rec != nil {
+		at.enter(provenanceStage)
 		out.origins, err = rec.origins(cv)
 		if err != nil {
 			err = fmt.Errorf("recording provenance: %w", err)
@@ -578,7 +584,7 @@ func (o *options) validateConfig(ctx context.Context, cfg any) error {
 			err = v.Validate()
 			if err != nil {
 				err = &validate.Error{
-					Msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, err),
+					Msg:   fmt.Sprintf("%s: %s", ErrValidation, err),
 					Cause: err,
 				}
 				return err
@@ -613,7 +619,7 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 // variables under its prefixes that it did not match and the empty ones,
 // which set nothing.
 type sourcesRead struct {
-	files        fileDigests
+	files        loadedFiles
 	env          schema.Env
 	unmatchedEnv []string
 	emptyEnv     []string
@@ -624,7 +630,7 @@ type sourcesRead struct {
 // override providers. Nothing merges until every source is read (see
 // mergeLayers).
 func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesRead, error) {
-	read := sourcesRead{files: fileDigests{}}
+	read := sourcesRead{files: loadedFiles{}}
 	var layers []*layer
 	for i, src := range o.base {
 		err := abandoned(ctx)
@@ -642,20 +648,23 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		if err != nil {
 			return nil, read, err
 		}
-		raw, err := os.ReadFile(f.path)
+		file, err := f.read(ctx, o.maxFileBytes)
+		if err != nil {
+			return nil, read, err
+		}
 		switch {
-		case err == nil:
-		case !f.required && errors.Is(err, fs.ErrNotExist):
+		case file.err == nil:
+		case !f.required && errors.Is(file.err, fs.ErrNotExist):
 			continue // absence is the one failure an optional file is allowed
 		default:
-			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileRead, err)
+			err = fmt.Errorf("%w: %w", ErrFileRead, file.err)
 			return nil, read, err
 		}
 		parser, registered := o.fileParser(f.path)
-		data, parseErr := l.parse(ctx, f.path, parser, raw)
+		data, parseErr := l.parse(ctx, f.path, parser, file.data)
 		if parseErr != nil {
 			parseErr.Unregistered = !registered
-			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileParse, parseErr)
+			err = fmt.Errorf("%w: %w", ErrFileParse, parseErr)
 			return nil, read, err
 		}
 		y, err := l.prepare("config file "+f.path, data, constant(Source{Kind: SourceFile, Name: f.path}))
@@ -663,7 +672,11 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 			return nil, read, err
 		}
 		layers = append(layers, y)
-		read.files[f.path] = sha256.Sum256(raw)
+		loaded := loadedFile{regular: file.regular, piped: file.piped}
+		if file.regular {
+			loaded.digest = sha256.Sum256(file.data)
+		}
+		read.files[f.path] = loaded
 	}
 	stopped := abandoned(ctx)
 	if stopped != nil {
@@ -890,6 +903,7 @@ type refusal struct {
 // the others; any other source's entry that cannot be set fails the load.
 func (l *merger) mergeLayers(ctx context.Context, layers []*layer, verdicts []entryVerdict) error {
 	for i, y := range layers {
+		l.at.enter(mergeStage)
 		v := verdicts[i]
 		y.unknown = append(y.unknown, v.unknown...)
 		y.rank = len(l.sources)

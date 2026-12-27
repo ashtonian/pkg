@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-playground/validator/v10"
@@ -115,11 +116,14 @@ type causeCfg struct {
 
 // Every stage exposes both its category sentinel and the underlying cause
 // (the file error, the secret backend's error, the hook's error), through
-// GetConfig and through a Reloader.
+// GetConfig and through a Reloader. Its text names each layer once: the
+// category, then the cause, beneath the reload's own category.
 func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 	type breakage struct {
 		opts    []config.Option
 		breakIt func()
+		// file is the config file the options read, when they read one.
+		file string
 	}
 	tests := []struct {
 		name     string
@@ -127,6 +131,9 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 		category error
 		causes   []error
 		as       func(error) bool
+		// reads is the text of the load's error, {file} standing for the
+		// config file's path.
+		reads string
 	}{
 		{
 			name: "required file removed",
@@ -135,6 +142,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 				setup := breakage{
 					opts:    []config.Option{config.WithRequiredFile(path)},
 					breakIt: func() { _ = os.Remove(path) },
+					file:    path,
 				}
 				return setup
 			},
@@ -145,6 +153,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 				ok := errors.As(err, &pe)
 				return ok
 			},
+			reads: "config file read: open {file}: no such file or directory",
 		},
 		{
 			name: "file stops parsing",
@@ -153,10 +162,12 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 				setup := breakage{
 					opts:    []config.Option{config.WithRequiredFile(path)},
 					breakIt: func() { _ = os.WriteFile(path, []byte("port: [\n"), 0o644) },
+					file:    path,
 				}
 				return setup
 			},
 			category: config.ErrFileParse,
+			reads:    "config file syntax: {file} does not parse at line 1 (the parser's message may quote the source and is not shown)",
 		},
 		{
 			name: "secret backend fails",
@@ -175,6 +186,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			},
 			category: config.ErrSecretProvider,
 			causes:   []error{errSecretBackend},
+			reads:    "config secret provider: secret backend unreachable",
 		},
 		{
 			name: "secret backend times out",
@@ -193,6 +205,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			},
 			category: config.ErrSecretProvider,
 			causes:   []error{context.DeadlineExceeded},
+			reads:    "config secret provider: context deadline exceeded",
 		},
 		{
 			name: "post-load hook rejects",
@@ -211,6 +224,26 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			},
 			category: config.ErrPostLoad,
 			causes:   []error{errHook},
+			reads:    "config post-load hook 0: hook rejected the config",
+		},
+		{
+			name: "a source fails",
+			setup: func(*testing.T) breakage {
+				var broken bool
+				setup := breakage{
+					opts: []config.Option{config.WithOverrideEntries(func(context.Context) (map[string]any, error) {
+						if broken {
+							return nil, errSecretBackend
+						}
+						return nil, nil
+					})},
+					breakIt: func() { broken = true },
+				}
+				return setup
+			},
+			category: config.ErrSource,
+			causes:   []error{errSecretBackend},
+			reads:    "loading override provider 0: config source: secret backend unreachable",
 		},
 		{
 			name: "validation fails",
@@ -228,6 +261,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 				ok := errors.As(err, &ve)
 				return ok
 			},
+			reads: "config validation: port(min=1)",
 		},
 	}
 
@@ -256,14 +290,20 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			}
 			b.breakIt()
 
+			reads := strings.ReplaceAll(tt.reads, "{file}", b.file)
+
 			_, err = config.Load[causeCfg](t.Context(), b.opts...)
 			check(t, err, tt.category, tt.causes, tt.as)
+			require.Error(t, err)
+			assert.Equal(t, reads, err.Error())
 
 			_, err = r.Reload(t.Context())
 			if !errors.Is(err, ErrFailed) {
 				t.Errorf("reload err = %v, want ErrFailed", err)
 			}
 			check(t, err, tt.category, tt.causes, tt.as)
+			require.Error(t, err)
+			assert.Equal(t, "config reload: "+reads, err.Error())
 		})
 	}
 }

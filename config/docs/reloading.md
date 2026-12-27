@@ -62,8 +62,9 @@ What a reloader guarantees:
 
 - **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `reload.WithOnError` and `Stats().LastError`, which carries its category. A reload `Run` starts also logs its outcome; `Reload` returns its result and error and logs neither, so its caller reports them.
 - **No change is lost.** Reloads are serialized; an automatic trigger arriving during a reload waits and reads the sources again. Signal a change with `SourceChanged`, not by calling `Reload` from an event handler.
+- **A source that hangs or is down does not stop reloading.** A reload `Run` starts ends at a deadline and, when it failed for a reason that may pass, is tried again. See [timeouts and retries](#timeouts-and-retries).
 - **One moment, one snapshot.** The config, its generation (1 at boot, +1 per successful reload), accepted `UnknownKeys` report, `Shadowed` inputs and stats are published together. A clean publication clears the report; refused or canceled loads keep the prior one. An applier failure keeps the new publication and its report.
-- **A source that panics is a refused reload.** The config stays live, the error matches `config.ErrSource` (or `config.ErrSecretProvider`), and `config source panicked` logs the stack. See [any koanf provider](sources.md#any-koanf-provider).
+- **Code that panics is a refused reload.** A source's and your own: the config stays live, the error carries the category of where it happened, and the stack is logged. See [panics](#panics).
 - **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.
 
 `reload.WithOnSuccess` callbacks run after each swap with the old and new configs and the changed keys. `reload.NewFunc` gives a loader of your own the same lifecycle; name the files it reads with `reload.WithWatchedFiles`. `ExampleNew` shows a valid edit swapped in and an invalid one refused.
@@ -151,7 +152,7 @@ blocked structural changes; runtime `PendingRestart` does.
 
 ## File watching and Kubernetes
 
-`reload.WithFileWatch` resolves each path the way the kernel does and watches every directory the resolution passes through, so it sees direct writes, rename-based saves, symlink swaps anywhere on the path — including Kubernetes ConfigMap and Secret volume updates, which swap a `..data` symlink rather than write the file — and directories removed or recreated. A periodic recheck catches what sends no event. A change between the load and `Arm` is found by comparing each path with what it held at the load. A directory given to `reload.WithWatchedFiles` stands for the files directly in it, those added later included: give it a mounted volume's path when a provider reads a key per file from there. The watch cannot see sources that are not files: poll them with `reload.WithPollInterval` or call `SourceChanged`. A volume mounted with `subPath` never updates inside the container; mount it without. Symlinks directly under the filesystem root, such as `/var` and `/tmp` on macOS, are followed but not watched for re-pointing: they belong to the OS, and watching `/` would hold a descriptor per entry and can block on automount points like `/net`.
+`reload.WithFileWatch` resolves each path the way the kernel does and watches every directory the resolution passes through, so it sees direct writes, rename-based saves, symlink swaps anywhere on the path — including Kubernetes ConfigMap and Secret volume updates, which swap a `..data` symlink rather than write the file — and directories removed or recreated. A periodic recheck catches what sends no event. A change between the load and `Arm` is found by comparing each path with what it held at the load. A directory given to `reload.WithWatchedFiles` stands for the files directly in it, those added later included: give it a mounted volume's path when a provider reads a key per file from there. The watch cannot see sources that are not files: poll them with `reload.WithPollInterval` or call `SourceChanged`. Nor does it watch a config path that is not a regular file: [a pipe](sources.md#file-size-and-pipes) is read once for each load. A volume mounted with `subPath` never updates inside the container; mount it without. Symlinks directly under the filesystem root, such as `/var` and `/tmp` on macOS, are followed but not watched for re-pointing: they belong to the OS, and watching `/` would hold a descriptor per entry and can block on automount points like `/net`.
 
 **A key meant to change live must be set only by sources that change.** Moving settings from environment variables into a mounted ConfigMap file, so they can change without a restart, works only once the variables are gone: the environment outranks files, and a running process's environment never changes. A variable left behind pins its key — the file's edit is read, merged beneath the variable and has no effect. Typed CLI flags pin their keys the same way for the life of the process, because kongprovider copies them when the reloader is built. The reload still succeeds and the generation advances, so the reloader reports it:
 
@@ -160,6 +161,35 @@ level=WARN msg="config input changed beneath a higher-precedence source; the cha
 ```
 
 `reload.Result.Shadowed` lists the same entries, `Snapshot().Shadowed` every input a higher source outranks at any time, and a `WithShadowedInputs` handler can refuse a load that has any. On a 2am page where an edit "did not apply": read `Snapshot().Shadowed` from the status endpoint, find the key, and remove the variable or flag its `by` names (or set the value there). See [shadowed inputs](sources.md#shadowed-inputs).
+
+## Timeouts and retries
+
+A reload that `Run` starts has a deadline, and one that fails for a reason that may pass is tried again. A manual `Reload` has neither: it keeps its caller's context and returns its error.
+
+**The deadline.** `reload.WithReloadTimeout(d)` ends an automatic reload's context after `d`: 30 seconds unless set, and never with `0`. A reload it ends before a config is published has failed with `reload.ErrTimeout`, which matches `context.DeadlineExceeded` too. The previous config stays live, the attempt counts, and the error says where the load was:
+
+```txt
+level=ERROR msg="config reload failed" trigger=poll retry_in=1s error="config reload: config timeout after 30s: loading override provider 0: config source: context canceled"
+```
+
+- **It ends what honours a context:** an entries function, a `ContextProvider`, the secret populator, a post-load hook, a `reload.NewFunc` loader. Code that ignores its context still holds the reload, and every reload behind it.
+- **A provider whose `Read` takes no context is left behind.** The reload fails at the deadline and the read goes on alone. Until it returns, each reload fails at once with `reload.ErrTimeout` and does not call the provider again, and `Stop` does not wait for it.
+- **Appliers and `reload.WithOnSuccess` callbacks run under the same deadline,** after the config is published. A deadline that passes there leaves the config live: an applier it kept from being called reports `reload.ErrApply` and is called on the next reload.
+
+**The retry.** `reload.WithRetry(initial, longest)` waits `initial` after an automatic reload fails and then reloads again, with the trigger `retry`. The wait doubles after each further failure, up to `longest`: one second up to one minute unless set, and no retry with `(0, 0)`. A reload that succeeds, whatever started it, ends the retries.
+
+- **Retried:** a source or the secret populator failed (`ErrSource`, `ErrSecretProvider`), or the reload timed out.
+- **Not retried:** what only an edit fixes. A value that does not decode or validate, a file that cannot be read or parsed, a provider's bytes that do not parse, a post-load hook's error.
+
+## Panics
+
+A reload recovers a panic in any code it runs, so an edit cannot end the process that reads it.
+
+- **A source** that panics fails every load it is in, the first included: see [any koanf provider](sources.md#any-koanf-provider).
+- **Your other code** is recovered by a reload: a decode hook, an `UnmarshalText`, `SetDefaults`, a post-load hook, `Validate`, a `WithValidator` validator, the `WithUnknownKeys`, `WithUnknownEntries`, `WithInvalidEntries` and `WithShadowedInputs` handlers, and `WithVariableFilter`'s function. So is the package's own.
+- **The error** has the category an error from the same stage carries: `config.ErrPostLoad` for a post-load hook, `config.ErrSource` for a `WithInvalidEntries` report, and `config.ErrValidation` for the others, `SetDefaults` and a decode hook included. It names the stage, which is what the reload was doing (`validating`, `decoding`, `setting defaults`, `running hook 0` for the first post-load hook), and never what the code panicked with, which may quote a value: `config reload: config validation: panicked while validating`.
+- **The stack** is in the Error entry `config reload panicked`, beside the same stage. The loader writes it, so give the loader `config.WithLogger`: see [observability](reference.md#observability).
+- **The first load is not recovered.** `config.Load`, `Loader.Load` and `reload.New` pass the panic on: a process that cannot build the config it starts with should not start. `Loaded.Reload` recovers it as a reloader's reload does.
 
 ## A reload endpoint
 
@@ -215,9 +245,9 @@ if current != held {
 }
 ```
 
-- **A file that was read is required.** `Reload` fails with `ErrFileRead` when a config file the earlier load read is gone, as a reloader's reload does. `Loader.Load` starts over and requires only `WithRequiredFile`.
+- **A file that was read is required.** `Reload` fails with `ErrFileRead` when a config file the earlier load read is gone, as a reloader's reload does. A pipe that yields nothing more [keeps what it held](sources.md#file-size-and-pipes). `Loader.Load` starts over: it requires only `WithRequiredFile`, and fails on a spent pipe.
 - **`ShadowedChanges` names the edits that did nothing:** each input that changed since the load it reloaded, while a higher-precedence source holds its key.
-- **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again.
+- **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again. That holds for code of yours that [panics](#panics) too.
 - **`Files` and `FileDigest`** say what to watch, and whether a file has changed since the load read it.
 - **No source's value is kept.** A `Loaded` remembers keyed digests of what each source set, under a key made for its `Loader`.
 

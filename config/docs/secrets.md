@@ -46,7 +46,7 @@ A fetch reports a secret the store does not hold by wrapping `ErrSecretNotFound`
 A load that has a `secret` tag and no `WithSecretPopulator` fails with `ErrSecretProvider`, naming every such key and never a value, so a binary that forgot the option does not start on an empty password:
 
 ```txt
-populating secrets: secret provider error: db.password: secret "prod/db#password", db.user: secret "prod/db#username" have no populator; add WithSecretPopulator, or mark the tags ,optional to take the values from the sources
+config secret provider: db.password: secret "prod/db#password", db.user: secret "prod/db#username" have no populator; add WithSecretPopulator, or mark the tags ,optional to take the values from the sources
 ```
 
 - **Every load.** `Load`, `LoadSnapshot`, a `Loader` and `Decode` check it, and a reloader is not built when its first load fails. The check reads the config type, so a tag in a section nothing configured counts.

@@ -11,9 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -128,6 +131,138 @@ func TestLoad_ContextProviderGetsTheLoadContext(t *testing.T) {
 	_, err = Load[layered](cancelled, WithOverrideProvider(ctxProvider{got: &got, during: cancel}, nil), WithSkipValidation())
 	require.ErrorIs(t, err, ErrSource)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// gatedProvider is a provider whose reads take no context. Each read reports
+// on entered and returns once the test sends it how.
+type gatedProvider struct {
+	entered chan struct{}
+	finish  chan func() (map[string]any, error)
+}
+
+func (p gatedProvider) Read() (map[string]any, error) {
+	p.entered <- struct{}{}
+	finish := <-p.finish
+	entries, err := finish()
+	return entries, err
+}
+
+func (gatedProvider) ReadBytes() ([]byte, error) {
+	err := errors.New("not used")
+	return nil, err
+}
+
+// lockedLog is a log a test reads while a load may still write it.
+type lockedLog struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, err := l.text.Write(p)
+	return n, err
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	text := l.text.String()
+	return text
+}
+
+// A provider's Read takes no context, so a load whose context ends stops
+// waiting for it and leaves it running. Until that read returns, a load
+// fails at once and does not call the provider again; what the read returns
+// in the end is dropped, a panic included.
+func TestLoad_PlainProviderReadIsLeftBehindWhenTheContextEnds(t *testing.T) {
+	synctest.Test(t, testPlainProviderReadIsLeftBehind)
+}
+
+func testPlainProviderReadIsLeftBehind(t *testing.T) {
+	provider := gatedProvider{entered: make(chan struct{}), finish: make(chan func() (map[string]any, error))}
+	remote := func() (map[string]any, error) {
+		entries := map[string]any{"a": "remote"}
+		return entries, nil
+	}
+	var logs lockedLog
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	loader := NewLoader[layered](WithBaseProvider(provider, nil), WithSkipValidation(), WithLogger(logger))
+
+	type loadResult struct {
+		loaded *Loaded[layered]
+		err    error
+	}
+	load := func(ctx context.Context) <-chan loadResult {
+		done := make(chan loadResult, 1)
+		go func() {
+			loaded, err := loader.Load(ctx)
+			done <- loadResult{loaded: loaded, err: err}
+		}()
+		return done
+	}
+
+	first := load(t.Context())
+	<-provider.entered
+	provider.finish <- remote
+	result := <-first
+	require.NoError(t, result.err)
+	assert.Equal(t, "remote", result.loaded.Snapshot.Config.A)
+
+	why := errors.New("the caller gave up")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	abandoned := load(ctx)
+	<-provider.entered
+	cancel(why)
+	result = <-abandoned
+	require.ErrorIs(t, result.err, context.Canceled)
+	require.ErrorIs(t, result.err, why)
+	require.NotErrorIs(t, result.err, ErrSource, "the source did not fail: the load stopped waiting for it")
+	require.ErrorContains(t, result.err, "loading base provider 0: its read has not returned")
+
+	// The read is still out: this load cannot reach entered, which nothing
+	// receives from.
+	result = <-load(t.Context())
+	require.ErrorIs(t, result.err, context.DeadlineExceeded)
+	assert.Equal(t, KindTimeout, Diagnose(result.err).Kind)
+	require.EqualError(t, result.err, "loading base provider 0: config timeout: its read for an earlier load has not returned")
+
+	provider.finish <- func() (map[string]any, error) { panic("the store answered after all") }
+	synctest.Wait()
+	assert.Contains(t, logs.String(), "config source panicked", "the panic of a read left behind is recovered and logged")
+
+	again := load(t.Context())
+	<-provider.entered
+	provider.finish <- remote
+	result = <-again
+	require.NoError(t, result.err)
+	assert.Equal(t, "remote", result.loaded.Snapshot.Config.A)
+}
+
+// exitingProvider is a provider whose read ends its goroutine, as a test
+// double that fails its test from inside Read does.
+type exitingProvider struct{}
+
+func (exitingProvider) Read() (map[string]any, error) {
+	runtime.Goexit()
+	return nil, nil
+}
+
+func (exitingProvider) ReadBytes() ([]byte, error) {
+	err := errors.New("not used")
+	return nil, err
+}
+
+// A read that ends its goroutine fails the load, which does not wait for it
+// for ever, and leaves the provider free for the next load.
+func TestLoad_PlainProviderReadThatEndsItsGoroutineFailsTheLoad(t *testing.T) {
+	loader := NewLoader[layered](WithBaseProvider(exitingProvider{}, nil), WithSkipValidation())
+	for range 2 {
+		_, err := loader.Load(t.Context())
+		require.ErrorIs(t, err, ErrSource)
+		require.EqualError(t, err, "loading base provider 0: config source: its read ended without returning")
+	}
 }
 
 // A caller's decode hook runs before the built-ins, so it can take over a
@@ -314,6 +449,57 @@ func TestLoad_RequiredFiles(t *testing.T) {
 	got, err := Load[layered](t.Context(), WithRequiredFiles(a, b), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, "two", got.A, "a later file wins")
+}
+
+// A directory given as a config file fails as it did before files were read
+// through a bound: by its first read.
+func TestLoad_DirectoryGivenAsAFile(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Load[layered](t.Context(), WithFile(dir))
+	require.ErrorIs(t, err, ErrFileRead)
+	require.EqualError(t, err, "config file read: read "+dir+": is a directory")
+}
+
+// A load reads at most WithMaxFileBytes of a config file and fails with
+// ErrFileRead, before parsing, on one that holds more. The bound is raised,
+// never removed.
+func TestLoad_BoundsTheFileItReads(t *testing.T) {
+	const content = "port: 9001\n"
+	file := configtest.WriteYAML(t, content)
+	size := int64(len(content))
+
+	got, err := Load[configtest.PortConfig](t.Context(), WithFile(file), WithMaxFileBytes(size))
+	require.NoError(t, err, "a file of exactly the bound loads")
+	assert.Equal(t, 9001, got.Port)
+
+	_, err = Load[configtest.PortConfig](t.Context(), WithFile(file), WithMaxFileBytes(size-1))
+	require.ErrorIs(t, err, ErrFileRead)
+	want := fmt.Sprintf("config file read: %s holds more than %d bytes, the most a load reads of one config file (see WithMaxFileBytes)", file, size-1)
+	require.EqualError(t, err, want)
+
+	for _, n := range []int64{0, -1} {
+		_, err = Load[configtest.PortConfig](t.Context(), WithFile(file), WithMaxFileBytes(n))
+		require.ErrorIs(t, err, ErrOption)
+		want = fmt.Sprintf("loading config: invalid configuration option: WithMaxFileBytes(%d) is below one byte; the bound can be raised, not removed", n)
+		require.EqualError(t, err, want)
+	}
+}
+
+// Without the option the bound is DefaultMaxFileBytes, and the option raises
+// it.
+func TestLoad_DefaultFileBound(t *testing.T) {
+	// One key, then blanks past the default bound that cost nothing to parse.
+	file := filepath.Join(t.TempDir(), "app.kv")
+	configtest.WriteFile(t, file, "a=file\n"+strings.Repeat(" ", int(DefaultMaxFileBytes)))
+	parser := WithFileParser(".kv", kvParser{})
+
+	_, err := Load[layered](t.Context(), WithFile(file), parser)
+	require.ErrorIs(t, err, ErrFileRead)
+	require.ErrorContains(t, err, "holds more than 16777216 bytes")
+
+	got, err := Load[layered](t.Context(), WithFile(file), parser, WithMaxFileBytes(2*DefaultMaxFileBytes))
+	require.NoError(t, err)
+	assert.Equal(t, "file", got.A)
 }
 
 // Strict keys follow decoding exactly: keys inside slice elements and map

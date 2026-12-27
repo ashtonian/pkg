@@ -16,15 +16,29 @@ import (
 
 var (
 	// ErrValidation is config.ErrValidation.
-	ErrValidation = errors.New("configuration validation failed")
+	ErrValidation = errors.New("config validation")
 	// ErrSchema is config.ErrSchema.
 	ErrSchema = errors.New("invalid configuration schema")
 	// ErrKey is config.ErrKey.
 	ErrKey = errors.New("invalid configuration key")
 	// ErrApply is reload.ErrApply. It is here because config.Diagnose names
 	// its category, and config does not import reload.
-	ErrApply = errors.New("configuration not fully applied")
+	ErrApply = errors.New("config apply")
+	// ErrTimeout is reload.ErrTimeout. It is here for the same reason, and
+	// because a load reports a provider read that is still out with it.
+	ErrTimeout error = timeoutError{}
 )
+
+// timeoutError is ErrTimeout's type: a deadline that passed, which code
+// asking for context.DeadlineExceeded finds too.
+type timeoutError struct{}
+
+func (timeoutError) Error() string { return "config timeout" }
+
+func (timeoutError) Is(target error) bool {
+	matches := target == context.DeadlineExceeded
+	return matches
+}
 
 // Ended is why ctx ended, nil while it has not: ctx.Err(), with the cause
 // [context.WithCancelCause] or a deadline's cause gave, so errors.Is reaches

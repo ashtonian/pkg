@@ -45,6 +45,20 @@ An optional file may be absent, but one that exists and cannot be read or parsed
 
 Keys match fields in any letter case, as decoding does, and each source's keys are respelled as the fields are before the merge — so precedence holds whatever case a source used. A source that spells one field two ways (`port` and `Port`) fails the load.
 
+## File size and pipes
+
+A load reads at most 16 MiB of one config file (`DefaultMaxFileBytes`). A file that holds more fails with `ErrFileRead` before any of it is parsed: `config file read: app.yaml holds more than 16777216 bytes, the most a load reads of one config file (see WithMaxFileBytes)`. `WithMaxFileBytes(n)` raises the bound; it cannot be removed, and an `n` below one fails the load with `ErrOption`.
+
+A config path need not be a regular file: `--config <(decrypt app.yaml.enc)` hands the program a pipe. A path that is not a regular file is read as its writer delivers it, and a load waits for a writer that has not started:
+
+- **The load's context bounds the wait.** A load whose context ends first fails as any load stopped by its context does, with `loading config abandoned: …` and not `ErrFileRead`. Give a load from a pipe a deadline.
+- **The next load takes the read over.** A load that stops waiting does not end its read. The next load through the same option, as a `Loader`'s and a reloader's loads are, waits for that read or takes what it has already returned, so a retry loads the whole file whenever the writer delivers it.
+- **One read is out at a time.** It is a goroutine, with an OS thread while it waits for the pipe to open and a descriptor once it has, and holds what it read, within the size bound, until a load takes it. It ends when a writer has opened the pipe and closed it, and can outlive the load and a reloader's `Stop`. Removing a pipe no writer has opened leaves its read waiting for good.
+- **Loads through separate options compete.** Two `Load` calls that each build their own `WithFile` read the pipe separately. When they overlap, each can get part of the file, which can load as if it were whole, or none, which fails. Load a pipe through one `Loader`.
+- **A pipe is read once for each load and never watched.** Its bytes are gone once read, so a load keeps no digest of it (`Loaded.FileDigest` reports none) and a reloader's file watch does not open it or report it changed.
+- **A pipe that yields nothing fails the load.** It is not an empty file: the command that writes it failed, or an earlier load read it. The error is `ErrFileRead`, for `WithFile` and `WithRequiredFile` alike: `config file read: /dev/fd/63 is a pipe that yielded nothing: its writer failed, or an earlier load read it`. A pipe that delivers only blank lines or comments sets nothing, as such a file does, and so does `/dev/null`.
+- **A reload keeps what a spent pipe held.** The shell runs the command of `--config <(cmd)` once, so the file it wrote stays as it was at startup, as the process environment does, while the other sources reload. To change it, restart the program, or give it a file or a named pipe: a named pipe's next file is loaded by the next reload. For this a `Loaded` keeps the bytes it read from a pipe, within the size bound; the config it holds is otherwise all it keeps of a file.
+
 ## Empty YAML values
 
 In a YAML file, a key with nothing after it sets nothing, at any depth, so commenting out the last line of a section leaves the section's defaults in force:
@@ -79,13 +93,13 @@ log_level (file /etc/app/config.yaml, kept by environment APP_LOG_LEVEL)
 
 Overriding a file from the environment or a flag is a legitimate pattern, so shadowed inputs never fail a load without a handler; a load that looks for them logs them at debug level. Two layerings are designed overrides and are never listed: defaults (`default` tags, `SetDefaults`, `WithDefaults`) beneath any source, and the precedence inside the environment layer — a narrower `WithEnvPrefixes` prefix over a broader one, a prefixed name over an `env` tag's — which is one source. Entries name keys and sources, never values; inside a sensitive map, list or interface the key stops at the container and an environment variable is named by its prefix alone. Input no field reads is reported by [`WithUnknownKeys`](schema.md) instead.
 
-A reload reads every source again, but the process environment and typed CLI flags stay what they were at startup, so an edit beneath one is read and has no effect: [a key meant to change live](reloading.md#file-watching-and-kubernetes) covers finding and removing what pins it. A plain `Load` looks for shadowed inputs only for a `WithShadowedInputs` handler; `reload.NewFunc` has no view of its loader's sources and reports none.
+A reload reads every source again, but the process environment, typed CLI flags and a file given as [`--config <(cmd)`](#file-size-and-pipes) stay what they were at startup, so an edit beneath one is read and has no effect: [a key meant to change live](reloading.md#file-watching-and-kubernetes) covers finding and removing what pins it. A plain `Load` looks for shadowed inputs only for a `WithShadowedInputs` handler; `reload.NewFunc` has no view of its loader's sources and reports none.
 
 ## Any koanf provider
 
-A provider loads at either provider layer: pass a nil parser when it returns keys and a parser when it returns a document: `YAMLParser()` for YAML, which reads it as a `.yaml` file is read, or any koanf parser. Every reload reads it again through the same pipeline. A provider that implements `ContextProvider` is read with the load's context, so a slow remote read stops when the load is cancelled. A load whose context has ended starts no further stage — no provider, environment read, decode, report callback, secret populator, post-load hook or validation — and returns an error wrapping `ctx.Err()` and its `context.Cause`; a stage already running observes the context itself.
+A provider loads at either provider layer: pass a nil parser when it returns keys and a parser when it returns a document: `YAMLParser()` for YAML, which reads it as a `.yaml` file is read, or any koanf parser. Every reload reads it again through the same pipeline. A provider that implements `ContextProvider` is read with the load's context, so a slow remote read stops when the load is cancelled. A provider's own `Read` takes no context: a load whose context ends stops waiting for it and leaves it running, and until it returns a load through the same option fails at once, with an error matching `context.DeadlineExceeded`, and does not call the provider again. A load whose context has ended starts no further stage — no provider, environment read, decode, report callback, secret populator, post-load hook or validation — and returns an error wrapping `ctx.Err()` and its `context.Cause`; a stage already running observes the context itself.
 
-A read that panics fails the load as one that returns an error does, and a reloader keeps the config it has: a provider, an entries function, `WithEnviron`'s and `reload.NewFunc`'s function fail it with `ErrSource`, the secret populator with `ErrSecretProvider`, and a parser with its source's error and a `*ParseError` that keeps the panic's value out of its message. `config source panicked` logs the stack. A panic in your code that reads no source — a decode hook, a `SetDefaults`, a post-load hook, a `Validate` method — is not recovered.
+A read that panics fails the load as one that returns an error does, and a reloader keeps the config it has: a provider, an entries function, `WithEnviron`'s and `reload.NewFunc`'s function fail it with `ErrSource`, the secret populator with `ErrSecretProvider`, and a parser with its source's error and a `*ParseError` that keeps the panic's value out of its message. `config source panicked` logs the stack. A panic in your code that reads no source — a decode hook, a `SetDefaults`, a post-load hook, a `Validate` method, a report handler — passes through a first load and is [recovered by a reload](reloading.md#panics).
 
 | Source | Module | Reload on |
 |---|---|---|
@@ -160,7 +174,7 @@ A variable that two keys could read — `db.port` and `db_port`, a field and a m
 A variable under the prefix that names no key fails the load with `ErrValidation`, as an [unknown key](schema.md#unknown-keys) in a file does, naming the variable it most likely misspells:
 
 ```txt
-unmarshaling config: configuration validation failed: environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
+config validation: environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
 ```
 
 - **Outside the prefix** nothing is looked at: `APPLE` is not under `APP`. An empty variable is not set, so it is never unknown.

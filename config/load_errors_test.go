@@ -775,3 +775,66 @@ func TestLoad_SourcePanicFailsTheLoad(t *testing.T) {
 		})
 	}
 }
+
+// brittleConfig has a bug of the caller's own that only some input reaches:
+// its Validate writes to a map the source may not have set.
+type brittleConfig struct {
+	Mode   string         `config:"mode" default:"ok"`
+	Limits map[string]int `config:"limits"`
+}
+
+func (c *brittleConfig) Validate() error {
+	if c.Mode == "strict" {
+		c.Limits["requests"] = 100
+	}
+	return nil
+}
+
+// A panic in the caller's code is recovered by Reload and by nothing else: a
+// process that is serving a config keeps it and gets an error, and one that
+// cannot validate the config it starts with stops.
+func TestLoad_PanicInTheCallersCodeIsRecoveredOnlyByReload(t *testing.T) {
+	entries := map[string]any{"mode": "ok"}
+	provider, err := NewMapProvider(func(context.Context) (map[string]any, error) { return entries, nil }, "")
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	loader := NewLoader[brittleConfig](WithOverrideProvider(provider, nil), WithLogger(logger))
+	loaded, err := loader.Load(t.Context())
+	require.NoError(t, err)
+
+	entries = map[string]any{"mode": "strict"}
+	_, err = loaded.Reload(t.Context())
+	require.ErrorIs(t, err, ErrValidation)
+	require.EqualError(t, err, "config validation: panicked while validating")
+	assert.Equal(t, map[string]string{"config reload panicked": "ERROR"}, levels(t, &logs))
+
+	first := map[string]func(){
+		"Load":         func() { _, _ = Load[brittleConfig](t.Context(), WithOverrideProvider(provider, nil)) },
+		"LoadSnapshot": func() { _, _ = LoadSnapshot[brittleConfig](t.Context(), WithOverrideProvider(provider, nil)) },
+		"Loader.Load":  func() { _, _ = loader.Load(t.Context()) },
+	}
+	for name, load := range first {
+		assert.Panics(t, load, name)
+	}
+}
+
+// What recovers is the reload, not a wrapper around each callback, so a
+// panic in the package's own code fails the reload as well.
+func TestReload_PanicInThePackagesOwnCodeFailsTheReload(t *testing.T) {
+	broken := false
+	// As a bug of the package's own would leave it: a hook with nothing to run.
+	corrupt := Option(func(o *options) {
+		if broken {
+			o.postLoad = append(o.postLoad, postLoadHook{target: reflect.TypeFor[*configtest.PortConfig]()})
+		}
+	})
+	loader := NewLoader[configtest.PortConfig](corrupt, WithSkipValidation())
+	loaded, err := loader.Load(t.Context())
+	require.NoError(t, err)
+
+	broken = true
+	_, err = loaded.Reload(t.Context())
+	require.ErrorIs(t, err, ErrPostLoad)
+	require.EqualError(t, err, "config post-load hook: panicked while running hook 0")
+}

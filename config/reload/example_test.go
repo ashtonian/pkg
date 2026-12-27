@@ -427,6 +427,6 @@ func Example_reloadEndpoint() {
 
 	// Output:
 	// 200 generation 2 changed [port api_key]
-	// 422 configuration reload failed: validating config: configuration validation failed: port(min=1)
+	// 422 config reload: config validation: port(min=1)
 	// 200 generation 2 failures 1
 }

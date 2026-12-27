@@ -103,7 +103,7 @@ func New(paths []string, debounce time.Duration, clk clock.Clock, logger *slog.L
 		return nil, err
 	}
 
-	debounceTimer := clk.NewTimer(debounce)
+	debounceTimer := clk.NewTimer(clock.Debounce, debounce)
 	debounceTimer.Stop()
 	w := &Watch{
 		Watcher:      watcher,

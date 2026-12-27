@@ -44,6 +44,7 @@ type options struct {
 	envPrefixes    []string // an schema.EnvPrefixList; empty: the environment is not read
 	environ        func() []string
 	files          []fileSource
+	maxFileBytes   int64             // the most a load reads of one config file
 	fileParsers    map[string]Parser // by lower-case name suffix; nil removes one
 	defaults       map[string]any
 	base           []providerSource
@@ -80,6 +81,17 @@ func (o *options) claimsUnknown() bool {
 type fileSource struct {
 	path     string
 	required bool
+	// pipe keeps path, when it is not a regular file, to one read at a time
+	// across loads.
+	pipe *pipeReads
+	// held is what path, a pipe, held for the load a reload follows; nil in
+	// any other load.
+	held pipedFile
+}
+
+func newFileSource(path string, required bool) fileSource {
+	source := fileSource{path: path, required: required, pipe: &pipeReads{}}
+	return source
 }
 
 // providerSource is one base or override source: a provider read
@@ -94,7 +106,10 @@ type providerSource struct {
 	unknown       func(context.Context, []UnknownKey) error
 	provider      Provider
 	parser        Parser
-	entries       func(context.Context) (map[string]any, error)
+	// reads keeps provider, when its reads take no context, to one read at
+	// a time across loads. An entry source has none: its read takes one.
+	reads   *plainReads
+	entries func(context.Context) (map[string]any, error)
 }
 
 // postLoadHook is a [WithPostLoad] callback with its config type erased, so
@@ -106,7 +121,7 @@ type postLoadHook struct {
 }
 
 func buildOptions(opts []Option) *options {
-	o := &options{}
+	o := &options{maxFileBytes: DefaultMaxFileBytes}
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -156,13 +171,15 @@ func (o *options) fileParser(path string) (p Parser, registered bool) {
 	return best, true
 }
 
-// requireFiles marks every configured file that loaded as required, so that
-// a file that loaded once cannot silently drop out of a reload.
-func (o *options) requireFiles(loaded fileDigests) {
+// followFiles makes the load one that follows the load that read loaded. A
+// file that loaded once cannot silently drop out of a reload: it is required,
+// and a pipe that has nothing more to say still holds what it held.
+func (o *options) followFiles(loaded loadedFiles) {
 	for i := range o.files {
-		_, ok := loaded[o.files[i].path]
+		file, ok := loaded[o.files[i].path]
 		if ok {
 			o.files[i].required = true
+			o.files[i].held = file.piped
 		}
 	}
 }
@@ -183,9 +200,29 @@ func (o *options) filePaths() []string {
 // Under a reloader, a file that loaded once is required from then on: a
 // reload that finds it gone fails and keeps the previous config rather than
 // quietly reverting its keys to lower-precedence values.
+//
+// A load reads at most [WithMaxFileBytes] of a file and fails with
+// [ErrFileRead] on one that holds more.
+//
+// The path may be other than a regular file, a pipe say. A load waits for
+// what writes it; one whose context ends first fails as any load its context
+// stops does, not with [ErrFileRead]. Its read goes on, a goroutine and a
+// descriptor once the pipe is open, and the next load through the same option
+// takes it over, with whatever it has read: nothing a writer sends is lost,
+// and one read at most is out. Loads through separate options each read the
+// pipe, and share its bytes when they overlap. Such a path yields its bytes
+// once: a load keeps no digest of it ([Loaded.FileDigest]) and a reloader
+// does not watch it.
+//
+// A pipe that yields nothing fails the load with [ErrFileRead]: what writes
+// it failed, or an earlier load read it, and loading it as an empty file
+// would leave its keys at their defaults. A reload instead keeps what the
+// pipe held for the load it follows, so a file given as --config <(cmd) stays
+// as it was at startup while the other sources reload.
 func WithFile(path string) Option {
+	source := newFileSource(path, false)
 	option := func(o *options) {
-		o.files = append(o.files, fileSource{path: path})
+		o.files = append(o.files, source)
 	}
 	return option
 }
@@ -203,8 +240,9 @@ func WithFiles(paths ...string) Option {
 // unreadable file fails the load with [ErrFileRead], one the file parser
 // rejects with [ErrFileParse].
 func WithRequiredFile(path string) Option {
+	source := newFileSource(path, true)
 	option := func(o *options) {
-		o.files = append(o.files, fileSource{path: path, required: true})
+		o.files = append(o.files, source)
 	}
 	return option
 }
@@ -221,7 +259,8 @@ func WithRequiredFiles(paths ...string) Option {
 func withFiles(paths []string, required bool) Option {
 	files := make([]fileSource, 0, len(paths))
 	for _, p := range paths {
-		files = append(files, fileSource{path: p, required: required})
+		source := newFileSource(p, required)
+		files = append(files, source)
 	}
 	option := func(o *options) {
 		o.files = append(o.files, files...)
@@ -339,7 +378,7 @@ func WithDefaults(defaults map[string]any) Option {
 // logged at Error through [WithLogger]'s logger. Source options such as
 // [WithInvalidEntries] apply only to this provider.
 func WithBaseProvider(p Provider, parser Parser, opts ...SourceOption) Option {
-	s := providerSource{provider: p, parser: parser}
+	s := providerSource{provider: p, parser: parser, reads: newPlainReads()}
 	for _, opt := range opts {
 		opt(&s)
 	}
@@ -355,7 +394,7 @@ func WithBaseProvider(p Provider, parser Parser, opts ...SourceOption) Option {
 // load in the order added, a later one winning on a shared key. parser,
 // [ContextProvider] and failures follow [WithBaseProvider].
 func WithOverrideProvider(p Provider, parser Parser, opts ...SourceOption) Option {
-	s := providerSource{provider: p, parser: parser}
+	s := providerSource{provider: p, parser: parser, reads: newPlainReads()}
 	for _, opt := range opts {
 		opt(&s)
 	}
@@ -576,11 +615,11 @@ func (o *options) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.postLoad {
 		err := schema.RefusePointer(h.target.Elem())
 		if err != nil {
-			err = fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, err)
+			err = fmt.Errorf("%w %d: %w", ErrPostLoad, i, err)
 			return err
 		}
 		if h.target != cfg {
-			err = fmt.Errorf("%w: hook %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			err = fmt.Errorf("%w %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
 			return err
 		}
 	}

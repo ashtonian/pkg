@@ -77,7 +77,7 @@ func main() {
 
 ```txt
 $ go run .
-{"time":"2026-10-13T09:00:00Z","level":"ERROR","msg":"loading config","error":"validating config: configuration validation failed: db.password(required)"}
+{"time":"2026-10-13T09:00:00Z","level":"ERROR","msg":"loading config","error":"config validation: db.password(required)"}
 
 $ APP_DB_PASSWORD=s3cret APP_DB_MAX_CONNS=50 go run .
 FIELD         VALUE       TYPE
@@ -133,13 +133,14 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Concern | Options and tags | Guide |
 |---|---|---|
 | Keys, defaults, rules, help, secrecy | Tags: `config`, `default`, `validate`, `desc`, `example`, `secret`, `sensitive`, `env`, `alias`, `sep`, `format`, `reload`, `envref` | [Schema](docs/schema.md) |
-| Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in), `YAMLParser` | [Sources](docs/sources.md) |
+| Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in), `YAMLParser`, `WithMaxFileBytes` | [Sources](docs/sources.md) |
 | Environment | `WithEnvPrefix`, `WithEnvPrefixes`, `WithEnviron`; claim names read elsewhere with `WithVariablesOf`, `WithKnownVariables`, `WithVariableFilter` | [Environment variables](docs/sources.md#environment-variables) |
 | Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider), [Stored settings](docs/stored-settings.md) |
 | Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
 | Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md), [Post-load hooks](docs/schema.md#post-load-hooks), [Decoding](docs/schema.md#decoding-and-unknown-keys) |
 | Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
 | Reload triggers | `reload.WithFileWatch` (500ms debounce at 0), `reload.WithWatchedFiles`, `reload.WithPollInterval`, `reload.WithSignal` | [Hot reload](docs/reloading.md) |
+| Reload deadline and retry | `reload.WithReloadTimeout` (30s), `reload.WithRetry` (1s doubling to 1m) | [Timeouts and retries](docs/reloading.md#timeouts-and-retries) |
 | Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Hot reload](docs/reloading.md), [Applying changes](docs/reloading.md#applying-changes), [Declared reload classes](docs/reloading.md#declared-reload-classes) |
 | Logging | `WithLogger` (a load logs nothing without it); the logger `reload.New` and `reload.NewFunc` require | [Observability](docs/reference.md#observability) |
 
@@ -213,7 +214,8 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
 | `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
 | `internal/validate` | The default validator: the rules read once per type, its failures placed at keys, and its cycle check: whether a type can hold a cycle on go-playground's paths, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
-| `config.go`, `options.go`, `loader.go` | The `Load` pipeline and its options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
+| `config.go`, `options.go`, `loader.go`, `stages.go` | The `Load` pipeline and its options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order; the stage a load is in, for a reload that recovers a panic there |
+| `fileread.go` | A config file read within its size bound, on a goroutine when the path is not a regular file |
 | `provider.go`, `yaml.go`, `entries.go` | The `Provider`, `Parser` and `ContextProvider` interfaces, `NewMapProvider`'s dotted or nested maps and `YAMLParser`; `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar, and `WithInvalidEntries`, which has a source's entries judged against the final configuration |
 | `judge.go` | The judging itself: which entries of the `WithInvalidEntries` sources merge, each set of them judged over the final merge of every layer, and why each other entry is withheld |
 | `unknown.go` | What claims input no field decodes: `WithUnknownEntries` for the unknown keys one source set, `WithKeysOf` for another type's keys, with top-level `x-` keys, and `WithKnownVariables`, `WithVariableFilter` and `WithVariablesOf` for environment variables |
@@ -230,4 +232,4 @@ The packages under `internal/` and the files of the root form layers. A row uses
 
 ## License
 
-[MIT](../LICENSE).
+[MIT](LICENSE).
