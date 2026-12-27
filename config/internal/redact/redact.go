@@ -37,6 +37,14 @@ var (
 		strings.Join(sensitivePatterns[:], "|") + `|passwd|pwd|creds|bearer|jwt|(?:tls|client)[-_]?cert)[A-Za-z0-9_.\-]*)(["']?\s*[=:]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.|'')*'|[^\s&;,"'<>]+)`)
 )
 
+var (
+	// schemeStart is where a URL begins within another.
+	schemeStart = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://`)
+	// queryMark is what a query's parameters begin and end at: the marks of
+	// the URL's own syntax, or the start of another URL.
+	queryMark = regexp.MustCompile(`[?&#]|[A-Za-z][A-Za-z0-9+.\-]*://`)
+)
+
 // Text is text with the credentials it recognises removed, as
 // config.RedactText documents.
 func Text(text string) string {
@@ -78,91 +86,198 @@ func Text(text string) string {
 }
 
 // redactURL is text, a URL with or without a scheme before its "//", without
-// the credentials its userinfo and its query hold.
+// the credentials its userinfo and its query hold, nor those of the URLs that
+// follow in it: one in its path, query or fragment, or the next of a list.
+//
+// The userinfo goes first: an unescaped password can hold a "?", and would
+// read as a query.
 func redactURL(text string) string {
 	withoutUserinfo := redactUserinfo(text)
 	redacted := redactQuery(withoutUserinfo)
 	return redacted
 }
 
-// redactUserinfo is text, a URL, without its userinfo's credential.
+// redactUserinfo is text, a URL and those that follow in it, without the
+// credential of each one's userinfo.
 func redactUserinfo(text string) string {
-	u, err := url.Parse(text)
-	if err == nil {
-		if u.User == nil {
-			return text
+	var out strings.Builder
+	for text != "" {
+		own, following := cutURL(text)
+		switch {
+		case parses(own, following):
+			own = redactParsedUserinfo(own)
+		case redactedAuthority(own):
+			// URL parsing refuses the marker for its brackets.
+		default:
+			// An unescaped password can make URL parsing fail, and can hold
+			// what reads as another URL. Withhold everything up to the last @
+			// rather than echoing it in a diagnostic.
+			own, following = withholdToLastAt(text), ""
 		}
-		// Set as a password, the marker's brackets would be percent-escaped:
-		// splice it into the rendered URL instead.
-		masked := Placeholder
-		_, hasPassword := u.User.Password()
-		if hasPassword {
-			masked = url.User(u.User.Username()).String() + ":" + Placeholder
-		}
-		origin := "//"
-		if u.Scheme != "" {
-			origin = u.Scheme + "://"
-		}
-		rendered := u.String()
-		rest, ok := strings.CutPrefix(rendered, origin+u.User.String()+"@")
-		if ok {
-			s := origin + masked + "@" + rest
-			return s
-		}
-		u.User = url.User(Placeholder)
-		uString := u.String()
-		return uString
+		out.WriteString(own)
+		text = following
 	}
-	// An unescaped password can make URL parsing fail. Withhold the entire
-	// apparent userinfo rather than echoing it in a diagnostic — unless it is
-	// already redacted, which URL parsing also refuses for its brackets.
-	scheme, rest, _ := strings.Cut(text, "//")
-	if redactedAuthority(rest) {
-		return text
-	}
-	at := strings.LastIndexByte(rest, '@')
-	if at >= 0 {
-		s := scheme + "//" + Placeholder + "@" + rest[at+1:]
-		return s
-	}
-	return text
+	redacted := out.String()
+	return redacted
 }
 
-// redactQuery is rawURL with the marker in place of the value of each query
-// parameter whose name is a credential's. The scan reads the text and needs no
-// parse, so a URL that does not parse is redacted alike. The marker is spliced
-// into the query as written: set through url.Values its brackets would be
-// percent-escaped and the other parameters re-encoded and sorted.
+// cutURL cuts text, a URL, before the next URL in it.
+func cutURL(text string) (own, following string) {
+	from := strings.Index(text, "//") + len("//")
+	next := schemeStart.FindStringIndex(text[from:])
+	if next == nil {
+		return text, ""
+	}
+	end := from + next[0]
+	own, following = text[:end], text[end:]
+	return own, following
+}
+
+// parses reports whether own is a URL that parses, cut before following, the
+// URL after it or "".
+//
+// One that begins before own's authority has ended is the next of a list when
+// a separator comes before it and it has own's scheme. Otherwise it may be the
+// rest of an unescaped password that holds "://", and own does not parse.
+func parses(own, following string) bool {
+	scheme, rest, _ := strings.Cut(own, "//")
+	authority := authorityOf(rest)
+	if following != "" && authority == rest {
+		item := strings.TrimRight(own, ",;|")
+		if item == own || !strings.HasPrefix(following, scheme+"//") {
+			return false
+		}
+		own = item
+	}
+	_, err := url.Parse(own)
+	ok := err == nil
+	return ok
+}
+
+// redactParsedUserinfo is text, a URL that parses, without its userinfo's
+// credential. The marker is spliced into the text as written: set as a
+// url.URL's password its brackets would be percent-escaped.
+func redactParsedUserinfo(text string) string {
+	scheme, rest, _ := strings.Cut(text, "//")
+	authority := authorityOf(rest)
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return text
+	}
+	masked := Placeholder
+	username, _, hasPassword := strings.Cut(authority[:at], ":")
+	if hasPassword {
+		masked = username + ":" + Placeholder
+	}
+	s := scheme + "//" + masked + rest[at:]
+	return s
+}
+
+// authorityOf is the userinfo and host that rest, a URL after its "//",
+// begins with.
+func authorityOf(rest string) string {
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		return rest
+	}
+	authority := rest[:end]
+	return authority
+}
+
+// withholdToLastAt is text, a URL that does not parse, with the marker in
+// place of all that its last @ may end.
+func withholdToLastAt(text string) string {
+	scheme, rest, _ := strings.Cut(text, "//")
+	at := strings.LastIndexByte(rest, '@')
+	if at < 0 {
+		return text
+	}
+	s := scheme + "//" + Placeholder + "@" + rest[at+1:]
+	return s
+}
+
+// redactQuery is text, a URL and those that follow in it, with the marker in
+// place of the value of each query parameter that holds a credential. The scan
+// reads the text and needs no parse, so a URL that does not parse is redacted
+// alike. The marker is spliced into the query as written: set through
+// url.Values its brackets would be percent-escaped and the other parameters
+// re-encoded and sorted.
 //
 // In free text the URL runs to the next space or quote, so punctuation after
 // it is part of its last value and is masked with it.
-func redactQuery(rawURL string) string {
-	beforeFragment, fragment, hasFragment := strings.Cut(rawURL, "#")
-	beforeQuery, query, hasQuery := strings.Cut(beforeFragment, "?")
-	if !hasQuery {
-		return rawURL
-	}
-	params := strings.Split(query, "&")
-	masked := false
-	for i, param := range params {
-		name, value, hasValue := strings.Cut(param, "=")
-		if !hasValue || value == "" || value == Placeholder {
-			continue
+func redactQuery(text string) string {
+	var out strings.Builder
+	inQuery, inFragment := false, false
+	for {
+		next := queryMark.FindStringIndex(text)
+		if next == nil {
+			break
 		}
-		if !sensitiveQueryParam(name) {
-			continue
+		mark := text[next[0]:next[1]]
+		out.WriteString(text[:next[1]])
+		text = text[next[1]:]
+		switch mark {
+		case "?":
+			inQuery = !inFragment
+		case "&":
+		case "#":
+			inQuery, inFragment = false, true
+		default: // another URL begins
+			inQuery, inFragment = false, false
 		}
-		params[i] = name + "=" + Placeholder
-		masked = true
+		if inQuery {
+			param, rest := redactParam(text)
+			out.WriteString(param)
+			text = rest
+		}
 	}
-	if !masked {
-		return rawURL
-	}
-	redacted := beforeQuery + "?" + strings.Join(params, "&")
-	if hasFragment {
-		redacted += "#" + fragment
-	}
+	out.WriteString(text)
+	redacted := out.String()
 	return redacted
+}
+
+// redactParam cuts the query parameter text begins with, up to the next mark,
+// and returns it with its value withheld when it holds a credential. A
+// sensitive name's value runs to the parameter's end, over any URL in it.
+func redactParam(text string) (param, rest string) {
+	param = text
+	next := queryMark.FindStringIndex(text)
+	if next != nil {
+		param, rest = text[:next[0]], text[next[0]:]
+	}
+	name, value, hasValue := strings.Cut(param, "=")
+	if !hasValue {
+		return param, rest
+	}
+	if sensitiveQueryParam(name) {
+		end := strings.IndexAny(rest, "&#")
+		if end < 0 {
+			end = len(rest)
+		}
+		value += rest[:end]
+		rest = rest[end:]
+		if value == "" {
+			return param, rest
+		}
+		param = name + "=" + Placeholder
+		return param, rest
+	}
+	if escapedCredential(value) {
+		param = name + "=" + Placeholder
+	}
+	return param, rest
+}
+
+// escapedCredential reports whether value, a query parameter's as the URL
+// writes it, is an escaped URL that holds a credential.
+func escapedCredential(value string) bool {
+	unescaped, err := url.QueryUnescape(value)
+	if err != nil || unescaped == value {
+		return false
+	}
+	redacted := credentialURL.ReplaceAllStringFunc(unescaped, redactURL)
+	ok := redacted != unescaped
+	return ok
 }
 
 // sensitiveQueryParam reports whether name, a query parameter's as the URL
@@ -177,20 +292,17 @@ func sensitiveQueryParam(name string) bool {
 	return ok
 }
 
-// redactedAuthority reports whether rest, a URL after its "//", begins with
-// userinfo redactUserinfo wrote and the host. An @ past the host is the
-// path's or the query's. One before the host's end may close an unescaped
-// password that itself holds the marker and an @, so the answer is then no.
-func redactedAuthority(rest string) bool {
+// redactedAuthority reports whether text, a URL, begins with userinfo
+// redactUserinfo wrote and the host. An @ past the host is the path's or the
+// query's. One before the host's end may close an unescaped password that
+// itself holds the marker and an @, so the answer is then no.
+func redactedAuthority(text string) bool {
+	_, rest, _ := strings.Cut(text, "//")
 	userinfo, afterUserinfo, found := strings.Cut(rest, "@")
 	if !found || !redactedUserinfo(userinfo) {
 		return false
 	}
-	host := afterUserinfo
-	end := strings.IndexAny(afterUserinfo, "/?#")
-	if end >= 0 {
-		host = afterUserinfo[:end]
-	}
+	host := authorityOf(afterUserinfo)
 	ok := !strings.Contains(host, "@")
 	return ok
 }
