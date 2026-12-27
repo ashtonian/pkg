@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.1.1...httpx/metrics/prometheus/v0.2.0) (2026-12-27)
+
+
+### Features
+
+* **httpx/metrics/prometheus:** httpx_rate_wait_seconds measures the waits for a rate limiter token ([#839](https://github.com/ashtonian/pkg/issues/839)) ([2bd43ad](https://github.com/ashtonian/pkg/commit/2bd43ad30c218d1a1a6511856ae41f88e84b675b)), refs [#824](https://github.com/ashtonian/pkg/issues/824)
+
 ## [0.1.1](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.1.0...httpx/metrics/prometheus/v0.1.1) (2026-12-25)
 
 
