@@ -161,8 +161,9 @@ client, err := httpx.NewClient(httpx.WithMetrics(hook), httpx.WithTimeout(5*time
 ```
 
 For Prometheus, the [metrics/prometheus](../metrics/prometheus/README.md)
-module is that export: a `metrics.Hook` that registers counters, gauges and a
-duration histogram, all named `httpx_…`, on a registry you give it. Every
+module is that export: a `metrics.Hook` that registers counters, gauges and
+two histograms, of request durations and of waits for a rate limiter token,
+all named `httpx_…`, on a registry you give it. Every
 label value comes from a fixed set, and the origin is a label only through a
 function that maps it to a set you bound. Its README lists the metrics, the
 labels and what to check when one moves.
