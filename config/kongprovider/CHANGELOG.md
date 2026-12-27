@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.10.0...config/kongprovider/v0.11.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **kongprovider:** this module now requires config v0.20.0. Coming from config v0.18.0, rename koanf tags to config and pass reload.New its logger; the config changelog lists the rest.
+
+### Bug Fixes
+
+* **kongprovider:** the start of a CLI costs in proportion to its flags ([#818](https://github.com/ashtonian/pkg/issues/818)) ([08da4f0](https://github.com/ashtonian/pkg/commit/08da4f0c55ac0e8f3aa41dc8fa088fec51e41550)), refs [#759](https://github.com/ashtonian/pkg/issues/759)
+
 ## [0.10.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.9.0...config/kongprovider/v0.10.0) (2026-12-24)
 
 
