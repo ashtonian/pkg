@@ -46,7 +46,8 @@ type Change struct {
 	// only; the keys beneath it that changed are changes of their own.
 	Structural bool `json:"structural,omitempty"`
 	// Field is the declared field Key belongs to, as [FieldFor] reports it.
-	// Its Tag is metadata for code, not for output.
+	// Its Tag is metadata for code: printing a Change withholds the tag of a
+	// sensitive field, as [Field.Format] does.
 	Field Field `json:"-"`
 	Old   Value `json:"old"`
 	New   Value `json:"new"`
