@@ -1,9 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/ashtonian/pkg/config/internal/defaults"
+	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
@@ -20,8 +22,10 @@ const (
 type Field struct {
 	// Path is the key's dot-path, e.g. "db.max_conns".
 	Path string
-	// Tag is the leaf's struct tag; read default, flag, desc and the rest from it.
-	Tag reflect.StructTag
+	// Tag is the leaf's struct tag; read default, flag, desc and the rest from
+	// it. It holds a sensitive leaf's default as declared, so it is for code to
+	// read: JSON leaves it out, and [Field.Format] withholds it where it must.
+	Tag reflect.StructTag `json:"-"`
 	// Type is the leaf's declared Go type.
 	Type reflect.Type
 	// Sensitive reports that inspect.PrintRedacted redacts the leaf's value: it, or
@@ -76,6 +80,39 @@ func (f Field) PrintableExample() (string, bool) {
 func (f Field) PrintableDefault() (string, bool) {
 	def, ok := schema.Field(f).PrintableDefault()
 	return def, ok
+}
+
+// printedField is a Field that fmt prints as it does any struct.
+type printedField Field
+
+// Format prints f as fmt prints a struct, under every verb, with [REDACTED]
+// for a Tag that diagnostics may not print: f is Sensitive, or it has a
+// default or an example that [Field.PrintableDefault] or
+// [Field.PrintableExample] withholds. A [Change] or an inspect.UsageEntry
+// prints its Field the same way. fmt calls no method on what a struct holds
+// in an unexported field, so a Field kept in one prints with its Tag.
+func (f Field) Format(s fmt.State, verb rune) {
+	printed := printedField(f)
+	if !f.printableTag() {
+		printed.Tag = redact.Placeholder
+	}
+	format := fmt.FormatString(s, verb)
+	_, _ = fmt.Fprintf(s, format, printed)
+}
+
+func (f Field) printableTag() bool {
+	if f.Sensitive {
+		return false
+	}
+	_, hasDefault := f.Tag.Lookup("default")
+	_, printableDefault := f.PrintableDefault()
+	if hasDefault && !printableDefault {
+		return false
+	}
+	_, hasExample := f.Tag.Lookup("example")
+	_, printableExample := f.PrintableExample()
+	ok := !hasExample || printableExample
+	return ok
 }
 
 // Fields reports every leaf key of T in declaration order. It is the single

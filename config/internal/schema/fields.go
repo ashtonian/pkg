@@ -19,7 +19,7 @@ type Field fieldStruct
 
 type fieldStruct = struct {
 	Path      string
-	Tag       reflect.StructTag
+	Tag       reflect.StructTag `json:"-"`
 	Type      reflect.Type
 	Sensitive bool
 	EnvRef    bool

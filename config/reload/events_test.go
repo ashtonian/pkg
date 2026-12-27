@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -76,10 +77,10 @@ func testLoggerRunEvents(t *testing.T) {
 		WithOnSuccess(func(context.Context, Event[configtest.ListenConfig]) {
 			s := now.Load()
 			if s.port == 2 {
-				panic("success callback")
+				panic("hunter2")
 			}
 		}),
-		WithOnError(func(string, error) { panic("error callback") }),
+		WithOnError(func(string, error) { panic("hunter2") }),
 		WithApplier(Applier[configtest.ListenConfig]{Name: "listener", Prefixes: []string{"port"}, Apply: func(context.Context, ApplyEvent[configtest.ListenConfig]) (ApplyResult, error) {
 			s := now.Load()
 			return ApplyResult{}, s.applierErr
@@ -110,6 +111,17 @@ func testLoggerRunEvents(t *testing.T) {
 	synctest.Wait()
 	lines := eventLines(t, events.String())
 	assert.Equal(t, "INFO config reloader stopped", lines[len(lines)-1])
+
+	// A callback's panic is located by its stack, and its value is not logged.
+	assert.NotContains(t, events.String(), "hunter2")
+	for line := range strings.Lines(events.String()) {
+		if !strings.Contains(line, "callback panicked") {
+			continue
+		}
+		var entry struct{ Stack string }
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		assert.Contains(t, entry.Stack, "events_test.go")
+	}
 }
 
 // Run logs that its context ended it.
