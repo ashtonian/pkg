@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/ashtonian/pkg/compare/state/v0.4.0...state/v0.4.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **state:** two callers can create a lock file at once on macOS ([#836](https://github.com/ashtonian/pkg/issues/836)) ([7080f84](https://github.com/ashtonian/pkg/commit/7080f842b782d38c3eb6d26cc4bfe56ebf655d5d)), refs [#830](https://github.com/ashtonian/pkg/issues/830)
+
 ## [0.4.0](https://github.com/ashtonian/pkg/compare/state/v0.3.0...state/v0.4.0) (2026-12-26)
 
 

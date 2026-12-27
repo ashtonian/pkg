@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.0](https://github.com/ashtonian/pkg/compare/httpx/v0.13.0...httpx/v0.14.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx:** limit.RateHook and metrics.Hook gain the method OnRateWait, which takes the request and the wait. A hook that embeds metrics.BaseHook compiles as it is, and one that implements either interface in full adds the method. The error of a request refused under WithWait now ends with the time to the next token and that it is past the request's deadline, in place of the limiter's own text.
+
+### Features
+
+* **httpx:** a request that waits for a rate limiter token reports the wait and its length ([#835](https://github.com/ashtonian/pkg/issues/835)) ([579bb50](https://github.com/ashtonian/pkg/commit/579bb506e3a86e5308338d67c0a7c83067e93d56)), refs [#824](https://github.com/ashtonian/pkg/issues/824)
+
 ## [0.13.0](https://github.com/ashtonian/pkg/compare/httpx/v0.12.0...httpx/v0.13.0) (2026-12-26)
 
 
