@@ -97,6 +97,14 @@ type commandsRun struct {
 	loads    int
 }
 
+// emptyEnvironment is the options of a load that reads no variable of the
+// machine: a container image may set one under a test's prefix, such as
+// APP_UID, and a load refuses a variable that names no key.
+func emptyEnvironment(*kong.Context) ([]config.Option, error) {
+	opts := []config.Option{config.WithEnviron(func() []string { return nil })}
+	return opts, nil
+}
+
 // parseCommands parses args with Commands, every load reading environ and
 // reporting unknown variables without failing.
 func parseCommands(t *testing.T, environ []string, args ...string) (*commandsRun, error) {
@@ -724,7 +732,7 @@ func TestCommands_FlagsThatShareAnAddress(t *testing.T) {
 			shared := &accountConfig{}
 			cli := &accountCLI{Create: accountCmd{Account: shared}, Delete: accountCmd{Account: shared}}
 			var help bytes.Buffer
-			parser, err := kong.New(cli, Commands(t.Context(), nil), kong.Writers(&help, &help), kong.Exit(func(int) {}))
+			parser, err := kong.New(cli, Commands(t.Context(), emptyEnvironment), kong.Writers(&help, &help), kong.Exit(func(int) {}))
 			require.NoError(t, err)
 			var targets []uintptr
 			for _, fl := range allFlags(parser.Model.Node) {
@@ -755,7 +763,7 @@ func TestCommands_AStartCostsItsFlags(t *testing.T) {
 		cliType := benchCLI(commands)
 		allocs := testing.AllocsPerRun(3, func() {
 			cli := reflect.New(cliType).Interface()
-			parser, err := kong.New(cli, kong.Writers(io.Discard, io.Discard), Commands(t.Context(), nil))
+			parser, err := kong.New(cli, kong.Writers(io.Discard, io.Discard), Commands(t.Context(), emptyEnvironment))
 			if err != nil {
 				t.Fatal(err)
 			}

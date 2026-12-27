@@ -55,7 +55,7 @@ func BenchmarkStart(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				cli := reflect.New(cliType).Interface()
-				parser, err := kong.New(cli, kong.Writers(io.Discard, io.Discard), Commands(b.Context(), nil))
+				parser, err := kong.New(cli, kong.Writers(io.Discard, io.Discard), Commands(b.Context(), emptyEnvironment))
 				if err != nil {
 					b.Fatal(err)
 				}
