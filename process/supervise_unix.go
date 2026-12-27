@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -28,12 +29,12 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	}
 	deadline, cancelDeadline := context.WithTimeout(ctx, s.timeout)
 	defer cancelDeadline()
-	// work also ends when a stream overflows; only deadline's error is the
-	// caller's cancellation or the timeout.
+	// work also ends when a stream overflows or the Output writer fails; only
+	// deadline's error is the caller's cancellation or the timeout.
 	work, stop := context.WithCancel(deadline)
 	defer stop()
 
-	pipes, err := openPipes()
+	pipes, err := openPipes(command.Output)
 	if err != nil {
 		return result, err
 	}
@@ -55,9 +56,15 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	go func() { exited <- awaitExit(result.PID) }()
 	stdout := &capture{max: s.maxBytes, stop: stop}
 	stderr := &capture{max: s.maxBytes, stop: stop}
+	followed := &relay{writer: command.Output, stop: stop}
 	var output sync.WaitGroup
-	output.Go(func() { stdout.collect(pipes.stdout) })
-	output.Go(func() { stderr.collect(pipes.stderr) })
+	if command.Output == nil {
+		output.Go(func() { stdout.collect(pipes.stdout) })
+		output.Go(func() { stderr.collect(pipes.stderr) })
+	}
+	if pipes.combined != nil {
+		output.Go(func() { followed.collect(pipes.combined) })
+	}
 	outputClosed := make(chan struct{})
 	go func() {
 		output.Wait()
@@ -86,7 +93,7 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 		outputErr = ErrOutputLimit
 	}
 	cleanupErr := errors.Join(outcome.err, killErr, cutErr, childCloseErr, stdout.err, stderr.err, inputErr)
-	err = errors.Join(waitErr, endedErr, lingerErr, outputErr, cleanupErr)
+	err = errors.Join(waitErr, endedErr, lingerErr, outputErr, followed.err, cleanupErr)
 	if err != nil {
 		err = fmt.Errorf("execute %s: %w", command.Name, err)
 		return result, err
@@ -172,56 +179,88 @@ func signalGroup(pid int, signal syscall.Signal) error {
 	return nil
 }
 
-// pipes holds both ends of the command's stdin, stdout and stderr. The child
-// ends are closed once the command starts. The goroutines that feed and
-// collect the streams close the parent ends when done, and cut closes any
-// still open.
+// pipes holds the command's streams and this process's ends of them. The
+// child ends are closed once the command starts. The goroutines that feed and
+// read the streams close the parent ends when done, and cut closes any still
+// open.
 type pipes struct {
-	stdin, stdout, stderr                *os.File
 	childStdin, childStdout, childStderr *os.File
+	stdin                                *os.File
+	// stdout and stderr carry captured output. combined carries both to an
+	// Output writer. All three are nil when Output is a file of the caller's,
+	// which the command writes to itself.
+	stdout, stderr, combined *os.File
+	childEnds, parentEnds    []*os.File
 }
 
-func openPipes() (*pipes, error) {
+func openPipes(output io.Writer) (*pipes, error) {
 	childStdin, stdin, err := os.Pipe()
 	if err != nil {
 		err = fmt.Errorf("open stdin pipe: %w", err)
 		return nil, err
 	}
-	stdout, childStdout, err := os.Pipe()
-	if err != nil {
-		closeErr := closeAll(childStdin, stdin)
-		err = errors.Join(fmt.Errorf("open stdout pipe: %w", err), closeErr)
-		return nil, err
-	}
-	stderr, childStderr, err := os.Pipe()
-	if err != nil {
-		closeErr := closeAll(childStdin, stdin, stdout, childStdout)
-		err = errors.Join(fmt.Errorf("open stderr pipe: %w", err), closeErr)
-		return nil, err
-	}
 	opened := &pipes{
-		stdin: stdin, stdout: stdout, stderr: stderr,
-		childStdin: childStdin, childStdout: childStdout, childStderr: childStderr,
+		childStdin: childStdin, stdin: stdin,
+		childEnds: []*os.File{childStdin}, parentEnds: []*os.File{stdin},
+	}
+	err = opened.openOutput(output)
+	if err != nil {
+		ends := slices.Concat(opened.childEnds, opened.parentEnds)
+		closeErr := closeAll(ends...)
+		err = errors.Join(err, closeErr)
+		return nil, err
 	}
 	return opened, nil
 }
 
+func (p *pipes) openOutput(output io.Writer) error {
+	file, isFile := output.(*os.File)
+	if isFile {
+		p.childStdout, p.childStderr = file, file
+		return nil
+	}
+	var err error
+	if output != nil {
+		p.combined, p.childStdout, err = p.openStream("output")
+		p.childStderr = p.childStdout
+		return err
+	}
+	p.stdout, p.childStdout, err = p.openStream("stdout")
+	if err != nil {
+		return err
+	}
+	p.stderr, p.childStderr, err = p.openStream("stderr")
+	return err
+}
+
+// openStream opens a pipe the command writes to and this process reads.
+func (p *pipes) openStream(name string) (parentEnd, childEnd *os.File, err error) {
+	parentEnd, childEnd, err = os.Pipe()
+	if err != nil {
+		err = fmt.Errorf("open %s pipe: %w", name, err)
+		return nil, nil, err
+	}
+	p.parentEnds = append(p.parentEnds, parentEnd)
+	p.childEnds = append(p.childEnds, childEnd)
+	return parentEnd, childEnd, nil
+}
+
 func (p *pipes) closeChildEnds() error {
-	err := closeAll(p.childStdin, p.childStdout, p.childStderr)
+	err := closeAll(p.childEnds...)
 	return err
 }
 
 func (p *pipes) closeParentEnds() error {
-	err := closeAll(p.stdin, p.stdout, p.stderr)
+	err := closeAll(p.parentEnds...)
 	return err
 }
 
-// cut closes the parent ends, so a feed or collect blocked on a pipe that a
-// process outside the group holds open returns, as exec.Cmd does once
+// cut closes the parent ends, so a feed, collect or relay blocked on a pipe
+// that a process outside the group holds open returns, as exec.Cmd does once
 // WaitDelay passes.
 func (p *pipes) cut() error {
 	var errs []error
-	for _, file := range []*os.File{p.stdin, p.stdout, p.stderr} {
+	for _, file := range p.parentEnds {
 		err := file.Close()
 		// The goroutine using it may have closed it already.
 		if errors.Is(err, os.ErrClosed) {
@@ -297,4 +336,43 @@ func (c *capture) collect(stream *os.File) {
 	c.err = errors.Join(copyErr, closeErr)
 }
 
-var _ io.Writer = (*capture)(nil)
+// relay passes the command's output on to the caller's writer. When a write
+// fails it calls stop.
+type relay struct {
+	writer   io.Writer
+	stop     func()
+	writeErr error
+	err      error
+}
+
+func (r *relay) Write(value []byte) (int, error) {
+	written, err := r.writer.Write(value)
+	if err == nil && written < len(value) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		r.writeErr = fmt.Errorf("write output: %w", err)
+		r.stop()
+	}
+	return written, r.writeErr
+}
+
+// collect passes stream on until end of file, a failed write or Run cutting it
+// off, then closes it; closing it after a failed write sends the command
+// SIGPIPE or EPIPE.
+func (r *relay) collect(stream *os.File) {
+	_, readErr := io.Copy(r, stream)
+	closeErr := stream.Close()
+	if r.writeErr != nil || errors.Is(readErr, os.ErrClosed) {
+		readErr = nil
+	}
+	if errors.Is(closeErr, os.ErrClosed) {
+		closeErr = nil
+	}
+	r.err = errors.Join(r.writeErr, readErr, closeErr)
+}
+
+var (
+	_ io.Writer = (*capture)(nil)
+	_ io.Writer = (*relay)(nil)
+)

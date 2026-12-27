@@ -4,6 +4,7 @@ package process
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -143,6 +144,93 @@ func TestStartAndLingeringOutputIdentities(t *testing.T) {
 	require.ErrorIs(t, err, exec.ErrWaitDelay)
 	require.NotErrorIs(t, err, context.Canceled)
 	require.Equal(t, "started", string(result.Stdout))
+}
+
+// follower is an Output writer that runs seen once it has been sent want.
+type follower struct {
+	bytes.Buffer
+	want string
+	seen func()
+}
+
+func (f *follower) Write(value []byte) (int, error) {
+	written, err := f.Buffer.Write(value)
+	arrived := strings.Contains(f.String(), f.want)
+	if arrived && f.seen != nil {
+		f.seen()
+		f.seen = nil
+	}
+	return written, err
+}
+
+// The command ends only once its first lines have reached the writer.
+func TestOutputArrivesWhileTheCommandRuns(t *testing.T) {
+	supervisor, err := New(WithTimeout(20*time.Second), WithMaxOutputBytes(4))
+	require.NoError(t, err)
+	seen := filepath.Join(t.TempDir(), "seen")
+	output := &follower{want: "out\nerr\n", seen: func() {
+		writeErr := os.WriteFile(seen, nil, 0o600)
+		require.NoError(t, writeErr)
+	}}
+	result, err := supervisor.Run(t.Context(), Command{
+		Name:   "/bin/sh",
+		Args:   []string{"-c", `echo out; echo err >&2; until [ -e "$1" ]; do sleep 0.01; done; echo more than the cap`, "sh", seen},
+		Output: output,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "out\nerr\nmore than the cap\n", output.String())
+	require.Positive(t, result.PID)
+	require.Empty(t, result.Stdout)
+	require.Empty(t, result.Stderr)
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestAFailingOutputWriterStopsTheCommand(t *testing.T) {
+	supervisor, err := New(WithTimeout(20*time.Second), WithGrace(50*time.Millisecond))
+	require.NoError(t, err)
+	full := errors.New("the disk is full")
+	_, err = supervisor.Run(t.Context(), Command{
+		Name: "/bin/sh", Args: []string{"-c", "trap '' PIPE; echo started; sleep 300"},
+		Output: failingWriter{err: full},
+	})
+	require.ErrorIs(t, err, full)
+	require.NotErrorIs(t, err, context.DeadlineExceeded, "the command ran on until its deadline")
+	require.NotErrorIs(t, err, context.Canceled, "the supervisor's own stop is not the caller's cancellation")
+}
+
+// The command writes to the file itself, as it must to see a terminal.
+func TestAnOutputFileGoesToTheCommand(t *testing.T) {
+	supervisor, err := New(WithTimeout(10*time.Second), WithGrace(50*time.Millisecond))
+	require.NoError(t, err)
+	output, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	require.NoError(t, err)
+	_, err = supervisor.Run(t.Context(), Command{
+		Name: "/bin/sh", Args: []string{"-c", "for stream in 1 2; do [ ! -p /dev/fd/$stream ] || echo pipe; done; echo out; echo err >&2"},
+		Output: output,
+	})
+	require.NoError(t, err)
+	require.NoError(t, output.Close(), "Run closed the caller's file")
+	written, err := os.ReadFile(output.Name())
+	require.NoError(t, err)
+	require.Equal(t, "out\nerr\n", string(written))
+}
+
+func TestOutputKeepsRunsErrors(t *testing.T) {
+	supervisor, err := New(WithTimeout(time.Second), WithGrace(50*time.Millisecond))
+	require.NoError(t, err)
+	var output bytes.Buffer
+	_, err = supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "echo failing; exit 7"}, Output: &output})
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit)
+	require.Equal(t, 7, exit.ExitCode())
+	_, err = supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "echo waiting; sleep 300"}, Output: &output})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	_, err = supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "sleep 30 & echo leaving"}, Output: &output})
+	require.ErrorIs(t, err, exec.ErrWaitDelay)
+	require.Equal(t, "failing\nwaiting\nleaving\n", output.String())
 }
 
 // Run reaps the leader only after its last signal to the group: until then
