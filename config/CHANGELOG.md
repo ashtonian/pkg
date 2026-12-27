@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.21.0](https://github.com/ashtonian/pkg/compare/config/v0.20.0...config/v0.21.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** a config path that is a pipe and yields no bytes now fails the load with ErrFileRead, where it loaded as an empty file.
+
+### Bug Fixes
+
+* **config:** a pipe that yields nothing fails a load, and a reload keeps what it held ([#815](https://github.com/ashtonian/pkg/issues/815)) ([5d5261b](https://github.com/ashtonian/pkg/commit/5d5261b09f80ba38fc49ce42ac062b727cae1ae5)), refs [#814](https://github.com/ashtonian/pkg/issues/814)
+
 ## [0.20.0](https://github.com/ashtonian/pkg/compare/config/v0.19.0...config/v0.20.0) (2026-12-26)
 
 
