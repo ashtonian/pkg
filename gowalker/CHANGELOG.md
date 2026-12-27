@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.2](https://github.com/ashtonian/pkg/compare/gowalker/v0.11.1...gowalker/v0.11.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **gowalker:** a write through Deref on an interface keeps the type it holds ([#788](https://github.com/ashtonian/pkg/issues/788)) ([fa21e61](https://github.com/ashtonian/pkg/commit/fa21e61dd49219b6edca08dc443900281523c183))
+* **gowalker:** an atomic field that points back at an ancestor leaves its cycle mark ([#790](https://github.com/ashtonian/pkg/issues/790)) ([a078e12](https://github.com/ashtonian/pkg/commit/a078e1235f99e499245a0550c69c762acf8edb61))
+
 ## [0.11.1](https://github.com/ashtonian/pkg/compare/gowalker/v0.11.0...gowalker/v0.11.1) (2026-12-25)
 
 

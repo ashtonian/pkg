@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/ashtonian/pkg/compare/process/v0.1.1...process/v0.1.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **process:** Run starts nothing for a context that has already ended ([#793](https://github.com/ashtonian/pkg/issues/793)) ([3ed566c](https://github.com/ashtonian/pkg/commit/3ed566c60c96df41fc712845b0eb1e0592898056))
+
 ## [0.1.1](https://github.com/ashtonian/pkg/compare/process/v0.1.0...process/v0.1.1) (2026-12-21)
 
 
