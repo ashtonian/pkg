@@ -48,12 +48,32 @@ type loadedFile struct {
 	// digest is the SHA-256 of the exact bytes the load parsed from a
 	// regular file.
 	digest [sha256.Size]byte
+	// piped is what the load parsed from a pipe, for a reload that finds
+	// the pipe spent; nil for any other path.
+	piped pipedFile
+}
+
+// pipedFile returns a copy of the bytes a pipe held, which a parser may then
+// change. It is a function so that printing what holds it, a Loaded say,
+// prints an address under every verb and not the file, which may be a
+// decrypted one.
+type pipedFile func() []byte
+
+func newPipedFile(data []byte) pipedFile {
+	held := bytes.Clone(data)
+	piped := func() []byte {
+		file := bytes.Clone(held)
+		return file
+	}
+	return piped
 }
 
 // fileRead is one read of a config file.
 type fileRead struct {
 	data    []byte
 	regular bool
+	// piped is what a pipe held, for the reloads after this load.
+	piped pipedFile
 	// err is why the file could not be read.
 	err error
 }
@@ -71,13 +91,42 @@ func (f fileSource) read(ctx context.Context, limit int64) (fileRead, error) {
 	mayBlock := err == nil && !info.Mode().IsRegular() && !info.IsDir()
 	if mayBlock {
 		read, stopped := f.pipe.read(ctx, f.path, info, limit)
-		return read, stopped
+		if stopped != nil {
+			return fileRead{}, stopped
+		}
+		isPipe := info.Mode()&fs.ModeNamedPipe != 0
+		if isPipe {
+			read = f.fromPipe(read)
+		}
+		return read, nil
 	}
 	f.pipe.forget()
 	data, readErr := readBounded(f.path, limit)
 	regular := err == nil && info.Mode().IsRegular()
 	read := fileRead{data: data, regular: regular, err: readErr}
 	return read, nil
+}
+
+// fromPipe judges a read of a pipe, which yields its bytes once: a second
+// read of --config <(cmd) finds none, and neither does the first when cmd
+// failed. No bytes is therefore not an empty file, which would load and leave
+// every key it set at its default.
+//
+// A reload parses what the pipe held for the load it follows, since a spent
+// pipe cannot say it again. Any other load fails.
+func (f fileSource) fromPipe(read fileRead) fileRead {
+	switch {
+	case read.err != nil:
+		return read
+	case len(read.data) > 0:
+		read.piped = newPipedFile(read.data)
+	case f.held != nil:
+		read.data = f.held()
+		read.piped = f.held
+	default:
+		read.err = fmt.Errorf("%s is a pipe that yielded nothing: its writer failed, or an earlier load read it", f.path)
+	}
+	return read
 }
 
 // pipeReads keeps a config path that is not a regular file, a pipe say, to

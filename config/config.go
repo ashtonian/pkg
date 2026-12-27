@@ -672,7 +672,7 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 			return nil, read, err
 		}
 		layers = append(layers, y)
-		loaded := loadedFile{regular: file.regular}
+		loaded := loadedFile{regular: file.regular, piped: file.piped}
 		if file.regular {
 			loaded.digest = sha256.Sum256(file.data)
 		}

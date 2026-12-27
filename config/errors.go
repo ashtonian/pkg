@@ -32,7 +32,8 @@ var (
 	ErrValidation = cfgerr.ErrValidation
 	// ErrFileRead reports a config file that could not be read: a required
 	// file that is missing, or any file that exists but cannot be opened or
-	// holds more than [WithMaxFileBytes] allows.
+	// holds more than [WithMaxFileBytes] allows, or a pipe that yielded
+	// nothing (see [WithFile]).
 	ErrFileRead = errors.New("config file read")
 	// ErrFileParse reports a config file its parser (chosen by the file's
 	// suffix; see WithFileParser) rejects, as distinct from one that could

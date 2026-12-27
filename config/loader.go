@@ -56,14 +56,14 @@ func (l *Loader[T]) Load(ctx context.Context) (*Loaded[T], error) {
 	return loaded, err
 }
 
-// load runs the pipeline and, after prev, requires the files prev read and
+// load runs the pipeline and, after prev, follows the files prev read and
 // lists what changed since; prev is nil for a first load. at follows the
 // load's stages for a load that recovers a panic (see reload).
 func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T], at *progress) (*Loaded[T], error) {
 	o := buildOptions(l.opts)
 	o.inputDigests = l.digestKey
 	if prev != nil {
-		o.requireFiles(prev.files)
+		o.followFiles(prev.files)
 	}
 	result, err := load[T](ctx, o, at)
 	if err != nil {
@@ -86,7 +86,10 @@ func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T], at *progress) (*L
 }
 
 // Loaded is what one load by a [Loader] read. It holds no source's values
-// beyond the config itself: what it remembers of them is keyed digests.
+// beyond the config itself, and what it remembers of them is keyed digests,
+// with one exception: of a config path that is a pipe it keeps the bytes it
+// read, which a reload cannot read again. Printing a Loaded does not show
+// them.
 type Loaded[T any] struct {
 	// Snapshot is what the load read, as [LoadSnapshot] returns it. Its
 	// Provenance is recorded when the options include [WithProvenance].
@@ -108,7 +111,8 @@ type Loaded[T any] struct {
 //
 // A config file l read is required: a reload that finds it gone fails with
 // [ErrFileRead] rather than quietly reverting its keys to lower-precedence
-// values.
+// values. A pipe l read that yields nothing more keeps what it held (see
+// [WithFile]).
 //
 // A panic is an error here, where [Loader.Load] passes it on: the caller
 // holds a config to keep using. Whatever panics in the pipeline, a hook, a
