@@ -656,30 +656,30 @@ func TestLoad_SourcePanicFailsTheLoad(t *testing.T) {
 	require.NoError(t, os.WriteFile(confFile, []byte("password: hunter2"), 0o600))
 
 	tests := []struct {
-		name     string
-		load     func(ctx context.Context, opts ...Option) error
-		opts     []Option
-		want     error
-		source   string
-		parse    bool   // the panic is a parser's, its value hidden
-		stackFn  string // a function the logged stack passes through
-		valueErr string // what the panic's value reads as, when shown
+		name    string
+		load    func(ctx context.Context, opts ...Option) error
+		opts    []Option
+		want    error
+		source  string
+		parse   bool   // the panic is a parser's
+		stackFn string // a function the logged stack passes through
+		value   string // what the panic's value reads as, in no error or entry
 	}{
 		{
-			name:     "base provider Read",
-			opts:     []Option{WithBaseProvider(deleted, nil)},
-			want:     ErrSource,
-			source:   "base provider 0",
-			stackFn:  "(*softDeletedSecret).Read",
-			valueErr: "interface conversion",
+			name:    "base provider Read",
+			opts:    []Option{WithBaseProvider(deleted, nil)},
+			want:    ErrSource,
+			source:  "base provider 0",
+			stackFn: "(*softDeletedSecret).Read",
+			value:   "interface conversion",
 		},
 		{
-			name:     "override provider ReadBytes",
-			opts:     []Option{WithOverrideProvider(deleted, quotingParser{})},
-			want:     ErrSource,
-			source:   "override provider 0",
-			stackFn:  "(*softDeletedSecret).ReadBytes",
-			valueErr: "interface conversion",
+			name:    "override provider ReadBytes",
+			opts:    []Option{WithOverrideProvider(deleted, quotingParser{})},
+			want:    ErrSource,
+			source:  "override provider 0",
+			stackFn: "(*softDeletedSecret).ReadBytes",
+			value:   "interface conversion",
 		},
 		{
 			name: "origin provider ReadWithOrigins",
@@ -687,11 +687,11 @@ func TestLoad_SourcePanicFailsTheLoad(t *testing.T) {
 				_, err := LoadSnapshot[layered](ctx, opts...)
 				return err
 			},
-			opts:     []Option{WithBaseProvider(deleted, nil)},
-			want:     ErrSource,
-			source:   "base provider 0",
-			stackFn:  "(*softDeletedSecret).ReadWithOrigins",
-			valueErr: "interface conversion",
+			opts:    []Option{WithBaseProvider(deleted, nil)},
+			want:    ErrSource,
+			source:  "base provider 0",
+			stackFn: "(*softDeletedSecret).ReadWithOrigins",
+			value:   "interface conversion",
 		},
 		{
 			name:    "provider parser",
@@ -714,30 +714,30 @@ func TestLoad_SourcePanicFailsTheLoad(t *testing.T) {
 			opts: []Option{WithOverrideEntries(func(context.Context) (map[string]any, error) {
 				panic("store answered nothing")
 			})},
-			want:     ErrSource,
-			source:   "override provider 0",
-			stackFn:  "TestLoad_SourcePanicFailsTheLoad",
-			valueErr: "store answered nothing",
+			want:    ErrSource,
+			source:  "override provider 0",
+			stackFn: "TestLoad_SourcePanicFailsTheLoad",
+			value:   "store answered nothing",
 		},
 		{
 			name: "environ",
 			opts: []Option{WithEnvPrefix("APP"), WithEnviron(func() []string {
 				panic("no environment")
 			})},
-			want:     ErrSource,
-			source:   "env APP_*",
-			stackFn:  "TestLoad_SourcePanicFailsTheLoad",
-			valueErr: "no environment",
+			want:    ErrSource,
+			source:  "env APP_*",
+			stackFn: "TestLoad_SourcePanicFailsTheLoad",
+			value:   "no environment",
 		},
 		{
 			name: "secret populator",
 			opts: []Option{WithSecretPopulator(func(context.Context, any) error {
 				panic("secret store answered nothing")
 			})},
-			want:     ErrSecretProvider,
-			source:   "secret populator",
-			stackFn:  "TestLoad_SourcePanicFailsTheLoad",
-			valueErr: "secret store answered nothing",
+			want:    ErrSecretProvider,
+			source:  "secret populator",
+			stackFn: "TestLoad_SourcePanicFailsTheLoad",
+			value:   "secret store answered nothing",
 		},
 	}
 	for _, tt := range tests {
@@ -759,11 +759,13 @@ func TestLoad_SourcePanicFailsTheLoad(t *testing.T) {
 				var pe *ParseError
 				require.ErrorAs(t, err, &pe)
 				assert.Equal(t, tt.source, pe.Source)
-				assert.NotContains(t, err.Error(), "hunter2")
-				assert.Contains(t, pe.Err.Error(), "panicked")
+				require.EqualError(t, pe.Err, "panicked")
 			} else {
-				assert.Contains(t, err.Error(), "panicked: "+tt.valueErr)
+				assert.Regexp(t, "panicked$", err.Error())
+				assert.NotContains(t, err.Error(), tt.value)
+				assert.NotContains(t, logs.String(), tt.value)
 			}
+			assert.NotContains(t, err.Error(), "hunter2")
 
 			entry := panicLog(t, &logs)
 			assert.Equal(t, "ERROR", entry["level"])

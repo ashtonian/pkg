@@ -351,7 +351,8 @@ func TestLoaded_PrintingDoesNotShowWhatAPipeHeld(t *testing.T) {
 	path := openPipe(t, "port: 9001\n")
 	loaded, err := NewLoader[configtest.PortConfig](WithRequiredFile(path)).Load(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, "port: 9001\n", string(loaded.files[path].piped()))
+	held, _ := loaded.files[path].piped()
+	require.Equal(t, "port: 9001\n", string(held))
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x"} {
 		printed := fmt.Sprintf(verb, loaded.files) + fmt.Sprintf(verb, loaded.files[path])
 		assert.NotContains(t, printed, "port", verb)

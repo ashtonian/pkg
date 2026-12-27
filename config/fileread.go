@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"sync/atomic"
 )
 
 // DefaultMaxFileBytes is the most a load reads of one config file unless
@@ -54,16 +55,18 @@ type loadedFile struct {
 }
 
 // pipedFile returns a copy of the bytes a pipe held, which a parser may then
-// change. It is a function so that printing what holds it, a Loaded say,
-// prints an address under every verb and not the file, which may be a
-// decrypted one.
-type pipedFile func() []byte
+// change, and whether this is the first load to ask for them again. It is a
+// function so that printing what holds it, a Loaded say, prints an address
+// under every verb and not the file, which may be a decrypted one.
+type pipedFile func() (data []byte, first bool)
 
 func newPipedFile(data []byte) pipedFile {
 	held := bytes.Clone(data)
-	piped := func() []byte {
+	var asked atomic.Bool
+	piped := func() ([]byte, bool) {
 		file := bytes.Clone(held)
-		return file
+		first := !asked.Swap(true)
+		return file, first
 	}
 	return piped
 }
@@ -74,6 +77,10 @@ type fileRead struct {
 	regular bool
 	// piped is what a pipe held, for the reloads after this load.
 	piped pipedFile
+	// spent is set by the first reload to parse again what a pipe held, as
+	// the pipe yielded nothing. Its later reloads find it so too, on every
+	// poll of a process substitution, and would say nothing new.
+	spent bool
 	// err is why the file could not be read.
 	err error
 }
@@ -121,7 +128,7 @@ func (f fileSource) fromPipe(read fileRead) fileRead {
 	case len(read.data) > 0:
 		read.piped = newPipedFile(read.data)
 	case f.held != nil:
-		read.data = f.held()
+		read.data, read.spent = f.held()
 		read.piped = f.held
 	default:
 		read.err = fmt.Errorf("%s is a pipe that yielded nothing: its writer failed, or an earlier load read it", f.path)

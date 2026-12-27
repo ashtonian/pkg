@@ -56,10 +56,11 @@ Loading, at every load and reload:
 | Level | Message | Meaning and action |
 |---|---|---|
 | Debug | `config sources loaded` | `sources`: every source the load read, in rank order. |
+| Warn | `config file pipe yielded nothing; keeping what it held` | A reload found the pipe at `path` spent and used the file it delivered before; logged once for each file. Expected of `--config <(cmd)`, whose file changes only at a restart. For a named pipe, its writer opened it and sent nothing: check the writer. See [pipes](sources.md#file-size-and-pipes). |
 | Warn | `config keys set under a former name; rename them` | A source used a field alias. `keys` names each former key, its current key and the source; rename them there. `Snapshot.FormerKeys` lists the same. |
 | Debug | `environment variables are empty and set nothing` | `names`. An empty variable is not set, so each named key keeps its default or a lower source's value. Give the variable a value, or unset it. |
 | Debug | `environment variables under the prefix name no config key` | `names`. A `WithUnknownKeys` or `WithAllowUnknownKeys` handler accepted them; without one they fail the load. Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
-| Error | `config source panicked` | Code that reads a source panicked: `source`, `stack`. The load it was in failed with the source's error, which carries the panic's value unless a parser raised it; a reloader keeps its config. The stack's first frames beneath the panic name the client to fix or replace. |
+| Error | `config source panicked` | Code that reads a source panicked: `source`, `stack`. The load it was in failed with the source's error, and a reloader keeps its config; neither the entry nor the error holds what the code panicked with. The stack's first frames beneath the panic name the client to fix or replace. |
 | Error | `config reload panicked` | Code a reload ran that reads no source panicked: `stage`, `stack`. The reload failed with the stage's category and the config in use stayed; neither the entry nor the error holds what the code panicked with. The stack's first frames beneath the panic name the hook, handler or method to fix. See [panics](reloading.md#panics). |
 | Debug | `config inputs a higher-precedence source outranks` | `shadowed`: every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
 
@@ -72,10 +73,11 @@ The reloader's `Run`. Every reload entry carries `trigger` (see [types you will 
 | Info | `config reloaded` | A reload published a new config: `generation`, `changed_keys`, and `pending_restart` when changed keys wait for a restart. A poll that changed nothing logs it at Debug. |
 | Error | `config reload failed` | A reload was refused and the previous config is live. `error` names the key and the cause; fix that source. `Stats().LastError` carries its category, and `retry_in` says when [a retry](reloading.md#timeouts-and-retries) follows. |
 | Error | `config published but not fully applied` | The new config is live but an applier failed on it: the attributes of `config reloaded` and `error`. The applier is offered the keys again with the next config; `Snapshot().Appliers` shows what it still owes. |
+| Error | `config applier panicked` | An applier panicked: `applier`, `trigger`, `generation`, `stack`. `config applier failed` follows it, or `reload.New`'s error at a first apply; neither they nor the entry hold what the applier panicked with. The stack's first frames beneath the panic name the code to fix. |
 | Error | `config applier failed` | An applier errored or panicked: `applier`, `trigger`, `generation`, `error`. It acknowledged nothing and is retried. |
 | Warn | `config input changed beneath a higher-precedence source; the change does not take effect` | A reload read an edit — a key set, changed or removed — that a higher source keeps from taking effect: `key`, the edited `source`, and `by`, the source kept. Remove `by`'s variable or flag, or change the value there. See [shadowed inputs](sources.md#shadowed-inputs). |
 | Debug | `config reload waiting for the reload in flight` | An automatic trigger arrived during a reload; it reads the sources again once that one lands. |
-| Error | `config reload success callback panicked`, `config reload error callback panicked` | A `reload.WithOnSuccess` or `reload.WithOnError` callback panicked: `panic`. The reload's outcome stands; fix the callback. |
+| Error | `config reload success callback panicked`, `config reload error callback panicked` | A `reload.WithOnSuccess` or `reload.WithOnError` callback panicked: `stack`. The reload's outcome stands. The entry does not hold what the callback panicked with; the stack's first frames beneath the panic name the code to fix. |
 | Info | `config reloader stopped` | `Run` returned after `Stop`. |
 | Info | `config reloader context cancelled` | `Run` returned because its context ended; it returns `ctx.Err()`. |
 

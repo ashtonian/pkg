@@ -116,7 +116,8 @@ type merger struct {
 	unkeyed input.UnkeyedSections
 	// keyClaims drops the entries naming keys a WithKeysOf type reads.
 	keyClaims keyClaims
-	// logger logs where a source that panicked was (see cfgerr.Recover).
+	// logger logs where a source that panicked was (see cfgerr.Recover), and
+	// that a reload kept what a pipe held.
 	logger *slog.Logger
 	// at is told the stages the merge enters; nil where no load follows them.
 	at *progress
@@ -660,6 +661,9 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 			err = fmt.Errorf("%w: %w", ErrFileRead, file.err)
 			return nil, read, err
 		}
+		if file.spent && l.logger != nil {
+			l.logger.WarnContext(ctx, "config file pipe yielded nothing; keeping what it held", slog.String("path", f.path))
+		}
 		parser, registered := o.fileParser(f.path)
 		data, parseErr := l.parse(ctx, f.path, parser, file.data)
 		if parseErr != nil {
@@ -773,8 +777,7 @@ func (e *ParseError) whyYAML() string {
 func (e *ParseError) Unwrap() error { return e.Err }
 
 // parse unmarshals the bytes of the source called name. A parser that
-// panics rejects them: the *ParseError keeps what it panicked with, which
-// may quote the bytes, out of its message.
+// panics rejects them.
 func (l *merger) parse(ctx context.Context, name string, parser Parser, b []byte) (map[string]any, *ParseError) {
 	var data map[string]any
 	err := cfgerr.Recover(ctx, l.logger, name, func() error {

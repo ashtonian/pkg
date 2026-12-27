@@ -149,7 +149,7 @@ if err != nil {
 | metrics | APP_METRICS | --[no-]metrics | bool | true |  | Serve /metrics |
 ```
 
-That is `ExampleUsageFlags`, whose output the tests check. Flags are matched to keys by the field each writes, as `WithOverridesFromStruct` matches them, and named as Kong's help names them: the short name, the long one, and a negatable boolean's negation (`--[no-]metrics`, or `--verbose/quiet` for `negatable:"quiet"`). A field tagged `kong:"-"`, one whose flag is hidden, and the rows of map entries and list elements have an empty cell. `cfg` must point into the struct passed to `kong.New`, and `T` is the config `PrintUsage` describes.
+That is `ExampleUsageFlags`, whose output the tests check. Flags are matched to keys by the field each writes, as `WithOverridesFromStruct` matches them, and named as Kong's help names them: the short name, the long one, and a negatable boolean's negation (`--[no-]metrics`, or `--verbose/quiet` for `negatable:"quiet"`). A field tagged `kong:"-"`, one whose flag is hidden, and the rows of map entries and list elements have an empty cell. A key several flags set, as when two commands hold one config, lists each of them, separated by a comma and a space (`--mode, --other-mode`): a command's own flags, then those of its subcommands, each in the order the CLI struct declares them. Flags that read the same, such as the `--name` of two commands, are listed once. `cfg` must point into the struct passed to `kong.New`, and `T` is the config `PrintUsage` describes.
 
 ## Rules for the config struct
 
@@ -243,7 +243,7 @@ Wiring by hand and documentation:
 - `WithOverridesFromStruct(kctx, cfg *T) config.Option` — every typed flag that writes a field of `cfg`, a config struct inside the parsed CLI struct, as an override at that field's key.
 - `WithOverrides(kctx, mapping) config.Option` — the same with an explicit flag name → key mapping; the load fails when a mapping names a flag the CLI does not have.
 - `New(kctx, mapping) config.OriginProvider` — the provider itself, for `config.WithOverrideProvider(p, nil)`; its origins name each value's flag.
-- `UsageFlags(k *kong.Kong, cfg *T) (inspect.PrintOption, error)` — a Flag column for `inspect.PrintUsage`'s table and Markdown: each key's flag as Kong's help names it, empty for a key no visible flag sets (see [Documenting the settings](#documenting-the-settings)).
+- `UsageFlags(k *kong.Kong, cfg *T) (inspect.PrintOption, error)` — a Flag column for `inspect.PrintUsage`'s table and Markdown: each key's flags as Kong's help names them, empty for a key no visible flag sets (see [Documenting the settings](#documenting-the-settings)).
 
 A `Run` method or `kctx.Call` function takes the bound value as a parameter: `Run(cfg *AppConfig) error` after `Load`, `Run(r *reload.Reloader[AppConfig]) error` after `LoadReloader`. Each command's config is bound only when that command loads it, so commands that embed the same config type each receive their own.
 
