@@ -19,6 +19,7 @@ import (
 	"github.com/ashtonian/pkg/httpx"
 	"github.com/ashtonian/pkg/httpx/breaker"
 	"github.com/ashtonian/pkg/httpx/limit"
+	"github.com/ashtonian/pkg/httpx/metrics"
 	"github.com/ashtonian/pkg/httpx/retry"
 	prom "github.com/prometheus/client_golang/prometheus"
 )
@@ -116,10 +117,67 @@ func TestScrapeAfterRetryCacheHitAndBreakerTrip(t *testing.T) {
 		`httpx_request_duration_seconds{client="billing",method="GET",status_class="error"}`: 1,
 		`httpx_requests_in_flight{client="billing"}`:                                         0,
 	})
-	metrics := requireBoundedLabels(t, reg, srv.URL)
-	if metrics != 12 {
-		t.Errorf("scraped %d metrics, want all 12", metrics)
+	scraped := requireBoundedLabels(t, reg, srv.URL)
+	if scraped != 13 {
+		t.Errorf("scraped %d metrics, want all 13", scraped)
 	}
+}
+
+// cancelOnRateWait ends a request's context when the rate limiter starts to
+// hold the request, so a test sees the wait reported without sitting it out.
+type cancelOnRateWait struct {
+	metrics.BaseHook
+	cancel context.CancelFunc
+}
+
+func (h cancelOnRateWait) OnRateWait(*http.Request, time.Duration) { h.cancel() }
+
+// A request the client's rate limiter holds for a token reaches the wait
+// histogram when its wait begins.
+func TestScrapeAfterARateLimitWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	reg := prom.NewRegistry()
+	hook, err := New(reg, "billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hooks := metrics.NewMultiHook(hook, cancelOnRateWait{cancel: cancel})
+	// A token every 20 s: the second request has to wait for one, well
+	// inside the client's timeout, however long the first one took.
+	client, err := httpx.NewClient(
+		httpx.WithMetrics(hooks),
+		httpx.WithRateLimit(0.05, 1, limit.WithWait()),
+		httpx.WithTimeout(time.Minute),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+
+	status, err := get(t.Context(), t, client, srv.URL+"/")
+	if err != nil || status != http.StatusNoContent {
+		t.Fatalf("request with a token free: status %d, error %v", status, err)
+	}
+	_, err = get(ctx, t, client, srv.URL+"/")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("request whose caller stopped waiting: error %v, want context.Canceled", err)
+	}
+
+	requireSeries(t, reg, map[string]float64{
+		`httpx_rate_wait_seconds{client="billing"}`:                                          1,
+		`httpx_rate_limited_total{client="billing"}`:                                         0,
+		`httpx_request_errors_total{client="billing",method="GET",reason="canceled"}`:        1,
+		`httpx_request_duration_seconds{client="billing",method="GET",status_class="2xx"}`:   1,
+		`httpx_request_duration_seconds{client="billing",method="GET",status_class="error"}`: 1,
+		`httpx_requests_in_flight{client="billing"}`:                                         0,
+	})
+	requireBoundedLabels(t, reg, srv.URL)
 }
 
 // Each way a client gives up on a request reaches the error counter under
@@ -231,6 +289,7 @@ func requireBoundedLabels(t *testing.T, reg *prom.Registry, target string) int {
 		"httpx_circuit_breakers_tripped":  {"client", "state"},
 		"httpx_limiter_blocked_total":     {"client"},
 		"httpx_rate_limited_total":        {"client"},
+		"httpx_rate_wait_seconds":         {"client"},
 		"httpx_hedges_total":              {"client"},
 		"httpx_hedges_won_total":          {"client"},
 		"httpx_budget_exhausted_total":    {"client", "kind"},

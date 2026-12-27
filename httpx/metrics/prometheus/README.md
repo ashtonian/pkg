@@ -9,8 +9,8 @@ outbound HTTP calls should be on it.
 
 - **One hook, every layer.** A `Hook` is a `metrics.Hook`. Given to
   `httpx.WithMetrics`, it receives requests and responses, retries, cache
-  results, breaker changes, limiter waits, rate-limit refusals, hedges and
-  the resends a retry budget refused.
+  results, breaker changes, limiter waits, rate-limit waits and refusals,
+  hedges and the resends a retry budget refused.
 - **Bounded labels.** Every label value comes from a fixed set. A URL, path,
   query or header never becomes a label, and the origin does only through a
   function that maps it to a set you bound.
@@ -128,6 +128,9 @@ sum by (client) (rate(httpx_cache_requests_total{result!="miss"}[5m]))
 # Retries per request.
 sum by (client) (rate(httpx_retries_total[5m]))
   / sum by (client) (rate(httpx_request_duration_seconds_count[5m]))
+
+# Seconds of waiting for a rate limiter token, per second of running.
+sum by (client) (rate(httpx_rate_wait_seconds_sum[5m]))
 ```
 
 ## Metrics
@@ -148,12 +151,13 @@ returns.
 | `httpx_circuit_breakers_tripped` | gauge | `state` | 2 | Origins whose breaker is open or half-open |
 | `httpx_limiter_blocked_total` | counter | — | 1 | Requests that waited for a concurrency slot |
 | `httpx_rate_limited_total` | counter | — | 1 | Requests the rate limiter refused |
+| `httpx_rate_wait_seconds` | histogram | — | 1 histogram | How long requests that found no rate limiter token free had to wait for one |
 | `httpx_hedges_total` | counter | — | 1 | Hedge attempts sent |
 | `httpx_hedges_won_total` | counter | — | 1 | Responses that came from a hedge and not from the first attempt |
 | `httpx_budget_exhausted_total` | counter | `kind` | 2 | Retries and hedges the retry budget did not allow |
 
 A histogram exports one series per bucket and three more: 14 with the
-default buckets.
+duration's default buckets, 16 with the rate wait's.
 
 | Label | Values |
 |---|---|
@@ -172,8 +176,8 @@ What the request metrics measure:
 
 - **A request is one call to the client**, not one attempt. Its duration
   includes retries and their backoff, hedges, waits for a concurrency slot
-  and a cache lookup, and ends when the response headers or the error
-  return. Reading the body is not measured.
+  or a rate limiter token and a cache lookup, and ends when the response
+  headers or the error return. Reading the body is not measured.
 - **A cache hit is a request**, under the stored response's status class
   and with a short duration.
 - **`status_class="error"`** counts a round trip with no response; its
@@ -181,6 +185,12 @@ What the request metrics measure:
   response and counts under `4xx` or `5xx`.
 - **A request the open breaker refuses** is an error with reason
   `circuit_open`. The breaker reports only its state changes.
+- **A request held for a rate limiter token** under `limit.WithWait` is
+  observed in `httpx_rate_wait_seconds` when its wait begins, with the time
+  to its token. One whose context ends during the wait is still counted
+  with that time. A request that finds a token free is not observed, and
+  one whose wait would pass its deadline is counted in
+  `httpx_rate_limited_total` instead.
 - **A request the client's `WithTimeout` ends** has reason
   `deadline_exceeded`, like one that runs past its caller's deadline. The
   reason comes from the error and, when the error names neither a
@@ -207,6 +217,7 @@ appears at its first event.
 | `New(reg, client, opts...)` | the Prometheus client's `Registerer`, `string` | — | Registers the metrics on `reg` under the client name `client`; both are required |
 | `WithOriginLabel(fn)` | `func(origin.Origin) string` | no `origin` label | Adds an `origin` label with the value `fn` returns; `fn` must return values from a bounded set |
 | `WithDurationBuckets(bounds...)` | `...float64` | the Prometheus client's `DefBuckets`: 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 | Upper bounds, in seconds, of the duration histogram's buckets: at least one, each larger than the one before |
+| `WithRateWaitBuckets(bounds...)` | `...float64` | `DefBuckets`, then 30 and 60 | Upper bounds, in seconds, of the rate wait histogram's buckets: at least one, each larger than the one before |
 
 The metric names and the `httpx_` prefix are fixed.
 
@@ -235,9 +246,14 @@ goroutine that reports the event; nothing is logged.
   has that layer, and that the hook went to `httpx.WithMetrics`. A stack
   built from constructors needs the hook on each layer's own option.
 - **`httpx_requests_in_flight` stays high.** Requests are waiting for
-  headers, a concurrency slot or a retry's backoff. Compare
-  `httpx_limiter_blocked_total` and `httpx_retries_total` over the same
-  window, then the upstream's latency.
+  headers, a concurrency slot, a rate limiter token or a retry's backoff.
+  Compare `httpx_limiter_blocked_total`, `httpx_rate_wait_seconds` and
+  `httpx_retries_total` over the same window, then the upstream's latency.
+- **Requests are slow and nothing fails.** A client built with
+  `limit.WithWait` holds requests to its rate. Read
+  `rate(httpx_rate_wait_seconds_sum[5m])`: near the number of concurrent
+  callers, they spend their time waiting for tokens, and the rate is set
+  below what they send.
 - **`status_class="error"` rises.** Group `httpx_request_errors_total` by
   `reason`:
 

@@ -3,9 +3,9 @@
 // [New] builds a [Hook] and registers it on the Registerer it is given. The
 // hook is a [metrics.Hook]: hand it to [httpx.WithMetrics] and the
 // client's requests, retries, cache results, breaker changes, limiter waits,
-// rate-limit refusals and hedges reach the registry. It is also a Prometheus
-// Collector, so the Registerer that took it can unregister it. Nothing is
-// registered on the default registry.
+// rate-limit waits and refusals, and hedges reach the registry. It is also a
+// Prometheus Collector, so the Registerer that took it can unregister it.
+// Nothing is registered on the default registry.
 //
 // Every label value comes from a fixed set. The client label is the name
 // given to New; the method label is a standard method or "other"; the rest
@@ -87,6 +87,15 @@ type config struct {
 	originLabel    func(origin.Origin) string
 	originLabelSet bool
 	buckets        []float64
+	waitBuckets    []float64
+}
+
+// defaultRateWaitBuckets is the Prometheus client's DefBuckets and two
+// bounds beyond its 10 s: a request can wait behind every request queued
+// ahead of it, where a response slower than 10 s is rare.
+func defaultRateWaitBuckets() []float64 {
+	bounds := append(slices.Clone(prom.DefBuckets), 30, 60)
+	return bounds
 }
 
 // WithOriginLabel adds an origin label to every metric. Its value is what
@@ -113,6 +122,14 @@ func WithDurationBuckets(bounds ...float64) Option {
 	return option
 }
 
+// WithRateWaitBuckets sets the upper bounds, in seconds, of the rate wait
+// histogram's buckets. They must increase. The default is 5 ms to 60 s: the
+// Prometheus client's DefBuckets, then 30 and 60.
+func WithRateWaitBuckets(bounds ...float64) Option {
+	option := func(cfg *config) { cfg.waitBuckets = slices.Clone(bounds) }
+	return option
+}
+
 func (cfg config) validate(reg prom.Registerer, client string) error {
 	var errs []error
 	if reg == nil {
@@ -126,6 +143,9 @@ func (cfg config) validate(reg prom.Registerer, client string) error {
 	}
 	if !increasing(cfg.buckets) {
 		errs = append(errs, invalidConfig("WithDurationBuckets requires increasing bounds, got %v", cfg.buckets))
+	}
+	if !increasing(cfg.waitBuckets) {
+		errs = append(errs, invalidConfig("WithRateWaitBuckets requires increasing bounds, got %v", cfg.waitBuckets))
 	}
 	err := errors.Join(errs...)
 	return err
@@ -169,6 +189,7 @@ type Hook struct {
 	tripped         *prom.GaugeVec
 	limiterBlocked  *prom.CounterVec
 	rateLimited     *prom.CounterVec
+	rateWait        *prom.HistogramVec
 	hedges          *prom.CounterVec
 	hedgesWon       *prom.CounterVec
 	budgetExhausted *prom.CounterVec
@@ -187,7 +208,7 @@ var (
 // client name on one registry is the Prometheus client's
 // AlreadyRegisteredError.
 func New(reg prom.Registerer, client string, opts ...Option) (*Hook, error) {
-	cfg := config{buckets: prom.DefBuckets}
+	cfg := config{buckets: prom.DefBuckets, waitBuckets: defaultRateWaitBuckets()}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -271,6 +292,9 @@ func newHook(client string, cfg config) *Hook {
 		"Requests that found every concurrency slot taken and waited for one.")
 	h.rateLimited = v.counter("rate_limited_total",
 		"Requests the rate limiter refused.")
+	h.rateWait = v.histogram("rate_wait_seconds",
+		"How long a request that found no rate limiter token free had to wait for one.",
+		cfg.waitBuckets)
 	h.hedges = v.counter("hedges_total",
 		"Hedge attempts sent.")
 	h.hedgesWon = v.counter("hedges_won_total",
@@ -280,7 +304,7 @@ func newHook(client string, cfg config) *Hook {
 		labelKind)
 	h.collectors = []prom.Collector{
 		h.inFlight, h.duration, h.failures, h.retries, h.cache, h.transitions, h.tripped,
-		h.limiterBlocked, h.rateLimited, h.hedges, h.hedgesWon, h.budgetExhausted,
+		h.limiterBlocked, h.rateLimited, h.rateWait, h.hedges, h.hedgesWon, h.budgetExhausted,
 	}
 	return h
 }
@@ -291,6 +315,7 @@ func (h *Hook) exportZeros() {
 	h.inFlight.WithLabelValues()
 	h.limiterBlocked.WithLabelValues()
 	h.rateLimited.WithLabelValues()
+	h.rateWait.WithLabelValues()
 	h.hedges.WithLabelValues()
 	h.hedgesWon.WithLabelValues()
 	for _, result := range []string{resultFresh, resultStale, resultMiss} {
@@ -430,6 +455,15 @@ func (h *Hook) OnRateLimited(req *http.Request) {
 	o := requestOrigin(req)
 	labels := h.labels(o)
 	h.rateLimited.WithLabelValues(labels...).Inc()
+}
+
+// OnRateWait observes how long a request has to wait for a rate limiter
+// token, which the limiter reports when the wait begins.
+func (h *Hook) OnRateWait(req *http.Request, wait time.Duration) {
+	o := requestOrigin(req)
+	labels := h.labels(o)
+	seconds := wait.Seconds()
+	h.rateWait.WithLabelValues(labels...).Observe(seconds)
 }
 
 // OnHedge counts a hedge attempt sent.
