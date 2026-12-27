@@ -37,12 +37,16 @@ var (
 		strings.Join(sensitivePatterns[:], "|") + `|passwd|pwd|creds|bearer|jwt|(?:tls|client)[-_]?cert)[A-Za-z0-9_.\-]*)(["']?\s*[=:]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.|'')*'|[^\s&;,"'<>]+)`)
 )
 
+// nestedStart matches where a URL begins within another: a scheme, or without
+// one a username and password. A path can hold a bare "//", so that alone
+// begins nothing.
+const nestedStart = `[A-Za-z][A-Za-z0-9+.\-]*://|//[^/?#@:]*:[^/?#@]*@`
+
 var (
-	// schemeStart is where a URL begins within another.
-	schemeStart = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://`)
+	nestedURL = regexp.MustCompile(nestedStart)
 	// queryMark is what a query's parameters begin and end at: the marks of
 	// the URL's own syntax, or the start of another URL.
-	queryMark = regexp.MustCompile(`[?&#]|[A-Za-z][A-Za-z0-9+.\-]*://`)
+	queryMark = regexp.MustCompile(`[?&#]|` + nestedStart)
 )
 
 // Text is text with the credentials it recognises removed, as
@@ -124,7 +128,7 @@ func redactUserinfo(text string) string {
 // cutURL cuts text, a URL, before the next URL in it.
 func cutURL(text string) (own, following string) {
 	from := strings.Index(text, "//") + len("//")
-	next := schemeStart.FindStringIndex(text[from:])
+	next := nestedURL.FindStringIndex(text[from:])
 	if next == nil {
 		return text, ""
 	}

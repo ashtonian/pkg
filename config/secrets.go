@@ -327,8 +327,9 @@ func memberText(v any) string {
 // or quote, so punctuation straight after one is masked with its last value.
 //
 // A URL in another's path, query or fragment, or joined to it by a comma, is
-// redacted as one on its own is. A query parameter whose value is an escaped
-// URL with a credential loses the value whole.
+// redacted as one on its own is; one without a scheme is recognised there by
+// its username and password. A query parameter whose value is an escaped URL
+// with a credential loses the value whole.
 //
 // Other text is retained. This is a diagnostic filter, not a secret
 // detector: keep sensitive tags on fields whose values need protection

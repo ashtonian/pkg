@@ -107,6 +107,8 @@ func TestRedactText_NestedURL(t *testing.T) {
 		{"in the query", "https://api.test/login?next=https://bob:hunter2@db.test/x&page=2", "https://api.test/login?next=https://bob:[REDACTED]@db.test/x&page=2"},
 		{"in the path", "https://alice:hunter2@api.test/proxy/https://bob:hunter2@db.test/x", "https://alice:[REDACTED]@api.test/proxy/https://bob:[REDACTED]@db.test/x"},
 		{"in the fragment", "https://alice:hunter2@api.test/#https://hunter2@db.test/x", "https://alice:[REDACTED]@api.test/#https://[REDACTED]@db.test/x"},
+		{"without a scheme", "https://api.test/login?next=//bob:hunter2@db.test/x&page=2", "https://api.test/login?next=//bob:[REDACTED]@db.test/x&page=2"},
+		{"without a scheme, its query", "https://api.test/a//bob:hunter2@db.test/?sig=hunter2", "https://api.test/a//bob:[REDACTED]@db.test/?sig=[REDACTED]"},
 		{"a list with paths", "postgres://app:hunter2@db1.test/app,postgres://app:hunter2@db2.test/app", "postgres://app:[REDACTED]@db1.test/app,postgres://app:[REDACTED]@db2.test/app"},
 		{"a list of hosts", "http://app:hunter2@a.test,http://app:hunter2@b.test", "http://app:[REDACTED]@a.test,http://app:[REDACTED]@b.test"},
 		{"a list with ports", "nats://app:hunter2@n1.test:4222,nats://app:hunter2@n2.test:4222", "nats://app:[REDACTED]@n1.test:4222,nats://app:[REDACTED]@n2.test:4222"},
@@ -124,10 +126,12 @@ func TestRedactText_NestedURL(t *testing.T) {
 		{"in an unescaped password", "postgres://alice:hunter2/a://hunter2@db.test/app", "postgres://[REDACTED]@db.test/app"},
 		{"an unescaped password that begins as one", "https://alice:hunter2://x@db.test/", "https://[REDACTED]@db.test/"},
 		{"a token that begins as one", "https://hunter2://x@db.test/", "https://[REDACTED]@db.test/"},
+		{"an unescaped password that holds one without a scheme", "https://alice:hunter2//x:hunter2@db.test/", "https://[REDACTED]@db.test/"},
 		{"an unescaped password with an @ before one", "https://alice:x@hunter2://x@db.test/", "https://[REDACTED]@db.test/"},
 		{"a list, no credential", "https://a.test,https://b.test/@alice", "https://a.test,https://b.test/@alice"},
 		{"no credential", "https://web.test/save/https://blog.test/@alice?to=a@b.test", "https://web.test/save/https://blog.test/@alice?to=a@b.test"},
 		{"escaped, no credential", "https://api.test/login?next=https%3A%2F%2Fblog.test%2F%40alice+x", "https://api.test/login?next=https%3A%2F%2Fblog.test%2F%40alice+x"},
+		{"a double slash in a path", "https://api.test/a//b@c/d//e:f/g", "https://api.test/a//b@c/d//e:f/g"},
 		{"marks outside a query", "https://api.test/a&sig=shown/https://b.test/#x?sig=shown", "https://api.test/a&sig=shown/https://b.test/#x?sig=shown"},
 	}
 	for _, tt := range tests {

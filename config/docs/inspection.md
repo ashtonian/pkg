@@ -96,11 +96,11 @@ the URL is re-encoded or reordered. In running text a URL ends at the next
 space or quote, so punctuation straight after one is masked with its last
 value. A URL in another's path, query or fragment, or joined to it by a comma,
 is redacted as one on its own is
-(`https://api.internal/login?next=https://bob:[REDACTED]@db.internal/`), and a
-query parameter whose value is an escaped URL with a credential loses the value
-whole. A URL that does not parse, as with a `/` in its password, loses
-everything up to the last `@` before the next space or quote. `RedactText`
-exposes the same
+(`https://api.internal/login?next=https://bob:[REDACTED]@db.internal/`); one
+without a scheme is recognised there by its username and password. A query
+parameter whose value is an escaped URL with a credential loses the value whole.
+A URL that does not parse, as with a `/` in its password, loses everything up to
+the last `@` before the next space or quote. `RedactText` exposes the same
 policy for environment listings or logs. Shape matching is not a complete
 secret detector; retain explicit sensitivity declarations. Raw `inspect.Tree` and
 `inspect.TreeFunc` do not apply it.
