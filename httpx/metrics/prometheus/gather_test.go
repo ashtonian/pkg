@@ -45,6 +45,35 @@ func series(t *testing.T, reg *prom.Registry) map[string]float64 {
 	return got
 }
 
+// histogramBuckets returns the upper bounds and the cumulative counts of the
+// buckets of the histograms reg exports under name, and the sum of what
+// they observed.
+func histogramBuckets(t *testing.T, reg *prom.Registry, name string) ([]float64, []uint64, float64) {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bounds []float64
+	var counts []uint64
+	var sum float64
+	for _, family := range families {
+		familyName := family.GetName()
+		if familyName != name {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			histogram := metric.GetHistogram()
+			sum += histogram.GetSampleSum()
+			for _, bucket := range histogram.GetBucket() {
+				bounds = append(bounds, bucket.GetUpperBound())
+				counts = append(counts, bucket.GetCumulativeCount())
+			}
+		}
+	}
+	return bounds, counts, sum
+}
+
 // requireSeries fails unless reg exports every series of want at its value.
 func requireSeries(t *testing.T, reg *prom.Registry, want map[string]float64) {
 	t.Helper()

@@ -68,6 +68,7 @@ func TestNewExportsZerosBeforeAnyEvent(t *testing.T) {
 		`httpx_circuit_breakers_tripped{client="billing",state="half-open"}`: 0,
 		`httpx_limiter_blocked_total{client="billing"}`:                      0,
 		`httpx_rate_limited_total{client="billing"}`:                         0,
+		`httpx_rate_wait_seconds{client="billing"}`:                          0,
 		`httpx_hedges_total{client="billing"}`:                               0,
 		`httpx_hedges_won_total{client="billing"}`:                           0,
 		`httpx_budget_exhausted_total{client="billing",kind="retry"}`:        0,
@@ -244,6 +245,9 @@ func TestEventsReachTheirSeries(t *testing.T) {
 				hook.OnLimiterBlocked(req)
 				hook.OnRateLimited(req)
 				hook.OnRateLimited(req)
+				hook.OnRateWait(req, 250*time.Millisecond)
+				hook.OnRateWait(req, time.Second)
+				hook.OnRateWait(req, time.Minute)
 				hook.OnHedge(req, 2)
 				hook.OnHedge(req, 3)
 				hook.OnHedgeWon(req, 3)
@@ -254,6 +258,7 @@ func TestEventsReachTheirSeries(t *testing.T) {
 			want: map[string]float64{
 				`httpx_limiter_blocked_total{client="billing"}`:               1,
 				`httpx_rate_limited_total{client="billing"}`:                  2,
+				`httpx_rate_wait_seconds{client="billing"}`:                   3,
 				`httpx_hedges_total{client="billing"}`:                        2,
 				`httpx_hedges_won_total{client="billing"}`:                    1,
 				`httpx_budget_exhausted_total{client="billing",kind="retry"}`: 1,
@@ -369,6 +374,7 @@ func TestOriginLabel(t *testing.T) {
 		hook.OnCircuitStateChange(known, breaker.StateClosed, breaker.StateOpen)
 		hook.OnLimiterBlocked(req)
 		hook.OnRateLimited(stray)
+		hook.OnRateWait(req, time.Second)
 		hook.OnHedge(req, 2)
 		hook.OnHedgeWon(req, 2)
 		hook.OnRetryBudgetExhausted(req)
@@ -386,6 +392,7 @@ func TestOriginLabel(t *testing.T) {
 			`httpx_circuit_breakers_tripped{client="billing",origin="billing-api",state="open"}`:                    1,
 			`httpx_limiter_blocked_total{client="billing",origin="billing-api"}`:                                    1,
 			`httpx_rate_limited_total{client="billing",origin="other"}`:                                             1,
+			`httpx_rate_wait_seconds{client="billing",origin="billing-api"}`:                                        1,
 			`httpx_hedges_total{client="billing",origin="billing-api"}`:                                             1,
 			`httpx_hedges_won_total{client="billing",origin="billing-api"}`:                                         1,
 			`httpx_budget_exhausted_total{client="billing",kind="retry",origin="billing-api"}`:                      1,
@@ -422,6 +429,8 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		{name: "no buckets", reg: prom.NewRegistry(), client: "billing", opts: []Option{WithDurationBuckets()}, detail: "WithDurationBuckets"},
 		{name: "buckets out of order", reg: prom.NewRegistry(), client: "billing", opts: []Option{WithDurationBuckets(0.1, 0.05)}, detail: "WithDurationBuckets"},
 		{name: "repeated bucket", reg: prom.NewRegistry(), client: "billing", opts: []Option{WithDurationBuckets(0.1, 0.1)}, detail: "WithDurationBuckets"},
+		{name: "no rate wait buckets", reg: prom.NewRegistry(), client: "billing", opts: []Option{WithRateWaitBuckets()}, detail: "WithRateWaitBuckets"},
+		{name: "rate wait buckets out of order", reg: prom.NewRegistry(), client: "billing", opts: []Option{WithRateWaitBuckets(1, 0.5)}, detail: "WithRateWaitBuckets"},
 		{name: "bucket that is not a number", reg: prom.NewRegistry(), client: "billing", opts: []Option{WithDurationBuckets(0.1, math.NaN())}, detail: "WithDurationBuckets"},
 	}
 	for _, tt := range tests {
@@ -457,29 +466,51 @@ func TestDurationBuckets(t *testing.T) {
 	req := newRequest(t, http.MethodGet, "https://api.example.com/invoices")
 	hook.OnResponse(req, &http.Response{StatusCode: http.StatusOK}, 500*time.Millisecond, nil)
 
-	families, err := reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var gotBounds []float64
-	var gotCounts []uint64
-	for _, family := range families {
-		name := family.GetName()
-		if name != "httpx_request_duration_seconds" {
-			continue
-		}
-		for _, metric := range family.GetMetric() {
-			histogram := metric.GetHistogram()
-			for _, bucket := range histogram.GetBucket() {
-				gotBounds = append(gotBounds, bucket.GetUpperBound())
-				gotCounts = append(gotCounts, bucket.GetCumulativeCount())
-			}
-		}
-	}
+	gotBounds, gotCounts, _ := histogramBuckets(t, reg, "httpx_request_duration_seconds")
 	wantBounds := []float64{0.25, 1}
 	wantCounts := []uint64{0, 1}
 	if !slices.Equal(gotBounds, wantBounds) || !slices.Equal(gotCounts, wantCounts) {
 		t.Fatalf("buckets %v with counts %v, want %v with %v", gotBounds, gotCounts, wantBounds, wantCounts)
+	}
+}
+
+// The rate wait histogram counts each wait in its bucket and sums the time
+// waited, under the bounds it is given or its own default.
+func TestRateWaitBuckets(t *testing.T) {
+	req := newRequest(t, http.MethodGet, "https://api.example.com/invoices")
+	tests := []struct {
+		name       string
+		opts       []Option
+		wantBounds []float64
+		wantCounts []uint64
+	}{
+		{
+			name:       "the default bounds reach 60 s",
+			wantBounds: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
+			wantCounts: []uint64{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2},
+		},
+		{
+			name:       "the bounds an option sets",
+			opts:       []Option{WithRateWaitBuckets(0.5, 20)},
+			wantBounds: []float64{0.5, 20},
+			wantCounts: []uint64{1, 2},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := prom.NewRegistry()
+			hook := newHookOn(t, reg, tt.opts...)
+			hook.OnRateWait(req, 250*time.Millisecond)
+			hook.OnRateWait(req, 20*time.Second)
+
+			gotBounds, gotCounts, gotSum := histogramBuckets(t, reg, "httpx_rate_wait_seconds")
+			if !slices.Equal(gotBounds, tt.wantBounds) || !slices.Equal(gotCounts, tt.wantCounts) {
+				t.Fatalf("buckets %v with counts %v, want %v with %v", gotBounds, gotCounts, tt.wantBounds, tt.wantCounts)
+			}
+			if gotSum != 20.25 {
+				t.Fatalf("time waited = %v s, want 20.25", gotSum)
+			}
+		})
 	}
 }
 
