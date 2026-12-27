@@ -22,11 +22,13 @@ const kongDefaultNegation = "_"
 // --db-host, -p, --port, --[no-]metrics. A key no flag sets has an empty
 // cell: a field tagged kong:"-", one whose flag is hidden, a map entry's or
 // list element's row. A key several flags set, as when two commands hold
-// one config, lists each of them, in the order the CLI declares them,
-// separated by a comma and a space: --mode, --other-mode. Flags named alike,
-// such as the --name of two commands, are listed once. cfg is the config
-// struct inside the CLI struct k was built from, as [HelpFromConfig] takes
-// it, and T the config PrintUsage describes:
+// one config, lists each of them, separated by a comma and a space:
+// --mode, --other-mode. They come in the order Kong's model holds them: a
+// command's own flags, then those of its subcommands, each as the CLI struct
+// declares them. Flags that read the same, such as the --name of two
+// commands, are listed once. cfg is the config struct inside the CLI struct
+// k was built from, as [HelpFromConfig] takes it, and T the config
+// PrintUsage describes:
 //
 //	var cli CLI
 //	parser, err := kong.New(&cli)
@@ -61,8 +63,8 @@ func usageFlags[T any](index *flagIndex, cfg *T) (inspect.PrintOption, error) {
 		err = errNoFlag(index.cli)
 		return nil, err
 	}
-	// MatchTargets returns the matches by position in index.flags, which is
-	// the order the CLI declares its flags: the order a key's cell lists them.
+	// MatchTargets returns the matches by position in index.flags, the order
+	// a key's cell lists its flags in.
 	names := make(map[string][]string, len(matches))
 	for _, match := range matches {
 		fl := index.flags[match.Target]
@@ -80,11 +82,11 @@ func usageFlags[T any](index *flagIndex, cfg *T) (inspect.PrintOption, error) {
 	for key, flags := range names {
 		cells[key] = strings.Join(flags, ", ")
 	}
-	usageFlags := inspect.WithUsageColumn("Flag", func(e inspect.UsageEntry) string {
+	column := inspect.WithUsageColumn("Flag", func(e inspect.UsageEntry) string {
 		cell := cells[e.Key]
 		return cell
 	})
-	return usageFlags, nil
+	return column, nil
 }
 
 // flagUsage names fl as Kong's help does, without its placeholder: its short

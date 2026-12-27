@@ -96,7 +96,7 @@ func TestUsageFlags_NamesEveryFlagOfAKey(t *testing.T) {
 		mode string
 	}{
 		{
-			name: "flags that differ, in the order the CLI declares them",
+			name: "flags that differ, in the order the commands are declared",
 			cli: &struct {
 				A sharedUsageCmd   `cmd:""`
 				B prefixedUsageCmd `cmd:""`
@@ -110,6 +110,14 @@ func TestUsageFlags_NamesEveryFlagOfAKey(t *testing.T) {
 				A sharedUsageCmd   `cmd:""`
 			}{prefixedUsageCmd{shared}, sharedUsageCmd{shared}},
 			mode: "--other-mode, --mode",
+		},
+		{
+			name: "a command's own flag before its subcommand's",
+			cli: &struct {
+				B      prefixedUsageCmd `cmd:""`
+				Config any              `embed:""`
+			}{prefixedUsageCmd{shared}, shared},
+			mode: "--mode, --other-mode",
 		},
 		{
 			name: "flags that read the same are listed once",
