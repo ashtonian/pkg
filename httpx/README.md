@@ -187,10 +187,11 @@ defaults are:
   and `Bytes` suit gauges.
 - **Metrics.** One `metrics.Hook` receives requests, responses, retries with
   their cause, cache hits and misses, breaker state changes, waits for a
-  concurrency slot, rate-limit refusals, hedges, and the retries and hedges
-  a retry budget did not allow. Keep labels bounded: no raw URLs, credentials
-  or user IDs. The [metrics/prometheus](metrics/prometheus/README.md) module
-  is a hook that does, for a Prometheus registry.
+  concurrency slot or a rate limiter token, rate-limit refusals, hedges, and
+  the retries and hedges a retry budget did not allow. Keep labels bounded:
+  no raw URLs, credentials or user IDs. The
+  [metrics/prometheus](metrics/prometheus/README.md) module is a hook that
+  does, for a Prometheus registry.
 - **Tracing.** httpx starts no spans. OpenTelemetry's HTTP instrumentation
   goes under every layer, as the base transport, so each attempt is one
   client span; `retry.ResendCount` numbers the retries and hedges for it. See

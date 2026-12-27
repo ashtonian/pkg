@@ -111,12 +111,17 @@ func TestCountingHook(t *testing.T) {
 	hook.OnCircuitStateChange(origin.Origin{}, breaker.StateClosed, breaker.StateOpen)
 	hook.OnLimiterBlocked(req)
 	hook.OnRateLimited(req)
+	hook.OnRateWait(req, time.Second)
 	hook.OnHedge(req, 2)
 	hook.OnHedgeWon(req, 2)
 	unexpected = hook.CircuitStateChanges.Load() != 1 || hook.LimiterBlocked.Load() != 1 || hook.RateLimited.Load() != 1
 	if unexpected {
 		t.Errorf("state changes=%d blocked=%d rate limited=%d, want 1 each",
 			hook.CircuitStateChanges.Load(), hook.LimiterBlocked.Load(), hook.RateLimited.Load())
+	}
+	rateWaits := hook.RateWaits.Load()
+	if rateWaits != 1 {
+		t.Errorf("rate waits=%d, want 1", rateWaits)
 	}
 	unexpected = hook.Hedges.Load() != 1 || hook.HedgeWins.Load() != 1
 	if unexpected {
@@ -210,6 +215,7 @@ func TestMultiHook(t *testing.T) {
 	multi.OnCircuitStateChange(origin.Origin{}, breaker.StateClosed, breaker.StateOpen)
 	multi.OnLimiterBlocked(req)
 	multi.OnRateLimited(req)
+	multi.OnRateWait(req, time.Second)
 	multi.OnHedge(req, 2)
 	multi.OnHedgeWon(req, 2)
 	multi.OnRetryBudgetExhausted(req)
@@ -219,6 +225,10 @@ func TestMultiHook(t *testing.T) {
 		if unexpected {
 			t.Errorf("hook %d: state changes=%d blocked=%d rate limited=%d, want 1 each",
 				i, hook.CircuitStateChanges.Load(), hook.LimiterBlocked.Load(), hook.RateLimited.Load())
+		}
+		rateWaits := hook.RateWaits.Load()
+		if rateWaits != 1 {
+			t.Errorf("hook %d: rate waits=%d, want 1", i, rateWaits)
 		}
 		unexpected = hook.Hedges.Load() != 1 || hook.HedgeWins.Load() != 1
 		if unexpected {

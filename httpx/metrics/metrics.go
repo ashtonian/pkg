@@ -72,6 +72,7 @@ type CountingHook struct {
 	CircuitStateChanges atomic.Int64
 	LimiterBlocked      atomic.Int64
 	RateLimited         atomic.Int64
+	RateWaits           atomic.Int64
 	Hedges              atomic.Int64
 	HedgeWins           atomic.Int64
 	// RetryBudgetExhausted and HedgeBudgetExhausted count the retries and
@@ -121,6 +122,11 @@ func (h *CountingHook) OnLimiterBlocked(_ *http.Request) {
 // OnRateLimited counts a request the rate limiter refused.
 func (h *CountingHook) OnRateLimited(_ *http.Request) {
 	h.RateLimited.Add(1)
+}
+
+// OnRateWait counts a request that waited for a rate limiter token.
+func (h *CountingHook) OnRateWait(_ *http.Request, _ time.Duration) {
+	h.RateWaits.Add(1)
 }
 
 // OnHedge counts a hedge sent.
@@ -325,6 +331,13 @@ func (h *MultiHook) OnLimiterBlocked(req *http.Request) {
 func (h *MultiHook) OnRateLimited(req *http.Request) {
 	for _, hook := range h.hooks {
 		hook.OnRateLimited(req)
+	}
+}
+
+// OnRateWait forwards to every hook, in order.
+func (h *MultiHook) OnRateWait(req *http.Request, wait time.Duration) {
+	for _, hook := range h.hooks {
+		hook.OnRateWait(req, wait)
 	}
 }
 

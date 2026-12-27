@@ -126,6 +126,13 @@ receives every other layer's events as well:
   closing.
 - **`OnLimiterBlocked`**: a request that waits for a concurrency slot.
 - **`OnRateLimited`**: a request refused with `limit.ErrRateLimited`.
+- **`OnRateWait`**: a request that waits for a rate limiter token under
+  `limit.WithWait`, with the time to its token, reported before the wait
+  and only when no token is free. `OnLimiterBlocked` is the same report for
+  a concurrency slot, and carries no length. `OnRateLimited` is for the
+  requests the rate limiter turns away: without `limit.WithWait` every
+  request over the limit, and with it a request whose wait would pass its
+  deadline, which is refused at once and reports no wait.
 - **`OnHedge`, `OnHedgeWon`**: a hedge sent, and a hedge whose response was
   the one returned.
 - **`OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted`**: a retry or a hedge
