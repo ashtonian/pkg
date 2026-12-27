@@ -245,7 +245,7 @@ if current != held {
 }
 ```
 
-- **A file that was read is required.** `Reload` fails with `ErrFileRead` when a config file the earlier load read is gone, as a reloader's reload does. `Loader.Load` starts over and requires only `WithRequiredFile`.
+- **A file that was read is required.** `Reload` fails with `ErrFileRead` when a config file the earlier load read is gone, as a reloader's reload does. A pipe that yields nothing more [keeps what it held](sources.md#file-size-and-pipes). `Loader.Load` starts over: it requires only `WithRequiredFile`, and fails on a spent pipe.
 - **`ShadowedChanges` names the edits that did nothing:** each input that changed since the load it reloaded, while a higher-precedence source holds its key.
 - **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again. That holds for code of yours that [panics](#panics) too.
 - **`Files` and `FileDigest`** say what to watch, and whether a file has changed since the load read it.

@@ -84,6 +84,9 @@ type fileSource struct {
 	// pipe keeps path, when it is not a regular file, to one read at a time
 	// across loads.
 	pipe *pipeReads
+	// held is what path, a pipe, held for the load a reload follows; nil in
+	// any other load.
+	held pipedFile
 }
 
 func newFileSource(path string, required bool) fileSource {
@@ -168,13 +171,15 @@ func (o *options) fileParser(path string) (p Parser, registered bool) {
 	return best, true
 }
 
-// requireFiles marks every configured file that loaded as required, so that
-// a file that loaded once cannot silently drop out of a reload.
-func (o *options) requireFiles(loaded loadedFiles) {
+// followFiles makes the load one that follows the load that read loaded. A
+// file that loaded once cannot silently drop out of a reload: it is required,
+// and a pipe that has nothing more to say still holds what it held.
+func (o *options) followFiles(loaded loadedFiles) {
 	for i := range o.files {
-		_, ok := loaded[o.files[i].path]
+		file, ok := loaded[o.files[i].path]
 		if ok {
 			o.files[i].required = true
+			o.files[i].held = file.piped
 		}
 	}
 }
@@ -208,6 +213,12 @@ func (o *options) filePaths() []string {
 // pipe, and share its bytes when they overlap. Such a path yields its bytes
 // once: a load keeps no digest of it ([Loaded.FileDigest]) and a reloader
 // does not watch it.
+//
+// A pipe that yields nothing fails the load with [ErrFileRead]: what writes
+// it failed, or an earlier load read it, and loading it as an empty file
+// would leave its keys at their defaults. A reload instead keeps what the
+// pipe held for the load it follows, so a file given as --config <(cmd) stays
+// as it was at startup while the other sources reload.
 func WithFile(path string) Option {
 	source := newFileSource(path, false)
 	option := func(o *options) {

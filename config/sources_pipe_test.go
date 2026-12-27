@@ -258,3 +258,105 @@ func TestPipeReads_LoadsWaitingTogetherShareOneRead(t *testing.T) {
 	require.EqualError(t, got.err, path+" holds more than 4 bytes, the most a load reads of one config file (see WithMaxFileBytes)")
 	assert.Nil(t, reads.out, "the read was taken")
 }
+
+// openPipe returns the path a shell gives a program for <(cmd): a descriptor
+// of a pipe that has no name, to which cmd wrote content.
+func openPipe(t *testing.T, content string) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	_, err = w.WriteString(content)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	path := fmt.Sprintf("/dev/fd/%d", r.Fd())
+	return path
+}
+
+// A pipe that yields nothing is not an empty file: its writer failed, or an
+// earlier load read it. Loading it would leave every key it set at its
+// default, so it fails the load, optional or required.
+func TestLoad_PipeThatYieldsNothingFails(t *testing.T) {
+	tests := []struct {
+		name string
+		file func(string) Option
+	}{
+		{"optional", WithFile},
+		{"required", WithRequiredFile},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := openPipe(t, "")
+			_, err := Load[configtest.PortConfig](t.Context(), tt.file(path))
+			require.ErrorIs(t, err, ErrFileRead)
+			require.EqualError(t, err, "config file read: "+path+" is a pipe that yielded nothing: its writer failed, or an earlier load read it")
+
+			path = openPipe(t, "port: 9001\n")
+			loader := NewLoader[configtest.PortConfig](tt.file(path))
+			assert.Equal(t, 9001, loadPort(t, loader))
+			// Loader.Load starts over, so it has nothing to keep.
+			_, err = loader.Load(t.Context())
+			require.ErrorIs(t, err, ErrFileRead)
+		})
+	}
+}
+
+// What says nothing but is not a spent pipe sets nothing, as an empty file
+// does.
+func TestLoad_BlankPipeAndNullDeviceSetNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+	}{
+		{"a blank line", openPipe(t, "\n")},
+		{"a comment", openPipe(t, "# port: 9001\n")},
+		{"the null device", os.DevNull},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Load[configtest.PortConfig](t.Context(), WithRequiredFile(tt.path))
+			require.NoError(t, err)
+			assert.Equal(t, 8080, got.Port)
+		})
+	}
+}
+
+// scribblingParser reads YAML and then overwrites the bytes it was given, as
+// a parser that decodes in place may.
+type scribblingParser struct{ Parser }
+
+func (p scribblingParser) Unmarshal(data []byte) (map[string]any, error) {
+	tree, err := p.Parser.Unmarshal(data)
+	clear(data)
+	return tree, err
+}
+
+// A reload of a spent pipe keeps what the pipe held, however many reloads
+// came before it and whatever the parser did with the bytes.
+func TestLoaded_ReloadKeepsWhatASpentPipeHeld(t *testing.T) {
+	path := openPipe(t, "port: 9001\n")
+	loader := NewLoader[configtest.PortConfig](WithRequiredFile(path), WithFileParser("", scribblingParser{YAMLParser()}))
+	loaded, err := loader.Load(t.Context())
+	require.NoError(t, err)
+	for range 3 {
+		loaded, err = loaded.Reload(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, 9001, loaded.Snapshot.Config.Port)
+	}
+}
+
+// The bytes a Loaded keeps of a pipe may be a decrypted file. Printing it
+// shows them neither as text nor as the numbers a byte slice prints as.
+func TestLoaded_PrintingDoesNotShowWhatAPipeHeld(t *testing.T) {
+	path := openPipe(t, "port: 9001\n")
+	loaded, err := NewLoader[configtest.PortConfig](WithRequiredFile(path)).Load(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "port: 9001\n", string(loaded.files[path].piped()))
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x"} {
+		printed := fmt.Sprintf(verb, loaded.files) + fmt.Sprintf(verb, loaded.files[path])
+		assert.NotContains(t, printed, "port", verb)
+		assert.NotContains(t, printed, "112 111 114 116", verb)
+		assert.NotContains(t, printed, "0x70, 0x6f, 0x72, 0x74", verb)
+		assert.NotContains(t, printed, "706f7274", verb)
+	}
+}

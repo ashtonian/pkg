@@ -4,6 +4,8 @@ package reload
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -87,4 +89,82 @@ func TestReloader_ReloadTakesOverAPipeAnEarlierOneGaveUpOn(t *testing.T) {
 	_, err = r.Reload(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 9002, r.Config().Port)
+}
+
+// A daemon started with --config <(cmd) reloads its other sources and keeps
+// the file's keys: the pipe is spent by then, and an empty file in its place
+// would put them back to their defaults.
+func TestReloader_ReloadKeepsAFileReadFromAPipe(t *testing.T) {
+	type settings struct {
+		Mode  string `config:"mode" default:"ephemeral"`
+		Level string `config:"level" default:"warn"`
+	}
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = r.Close() }()
+	_, err = w.WriteString("mode: durable\n")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	level := "info"
+	store, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
+		stored := map[string]any{"level": level}
+		return stored, nil
+	}, ".")
+	require.NoError(t, err)
+	loader := config.NewLoader[settings](
+		config.WithBaseProvider(store, nil),
+		config.WithRequiredFile(fmt.Sprintf("/dev/fd/%d", r.Fd())),
+	)
+	reloader, err := New(t.Context(), loader, configtest.DiscardLogger())
+	require.NoError(t, err)
+	require.Equal(t, settings{Mode: "durable", Level: "info"}, *reloader.Config())
+
+	for _, next := range []string{"debug", "error"} {
+		level = next
+		_, err = reloader.Reload(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, settings{Mode: "durable", Level: next}, *reloader.Config())
+	}
+}
+
+// A named pipe can deliver again. A writer that opens it and sends nothing
+// leaves the file as it was, and the next file it sends is loaded.
+func TestReloader_NamedPipeDeliversAgainAfterYieldingNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.yaml")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	send := func(file string) <-chan error {
+		sent := make(chan error, 1)
+		go func() {
+			w, err := os.OpenFile(path, os.O_WRONLY, 0)
+			if err != nil {
+				sent <- err
+				return
+			}
+			_, err = w.WriteString(file)
+			closeErr := w.Close()
+			sent <- errors.Join(err, closeErr)
+		}()
+		return sent
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	sent := send("port: 9001\n")
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path))
+	r, err := New(ctx, loader, configtest.DiscardLogger())
+	require.NoError(t, err)
+	require.NoError(t, <-sent)
+	require.Equal(t, 9001, r.Config().Port)
+
+	for _, delivery := range []struct {
+		file string
+		port int
+	}{{"", 9001}, {"port: 9002\n", 9002}, {"", 9002}} {
+		sent = send(delivery.file)
+		_, err = r.Reload(ctx)
+		require.NoError(t, err)
+		require.NoError(t, <-sent)
+		assert.Equal(t, delivery.port, r.Config().Port)
+	}
 }
