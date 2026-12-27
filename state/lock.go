@@ -73,7 +73,7 @@ func LockFile(ctx context.Context, root *os.Root, name string) (lock *Lock, err 
 		err = notRegular("lock", name)
 		return nil, err
 	}
-	file, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openLock(root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +113,18 @@ func LockFile(ctx context.Context, root *os.Root, name string) (lock *Lock, err 
 	lock = &Lock{descriptor: descriptor}
 	lock.held.Store(true)
 	return lock, nil
+}
+
+// openLock opens name in root, creating it if need be. When two callers create
+// it at once, macOS fails the slower one with ENOENT: its openat looks the name
+// up again without the directory it was given. The file is there by then, so a
+// second try opens it.
+func openLock(root *os.Root, name string) (*os.File, error) {
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	if errors.Is(err, os.ErrNotExist) {
+		file, err = root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	}
+	return file, err
 }
 
 // LockFileWait is LockFile that waits for the lock while another holder has it,

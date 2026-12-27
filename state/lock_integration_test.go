@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -42,6 +44,42 @@ func TestControllerOwnershipRetainsItsFileIdentity(t *testing.T) {
 		require.ErrorIs(t, err, ErrNotRegular)
 		require.EqualError(t, err, "state lock "+name+" is not a regular file")
 	}
+}
+
+// macOS fails one of two opens that create the same file at once, unless the
+// lock tries again.
+func TestCallersThatCreateTheLockTogetherOnlyFindItHeld(t *testing.T) {
+	root := openRoot(t)
+	for round := range 200 {
+		name := strconv.Itoa(round) + ".lock"
+		start := make(chan struct{})
+		var callers sync.WaitGroup
+		errs := make([]error, 4)
+		for caller := range errs {
+			callers.Go(func() {
+				<-start
+				lock, err := LockFile(t.Context(), root, name)
+				if err == nil {
+					err = lock.Close()
+				}
+				errs[caller] = err
+			})
+		}
+		close(start)
+		callers.Wait()
+		for _, err := range errs {
+			if err != nil {
+				require.ErrorIs(t, err, ErrLocked)
+			}
+		}
+	}
+}
+
+func TestARemovedDirectoryHasNoLock(t *testing.T) {
+	root := openRoot(t)
+	require.NoError(t, os.Remove(root.Name()))
+	_, err := LockFile(t.Context(), root, "run.lock")
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestLockFileKeepsTheLockPrivate(t *testing.T) {
