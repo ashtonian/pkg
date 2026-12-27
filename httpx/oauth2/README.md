@@ -209,7 +209,7 @@ individual requests.
 | `WithOnRotate(persist)` (`Source`) | `func(context.Context, *oauth2.Token) error` | none | Persists each new grant before waiting requests resume |
 | `WithTokenOptions(opts...)` (`Source`) | `...auth.TokenOption` | core defaults | The options of the token source, listed under `opts`; repeated options add |
 | `newSource` (`Reacquire`) | `func(context.Context) oauth2.TokenSource` | required | Builds a fresh grant from the refresh context |
-| `opts` (`Reacquire`) | `...auth.TokenOption` | core defaults | `auth.WithRefreshMargin` (30 s), `auth.WithRefreshTimeout` (30 s), `auth.WithTokenClock`, `auth.WithOnRefresh` and `auth.WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
+| `opts` (`Reacquire`) | `...auth.TokenOption` | core defaults | `auth.WithRefreshMargin` (30 s), `auth.WithRefreshTimeout` (30 s), `auth.WithRefreshBackoff` (1 s, doubling to 30 s), `auth.WithTokenClock`, `auth.WithOnRefresh` and `auth.WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
 
 `auth.WithRefreshTimeout` bounds each refresh, including the grant client's
 request and the `WithOnRotate` callback. Context values from the first request
@@ -221,6 +221,12 @@ Apart from the goroutine that runs a refresh, the source holds no goroutines,
 connections or metrics; the grant client's connections are yours to close. Observe refreshes with `auth.WithOnRefresh`, counting failures by a
 bounded classification. Never log the underlying error text or token values:
 issuer and persistence errors can carry credentials.
+
+After a refresh that produced no token, no other starts for a second, doubling
+with each consecutive failure up to 30. Until then a request that needs a new
+token fails with that same error and sends the issuer nothing, so a fixed cause
+can take that long to show. `auth.WithRefreshBackoff` changes both; see [when a
+refresh fails](../docs/authentication.md#when-a-refresh-fails).
 
 Troubleshooting, by the error `client.Do` returns:
 
