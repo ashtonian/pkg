@@ -88,7 +88,8 @@ type Reloader[T any] struct {
 	// Guarded by slot.
 	last *config.Loaded[T]
 	// extraLoaded is what each file of extra held just before the published
-	// load. Guarded by slot.
+	// load; nil while that load is one made before the reloader, which took
+	// no record of them. Guarded by slot.
 	extraLoaded map[string][sha256.Size]byte
 
 	// armSem guards armed. It is taken before the slot, never while holding
@@ -122,6 +123,8 @@ const (
 
 var (
 	errNilLoader = fmt.Errorf("%w: the Loader is nil", config.ErrOption)
+	errNilLoaded = fmt.Errorf("%w: the Loaded is nil", config.ErrOption)
+	errNoLoader  = fmt.Errorf("%w: NewFrom of a Loaded that no Loader returned", config.ErrOption)
 	errNilLogger = fmt.Errorf("%w: the reloader's logger is nil; pass slog.New(slog.DiscardHandler) to log nothing", config.ErrOption)
 )
 
@@ -147,18 +150,63 @@ func New[T any](ctx context.Context, loader *config.Loader[T], logger *slog.Logg
 	if loader == nil {
 		return nil, errNilLoader
 	}
+	r, err := newLoaded(ctx, loader, nil, logger, opts)
+	return r, err
+}
+
+// NewFrom returns a Reloader that starts from a load the program has already
+// made. loaded, which a [config.Loader] returned, is published as generation 1
+// without reading a source again, and each reload is the published load's
+// [config.Loaded.Reload]: the files it read are required, and a pipe it read
+// keeps what it held. Use it when the options depend on the config: triggers
+// the config sets, or appliers that act on what the program built from it.
+// With [New] such a program loads twice, so an edit between the two loads is
+// never reported and a config path that is a pipe is spent before the second.
+//
+// The config loaded holds is the one the Reloader publishes, the ApplyInitial
+// appliers apply it, and loaded itself is not changed. The file watch covers
+// the files of loaded's Loader, and any [WithWatchedFiles] adds. A file
+// changed since loaded read it is found when the watch starts. A file
+// WithWatchedFiles adds is one loaded kept no record of, so the watch reloads
+// once as it first starts rather than miss a change made since.
+//
+// A nil loaded, or one no Loader returned, fails construction with
+// [config.ErrOption]. logger, opts and a ctx that ends first are as [New]
+// describes.
+func NewFrom[T any](ctx context.Context, loaded *config.Loaded[T], logger *slog.Logger, opts ...Option) (*Reloader[T], error) {
+	if loaded == nil {
+		return nil, errNilLoaded
+	}
+	loader := loaded.Loader()
+	if loader == nil {
+		return nil, errNoLoader
+	}
+	r, err := newLoaded(ctx, loader, loaded, logger, opts)
+	return r, err
+}
+
+// newLoaded returns a Reloader over loader's files whose reloads are the
+// published load's Reload. Generation 1 is made, a load of loader's from
+// before the reloader, or loader's first load when made is nil. The options
+// are checked before that load, so one that cannot be honoured reads no
+// source.
+func newLoaded[T any](ctx context.Context, loader *config.Loader[T], made *config.Loaded[T], logger *slog.Logger, opts []Option) (*Reloader[T], error) {
 	ro := buildOptions(opts)
 	r, err := newReloader[T](ro, logger, loader.Files())
 	if err != nil {
 		return nil, err
 	}
-	r.load = func(ctx context.Context) (attempt[T], error) {
+	r.load = func(loadCtx context.Context) (attempt[T], error) {
+		if r.last == nil && made != nil {
+			a := attempt[T]{cfg: made.Snapshot.Config, loaded: made, earlier: true}
+			return a, nil
+		}
 		var l *config.Loaded[T]
 		var loadErr error
 		if r.last == nil {
-			l, loadErr = loader.Load(ctx)
+			l, loadErr = loader.Load(loadCtx)
 		} else {
-			l, loadErr = r.last.Reload(ctx)
+			l, loadErr = r.last.Reload(loadCtx)
 		}
 		if loadErr != nil {
 			return attempt[T]{}, loadErr
@@ -288,7 +336,7 @@ func newReloader[T any](ro *options, logger *slog.Logger, configFiles []string) 
 	return reloader, nil
 }
 
-// loadInitial runs the first load, applies it with the ApplyInitial
+// loadInitial takes the first load, applies it with the ApplyInitial
 // appliers, and publishes it as generation 1. Once ctx ends nothing further
 // runs and nothing is published: not the loader, not the next applier. An
 // applier that already ran keeps what it applied, and the error names it
@@ -355,6 +403,9 @@ type attempt[T any] struct {
 	cfg    *T
 	loaded *config.Loaded[T]
 	extra  map[string][sha256.Size]byte
+	// earlier marks a load made before the reloader existed, which so has
+	// no extra.
+	earlier bool
 }
 
 // snapshot is the attempt as a snapshot to publish, its generation unset.
@@ -380,7 +431,9 @@ func (r *Reloader[T]) runLoad(ctx context.Context) (attempt[T], error) {
 	if err != nil {
 		return attempt[T]{}, err
 	}
-	a.extra = before
+	if !a.earlier {
+		a.extra = before
+	}
 	return a, nil
 }
 
@@ -734,8 +787,9 @@ func (r *Reloader[T]) unlockArm() { <-r.armSem }
 type triggers struct {
 	watch   *filewatch.Watch // nil without a file watch
 	signals chan os.Signal   // nil without signal reload
-	// stale reports that a config file differed from the last load once the
-	// watch was live: a change no watch event will report.
+	// stale reports that a watched file differed from the last load, or
+	// could not be compared with it, once the watch was live: a change no
+	// watch event will report.
 	stale bool
 }
 
@@ -994,9 +1048,14 @@ func (r *Reloader[T]) catchUp(ctx context.Context, retry *retries) {
 	}
 	defer r.release()
 	path, changed := r.changedSinceLoad()
-	if changed {
-		r.reloadAndLog(ctx, retry, TriggerFileChange, slog.String("path", path), slog.String("changed", "before the watch started"))
+	if !changed {
+		return
 	}
+	when := "before the watch started"
+	if r.unrecorded(path) {
+		when = "unknown: the load the reloader started from kept no record of this file"
+	}
+	r.reloadAndLog(ctx, retry, TriggerFileChange, slog.String("path", path), slog.String("changed", when))
 }
 
 // withDeadline is ctx for one automatic reload: the reloader's clock ends it,
@@ -1027,9 +1086,13 @@ func (r *Reloader[T]) withDeadline(ctx context.Context) (context.Context, func()
 }
 
 // changedSinceLoad compares every watched path with what it held at the last
-// load: changed, newly present or gone. The caller holds the slot.
+// load: changed, newly present or gone. A path that load kept no record of
+// counts as changed. The caller holds the slot.
 func (r *Reloader[T]) changedSinceLoad() (string, bool) {
 	for _, path := range r.paths {
+		if r.unrecorded(path) {
+			return path, true
+		}
 		was, loaded := r.heldAtLoad(path)
 		now, readable := filewatch.Digest(path)
 		if readable != loaded || now != was {
@@ -1037,6 +1100,14 @@ func (r *Reloader[T]) changedSinceLoad() (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// unrecorded reports whether the published load is one made before the
+// reloader and path a file the loader does not report on: there is nothing to
+// compare it with until a reload digests it. The caller holds the slot.
+func (r *Reloader[T]) unrecorded(path string) bool {
+	unrecorded := r.extraLoaded == nil && slices.Contains(r.extra, path)
+	return unrecorded
 }
 
 // heldAtLoad is what the watched file at path held for the published load,

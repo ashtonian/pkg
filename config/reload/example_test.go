@@ -106,6 +106,55 @@ func ExampleNewFunc() {
 	// 2 1
 }
 
+// ExampleNewFrom starts a reloader from the load the program made, so that
+// its triggers come from the config and every source is read once.
+func ExampleNewFrom() {
+	type ReloadConfig struct {
+		PollInterval time.Duration `config:"poll_interval" default:"1m"`
+	}
+	type AppConfig struct {
+		Rate   int          `config:"rate" default:"10"`
+		Reload ReloadConfig `config:"reload"`
+	}
+	file, cleanup := tempFile("config.yaml", "rate: 20\nreload:\n  poll_interval: 30s\n")
+	defer cleanup()
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler) // a service passes its own
+
+	loader := config.NewLoader[AppConfig](config.WithFile(file))
+	loaded, err := loader.Load(ctx)
+	if err != nil {
+		fmt.Println("load:", err)
+		return
+	}
+	cfg := loaded.Snapshot.Config // the program builds its parts from this
+	reloader, err := reload.NewFrom(ctx, loaded, logger,
+		reload.WithFileWatch(0),
+		reload.WithPollInterval(cfg.Reload.PollInterval),
+	)
+	if err != nil {
+		fmt.Println("reloader:", err)
+		return
+	}
+	defer func() { _ = reloader.Stop(ctx) }()
+
+	fmt.Println("generation:", reloader.Snapshot().Generation, "rate:", reloader.Config().Rate)
+	fmt.Println("the config the program built from:", reloader.Config() == cfg)
+
+	_ = os.WriteFile(file, []byte("rate: 30\nreload:\n  poll_interval: 30s\n"), 0o600)
+	result, err := reloader.Reload(ctx)
+	if err != nil {
+		fmt.Println("reload:", err)
+		return
+	}
+	fmt.Println("generation:", result.Snapshot.Generation, "rate:", reloader.Config().Rate)
+
+	// Output:
+	// generation: 1 rate: 20
+	// the config the program built from: true
+	// generation: 2 rate: 30
+}
+
 // failureCounter stands in for a metrics counter labelled by trigger.
 type failureCounter struct {
 	mu        sync.Mutex

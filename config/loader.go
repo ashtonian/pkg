@@ -132,6 +132,13 @@ func (l *Loaded[T]) Reload(ctx context.Context) (*Loaded[T], error) {
 	return loaded, err
 }
 
+// Loader returns the Loader whose load l is, and nil for a Loaded no Loader
+// returned. Its [Loader.Files] are the files to watch for a change to what l
+// read.
+func (l *Loaded[T]) Loader() *Loader[T] {
+	return l.loader
+}
+
 // FileDigest returns the SHA-256 of the bytes the load parsed from the config
 // file at path, one of [Loader.Files], and whether the load holds one: it
 // read that file, and the path is a regular file. Any other path, a pipe

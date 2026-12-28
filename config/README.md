@@ -116,7 +116,7 @@ the runnable examples the guides quote.
 | Job | Entry points |
 |---|---|
 | Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand), `NewLoader` (the same options again, compared with the load before) |
-| Reload and apply | `reload.New`, `reload.NewFunc`, `reload.Applier`; a `reload.Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
+| Reload and apply | `reload.New`, `reload.NewFrom`, `reload.NewFunc`, `reload.Applier`; a `reload.Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
 | Print and generate | `inspect.PrintRedacted`, `inspect.PrintUsage`, `inspect.PrintEnv`, `inspect.PrintTemplate`, `inspect.PrintExplain`, `inspect.JSONSchema`, `Diff`, `RedactText` |
 | Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
 | Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `MatchTargets`, `inspect.Usage`, `inspect.Tree`, `inspect.TreeFunc`, `inspect.RedactedMapChecked` |
@@ -142,7 +142,7 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Reload triggers | `reload.WithFileWatch` (500ms debounce at 0), `reload.WithWatchedFiles`, `reload.WithPollInterval`, `reload.WithSignal` | [Hot reload](docs/reloading.md) |
 | Reload deadline and retry | `reload.WithReloadTimeout` (30s), `reload.WithRetry` (1s doubling to 1m) | [Timeouts and retries](docs/reloading.md#timeouts-and-retries) |
 | Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Hot reload](docs/reloading.md), [Applying changes](docs/reloading.md#applying-changes), [Declared reload classes](docs/reloading.md#declared-reload-classes) |
-| Logging | `WithLogger` (a load logs nothing without it); the logger `reload.New` and `reload.NewFunc` require | [Observability](docs/reference.md#observability) |
+| Logging | `WithLogger` (a load logs nothing without it); the logger `reload.New`, `reload.NewFrom` and `reload.NewFunc` require | [Observability](docs/reference.md#observability) |
 
 Every option with its default is in the [options reference](docs/reference.md#options). A load, every generator and checked redaction refuse a tag key that misspells one of config's (`defualt`, `envRef`); a type lists another library's keys with a `ForeignTagKeys` method.
 
