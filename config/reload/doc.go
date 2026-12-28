@@ -62,7 +62,9 @@
 // Reloads are serialized: an automatic trigger waits for one in flight and then
 // reads the sources again, while a manual Reload returns [ErrInProgress]. For a
 // source the reloader cannot watch, call [Reloader.SourceChanged]. [NewFunc]
-// gives a caller's own loader the same lifecycle.
+// gives a caller's own loader the same lifecycle. [NewFrom] starts from a
+// load the program has already made, for one that takes its triggers from
+// its config or builds its appliers from it: every source is read once.
 //
 // Published configs are shared by every reader and must be treated as
 // immutable.

@@ -138,6 +138,50 @@ func TestReloader_ReloadKeepsAFileReadFromAPipe(t *testing.T) {
 	assert.Equal(t, path, warnings[0]["path"])
 }
 
+// A daemon that loads --config <(cmd) itself, to build the reloader's options
+// from the config, hands that load to NewFrom: each source is read once
+// before the first reload, and reloads keep the file's keys. New would load
+// again and find the pipe spent.
+func TestNewFrom_StartsFromALoadThatReadAPipe(t *testing.T) {
+	type settings struct {
+		Mode  string `config:"mode" default:"ephemeral"`
+		Level string `config:"level" default:"warn"`
+	}
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = r.Close() }()
+	_, err = w.WriteString("mode: durable\n")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	reads := 0
+	level := "info"
+	store, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
+		reads++
+		stored := map[string]any{"level": level}
+		return stored, nil
+	}, ".")
+	require.NoError(t, err)
+	path := fmt.Sprintf("/dev/fd/%d", r.Fd())
+	loader := config.NewLoader[settings](config.WithBaseProvider(store, nil), config.WithRequiredFile(path))
+	loaded, err := loader.Load(t.Context())
+	require.NoError(t, err)
+
+	reloader, err := NewFrom(t.Context(), loaded, configtest.DiscardLogger())
+	require.NoError(t, err)
+	require.Equal(t, 1, reads, "NewFrom read a source the load had read")
+	require.Equal(t, settings{Mode: "durable", Level: "info"}, *reloader.Config())
+
+	level = "debug"
+	_, err = reloader.Reload(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, settings{Mode: "durable", Level: "debug"}, *reloader.Config())
+	assert.Equal(t, 2, reads)
+
+	_, err = New(t.Context(), loader, configtest.DiscardLogger())
+	require.ErrorIs(t, err, config.ErrFileRead)
+}
+
 // A named pipe can deliver again. A writer that opens it and sends nothing
 // leaves the file as it was, and the next file it sends is loaded.
 func TestReloader_NamedPipeDeliversAgainAfterYieldingNothing(t *testing.T) {

@@ -39,8 +39,8 @@ type Snapshot[T any] struct {
 	// environment variable or a typed flag also sets — sorted by key, then
 	// source. Defaults and the layering inside the environment are designed
 	// overrides and never listed (see [config.WithShadowedInputs]). A
-	// reloader built by [New] records it; one built by [NewFunc] has no view
-	// of its loader's sources and records nothing.
+	// reloader built by [New] or [NewFrom] records it; one built by [NewFunc]
+	// has no view of its loader's sources and records nothing.
 	Shadowed []config.Shadow `json:"shadowed,omitempty"`
 	// FormerKeys lists the keys the published load's sources set under a
 	// former name, for a field with an alias tag. A reloader built by
@@ -211,7 +211,7 @@ type Result[T any] struct {
 	// take effect: a key a source set anew, changed or removed. A key can be
 	// in Changes too, when the source above it changed in the same reload.
 	// Each is also logged at warn level. Only a
-	// reloader built by [New] reports it.
+	// reloader built by [New] or [NewFrom] reports it.
 	Shadowed []config.Shadow `json:"shadowed,omitempty"`
 	// Applied lists, in registration order, every applier the reload
 	// called or owed a call it could not make; an applier that owed nothing

@@ -65,7 +65,8 @@ var (
 	// applier with no name, Apply or prefix, registered twice, listing a
 	// prefix twice or as specific as another applier's; an applier or
 	// success callback for another config type; a file watch with no file to
-	// watch; a reload timeout or retry wait it cannot keep; or a nil Loader.
+	// watch; a reload timeout or retry wait it cannot keep; a nil Loader; or
+	// a Loaded that is nil or that no Loader returned.
 	// It fails construction, before the first load. A load fails with it,
 	// before reading any source, for a [WithMaxFileBytes] below one.
 	ErrOption = errors.New("invalid configuration option")

@@ -45,6 +45,7 @@ cfg := reloader.Config() // one atomic load; call it on every use
 | Call | Does |
 |---|---|
 | `reload.New`, `reload.NewFunc` | Takes the loader or load function, and the logger its events go to; runs the first load and returns the reloader, or fails construction and publishes nothing, as listed below. |
+| `reload.NewFrom` | Takes a load the program already made, and the logger; publishes it as generation 1 without reading a source. See [starting from a load already made](#starting-from-a-load-already-made). |
 | `Arm(ctx)` | Sets up the file watch and signals and returns their error, so a service can refuse to report ready. Optional: `Run` arms itself. |
 | `Run(ctx)` | Serves every trigger until `Stop` (returns nil) or `ctx` ends. One `Run` at a time: a call while another runs returns `reload.ErrRunning` and arms nothing. |
 | `Reload(ctx)` | A manual reload, returning what it published, the keys that changed and the edits a higher-precedence source kept from taking effect; `reload.ErrInProgress` if one is running. |
@@ -68,6 +69,32 @@ What a reloader guarantees:
 - **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.
 
 `reload.WithOnSuccess` callbacks run after each swap with the old and new configs and the changed keys. `reload.NewFunc` gives a loader of your own the same lifecycle; name the files it reads with `reload.WithWatchedFiles`. `ExampleNew` shows a valid edit swapped in and an invalid one refused.
+
+## Starting from a load already made
+
+A program whose reload settings are in its config, or whose appliers act on parts it builds from the config, has to load before it can build the reloader. `reload.NewFrom` takes that load where `reload.New` takes the `Loader`:
+
+```go
+loader := config.NewLoader[AppConfig](config.WithFile(file))
+loaded, err := loader.Load(ctx)
+if err != nil {
+	fmt.Println("load:", err)
+	return
+}
+cfg := loaded.Snapshot.Config // the program builds its parts from this
+reloader, err := reload.NewFrom(ctx, loaded, logger,
+	reload.WithFileWatch(0),
+	reload.WithPollInterval(cfg.Reload.PollInterval),
+)
+```
+
+- **Each source is read once.** `NewFrom` publishes the load as generation 1 and reads nothing. `Config()` returns the `*T` the program built its parts from, and `ApplyInitial` appliers apply it.
+- **An edit since the load is not lost.** Reloads are compared with the load the program runs: a source that changed before the reloader existed is in the first reload's changes, and a config file that changed is [found when the watch starts](#file-watching-and-kubernetes). With `reload.New` after a load of the program's own, the reloader starts from a second load, and what changed between the two is never reported.
+- **A pipe keeps what it held.** `reload.New` after a load of the program's own reads `--config <(cmd)` a second time, finds it spent and fails with `ErrFileRead`. `NewFrom` reloads as `Loaded.Reload` does, which [keeps the file the pipe delivered](sources.md#file-size-and-pipes).
+- **A `reload.WithWatchedFiles` path is reloaded once as the watch starts.** The load kept no record of it, so a change since the load cannot be told from none. The entry's `changed` attribute says so, and the watch compares the path from then on.
+- **The `Loaded` is a `Loader`'s, and stays as it was.** A nil one, or one no `Loader` returned, fails construction with `ErrOption`.
+
+`ExampleNewFrom` runs this.
 
 ## Applying changes
 
@@ -152,7 +179,7 @@ blocked structural changes; runtime `PendingRestart` does.
 
 ## File watching and Kubernetes
 
-`reload.WithFileWatch` resolves each path the way the kernel does and watches every directory the resolution passes through, so it sees direct writes, rename-based saves, symlink swaps anywhere on the path — including Kubernetes ConfigMap and Secret volume updates, which swap a `..data` symlink rather than write the file — and directories removed or recreated. A periodic recheck catches what sends no event. A change between the load and `Arm` is found by comparing each path with what it held at the load. A directory given to `reload.WithWatchedFiles` stands for the files directly in it, those added later included: give it a mounted volume's path when a provider reads a key per file from there. The watch cannot see sources that are not files: poll them with `reload.WithPollInterval` or call `SourceChanged`. Nor does it watch a config path that is not a regular file: [a pipe](sources.md#file-size-and-pipes) is read once for each load. A volume mounted with `subPath` never updates inside the container; mount it without. Symlinks directly under the filesystem root, such as `/var` and `/tmp` on macOS, are followed but not watched for re-pointing: they belong to the OS, and watching `/` would hold a descriptor per entry and can block on automount points like `/net`.
+`reload.WithFileWatch` resolves each path the way the kernel does and watches every directory the resolution passes through, so it sees direct writes, rename-based saves, symlink swaps anywhere on the path — including Kubernetes ConfigMap and Secret volume updates, which swap a `..data` symlink rather than write the file — and directories removed or recreated. A periodic recheck catches what sends no event. A change between the load and `Arm` is found by comparing each path with what it held at the load, which for `reload.NewFrom` is the load it was given. A directory given to `reload.WithWatchedFiles` stands for the files directly in it, those added later included: give it a mounted volume's path when a provider reads a key per file from there. The watch cannot see sources that are not files: poll them with `reload.WithPollInterval` or call `SourceChanged`. Nor does it watch a config path that is not a regular file: [a pipe](sources.md#file-size-and-pipes) is read once for each load. A volume mounted with `subPath` never updates inside the container; mount it without. Symlinks directly under the filesystem root, such as `/var` and `/tmp` on macOS, are followed but not watched for re-pointing: they belong to the OS, and watching `/` would hold a descriptor per entry and can block on automount points like `/net`.
 
 **A key meant to change live must be set only by sources that change.** Moving settings from environment variables into a mounted ConfigMap file, so they can change without a restart, works only once the variables are gone: the environment outranks files, and a running process's environment never changes. A variable left behind pins its key — the file's edit is read, merged beneath the variable and has no effect. Typed CLI flags pin their keys the same way for the life of the process, because kongprovider copies them when the reloader is built. The reload still succeeds and the generation advances, so the reloader reports it:
 
@@ -250,6 +277,7 @@ if current != held {
 - **`ShadowedChanges` names the edits that did nothing:** each input that changed since the load it reloaded, while a higher-precedence source holds its key.
 - **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again. That holds for code of yours that [panics](#panics) too.
 - **`Files` and `FileDigest`** say what to watch, and whether a file has changed since the load read it.
+- **A `Loaded` can start a reloader later.** `reload.NewFrom` [takes it](#starting-from-a-load-already-made), and `Loaded.Loader` returns the `Loader` it came from.
 - **No source's value is kept.** A `Loaded` remembers keyed digests of what each source set, under a key made for its `Loader`.
 
 `ExampleLoader` runs this.
