@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/ashtonian/pkg/compare/config/v0.22.0...config/v0.23.0) (2026-12-28)
+
+
+### Features
+
+* **config:** reload.NewFrom starts a reloader from a load the program already made ([#841](https://github.com/ashtonian/pkg/issues/841)) ([b92d95d](https://github.com/ashtonian/pkg/commit/b92d95d90a53b7a09c2a439bccbb806219dd34f1)), refs [#831](https://github.com/ashtonian/pkg/issues/831)
+
 ## [0.22.0](https://github.com/ashtonian/pkg/compare/config/v0.21.0...config/v0.22.0) (2026-12-27)
 
 
