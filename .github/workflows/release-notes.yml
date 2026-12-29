@@ -33,6 +33,6 @@ jobs:
       # from the event, and the base as checked out, so commits a sync merge
       # brought from it count as main's, not the pull request's.
       - name: Check the pull request's commits and commit override
-        uses: ashtonian/go-ci-actions/release-please@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
+        uses: ashtonian/go-ci-actions/release-please@c63d9571ed124c72721f9cbc026e75de9280e5fb # v1.24.0
         with:
           command: check-commits

@@ -11,14 +11,20 @@ import posixpath
 import re
 import unittest
 
-from ci_workflows import job, jobs, needs
+import workflow_jobs
+import workflow_outline
+
 from test_ci_release_checks import scope_input
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-CI = (WORKFLOWS / "ci.yml").read_text()
-RELEASE = (WORKFLOWS / "release-please.yml").read_text()
-RELEASE_PR = (WORKFLOWS / "release-pr.yml").read_text()
+CI = workflow_outline.read_file(WORKFLOWS / "ci.yml")
+RELEASE = workflow_outline.read_file(WORKFLOWS / "release-please.yml")
+RELEASE_PR = workflow_outline.read_file(WORKFLOWS / "release-pr.yml")
+# Each workflow's jobs, read by go-ci-actions' reader (make test-ci puts it on the import path).
+CI_JOBS = workflow_jobs.Workflow(CI)
+RELEASE_JOBS = workflow_jobs.Workflow(RELEASE)
+RELEASE_PR_JOBS = workflow_jobs.Workflow(RELEASE_PR)
 ACTIONLINT = (ROOT / ".github/actionlint.yaml").read_text()
 ACTION = re.compile(r"uses: ashtonian/go-ci-actions/release-please@(\S+ # v\S+)\n        with:\n((?:          .+\n?)+)")
 
@@ -103,8 +109,8 @@ class OnePushPipeline(unittest.TestCase):
         self.assertEqual(triggers(RELEASE_PR), ["workflow_run"])
         name = re.search(r"^name: (.+)$", RELEASE, re.M)[1]
         self.assertEqual(workflow_run(RELEASE_PR), {"workflows": [name], "types": ["completed"], "branches": ["main"]})
-        self.assertEqual(jobs(RELEASE_PR), ["release-pr"])
-        release_pr = job(RELEASE_PR, "release-pr")
+        self.assertEqual(RELEASE_PR_JOBS.jobs(), ["release-pr"])
+        release_pr = RELEASE_PR_JOBS.text("release-pr")
         self.assertEqual(permissions(RELEASE_PR), {"contents": "read"})
         self.assertEqual(permissions(release_pr), {"contents": "write", "pull-requests": "write"})
         # One at a time; a newer push's pending run replaces an older one's.
@@ -118,16 +124,16 @@ class OnePushPipeline(unittest.TestCase):
             "release-please-author": "${{ vars.RELEASE_PLEASE_AUTHOR }}",
         })
         # The pipeline only tags, with the same token.
-        self.assertEqual(release_tool(job(RELEASE, "release-please")),
+        self.assertEqual(release_tool(RELEASE_JOBS.text("release-please")),
                          {"command": "release", "token": "${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}"})
 
     def test_every_push_runs_ci_once_its_releases_are_tagged(self):
         # The release job creates the tags; a go.work.sum release-sums finds
         # wrong would fail every build on its checksum. test_ci_job_gates.py
         # runs the gate.
-        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "ci"})
-        self.assertEqual(needs(RELEASE, "ci"), ["release-please", "release-sums"])
-        ci = job(RELEASE, "ci")
+        self.assertEqual(set(RELEASE_JOBS.jobs()), {"release-please", "release-sums", "ci"})
+        self.assertEqual(RELEASE_JOBS.needs("ci"), ["release-please", "release-sums"])
+        ci = RELEASE_JOBS.text("ci")
         self.assertIn("    uses: ./.github/workflows/ci.yml\n", ci)
         self.assertEqual(permissions(ci), permissions(CI))
         declared = re.findall(r"^      ([A-Z_]+):\n        required: true$", CI, re.M)
@@ -146,8 +152,8 @@ class OnePushPipeline(unittest.TestCase):
         # run's. queue: max keeps every waiting job, where single would
         # cancel one, and with it its push's ci.
         self.assertNotIn("\nconcurrency:", RELEASE)
-        self.assertEqual(concurrency(job(RELEASE, "release-please")), {"group": "release-please-tags", "cancel-in-progress": "false", "queue": "max"})
-        self.assertEqual(needs(RELEASE, "release-please"), [])
+        self.assertEqual(concurrency(RELEASE_JOBS.text("release-please")), {"group": "release-please-tags", "cancel-in-progress": "false", "queue": "max"})
+        self.assertEqual(RELEASE_JOBS.needs("release-please"), [])
         # The ignore is for that key in that file alone.
         ignore = "paths:\n  .github/workflows/release-please.yml:\n    ignore:\n      - 'unexpected key \"queue\" for \"concurrency\" section'\n"
         self.assertTrue(ACTIONLINT.endswith(ignore))
@@ -167,18 +173,18 @@ class OnePushPipeline(unittest.TestCase):
         # A replaced job leaves its run cancelled, no base for later pushes.
         # Every job-level group keeps its waiting jobs, and ci's, the called
         # workflow's group, replaces a push's ci that is still waiting.
-        for name in jobs(RELEASE):
+        for name in RELEASE_JOBS.jobs():
             with self.subTest(job=name):
-                group = concurrency(job(RELEASE, name))
+                group = concurrency(RELEASE_JOBS.text(name))
                 self.assertTrue(group is None or group.get("queue") == "max", group)
-        self.assertEqual([name for name in jobs(RELEASE) if "uses: ./.github/workflows/" in job(RELEASE, name)], ["ci"])
+        self.assertEqual([name for name in RELEASE_JOBS.jobs() if "uses: ./.github/workflows/" in RELEASE_JOBS.text(name)], ["ci"])
 
     def test_a_push_is_measured_from_the_pipelines_last_green_run(self):
         # The scope's base and acceptance's green base are release-please.yml
         # runs whose every job passed; the jobs and the receipts are ci.yml's.
         self.assertEqual(scope_input("workflow"), "release-please.yml")
         self.assertEqual(scope_input("jobs-workflow"), "ci.yml")
-        verify = step(job(CI, "scope"), "ashtonian/go-ci-actions/acceptance@")
+        verify = step(CI_JOBS.text("scope"), "ashtonian/go-ci-actions/acceptance@")
         self.assertIn("          mode: verify\n", verify)
         self.assertIn("          workflow: ci.yml\n", verify)
         self.assertIn("          history-workflow: release-please.yml\n", verify)
@@ -187,10 +193,10 @@ class OnePushPipeline(unittest.TestCase):
         # After the tags, so a wrong go.work.sum never holds them back, and
         # whatever release-please's result: on every push, by what the push
         # changed rather than its subject, and on what release-please tagged.
-        sums = job(RELEASE, "release-sums")
-        self.assertEqual(needs(RELEASE, "release-sums"), ["release-please"])
+        sums = RELEASE_JOBS.text("release-sums")
+        self.assertEqual(RELEASE_JOBS.needs("release-sums"), ["release-please"])
         self.assertEqual(permissions(sums), {"contents": "read"})
-        self.assertIn("      release-shas: ${{ steps.release.outputs.release-shas }}\n", job(RELEASE, "release-please"))
+        self.assertIn("      release-shas: ${{ steps.release.outputs.release-shas }}\n", RELEASE_JOBS.text("release-please"))
         self.assertIn("          fetch-depth: 0\n", sums)
         self.assertEqual(release_tool(sums), {
             "command": "check-release-sums",

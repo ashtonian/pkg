@@ -61,11 +61,15 @@ RELEASE_CHECKS := config-release-check kongprovider-release-check native-release
 MODULE_PATH := github.com/ashtonian/pkg
 # The GitHub repository, owner/name, that the release tools read GitHub's API for.
 GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
-# The release tools run from a checkout of go-ci-actions at the commit the
-# release workflow pins, kept in a cache every repository that uses them shares.
+# The release tools and the workflow tests' modules run from an install of
+# go-ci-actions at the commit the release workflow pins. Its installer places
+# a commit once, in a directory of its own, and prints that directory
+# (go-ci-actions' docs/local-tools.md).
 GO_CI_ACTIONS_SHA = $(shell sed -n 's|.*ashtonian/go-ci-actions/release-please@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/release-please.yml | head -n 1)
-RELEASE_TOOLS ?= $(HOME)/.cache/go-ci-actions
-RELEASE_PLEASE := $(RELEASE_TOOLS)/release-please
+INSTALL_TOOLS = curl -fsSL https://raw.githubusercontent.com/ashtonian/go-ci-actions/$(GO_CI_ACTIONS_SHA)/install.cjs | node - $(GO_CI_ACTIONS_SHA)
+# Leaves the install's directory in the recipe's $$tools. An installer that
+# could not be fetched prints nothing, which the test refuses.
+WITH_TOOLS = tools=$$($(INSTALL_TOOLS)) && test -n "$$tools" &&
 # The packages the test and lint targets cover: "all", or the import paths CI's
 # change scope reaches (go-ci-actions scope's go-args).
 PACKAGES ?= all
@@ -97,7 +101,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck docs-check cookbook-integration cookbook-services-up cookbook-services-down cookbook-postgres-up cookbook-vault-up cookbook-aws-up release-tools release-config-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck docs-check cookbook-integration cookbook-services-up cookbook-services-down cookbook-postgres-up cookbook-vault-up cookbook-aws-up go-ci-actions-pin release-tools test-ci release-config-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -262,28 +266,33 @@ vulncheck:
 docs-check:
 	GOWORK=off go run $(DOCCHECK) -root . -allow .doccheck.json
 
-## release-tools: the release tools at the commit the release workflow pins, in
-## RELEASE_TOOLS. The targets below run it.
-release-tools:
+go-ci-actions-pin:
 	@test -n "$(GO_CI_ACTIONS_SHA)" || { echo 'no ashtonian/go-ci-actions/release-please pin in .github/workflows/release-please.yml' >&2; exit 2; }
-	@test -d $(RELEASE_TOOLS)/.git || git init -q $(RELEASE_TOOLS)
-	@test "$$(git -C $(RELEASE_TOOLS) rev-parse -q --verify HEAD)" = "$(GO_CI_ACTIONS_SHA)" || { \
-	  git -C $(RELEASE_TOOLS) fetch -q --depth 1 https://github.com/ashtonian/go-ci-actions $(GO_CI_ACTIONS_SHA) && \
-	  git -C $(RELEASE_TOOLS) checkout -q --detach FETCH_HEAD; }
-	@cd $(RELEASE_PLEASE) && npm ci --ignore-scripts --no-audit --no-fund --silent
+
+## release-tools: go-ci-actions at the commit the release workflow pins,
+## installed once per commit; prints the install's directory. The targets
+## below run from it.
+release-tools: go-ci-actions-pin
+	@$(WITH_TOOLS) echo "$$tools"
+
+## test-ci: the CI configuration's self-tests (tools/test_ci_*.py): the change
+## scope, the workflows' gates and the release tooling. They read the workflows
+## and evaluate their job gates with go-ci-actions' modules from that install.
+test-ci: go-ci-actions-pin
+	@$(WITH_TOOLS) PYTHONPATH="$$tools/lib" python3 -B -m unittest discover -s tools -p 'test_ci_*.py'
 
 ## release-config-check: the release-please configuration against what a release
 ## needs of it: the tags, any linked group, and every version a release moves.
-release-config-check: release-tools
-	node $(RELEASE_PLEASE)/check-config.mjs
+release-config-check: go-ci-actions-pin
+	@$(WITH_TOOLS) node "$$tools/release-please/check-config.mjs"
 
 ## release-pr-check: the open release PR's merge into main, as origin has both
 ## branches now: it is release-please's build on main's current head, its
 ## commits made by GitHub for release-please's account, releases something, and
 ## its go.work.sum holds the go.mod checksums that release requires. It changes
 ## nothing. It reads GitHub's API with GITHUB_TOKEN, else gh auth token's.
-release-pr-check: release-tools
-	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
+release-pr-check: go-ci-actions-pin
+	@$(WITH_TOOLS) GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node "$$tools/release-please/check-release-sums.mjs" --pull-request --repo $(GITHUB_REPO)
 
 ## release-merge: merge the open release PR: release-pr-check's check, then a
 ## signed merge commit of the head it passed onto the main it read, pushed to
@@ -292,8 +301,8 @@ release-pr-check: release-tools
 ## the check refuses, nothing CI has not passed on, and nothing once main or
 ## the release PR has moved. RELEASE_MERGE_DRY_RUN=1 prints the commit and push
 ## commands instead of running them.
-release-merge: release-tools
-	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
+release-merge: go-ci-actions-pin
+	@$(WITH_TOOLS) GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node "$$tools/release-please/release-merge.mjs" --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
 
 ## ci: everything CI runs
-ci: lint lint-cookbook test release-check cookbook-check release-config-check docs-check vulncheck
+ci: test-ci lint lint-cookbook test release-check cookbook-check release-config-check docs-check vulncheck
