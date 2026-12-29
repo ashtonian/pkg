@@ -65,8 +65,8 @@ Release checks run per module: each reads only its module's tree, its own script
 archive tooling, so a change runs the checks of the modules it touches (the cookbook's with
 either config module; a nested module such as `config/kongprovider` is its own module, not
 part of its parent's archive), and shared build files, workflow, tooling, manifests and
-unknown paths run all of them. The documentation check reads every module, in the workspace
-or not, so a change to any of them runs it. The suites run once each:
+unknown paths run all of them. The documentation check reads every module and the
+root documentation. A change to either runs it. The suites run once each:
 
 - Ubuntu runs the reached packages' race tests on the newest
   Go 1.27 patch release; macOS runs only the modules with platform code (config, process,

@@ -16,7 +16,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks in this table. `RELEASE_CHECKS='httpx-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Six module ZIPs downloaded by fresh consumers, both tagged lanes, the Gin and tracing examples' tests and benchmark smoke tests |
-| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
+| `make docs-check` | Root links and page reachability, then every module's Markdown held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
 | `make release-config-check` | The release-please configuration against what a release needs of it: the tags, any linked group, every version a release moves, and one release PR for all of it ([Release configuration](MAINTAINING.md#release-configuration)) |
 | `make release-tools` | Installs go-ci-actions at the commit `release-please.yml` pins, once per commit, and prints the install's directory; the release targets and `make test-ci` run from it ([local tools](https://github.com/ashtonian/go-ci-actions/blob/main/docs/local-tools.md)) |
 | `make test-ci` | The CI configuration's self-tests (`tools/test_ci_*.py`): the change scope, the workflows' gates and the release tooling. CI's change-scope job runs them before anything else |
@@ -221,8 +221,11 @@ the Kong provider's examples are.
 
 These checks hold the documentation to the code:
 
-- `make docs-check` resolves every Go identifier a code span names, every relative link and
-  anchor, and every code-map entry.
+- `make docs-check` follows relative inline links from the root README to every tracked
+  Markdown page outside `.github`, including each module's changelog. It checks root
+  links and heading anchors. Link a new page from the guide or index that leads to it.
+- Inside modules, the same target resolves Go identifiers in code spans, relative links
+  and anchors, and code-map entries.
 - `make docs-check` also holds every Go block of every module's Markdown to the code, as
   `.doccheck.json` opts each module in. A block that opens on `package` is one of the
   module's Go files verbatim: the httpx and config quick starts are their

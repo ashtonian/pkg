@@ -106,7 +106,10 @@ class ReleaseChecks(unittest.TestCase):
             (".doccheck.json",): ["docs-check"],
             ("release-please-config.json",): ["release-config-check"],
             (".release-please-manifest.json",): ["release-config-check"],
-            ("CONTRIBUTING.md", "MAINTAINING.md", "README.md"): [],
+            ("CONTRIBUTING.md",): ["docs-check"],
+            ("MAINTAINING.md",): ["docs-check"],
+            ("README.md",): ["docs-check"],
+            ("SECURITY.md",): ["docs-check"],
             (): [],
         }
         for paths, want in cases.items():
@@ -165,7 +168,7 @@ class ReleaseChecks(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def test_the_modules_job_runs_only_with_a_release_check(self):
-        self.assertEqual(ci.plan(["test", "modules"], ["CONTRIBUTING.md"]), (["test"], []))
+        self.assertEqual(ci.plan(["test", "modules"], [".lint-overlay.json"]), (["test"], []))
         self.assertEqual(ci.plan(["test", "modules"], ["httpx/client.go"]), (["test", "modules"], ["httpx-release-check", "docs-check"]))
 
     def test_the_cookbook_lints_whenever_its_check_runs(self):

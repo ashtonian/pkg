@@ -1,6 +1,6 @@
 # httpx/codec/msgpack
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/msgpack.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/msgpack)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/msgpack.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/msgpack) · [Changelog](CHANGELOG.md)
 
 MessagePack codecs for [httpx](../../README.md)'s typed helpers, over
 [`github.com/vmihailenco/msgpack/v5`](https://github.com/vmihailenco/msgpack).

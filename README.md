@@ -18,7 +18,7 @@ A module's import path is `github.com/ashtonian/pkg/` followed by its directory.
 | [`httpx/compress/brotli`](httpx/compress/brotli/README.md) | Brotli for httpx's compression layer. | |
 | [`httpx/metrics/prometheus`](httpx/metrics/prometheus/README.md) | Prometheus metrics for an httpx client, with every label from a fixed set. | |
 | [`gowalker`](gowalker/README.md) | Struct-tag plumbing for libraries users configure with tags: field naming conventions, per-type metadata caching, inherited section tags, field readers and writers. | [Guides](gowalker/README.md#guides) |
-| [`process`](process/README.md) | Run a command with a timeout, separate stdout and stderr caps, and cleanup of every process it starts (Linux, macOS). | |
+| [`process`](process/README.md) | Run a command with a timeout, separate stdout and stderr caps, and process group cleanup (Linux, macOS). | |
 | [`state`](state/README.md) | Safe local state files: atomic private writes, create-once, bounded reads, a JSON content digest and a lock file. | |
 | [`onepassword`](onepassword/README.md) | Read-only 1Password access through the `op` CLI: list a vault's items, fetch selected items in batches and read secret references, within time and size bounds. | |
 
@@ -56,8 +56,8 @@ a public issue.
 
 Modules release independently with path-prefixed tags such as
 `gowalker/v0.1.0`, `config/v0.3.0`, `config/kongprovider/v0.1.0` and `httpx/v0.1.0`. During `v0`, minor releases
-may change APIs; see [versioning](CONTRIBUTING.md#versioning) and each
-module's changelog.
+may change APIs; see [versioning](CONTRIBUTING.md#versioning) and the Changelog link on each
+[module page](#modules).
 
 ## License
 
