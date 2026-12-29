@@ -31,7 +31,7 @@ jobs:
       # A list it cannot read fails the job: an empty version means there is
       # no candidate.
       - id: newest
-        uses: ashtonian/go-ci-actions/next-go@1c13c01557653dda561b5ea1726e6866c48d9649 # v1.21.0
+        uses: ashtonian/go-ci-actions/next-go@c63d9571ed124c72721f9cbc026e75de9280e5fb # v1.24.0
   ci:
     needs: candidate
     if: needs.candidate.outputs.version != ''
