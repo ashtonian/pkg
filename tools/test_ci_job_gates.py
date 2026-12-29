@@ -1,4 +1,5 @@
-"""Job gates, evaluated as Actions evaluates them (ci_expressions.py). A gate
+"""Job gates, evaluated by GitHub's own expression evaluator (go-ci-actions'
+lib/expressions.py, which make test-ci puts on the import path). A gate
 without a status function runs only after every job it needs succeeded. One
 that calls always(), cancelled(), failure() or success() can run after a job
 it needs failed or was skipped, so each such gate is listed here with the
@@ -12,12 +13,14 @@ import json
 import re
 import unittest
 
-from ci_expressions import calls_status, evaluate, job_runs, parse
-from ci_workflows import conditions, gate, job, jobs, needs, upstream
+import expressions
+import workflow_jobs
+import workflow_outline
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOWS = {path.name: path.read_text() for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
-ACTIONS = {str(path.relative_to(ROOT)): path.read_text() for path in sorted((ROOT / ".github/actions").glob("*/action.yml"))}
+TEXTS = {path.name: workflow_outline.read_file(path) for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
+WORKFLOWS = {name: workflow_jobs.Workflow(text) for name, text in TEXTS.items()}
+ACTIONS = {str(path.relative_to(ROOT)): workflow_outline.read_file(path) for path in sorted((ROOT / ".github/actions").glob("*/action.yml"))}
 CI = WORKFLOWS["ci.yml"]
 RELEASE = WORKFLOWS["release-please.yml"]
 RELEASE_PR = WORKFLOWS["release-pr.yml"]
@@ -40,6 +43,14 @@ STATUS_GATES = {
     ("release-please.yml", "release-sums"),
 }
 RESULTS = ("success", "failure", "cancelled", "skipped")
+# GitHub's evaluator, one process for this module's tests (setUpModule).
+EVALUATOR = None
+
+
+def setUpModule():
+    global EVALUATOR
+    EVALUATOR = expressions.Evaluator()
+    unittest.addModuleCleanup(EVALUATOR.close)
 
 
 def context(event, results, outputs=None, actor=OWNER, payload=None, ref=None, inputs=None):
@@ -61,13 +72,13 @@ def simulate(workflow, event, outcomes=None, cancelled=False, **kwargs):
     """Each job's result in a run of the workflow, in the order the jobs
     need each other: a job that runs ends with its outcome (success unless
     outcomes says otherwise), and one whose gate is false is skipped."""
-    results, pending = {}, list(jobs(workflow))
+    results, pending = {}, list(workflow.jobs())
     while pending:
-        name = next(name for name in pending if all(other in results for other in needs(workflow, name)))
+        name = next(name for name in pending if all(other in results for other in workflow.needs(name)))
         pending.remove(name)
-        ancestors = {other: results[other] for other in upstream(workflow, name)}
-        direct = {other: results[other] for other in needs(workflow, name)}
-        ran = job_runs(gate(workflow, name), context(event, direct, **kwargs), ancestors, cancelled)
+        ancestors = {other: results[other] for other in workflow.upstream(name)}
+        direct = {other: results[other] for other in workflow.needs(name)}
+        ran = EVALUATOR.job_runs(workflow.gate(name), context(event, direct, **kwargs), ancestors, cancelled)
         results[name] = (outcomes or {}).get(name, "success") if ran else "skipped"
     return results
 
@@ -75,36 +86,36 @@ def simulate(workflow, event, outcomes=None, cancelled=False, **kwargs):
 def runs(workflow, name, event, results, cancelled=False, **kwargs):
     """Whether the job runs, given each upstream job's result (missing:
     success) and the event."""
-    ancestors = {other: results.get(other, "success") for other in upstream(workflow, name)}
-    direct = {other: ancestors[other] for other in needs(workflow, name)}
-    return job_runs(gate(workflow, name), context(event, direct, **kwargs), ancestors, cancelled)
+    ancestors = {other: results.get(other, "success") for other in workflow.upstream(name)}
+    direct = {other: ancestors[other] for other in workflow.needs(name)}
+    return EVALUATOR.job_runs(workflow.gate(name), context(event, direct, **kwargs), ancestors, cancelled)
 
 
 class StatusFunctions(unittest.TestCase):
     def test_only_the_listed_gates_call_a_status_function(self):
         calling = {
             (file, name)
-            for file, text in WORKFLOWS.items()
-            for name in jobs(text)
-            if gate(text, name) is not None and calls_status(parse(gate(text, name)))
+            for file, workflow in WORKFLOWS.items()
+            for name in workflow.jobs()
+            if workflow.gate(name) is not None and EVALUATOR.calls_status(workflow.gate(name))
         }
         self.assertEqual(calling, STATUS_GATES)
         # Nor does any step's, in a workflow or a composite action.
-        job_gates = {gate(WORKFLOWS[file], name) for file, name in STATUS_GATES}
-        for file, text in {**WORKFLOWS, **ACTIONS}.items():
-            calling = [condition for condition in conditions(text) if condition not in job_gates and calls_status(parse(condition))]
+        job_gates = {WORKFLOWS[file].gate(name) for file, name in STATUS_GATES}
+        for file, text in {**TEXTS, **ACTIONS}.items():
+            calling = [condition for condition in workflow_jobs.conditions(text) if condition not in job_gates and EVALUATOR.calls_status(condition)]
             with self.subTest(file=file):
                 self.assertEqual(calling, [])
 
     def test_every_other_job_needs_every_upstream_success(self):
-        for file, text in WORKFLOWS.items():
-            for name in jobs(text):
-                if (file, name) in STATUS_GATES or not upstream(text, name):
+        for file, workflow in WORKFLOWS.items():
+            for name in workflow.jobs():
+                if (file, name) in STATUS_GATES or not workflow.upstream(name):
                     continue
-                for other, result in itertools.product(upstream(text, name), ("failure", "cancelled", "skipped")):
+                for other, result in itertools.product(workflow.upstream(name), ("failure", "cancelled", "skipped")):
                     with self.subTest(file=file, job=name, upstream=other, result=result):
                         for event in ("push", "pull_request", "workflow_dispatch"):
-                            self.assertFalse(runs(text, name, event, {other: result}))
+                            self.assertFalse(runs(workflow, name, event, {other: result}))
 
 
 class Admission(unittest.TestCase):
@@ -114,7 +125,7 @@ class Admission(unittest.TestCase):
     needs, and release-notes.yml repeats it."""
     # Every job, selected: a job the gate refuses must be skipped through the
     # scope it needs, not for want of a selection.
-    EVERY = {"scope": {"jobs": json.dumps(jobs(CI))}}
+    EVERY = {"scope": {"jobs": json.dumps(CI.jobs())}}
     # Only the nightly runs it.
     NIGHTLY = {"vulncheck"}
     ADMITTED = {
@@ -136,7 +147,7 @@ class Admission(unittest.TestCase):
     def test_an_admitted_pull_request_runs_every_job(self):
         for case, (actor, payload) in self.ADMITTED.items():
             with self.subTest(case):
-                self.assertEqual(self.ran(actor, payload), set(jobs(CI)) - self.NIGHTLY)
+                self.assertEqual(self.ran(actor, payload), set(CI.jobs()) - self.NIGHTLY)
                 self.assertTrue(runs(RELEASE_NOTES, "commits", "pull_request", {}, actor=actor, payload=payload))
 
     def test_any_other_pull_request_runs_only_the_refusal(self):
@@ -149,21 +160,21 @@ class Admission(unittest.TestCase):
 
     def test_the_owners_staged_release_merge_runs_every_job(self):
         run = simulate(CI, "push", outputs=self.EVERY, ref=STAGED)
-        self.assertEqual({job for job, result in run.items() if result != "skipped"}, set(jobs(CI)) - self.NIGHTLY)
+        self.assertEqual({job for job, result in run.items() if result != "skipped"}, set(CI.jobs()) - self.NIGHTLY)
         # The Actions policy refuses another actor's push before any job runs;
         # past it, only the refusal would.
         refused = simulate(CI, "push", outputs=self.EVERY, actor="1", ref=STAGED)
         self.assertEqual({job for job, result in refused.items() if result != "skipped"}, {"accepted"})
 
     def test_both_workflows_admit_the_same_runs(self):
-        self.assertEqual(gate(RELEASE_NOTES, "commits"), gate(CI, "scope"))
+        self.assertEqual(RELEASE_NOTES.gate("commits"), CI.gate("scope"))
 
 
 class NamedGo(unittest.TestCase):
     """A run on a Go release its caller names (inputs.go-version): a dispatch
     of ci.yml that names one, or a workflow that calls ci.yml with one."""
     CANDIDATE = {"go-version": "go1.28rc1"}
-    EVERY = {"scope": {"jobs": json.dumps(jobs(CI))}}
+    EVERY = {"scope": {"jobs": json.dumps(CI.jobs())}}
     # lint's pinned Go and httpx's floor are those jobs' subjects, and
     # accepted records only the runs a merge may reuse.
     LEFT_OUT = {"lint", "minimum-go", "accepted"}
@@ -174,20 +185,20 @@ class NamedGo(unittest.TestCase):
     @staticmethod
     def go_versions(name):
         """The go-version of each Go setup in a ci.yml job."""
-        return re.findall(r"^          go-version: (.+)$", job(CI, name), re.M)
+        return re.findall(r"^          go-version: (.+)$", CI.text(name), re.M)
 
     def test_it_runs_every_job_whose_go_is_not_its_subject_and_records_nothing(self):
         for event in ("schedule", "workflow_dispatch"):
             with self.subTest(event=event):
                 run = simulate(CI, event, outputs=self.EVERY, inputs=self.CANDIDATE, ref=MAIN)
                 ran = {name for name, result in run.items() if result != "skipped"}
-                self.assertEqual(ran, set(jobs(CI)) - Admission.NIGHTLY - self.LEFT_OUT)
+                self.assertEqual(ran, set(CI.jobs()) - Admission.NIGHTLY - self.LEFT_OUT)
         # Without the input the same dispatch runs and records them all.
         run = simulate(CI, "workflow_dispatch", outputs=self.EVERY, ref=MAIN)
-        self.assertEqual({name for name, result in run.items() if result != "skipped"}, set(jobs(CI)) - Admission.NIGHTLY)
+        self.assertEqual({name for name, result in run.items() if result != "skipped"}, set(CI.jobs()) - Admission.NIGHTLY)
 
     def test_each_job_sets_up_the_callers_go_in_place_of_its_own(self):
-        for name in jobs(CI):
+        for name in CI.jobs():
             versions = self.go_versions(name)
             with self.subTest(job=name):
                 if name in self.OWN:
@@ -197,14 +208,15 @@ class NamedGo(unittest.TestCase):
                     self.assertEqual(versions, [])
                     continue
                 self.assertEqual(len(versions), 1)
-                own = evaluate(versions[0], context("pull_request", {}))
+                own = EVALUATOR.evaluate(versions[0], context("pull_request", {}))
                 self.assertIn(own, ("1.27.x", "stable"))
-                self.assertEqual(evaluate(versions[0], context("schedule", {}, inputs=self.CANDIDATE)), "go1.28rc1")
+                self.assertEqual(EVALUATOR.evaluate(versions[0], context("schedule", {}, inputs=self.CANDIDATE)), "go1.28rc1")
 
     def test_both_callers_can_name_the_release(self):
         # A dispatch's inputs and a call's are read alike, as inputs.go-version.
-        dispatched = CI.split("\n  workflow_dispatch:\n", 1)[1].split("\n  push:\n", 1)[0]
-        called = CI.split("\n  workflow_call:\n", 1)[1].split("\n    secrets:\n", 1)[0]
+        ci_text = TEXTS["ci.yml"]
+        dispatched = ci_text.split("\n  workflow_dispatch:\n", 1)[1].split("\n  push:\n", 1)[0]
+        called = ci_text.split("\n  workflow_call:\n", 1)[1].split("\n    secrets:\n", 1)[0]
         for inputs in (dispatched, called):
             declared = inputs.split("\n      go-version:\n", 1)[1]
             self.assertRegex(declared, r"\A        description: .+\n        type: string\n        default: ''(\n|\Z)")
@@ -217,9 +229,9 @@ class NamedGo(unittest.TestCase):
                 none = simulate(GO_NEXT, event, outputs={"candidate": {"version": ""}})
                 self.assertEqual(none, {"candidate": "success", "ci": "skipped"})
                 self.assertEqual(simulate(GO_NEXT, event, outputs=candidate, actor="1"), {"candidate": "skipped", "ci": "skipped"})
-        self.assertIn("      version: ${{ steps.newest.outputs.version }}\n", job(GO_NEXT, "candidate"))
-        self.assertIn("      - id: newest\n        uses: ashtonian/go-ci-actions/next-go@", job(GO_NEXT, "candidate"))
-        called = job(GO_NEXT, "ci")
+        self.assertIn("      version: ${{ steps.newest.outputs.version }}\n", GO_NEXT.text("candidate"))
+        self.assertIn("      - id: newest\n        uses: ashtonian/go-ci-actions/next-go@", GO_NEXT.text("candidate"))
+        called = GO_NEXT.text("ci")
         self.assertIn("    uses: ./.github/workflows/ci.yml\n", called)
         self.assertIn("      go-version: ${{ needs.candidate.outputs.version }}\n", called)
 
@@ -229,7 +241,7 @@ class ReleaseGates(unittest.TestCase):
         return simulate(RELEASE, "push", outcomes, cancelled)
 
     def test_a_push_job_runs_on_the_owners_pushes_alone(self):
-        for name in jobs(RELEASE):
+        for name in RELEASE.jobs():
             with self.subTest(job=name):
                 self.assertTrue(runs(RELEASE, name, "push", {}))
                 self.assertFalse(runs(RELEASE, name, "push", {}, actor="1"))
@@ -265,7 +277,7 @@ class CancelledJob(unittest.TestCase):
     }
 
     def test_each_release_gate_reads_the_result_of_a_cancelled_job_it_depends_on(self):
-        self.assertEqual(set(self.SKIPPED), set(jobs(RELEASE)))
+        self.assertEqual(set(self.SKIPPED), set(RELEASE.jobs()))
         for name, skipped in self.SKIPPED.items():
             with self.subTest(cancelled=name):
                 run = simulate(RELEASE, "push", {name: "cancelled"})
@@ -274,26 +286,26 @@ class CancelledJob(unittest.TestCase):
     def test_a_cancelled_ci_job_leaves_the_others_and_the_required_check_running(self):
         # ci.yml's jobs share its workflow-level group, which replaces or
         # cancels a run whole; any of them can still end cancelled alone.
-        every = {"scope": {"jobs": json.dumps(jobs(CI))}}
+        every = {"scope": {"jobs": json.dumps(CI.jobs())}}
         owners = opened_by(OWNER)
         # Only the nightly workflow requests vulnerability scans.
         idle = {"vulncheck"}
         for event, ref in RECORDING_RUNS:
             ran = simulate(CI, event, outputs=every, payload=owners, ref=ref)
             self.assertEqual({job for job, result in ran.items() if result == "skipped"}, idle, event)
-            for name in set(jobs(CI)) - idle - {"accepted"}:
+            for name in set(CI.jobs()) - idle - {"accepted"}:
                 with self.subTest(event=event, cancelled=name):
                     run = simulate(CI, event, {name: "cancelled"}, outputs=every, payload=owners, ref=ref)
                     skipped = {job for job, result in run.items() if result == "skipped"} - idle
                     if name == "scope":
-                        self.assertEqual(skipped, set(jobs(CI)) - idle - {"scope", "accepted"})
+                        self.assertEqual(skipped, set(CI.jobs()) - idle - {"scope", "accepted"})
                     else:
                         self.assertEqual(skipped, set())
 
     def test_a_replaced_release_pr_leaves_every_other_job_alone(self):
         # Its run holds it alone; release-please.yml's runs do not hold it.
-        self.assertEqual((jobs(RELEASE_PR), needs(RELEASE_PR, "release-pr")), (["release-pr"], []))
-        self.assertNotIn("release-pr", jobs(RELEASE))
+        self.assertEqual((RELEASE_PR.jobs(), RELEASE_PR.needs("release-pr")), (["release-pr"], []))
+        self.assertNotIn("release-pr", RELEASE.jobs())
 
 
 class ReleasePrGate(unittest.TestCase):
@@ -321,11 +333,11 @@ class AcceptanceGate(unittest.TestCase):
     @staticmethod
     def refuses(event, ref, results):
         """Whether the job's first step, the one that fails it, runs."""
-        condition = re.search(r"^      - name: .+\n        if: (.+)\n        run: \|\n(?:          .+\n)*          exit 1$", job(CI, "accepted"), re.M)[1]
-        return bool(evaluate(condition, context(event, {name: results.get(name, "success") for name in needs(CI, "accepted")}, ref=ref)))
+        condition = re.search(r"^      - name: .+\n        if: (.+)\n        run: \|\n(?:          .+\n)*          exit 1$", CI.text("accepted"), re.M)[1]
+        return bool(EVALUATOR.evaluate(condition, context(event, {name: results.get(name, "success") for name in CI.needs("accepted")}, ref=ref)))
 
     def test_it_runs_on_every_pull_request_dispatch_and_staged_release_merge_whatever_the_other_jobs_did(self):
-        for (event, ref), name, result, cancelled in itertools.product(RECORDING_RUNS, needs(CI, "accepted"), RESULTS, (False, True)):
+        for (event, ref), name, result, cancelled in itertools.product(RECORDING_RUNS, CI.needs("accepted"), RESULTS, (False, True)):
             with self.subTest(event=event, job=name, result=result, cancelled=cancelled):
                 self.assertTrue(runs(CI, "accepted", event, {name: result}, cancelled, ref=ref))
         # A stranger's pull request, whose scope does not run, is refused, not skipped.
@@ -334,16 +346,16 @@ class AcceptanceGate(unittest.TestCase):
         self.assertFalse(runs(CI, "accepted", "push", {}, ref=MAIN))
 
     def test_a_run_whose_scope_was_skipped_takes_no_self_hosted_runner(self):
-        runner = re.search(r"^    runs-on: (.+)$", job(CI, "accepted"), re.M)[1]
+        runner = re.search(r"^    runs-on: (.+)$", CI.text("accepted"), re.M)[1]
         for result in RESULTS:
             with self.subTest(scope=result):
                 want = "ubuntu-latest" if result == "skipped" else "arc-pkg-light"
-                self.assertEqual(evaluate(runner, context("pull_request", {"scope": result})), want)
+                self.assertEqual(EVALUATOR.evaluate(runner, context("pull_request", {"scope": result})), want)
 
     def test_it_refuses_a_run_any_job_of_which_failed_was_cancelled_or_never_started(self):
-        first = job(CI, "accepted").split("    steps:\n", 1)[1]
+        first = CI.text("accepted").split("    steps:\n", 1)[1]
         self.assertTrue(first.startswith("      - name: Require the change scope"))
-        others = [name for name in needs(CI, "accepted") if name != "scope"]
+        others = [name for name in CI.needs("accepted") if name != "scope"]
         self.assertTrue(others)
         for event, ref in RECORDING_RUNS:
             with self.subTest(event=event):

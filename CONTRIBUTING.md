@@ -18,13 +18,14 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make httpx-release-check` | Six module ZIPs downloaded by fresh consumers, both tagged lanes, the Gin and tracing examples' tests and benchmark smoke tests |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
 | `make release-config-check` | The release-please configuration against what a release needs of it: the tags, any linked group, every version a release moves, and one release PR for all of it ([Release configuration](MAINTAINING.md#release-configuration)) |
-| `make release-tools` | Fetches the release tools, go-ci-actions at the commit `release-please.yml` pins, into `RELEASE_TOOLS`; the release targets run it |
+| `make release-tools` | Installs go-ci-actions at the commit `release-please.yml` pins, once per commit, and prints the install's directory; the release targets and `make test-ci` run from it ([local tools](https://github.com/ashtonian/go-ci-actions/blob/main/docs/local-tools.md)) |
+| `make test-ci` | The CI configuration's self-tests (`tools/test_ci_*.py`): the change scope, the workflows' gates and the release tooling. CI's change-scope job runs them before anything else |
 | `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Merging a release](MAINTAINING.md#merging-a-release)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
 | `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, staged on `release-merge/<number>`, where `ci.yml` runs on it, and once that run passes pushed to main; each push atomic under a lease on each branch ([Merging a release](MAINTAINING.md#merging-a-release)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's tests that run against servers: the database recipes on SQLite and PostgreSQL, the Vault recipe on Vault, the AWS recipe on moto (`make cookbook-services-up` starts them; see the [cookbook's README](config/examples/cookbook/README.md#build-and-test)) |
 | `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each example kept out of it (the cookbook and httpx's Gin and tracing examples) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the standard library of the Go that runs it (the nightly job sets up the latest stable release), not on one in a package the code never reaches. The nightly workflow runs it |
-| `make ci` | `lint`, `lint-cookbook`, `test`, `release-check`, `cookbook-check`, `release-config-check`, `docs-check` and `vulncheck`: everything above except `fix`, `cookbook-integration`, `release-tools`, `release-pr-check` and `release-merge` |
+| `make ci` | `test-ci`, `lint`, `lint-cookbook`, `test`, `release-check`, `cookbook-check`, `release-config-check`, `docs-check` and `vulncheck`: everything above except `fix`, `cookbook-integration`, `release-tools`, `release-pr-check` and `release-merge` |
 
 | Make variable | Default | Description |
 |---|---|---|
@@ -35,11 +36,11 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `DOCCHECK` | `github.com/ashtonian/ci/doccheck@v0.2.0` | The [doccheck](https://github.com/ashtonian/ci/tree/main/doccheck) release `make docs-check` runs, as `module@version` |
 | `MODARCHIVE` | `github.com/ashtonian/ci/modarchive@v0.2.1` | The [modarchive](https://github.com/ashtonian/ci/tree/main/modarchive) release the module archive checks run, as `module@version`; make exports it to their scripts, which refuse to run without it |
 | `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` stages the merge of the release PR its check passes and lands it once CI passes on it. `1`: it prints the `git commit-tree` and `git push` commands instead, and what CI shows on a merge already staged |
-| `RELEASE_TOOLS` | `$(HOME)/.cache/go-ci-actions` | The checkout of go-ci-actions the release targets run, which every repository that uses them shares |
 | `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-gowalker`, `test-config` and `test-httpx-unit`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
 
-Workspace development requires Go 1.27. The release targets need Node.js 22 or later, npm, and
-the GitHub CLI signed in (`gh auth login`) or a `GITHUB_TOKEN`.
+Workspace development requires Go 1.27. The release targets and `make test-ci` need
+Node.js 24 or later with npm, `curl` and `git`; `make release-pr-check` and `make release-merge`
+also need the GitHub CLI signed in (`gh auth login`) or a `GITHUB_TOKEN`.
 
 Run `make ci` from the repository root before opening a pull request.
 
@@ -198,10 +199,10 @@ release-please drops a commit its parser cannot read, and with it the commit's t
 - A commit carries at most one `BREAKING CHANGE` footer or paragraph, since release-please keeps only the last. State every break in one.
 - A `Release-As` footer holds a SemVer version and nothing else, as `Release-As: 1.2.3` or `Release-As: 1.2.3-rc.1`.
 
-The `release notes` workflow checks them on every pull request, and again when its description changes, naming each commit whose type, notes or references would be lost, or whose `Release-As` footer release-please refuses. A `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block in the description replaces each of the pull request's commits, follows the same rules, and is the fix once the commits cannot be reworded. Run the check before pushing, after `make release-tools`:
+The `release notes` workflow checks them on every pull request, and again when its description changes, naming each commit whose type, notes or references would be lost, or whose `Release-As` footer release-please refuses. A `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block in the description replaces each of the pull request's commits, follows the same rules, and is the fix once the commits cannot be reworded. Run the check before pushing:
 
 ```bash
-node ~/.cache/go-ci-actions/release-please/check-commits.mjs --base origin/main
+node "$(make -s release-tools)/release-please/check-commits.mjs" --base origin/main
 ```
 
 ## Documentation checks
@@ -247,7 +248,7 @@ This repository is public. Docs, comments, tests, fixtures and tooling
 describe code outside it generically ("a downstream consumer", "any service
 built on httpx") and cite only this repository's files; an "Imported by" line
 lists this repository's packages. CI's change-scope job runs
-go-ci-actions' [`private-references`](https://github.com/ashtonian/go-ci-actions#private-references),
+go-ci-actions' [`private-references`](https://github.com/ashtonian/go-ci-actions/blob/main/docs/private-references.md),
 which fails on any tracked text line or path matching a pattern in the `PRIVATE_REFERENCE_PATTERNS` Actions secret: one POSIX
 extended regular expression per line, matched case-insensitively, `#` lines
 ignored. The patterns stay in the secret because they name what they guard,
@@ -255,8 +256,7 @@ and the check reports only `path:line`, or `tracked path #N` for a path. Without
 Run it locally with a file of the same patterns:
 
 ```bash
-make release-tools
-python3 ~/.cache/go-ci-actions/lib/private_references.py ~/path/to/private-patterns
+python3 "$(make -s release-tools)/lib/private_references.py" ~/path/to/private-patterns
 ```
 
 To change the patterns, replace the secret

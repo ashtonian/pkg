@@ -113,8 +113,14 @@ jobs:
         with:
           go-version: '1.27.x'
           cache-mode: off
+      # Node.js for GitHub's expression evaluator, which the workflow tests
+      # ask what each job's `if` decides; go-ci-actions' installer sets it up.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 'lts/*'
+      - uses: ashtonian/go-ci-actions/npm-registry@c63d9571ed124c72721f9cbc026e75de9280e5fb # v1.24.0
       - name: Verify CI scope policy
-        run: python3 -B -m unittest discover -s tools -p 'test_ci_*.py'
+        run: make test-ci
       # The patterns name private code, so they live in a secret, not here;
       # the check prints only path:line.
       - name: Refuse private references
@@ -431,6 +437,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 'lts/*'
+      - if: contains(needs.scope.outputs.checks, 'release-config-check')
+        uses: ashtonian/go-ci-actions/npm-registry@c63d9571ed124c72721f9cbc026e75de9280e5fb # v1.24.0
       - name: Release, cookbook and release-tool checks for the changed modules
         env:
           CHECKS: ${{ needs.scope.outputs.checks }}

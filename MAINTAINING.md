@@ -83,8 +83,8 @@ or not, so a change to any of them runs it. The suites run once each:
   not depend on what a host installed. Every workflow change runs the lint job, as
   `.github/**` is a shared input; `tools/test_ci_workflows.py` holds the pin and that
   wiring.
-- `tools/test_ci_job_gates.py` evaluates every job's `if` as Actions does
-  (`tools/ci_expressions.py`, following GitHub's expression reference). A job without a
+- `tools/test_ci_job_gates.py` evaluates every job's `if` with GitHub's own expression
+  evaluator, through go-ci-actions' [`lib/expressions.py`](https://github.com/ashtonian/go-ci-actions/blob/main/docs/local-tools.md#expressions). A job without a
   status function runs only once every job it needs, directly or through others, succeeded.
   The jobs that call one (`always()`, `cancelled()`, `failure()`, `success()`) are listed
   there with the upstream results they run after: `accepted` whatever any job's result, and
@@ -185,7 +185,7 @@ a branch before `stable` moves to that release.
 
 ### CI artifacts
 
-Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.17.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Run summaries give each receipt's S3 URI and digest; fetch one with the shared download action or authenticated S3 access.
+Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/main/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Run summaries give each receipt's S3 URI and digest; fetch one with the shared download action or authenticated S3 access.
 
 ## Dependency updates
 
@@ -244,7 +244,7 @@ pin.
 
 ## Releases
 
-[release-please](https://github.com/googleapis/release-please) cuts the releases from [Conventional Commits](https://www.conventionalcommits.org) on main (`feat(config): …`, `fix(kongprovider): …`). It keeps one release pull request covering the modules with unreleased changes; merging it tags those modules, writes their changelogs and publishes a GitHub release per module. (One pull request per module is not possible here: a module below another, `config/kongprovider` below `config`, would need a release branch nested under the other's.) `feat` raises the minor version and `fix` the patch; a breaking change (`feat(config)!: …`) raises the minor version while the module is at `v0`. The workflows run release-please through go-ci-actions' `release-please` action, whose [guide](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md) is the reference for how it reads history, every check it makes and every error it prints. The stock `release-please-action` cannot load its plugins and refuses this configuration.
+[release-please](https://github.com/googleapis/release-please) cuts the releases from [Conventional Commits](https://www.conventionalcommits.org) on main (`feat(config): …`, `fix(kongprovider): …`). It keeps one release pull request covering the modules with unreleased changes; merging it tags those modules, writes their changelogs and publishes a GitHub release per module. (One pull request per module is not possible here: a module below another, `config/kongprovider` below `config`, would need a release branch nested under the other's.) `feat` raises the minor version and `fix` the patch; a breaking change (`feat(config)!: …`) raises the minor version while the module is at `v0`. The workflows run release-please through go-ci-actions' `release-please` action, whose [guide](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please/README.md) is the reference for how it reads history, every check it makes and every error it prints. The stock `release-please-action` cannot load its plugins and refuses this configuration.
 
 ### Release configuration
 
@@ -256,10 +256,10 @@ Every directory under `packages` holds its own `LICENSE`, a copy of the root fil
 
 A new module uses `initial-version` to choose its first version; a `0.0.0` manifest entry is only a pre-release marker. A README that pins its module's version for `go run` or `go install` wraps each pinned block in `<!-- x-release-please-start-version -->` and `<!-- x-release-please-end -->` and lists the README as a `generic` extra file of its package, so each release moves the pin.
 
-To see the release pull request the current main would produce, after `make release-tools`:
+To see the release pull request the current main would produce:
 
 ```bash
-GITHUB_TOKEN="$(gh auth token)" node ~/.cache/go-ci-actions/release-please/run.mjs --repo ashtonian/pkg --dry-run
+GITHUB_TOKEN="$(gh auth token)" node "$(make -s release-tools)/release-please/run.mjs" --repo ashtonian/pkg --dry-run
 ```
 
 When editing a release PR's description, preserve the standalone `---` lines around the component `<details>` blocks: release-please reads the versions to publish from them after the merge. To correct a released changelog, edit its section in a `docs` commit, which releases nothing, and the GitHub release's notes to match.
@@ -287,7 +287,7 @@ Staging and landing are each one atomic push under a lease on `main`, the releas
 - **`CI has not passed on <commit>, staged on release-merge/<number>, after 3600 s: …`**: the run is queued or still running. Run the target again to keep waiting. `no run of ci.yml on <commit> says anything yet` well after the push means the push started no run: check the Actions policy allows `push` and that `ci.yml`'s `push` trigger names `release-merge/**`.
 - **`<commit>, staged on release-merge/<number>, is not the merge to release any more: …`**: `main` or the release branch moved while CI ran, and the target deleted the staging branch. Wait for `release-pr` to rebuild the release PR on main's head, then run the target again.
 
-go-ci-actions' guide covers [the staged merge](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#ci-on-the-staged-merge), [every other refusal](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-check-and-merge) and a release PR GitHub [leaves unmerged](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-left-unmerged).
+go-ci-actions' guide covers [the staged merge](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please/releasing.md#ci-on-the-staged-merge), [every other refusal](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please/operations.md#release-pr-check-and-merge) and a release PR GitHub [leaves unmerged](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please/operations.md#release-pr-left-unmerged).
 
 release-please runs with the job's `GITHUB_TOKEN`, as `github-actions[bot]`. To run it as another account, set the `RELEASE_PLEASE_TOKEN` secret and, in the same change, name the account in the `RELEASE_PLEASE_AUTHOR` repository variable, which the checks compare the release PR's commits with. Use a GitHub App's account (`<app-slug>[bot]`), which no one signs in as, rather than a user's. An installation token lasts an hour, so the `release-please` and `release-pr` jobs would mint it from the App's key in place of the secret.
 
