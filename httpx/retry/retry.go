@@ -264,8 +264,8 @@ func WithMaxReplayBytes(n int64) Option {
 // Hook receives a Transport's events. [github.com/ashtonian/pkg/httpx/metrics.Hook] includes it
 // and says how a hook is called.
 type Hook interface {
-	// OnRetry reports that the attempt-th attempt failed and another
-	// follows. cause groups the failure; err is nil for a retried status.
+	// OnRetry reports a scheduled retry before the cancellable backoff.
+	// cause groups the failure; err is nil for a retried status.
 	OnRetry(req *http.Request, attempt int, cause Cause, err error)
 	// OnRetryBudgetExhausted reports a retry of req that its Budget
 	// did not allow: the caller gets the failed attempt's response or error.

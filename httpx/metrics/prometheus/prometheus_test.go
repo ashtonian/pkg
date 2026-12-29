@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
@@ -572,4 +573,45 @@ func TestMetricNamesFollowPrometheusConventions(t *testing.T) {
 			t.Errorf("series %s lacks the httpx_ prefix", key)
 		}
 	}
+}
+
+type unavailableOrigin struct {
+	attempts int
+}
+
+func (o *unavailableOrigin) RoundTrip(r *http.Request) (*http.Response, error) {
+	o.attempts++
+	resp := &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}
+	return resp, nil
+}
+
+func TestRetryCountIncludesCancellationDuringBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := prom.NewRegistry()
+		base := &unavailableOrigin{}
+		transport, err := retry.New(base, retry.WithHook(newHookOn(t, reg)),
+			retry.WithMaxAttempts(2), retry.WithBackoff(time.Second, time.Second, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		req := newRequest(t, http.MethodGet, "https://example.com").WithContext(ctx)
+		done := make(chan error, 1)
+		go func() {
+			_, requestErr := transport.RoundTrip(req)
+			done <- requestErr
+		}()
+		synctest.Wait()
+		cancel()
+		err = <-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled during backoff: %v", err)
+		}
+		got := series(t, reg)
+		retries := got[`httpx_retries_total{cause="status",client="billing",method="GET"}`]
+		if retries != 1 || base.attempts != 1 {
+			t.Fatalf("scheduled retries = %v, attempts = %d, want one each", retries, base.attempts)
+		}
+	})
 }

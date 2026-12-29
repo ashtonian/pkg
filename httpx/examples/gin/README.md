@@ -39,7 +39,7 @@ The client prints the demonstration to standard output. Both programs log JSON t
 | Concurrent work | Twenty requests share a limiter, per-origin rate limit, and circuit breaker. All errors are collected and reported. |
 | Hooks | Logging, cache, retry, and metrics hooks show the request path through an injected JSON `slog` logger. Logging hooks receive redacted snapshots; other hooks receive live requests. |
 
-The typed helpers return with each body read and closed, so the client closes only its idle connections on completion. The server stores copied snapshots so JSON rendering can run concurrently with updates without races. Collection ordering and ETags stay stable until the data changes.
+The typed helpers read and close each response body. After the last caller returns, `Lifecycle.Close` cancels and joins background cache refreshes and closes idle connections. The server stores copied snapshots so JSON rendering can run concurrently with updates without races. Collection ordering and ETags stay stable until the data changes.
 
 ## Configuration
 
@@ -61,7 +61,7 @@ GOWORK=off go run ./server -addr 127.0.0.1:9090
 GOWORK=off go run ./client -base-url http://127.0.0.1:9090
 ```
 
-Run those commands in separate terminals. Client transport settings are grouped in `run` in [client/main.go](client/main.go), including a 30-second per-request timeout. Write bodies are capped at 1 MiB; error reads at 16 KiB.
+Run those commands in separate terminals. Client transport settings are grouped in `demonstrate` in [client/main.go](client/main.go), including a 30-second per-request timeout. The server limits write bodies to 1 MiB. The typed client initially buffers up to 10 MiB by default. This example reads at most 16 KiB from the replayed error body.
 
 ## Server routes
 
