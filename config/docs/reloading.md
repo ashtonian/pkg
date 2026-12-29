@@ -26,20 +26,25 @@ if err != nil {
 }
 runDone := make(chan error, 1)
 go func() { runDone <- reloader.Run(ctx) }()
-defer func() {
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	stopErr := reloader.Stop(stopCtx)
-	if stopErr != nil {
-		logger.WarnContext(ctx, "config reloader did not stop in time", slog.Any("error", stopErr))
-	}
-	runErr := <-runDone // Stop ends Run at once; only a manual reload outlasts it
-	if runErr != nil && !errors.Is(runErr, context.Canceled) {
-		logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
-	}
-}()
-
 cfg := reloader.Config() // one atomic load; call it on every use
+fmt.Println("rate:", cfg.Rate)
+
+stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+defer cancel()
+err = reloader.Stop(stopCtx)
+if err != nil {
+	return err // a reload may still be using its dependencies
+}
+select {
+case runErr := <-runDone:
+	if errors.Is(runErr, context.Canceled) {
+		return nil
+	}
+	return runErr
+case <-stopCtx.Done():
+	err = stopCtx.Err()
+	return err
+}
 ```
 
 | Call | Does |
@@ -51,7 +56,7 @@ cfg := reloader.Config() // one atomic load; call it on every use
 | `Reload(ctx)` | A manual reload, returning what it published, the keys that changed and the edits a higher-precedence source kept from taking effect; `reload.ErrInProgress` if one is running. |
 | `SourceChanged()` | Asks for a reload after a change the reloader cannot watch. Never blocks; bursts coalesce. |
 | `Config()`, `Snapshot()`, `Stats()` | The live config; the config with its generation and reload history from one moment; the history alone. Lock-free. |
-| `Stop(ctx)` | Stops the triggers, cancels an automatic reload and waits for a manual one. |
+| `Stop(ctx)` | Stops the triggers, cancels an automatic reload and waits for the in-flight reload until the deadline. If a loader or callback is still blocked, `Run` can still be active. Propagate the timeout and keep its dependencies alive until a subsequent `Stop` succeeds or the process exits. |
 
 Construction fails, publishing nothing, when:
 

@@ -16,13 +16,15 @@ When the service writes the table itself — an admin API, a settings page — s
 
 ## Checking a write
 
-A write is checked by the load that will read it. The service's options come from one builder; a write builds the table it would leave and loads it with those options, the table read replaced by that one. So `limits.min` and `limits.max` move together, the file and the environment beneath the table are read as the next reload reads them, and a table the service would refuse is never committed. `DecodeEdits` over the live config is not that check: it misses a lower source that changed and a row deleted since the config loaded.
+The writer previews the proposed rows against this replica's last successful load. It rereads the lower sources and applies the same file rules as a live reload. An optional file can be absent at startup. Once loaded, removing it fails both reload and write validation. Restore the file before retrying a 503. A rejected write never changes the live load history.
+
+The database transaction covers the rows. Files, environment and other replicas can differ by the time a reload runs. Each replica validates again and keeps its last good configuration on failure.
 
 ## The API
 
 `PUT /admin/settings` takes one JSON object of keys and values, all written or none, with `Authorization: Bearer` and the admin token. A key set to `null` is deleted.
 
-- **204.** Written; the reloader reads the table at once.
+- **204.** The transaction committed. The local reloader gets a signal that can coalesce with another change. Publication can still be pending or fail.
 - **400 `the body is not one JSON object`.** Nothing is read.
 - **401 `unauthorized`.** No bearer token, or the wrong one; nothing is read.
 - **413 `too large`.** The body is larger than `SETTINGS_MAX_BODY_BYTES`.
@@ -216,6 +218,32 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 <!-- excerpt: main.go -->
 
 ```go
+// load is the replica's reloader callback. Only the serialized live loads
+// advance the file history. A transaction previews its table against the
+// same history without publishing the result.
+func (s *Settings) load(ctx context.Context) (*AppConfig, error) {
+	previous := s.last.Load()
+	loaded, err := s.next(ctx, previous)
+	if err != nil {
+		return nil, err
+	}
+	s.last.Store(loaded)
+	return loaded.Snapshot.Config, nil
+}
+
+func (s *Settings) next(ctx context.Context, previous *config.Loaded[AppConfig]) (*config.Loaded[AppConfig], error) {
+	if previous == nil {
+		loaded, err := s.loader.Load(ctx)
+		return loaded, err
+	}
+	loaded, err := previous.Reload(ctx)
+	return loaded, err
+}
+```
+
+<!-- excerpt: main.go -->
+
+```go
 // check loads after, the table a write of writes leaves, with the service's
 // options. A table that does not load refuses the write, as does a key no
 // field reads inside a value the write sets; one a stored row holds is
@@ -224,13 +252,16 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 // source beneath the table or in a row already stored, and no client can
 // fix it by retrying.
 func (s *Settings) check(ctx context.Context, before, after, writes map[string]any, keys []string) error {
-	_, err := config.Load[AppConfig](ctx, s.sources.Options(fixed(after), config.WithUnknownEntries(unknownInWrites(writes)))...)
+	previous := s.last.Load()
+	proposed := context.WithValue(ctx, previewKey{}, preview{rows: after, writes: writes})
+	_, err := s.next(proposed, previous)
 	if err == nil || !errors.Is(err, config.ErrValidation) && !errors.Is(err, config.ErrKey) {
 		return err
 	}
-	_, storedErr := config.Load[AppConfig](ctx, s.sources.Options(fixed(before), config.WithUnknownEntries(nil))...)
+	stored := context.WithValue(ctx, previewKey{}, preview{rows: before})
+	_, storedErr := s.next(stored, previous)
 	if storedErr != nil {
-		err = fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.sources.Beneath, storedErr)
+		err = fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.beneath, storedErr)
 		return err
 	}
 	reason := ReasonInvalid

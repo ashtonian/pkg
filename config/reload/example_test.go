@@ -204,22 +204,25 @@ func ExampleReloader_Run() {
 		}
 		runDone := make(chan error, 1)
 		go func() { runDone <- reloader.Run(ctx) }()
-		defer func() {
-			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			stopErr := reloader.Stop(stopCtx)
-			if stopErr != nil {
-				logger.WarnContext(ctx, "config reloader did not stop in time", slog.Any("error", stopErr))
-			}
-			runErr := <-runDone // Stop ends Run at once; only a manual reload outlasts it
-			if runErr != nil && !errors.Is(runErr, context.Canceled) {
-				logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
-			}
-		}()
-
 		cfg := reloader.Config() // one atomic load; call it on every use
 		fmt.Println("rate:", cfg.Rate)
-		return nil
+
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		err = reloader.Stop(stopCtx)
+		if err != nil {
+			return err // a reload may still be using its dependencies
+		}
+		select {
+		case runErr := <-runDone:
+			if errors.Is(runErr, context.Canceled) {
+				return nil
+			}
+			return runErr
+		case <-stopCtx.Done():
+			err = stopCtx.Err()
+			return err
+		}
 	}
 
 	err := serve(context.Background())

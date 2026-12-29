@@ -62,9 +62,16 @@ func (c *ServeCmd) Run(r *reload.Reloader[AppConfig], logger *slog.Logger) error
 	defer cancel()
 	shutdownErr := server.Shutdown(shutdownCtx)
 	stopErr := r.Stop(shutdownCtx)
-	runErr := <-reloaderDone // Stop ends Run at once
-	if errors.Is(runErr, context.Canceled) {
-		runErr = nil // the signal asked for it
+	var runErr error
+	select {
+	case runErr = <-reloaderDone:
+		if errors.Is(runErr, context.Canceled) {
+			runErr = nil
+		}
+	case <-shutdownCtx.Done():
+		if stopErr == nil {
+			runErr = shutdownCtx.Err()
+		}
 	}
 	err = errors.Join(err, shutdownErr, stopErr, runErr)
 	return err
