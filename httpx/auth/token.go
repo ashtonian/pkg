@@ -55,7 +55,7 @@ type RefreshingTokenSource struct {
 	mu                sync.Mutex
 	token             secret
 	expiry, refreshAt time.Time
-	rejected          bool // a refresh forced for the held token failed
+	rejected          bool // the origin rejected the held token
 	holdOff           refreshHoldOff
 	refresh           RefreshFunc
 	margin, timeout   time.Duration
@@ -71,7 +71,6 @@ type tokenFlight struct {
 	cancel    context.CancelFunc
 	waiters   int
 	abandoned bool
-	rejected  bool // a waiter's origin rejected the held token
 	token     string
 	expiry    time.Time
 	err       error
@@ -161,11 +160,10 @@ func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
 	}
 }
 
-// usable reports whether the held token answers a call. One that expired, that
-// the origin rejected, or that a Refresh call replaces does not.
-func (s *RefreshingTokenSource) usable(stale string, force bool) bool {
+// usable excludes expired and rejected credentials even during issuer backoff.
+func (s *RefreshingTokenSource) usable() bool {
 	held := s.token.reveal()
-	unusable := held == "" || s.rejected || s.replaces(stale, force)
+	unusable := held == "" || s.rejected
 	if unusable {
 		return false
 	}
@@ -173,16 +171,9 @@ func (s *RefreshingTokenSource) usable(stale string, force bool) bool {
 	return usable
 }
 
-// replaces reports whether the call is a Refresh of the held token.
-func (s *RefreshingTokenSource) replaces(stale string, force bool) bool {
-	held := s.token.reveal()
-	replaces := force && held != "" && held == stale
-	return replaces
-}
-
 // Token returns a usable token, refreshing before expiry when necessary. When
-// that early refresh fails, the held token is returned without the error until
-// it expires.
+// that early refresh fails without a replacement, the held token is returned
+// without the error until expiry or rejection.
 func (s *RefreshingTokenSource) Token(ctx context.Context) (string, time.Time, error) {
 	text, t, err := s.get(ctx, "", false)
 	return text, t, err
@@ -190,7 +181,7 @@ func (s *RefreshingTokenSource) Token(ctx context.Context) (string, time.Time, e
 
 // Refresh replaces stale after rejection, or returns a newer usable token
 // already installed by another caller. In the hold-off after a failed refresh
-// it returns that failure.
+// it returns that failure. Canceling a refresh does not clear the rejection.
 func (s *RefreshingTokenSource) Refresh(ctx context.Context, stale string) (string, time.Time, error) {
 	text, t, err := s.get(ctx, stale, true)
 	return text, t, err
@@ -198,23 +189,29 @@ func (s *RefreshingTokenSource) Refresh(ctx context.Context, stale string) (stri
 
 func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force bool) (string, time.Time, error) {
 	for {
+		s.mu.Lock()
+		// Rejection belongs to the credential, even when every waiter
+		// abandons the refresh or a canceled call reports the 401.
+		held := s.token.reveal()
+		if force && held != "" && held == stale {
+			s.rejected = true
+		}
 		err := ctx.Err()
 		if err != nil {
+			s.mu.Unlock()
 			return "", time.Time{}, err
 		}
-		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
 			return "", time.Time{}, ErrTokenSourceClosed
 		}
-		held := s.token.reveal()
 		if s.flight == nil && held == "" && s.deferAcquisition && !force {
 			s.mu.Unlock()
 			return "", time.Time{}, nil
 		}
 		if s.flight == nil {
 			now := s.now()
-			usable := s.usable(stale, force)
+			usable := s.usable()
 			current := s.expiry.IsZero() || now.Before(s.refreshAt)
 			holdingOff := now.Before(s.holdOff.until)
 			if usable && (current || holdingOff) {
@@ -223,7 +220,6 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 				return held, expiry, nil
 			}
 			if holdingOff {
-				s.rejected = s.rejected || s.replaces(stale, force)
 				err = s.holdOff.err
 				s.mu.Unlock()
 				return "", time.Time{}, err
@@ -250,7 +246,6 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			go s.run(refreshCtx, f)
 		}
 		f.waiters++
-		f.rejected = f.rejected || s.replaces(stale, force)
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -272,7 +267,7 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 				return f.token, f.expiry, f.err
 			}
 			s.mu.Lock()
-			usable := !s.closed && s.usable(stale, force)
+			usable := !s.closed && s.usable()
 			token, expiry := s.token.reveal(), s.expiry
 			s.mu.Unlock()
 			if usable {
@@ -310,7 +305,6 @@ func (s *RefreshingTokenSource) run(ctx context.Context, f *tokenFlight) {
 		s.holdOff.end()
 	case !canceled:
 		s.holdOff.begin(s.now(), err)
-		s.rejected = s.rejected || f.rejected
 	}
 	f.token, f.expiry, f.err = token, expiry, err
 	s.flight = nil

@@ -167,7 +167,8 @@ above. It lasts one second and doubles with each consecutive failure up to
 thirty; `auth.WithRefreshBackoff` sets both, and a refresh that produces a token
 ends it. A refresh canceled because every waiter left says nothing about the
 issuer, so it starts no hold-off: callers that each give up before the callback
-answers can still start one apiece.
+answers can still start one apiece. A 401 reported to the source survives
+cancellation. A later caller needs a replacement before it can send a token.
 
 Callback failures wrap `auth.ErrRefresh` and preserve causes for `errors.Is` /
 `errors.As`; their text omits callback messages that might contain credentials.

@@ -660,7 +660,7 @@ func TestTheTokenSourceDoesNotPrintItsToken(t *testing.T) {
 	const secret = "credential-marker"
 	source := httpxtest.Must(NewTokenSource(secret, time.Now().Add(time.Hour), (&issuer{}).refresh))
 	defer httpxtest.Close(t, source)
-	transport := httpxtest.Must(NewTokenTransport(http.DefaultTransport, TokenBinding{URL: "https://api.example.com", Source: source}))
+	transport := httpxtest.Must(NewTokenTransport(&http.Transport{}, TokenBinding{URL: "https://api.example.com", Source: source}))
 	held := struct{ Source *RefreshingTokenSource }{source}
 	unexported := struct{ source *RefreshingTokenSource }{source}
 	for _, value := range []any{source, held, unexported, transport} {

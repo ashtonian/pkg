@@ -26,7 +26,10 @@ For a server returning `ETag: "v1"` with `Cache-Control: no-cache`:
 
 `Last-Modified` works similarly through `If-Modified-Since`. If the server
 allows freshness with `max-age`, an entry can be reused without revalidation
-until it becomes stale. `ETag` alone allows storage for validation, not a
+until it becomes stale. The first `max-age` wins across repeated fields.
+An invalid first value gives zero freshness. Commas inside quoted values
+stay in that value, and an unclosed quote prevents reuse and storage.
+`ETag` alone allows storage for validation, not a
 fresh hit. The [quick start](../examples/quickstart/main.go) combines this
 with compression and retries; its tests exercise real HTTP responses.
 

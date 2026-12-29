@@ -1,6 +1,6 @@
 # httpx/codec/proto
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/proto.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/proto)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/proto.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/proto) · [Changelog](CHANGELOG.md)
 
 A Protocol Buffers codec for [httpx](../../README.md)'s typed helpers, over
 [`google.golang.org/protobuf`](https://pkg.go.dev/google.golang.org/protobuf).
@@ -90,8 +90,9 @@ err = httpx.DecodeResponse(resp, proto.Codec, &reply, httpx.WithMaxResponseBytes
 - **An empty body** decodes to a zero-valued message, never a nil one, since
   protobuf has no null. A response with nothing to decode (HEAD, 204, 205, or an
   empty body without a `Content-Type`) returns the zero `T`, a nil pointer.
-- **Only 2xx responses are decoded.** Any other status is an
-  `*httpx.StatusError` and the zero `T`. The helper has read and closed the body
+- **Only 2xx responses are decoded.** Other statuses return the zero `T`
+  and an `*httpx.StatusError` unless accepted with `httpx.WithAcceptedStatus`,
+  in which case the error is nil. The helper has read and closed the body
   when it returns, and `resp.Body` replays what arrived; see
   [bodies](../../docs/typed-calls.md#bodies).
 

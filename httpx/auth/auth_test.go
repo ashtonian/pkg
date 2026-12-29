@@ -134,7 +134,7 @@ func TestProvidersDoNotPrintTheirSecret(t *testing.T) {
 	// fmt calls no method on what an unexported field holds and formats it by
 	// reflection, through a pointer too when the verb is a wrong one for it.
 	members := NewChain(bearer, basic, apiKey, queryParam)
-	transport := httpxtest.Must(New(http.DefaultTransport, Binding{URL: "https://api.example.com", Provider: basic}))
+	transport := httpxtest.Must(New(&http.Transport{}, Binding{URL: "https://api.example.com", Provider: basic}))
 	unexported := []struct {
 		name string
 		held any

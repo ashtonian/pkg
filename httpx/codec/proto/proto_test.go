@@ -27,7 +27,7 @@ func TestProtoCodecNonProtoValue(t *testing.T) {
 		t.Error("expected error for non-proto value")
 	}
 
-	for _, v := range []any{new(string), new(*string), (**wrapperspb.StringValue)(nil), nil} {
+	for _, v := range []any{new(string), new(*string), (*wrapperspb.StringValue)(nil), (**wrapperspb.StringValue)(nil), nil} {
 		err = Codec.Decode([]byte{}, v)
 		if err == nil {
 			t.Errorf("decoding into %T: expected an error", v)

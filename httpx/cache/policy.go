@@ -26,9 +26,19 @@ type cacheDirectives struct {
 func parseCacheControl(h http.Header) cacheDirectives {
 	d := cacheDirectives{maxAge: -1, minFresh: -1, maxStale: -1, staleWhileRevalidate: -1, staleIfError: -1}
 	for _, field := range semantics.HeaderValuesFold(h, "Cache-Control") {
-		for part := range strings.SplitSeq(field, ",") {
+		for field != "" {
+			part, rest, valid := cutDirective(field)
+			if !valid {
+				d.noCache = true
+				d.noStore = true
+				break
+			}
+			field = rest
 			name, value, _ := strings.Cut(strings.TrimSpace(part), "=")
-			value = strings.Trim(strings.TrimSpace(value), `"`)
+			value = strings.TrimSpace(value)
+			if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+				value = value[1 : len(value)-1]
+			}
 			lower := strings.ToLower(strings.TrimSpace(name))
 			switch lower {
 			case "no-store":
@@ -40,7 +50,12 @@ func parseCacheControl(h http.Header) cacheDirectives {
 			case "only-if-cached":
 				d.onlyIfCached = true
 			case "max-age":
-				d.maxAge = deltaSeconds(value)
+				// RFC 9111 §4.2.1 permits the first occurrence. An
+				// invalid lifetime must not fall through to Expires.
+				if d.maxAge < 0 {
+					age := deltaSeconds(value)
+					d.maxAge = max(age, 0)
+				}
 			case "min-fresh":
 				d.minFresh = deltaSeconds(value)
 			case "max-stale":
@@ -57,6 +72,28 @@ func parseCacheControl(h http.Header) cacheDirectives {
 		}
 	}
 	return d
+}
+
+// A comma inside a quoted extension is part of its value (RFC 9110 §5.6.4).
+func cutDirective(field string) (part, rest string, valid bool) {
+	quoted := false
+	for i := 0; i < len(field); i++ {
+		switch field[i] {
+		case '"':
+			quoted = !quoted
+		case '\\':
+			if quoted {
+				i++
+			}
+		case ',':
+			if !quoted {
+				part, rest = field[:i], field[i+1:]
+				return part, rest, true
+			}
+		}
+	}
+	valid = !quoted
+	return field, "", valid
 }
 
 // deltaSeconds parses a delta-seconds value (RFC 9111 §1.2.2): a
