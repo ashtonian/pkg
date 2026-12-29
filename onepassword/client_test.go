@@ -167,7 +167,7 @@ func TestSelectedBatchesShareTheCompleteObservationByteBudget(t *testing.T) {
 
 // An output-limit failure keeps its class whether the runner reports it or
 // the policy's bound catches it, even when the runner also reports its own
-// stop as cancellation, as process v0.1.0 does.
+// stop as cancellation.
 func TestOutputLimitFailuresKeepTheirClass(t *testing.T) {
 	policy := DefaultPolicy()
 	policy.MaxNativeBytes = 8

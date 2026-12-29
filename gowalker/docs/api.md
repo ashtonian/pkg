@@ -15,7 +15,7 @@ lists every exported declaration. Go 1.27+ is required.
 | Your own naming convention | `MustNew(WithTaggedFields(key, options...))` in a package variable | An `*Engine` whose schemas use tag names |
 | Fully custom naming, aliases or validation | `MustNew(WithFieldResolver(callback))` | An `*Engine`; the callback returns `(FieldRule, error)` |
 | Read a field's tags | `field.Tag(key)` / `field.Tags()` / `field.TagKeys()` | Parsed `(Tag, bool)` / raw `reflect.StructTag` / an `iter.Seq[string]` of its keys in order |
-| Compute your metadata once per type | `NewTypeCache(engine, build)` → `cache.For[T]()` | Your `(M, error)`, built once and shared |
+| Cache metadata per type | `NewTypeCache(engine, build)` → `cache.For[T]()` | Your `(M, error)`, shared while retained |
 | Read or write one named root field repeatedly | `schema.AccessName(name)` / `AccessField(field)` | A cached `(*Accessor, error)`; the name is literal |
 | Access relative to a nested value, such as a collection element | `schema.At(shape)` | The `(*Schema, error)` of that node of the compiled graph, cached per node |
 | Repeated nested access | `schema.ResolveText(text)` / `Resolve(path)` | An uncached `(*Accessor, error)` to retain |
@@ -242,7 +242,10 @@ shallowest, then the first in `Fields` order, is a `FoldedMatch`, as
 a member spelled in another case from an unknown one without folding names
 itself: `json:"K"` and `json:"k"` compile, each exact name matches its own
 field, and the Kelvin sign U+212A (`"\u212a"`) folds to the first declared. Under
-`WithCaseFoldNames` the field is `Lookup`'s, exact when the name spells it.
+`WithCaseFoldNames`, `Lookup` can resolve a differently cased name even
+when `Match` returns `NoMatch`. For example, with `WithJSONFields("json")`,
+a field tagged `json:"ID,case:strict"` accepts `id` through folded lookup
+but requires `ID` for a JSON member match.
 `MatchBytes` takes a name held as bytes, such as the member name a JSON decoder
 has just read, without copying it. Neither allocates unless one of the struct's
 names or aliases folds to more than 128 bytes, and folding stops once a name's

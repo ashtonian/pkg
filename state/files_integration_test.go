@@ -177,7 +177,7 @@ func TestNewRunStateNeverReplacesAnExistingReceiptOrSymlink(t *testing.T) {
 	require.Len(t, entries, 2)
 }
 
-func TestRootedStateRejectsEscapesSymlinksAndReplacementOfNewRuns(t *testing.T) {
+func TestRootedStateChecksNamesAndReplacesOnlyTheNamedEntry(t *testing.T) {
 	directory := t.TempDir()
 	root, err := os.OpenRoot(directory)
 	require.NoError(t, err)
@@ -190,6 +190,13 @@ func TestRootedStateRejectsEscapesSymlinksAndReplacementOfNewRuns(t *testing.T) 
 	require.Equal(t, value, read)
 	require.NoError(t, root.Symlink("claim.json", "link.json"))
 	require.Error(t, ReadJSONStrictAt(t.Context(), root, "link.json", 1024, &read))
+	replacement := map[string]string{"owner": "replacement"}
+	require.ErrorIs(t, CreateJSONAt(t.Context(), root, "link.json", 1024, replacement), os.ErrExist)
+	require.NoError(t, WriteJSONAt(t.Context(), root, "link.json", 1024, replacement))
+	require.NoError(t, ReadJSONStrictAt(t.Context(), root, "link.json", 1024, &read))
+	require.Equal(t, replacement, read)
+	require.NoError(t, ReadJSONStrictAt(t.Context(), root, "claim.json", 1024, &read))
+	require.Equal(t, value, read)
 	for _, name := range []string{"../outside.json", "/outside.json", "a/b.json", ".", "..", ""} {
 		require.Error(t, CreateJSONAt(t.Context(), root, name, 1024, value))
 		require.Error(t, WriteJSONAt(t.Context(), root, name, 1024, value))

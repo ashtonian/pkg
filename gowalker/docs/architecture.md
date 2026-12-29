@@ -18,7 +18,7 @@ application behavior stay in those libraries.
 | `Engine` | Field naming and leaf rules, resource limits, and a schema cache | Reuse for one set of rules; `Default()` is shared by the package functions |
 | `Schema` | The compiled description of one exact root type under those rules, or of a node of one (`At`) | Reuse for values of that type |
 | `Shape` / `Field` | Type relationships and field metadata | Owned by the compiled schema |
-| `TypeCache[M]` | Your library's metadata, built once per type from a schema | Reuse for the engine's lifetime |
+| `TypeCache[M]` | Your library's metadata, derived per type from a schema | Reuse for the engine's lifetime |
 | `Accessor` | A resolved path, such as `Database.Port` | Reuse for the same path and schema |
 | `Value` | One read result: presence, types, reached path, and the borrowed Go value | Refers to the caller's value |
 

@@ -24,10 +24,11 @@ import (
 
 // Runner runs one op command for a Client. An implementation must:
 //   - return soon after ctx is done, with an error matching ctx's error;
-//   - stop and reap every process the command started before it returns;
+//   - signal the process group and reap the direct child before returning;
 //   - cap each captured stream at no less than Policy.MaxNativeBytes, and
 //     report an overflow with an error matching process.ErrOutputLimit;
-//   - return an error, never output, for a command that failed. To class the
+//   - return an error for a failed command. The client discards any captured
+//     streams returned with the error. To class the
 //     failure, that error matches *exec.ExitError for a command that ran, and
 //     exec.ErrNotFound, fs.ErrNotExist or fs.ErrPermission with a zero
 //     Result.PID for one that could not be started.
@@ -157,7 +158,7 @@ func (c *Client) call(ctx context.Context, timeout time.Duration, args []string,
 // classes that need no diagnostics from op, or advice for the usual causes.
 func (c *Client) classify(work context.Context, result process.Result, failure error) error {
 	// A runner that stops a command for its output may also report that stop as
-	// cancellation, as process v0.1.0 does: the cap decides.
+	// cancellation. The cap decides.
 	if errors.Is(failure, process.ErrOutputLimit) {
 		err := c.outputLimit()
 		return err
@@ -373,8 +374,8 @@ func (c *Client) decodeItem(ctx context.Context, decoder *json.Decoder) (Item, e
 
 // Get returns the selected items of vault by ID, with their secret values. It
 // asks op for Policy.BatchSize at a time, and fails, returning none, unless
-// every selected item comes back with the ID, title, vault and version it was
-// listed with. An empty selection runs nothing.
+// every selected item matches the listed ID, title, vault and, when supplied
+// by the listing, version. An empty selection runs nothing.
 func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata) (map[string]Item, error) {
 	items, err := c.get(ctx, vault, selected)
 	if err != nil {
