@@ -35,7 +35,10 @@ func TestResponseLifetime(t *testing.T) {
 					w.Header().Add("Cache-Control", field)
 				}
 				n := requests.Add(1)
-				fmt.Fprint(w, n)
+				_, err := fmt.Fprint(w, n)
+				if err != nil {
+					t.Error(err)
+				}
 			}))
 			defer server.Close()
 			client := server.Client()

@@ -116,7 +116,8 @@ func TestTokenChallengeAuthentication(t *testing.T) {
 func TestRejectedTokenStaysRejectedAfterRefreshCancellation(t *testing.T) {
 	var rejections, grants atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Header.Get("Authorization") {
+		credential := r.Header.Get("Authorization")
+		switch credential {
 		case "Bearer old":
 			rejections.Add(1)
 			w.WriteHeader(http.StatusUnauthorized)
@@ -149,7 +150,8 @@ func TestRejectedTokenStaysRejectedAfterRefreshCancellation(t *testing.T) {
 	first := httpxtest.NewGet(t, server.URL).WithContext(ctx)
 	resp, err := client.Do(first)
 	if resp != nil {
-		httpxtest.Close(t, resp.Body)
+		closeErr := resp.Body.Close()
+		t.Fatalf("got a response after cancellation: status %d, close %v", resp.StatusCode, closeErr)
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("first request: %v, want cancellation", err)
@@ -158,7 +160,10 @@ func TestRejectedTokenStaysRejectedAfterRefreshCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpxtest.Close(t, resp.Body)
+	err = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	rejected := rejections.Load()
 	if resp.StatusCode != http.StatusNoContent || rejected != 1 {
 		t.Fatalf("second status %d, old token sent %d times", resp.StatusCode, rejected)

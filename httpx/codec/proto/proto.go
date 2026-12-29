@@ -46,7 +46,8 @@ func (codec) Encode(v any) ([]byte, error) {
 // nil and stores it there. A defined pointer type is decoded the same way.
 func (codec) Decode(data []byte, v any) error {
 	target := reflect.ValueOf(v)
-	if target.Kind() == reflect.Pointer && target.IsNil() {
+	kind := target.Kind()
+	if kind == reflect.Pointer && target.IsNil() {
 		err := fmt.Errorf("httpx/proto: nil destination of type %T", v)
 		return err
 	}
@@ -55,8 +56,8 @@ func (codec) Decode(data []byte, v any) error {
 		err := proto.Unmarshal(data, msg)
 		return err
 	}
-	matched := target.Kind() != reflect.Pointer || target.Elem().Kind() != reflect.Pointer
-	if matched {
+	invalid := kind != reflect.Pointer || target.Elem().Kind() != reflect.Pointer
+	if invalid {
 		err := notMessage(v)
 		return err
 	}

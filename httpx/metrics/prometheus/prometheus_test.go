@@ -599,7 +599,10 @@ func TestRetryCountIncludesCancellationDuringBackoff(t *testing.T) {
 		req := newRequest(t, http.MethodGet, "https://example.com").WithContext(ctx)
 		done := make(chan error, 1)
 		go func() {
-			_, requestErr := transport.RoundTrip(req)
+			resp, requestErr := transport.RoundTrip(req)
+			if resp != nil {
+				requestErr = errors.Join(requestErr, resp.Body.Close())
+			}
 			done <- requestErr
 		}()
 		synctest.Wait()

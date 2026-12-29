@@ -619,6 +619,6 @@ func TestLoadKeepsSourceDiagnosticsPrivate(t *testing.T) {
 	require.NoError(t, err)
 	_, err = parser.Parse([]string{"serve"})
 	require.ErrorIs(t, err, config.ErrSource)
-	assert.ErrorContains(t, err, "panicked")
+	require.ErrorContains(t, err, "panicked")
 	assert.NotContains(t, err.Error(), "private source value")
 }

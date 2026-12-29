@@ -334,7 +334,8 @@ func TestReloader_StopDeadlineDuringAutomaticLoad(t *testing.T) {
 				<-unblock
 			}
 			initial = false
-			return &configtest.PortConfig{}, nil
+			cfg := &configtest.PortConfig{}
+			return cfg, nil
 		}
 		r, err := NewFunc(t.Context(), load, configtest.DiscardLogger(), WithPollInterval(time.Hour))
 		require.NoError(t, err)
@@ -345,20 +346,20 @@ func TestReloader_StopDeadlineDuringAutomaticLoad(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		err = r.Stop(ctx)
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		stopErr := r.Stop(ctx)
 		synctest.Wait()
 		select {
-		case <-done:
+		case runErr := <-done:
 			close(unblock)
-			t.Fatal("Run returned while its loader was still blocked")
+			t.Fatalf("Run returned while its loader was still blocked: %v", runErr)
 		default:
 		}
 		close(unblock)
 		err = <-done
-		assert.NoError(t, err)
+		require.ErrorIs(t, stopErr, context.DeadlineExceeded)
+		require.NoError(t, err)
 		err = r.Stop(t.Context())
-		assert.NoError(t, err)
+		require.NoError(t, err)
 	})
 }
 
