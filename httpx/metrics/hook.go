@@ -22,10 +22,11 @@ import (
 // BaseHook in an implementation so that it still compiles when one
 // is.
 //
-// Each method is a plain call on the goroutine of the request that caused
-// the event, with no lock of this package held. A hook that blocks holds
-// that request, and one that panics takes it down. Requests run
-// concurrently, so the methods do too. Those that receive a request receive
+// Hooks run synchronously and may be called concurrently. Blocking or
+// panicking affects the caller. Each breaker transport delivers transitions
+// serially on whichever caller drains the queue. A blocked hook can stall
+// new requests through it; see [breaker.WithMaxBreakers].
+// Methods that receive a request receive
 // the live one: label by its method or a caller's own name for the client,
 // never by its URL or headers.
 type Hook interface {

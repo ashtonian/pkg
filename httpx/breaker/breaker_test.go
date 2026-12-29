@@ -632,3 +632,75 @@ func TestCircuitRejectsThresholdsThatOverflowItsCounters(t *testing.T) {
 		})
 	}
 }
+
+func TestCircuitRetiresTheLastReportedState(t *testing.T) {
+	for _, action := range []string{"reset", "evict"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var rec transitions
+				ct := callbackCircuit(t, rec.record)
+				a := httpxtest.Must(origin.Parse(httpxtest.OriginA))
+				err := httpxtest.Send(t, ct, httpxtest.OriginA)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(DefaultOpenTimeout + time.Second)
+				if action == "reset" {
+					ct.Reset(a)
+				} else {
+					err = httpxtest.Send(t, ct, httpxtest.OriginB)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				want := []transition{{a, StateClosed, StateOpen}, {a, StateOpen, StateClosed}}
+				got := rec.list()
+				if !slices.Equal(got, want) {
+					t.Fatalf("changes = %v, want %v", got, want)
+				}
+			})
+		})
+	}
+}
+
+func TestCircuitHookBackpressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var rec transitions
+		var once sync.Once
+		release := make(chan struct{})
+		var ct *Transport
+		ct = callbackCircuit(t, func(o origin.Origin, from, to State) {
+			rec.record(o, from, to)
+			once.Do(func() {
+				ct.Reset(o)
+				<-release
+			})
+		})
+		first := circuitAttempt(t.Context(), ct, httpxtest.OriginA)
+		synctest.Wait()
+		a := httpxtest.Must(origin.Parse(httpxtest.OriginA))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		canceled := circuitAttempt(ctx, ct, httpxtest.OriginA)
+		next := circuitAttempt(t.Context(), ct, httpxtest.OriginA)
+		synctest.Wait()
+		state := ct.State(a)
+		cancel()
+		err := <-canceled
+		close(release)
+		if state != StateClosed || !errors.Is(err, context.Canceled) {
+			t.Errorf("saturated breaker state %v, canceled request %v", state, err)
+		}
+		for _, result := range []<-chan error{first, next} {
+			err = <-result
+			if err != nil {
+				t.Error(err)
+			}
+		}
+		want := []transition{{a, StateClosed, StateOpen}, {a, StateOpen, StateClosed}, {a, StateClosed, StateOpen}}
+		got := rec.list()
+		if !slices.Equal(got, want) {
+			t.Fatalf("changes = %v, want %v", got, want)
+		}
+	})
+}
