@@ -147,3 +147,15 @@ awk 'BEGIN { t = sprintf("%1000s", ""); gsub(/ /, "x", t); printf "["; for (i = 
 	_, err = client.List(t.Context(), "example-vault")
 	require.ErrorIs(t, err, process.ErrOutputLimit)
 }
+
+func TestRunnerDistinguishesOutputLimitFromCancellation(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.MaxNativeBytes = 8
+	runner, err := NewRunner(policy)
+	require.NoError(t, err)
+	command := process.Command{Name: "/bin/sh", Args: []string{"-c", "printf 123456789"}}
+	result, err := runner.Run(t.Context(), command)
+	require.ErrorIs(t, err, process.ErrOutputLimit)
+	require.NotErrorIs(t, err, context.Canceled)
+	require.Len(t, result.Stdout, policy.MaxNativeBytes)
+}
