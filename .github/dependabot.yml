@@ -19,6 +19,7 @@ updates:
       - /httpx/internal/bench
       - /httpx/metrics/prometheus
       - /httpx/oauth2
+      - /msgpackjson
       - /onepassword
       - /process
       - /state

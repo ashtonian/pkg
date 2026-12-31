@@ -18,6 +18,7 @@ A module's import path is `github.com/ashtonian/pkg/` followed by its directory.
 | [`httpx/compress/brotli`](httpx/compress/brotli/README.md) | Brotli for httpx's compression layer. | |
 | [`httpx/metrics/prometheus`](httpx/metrics/prometheus/README.md) | Prometheus metrics for an httpx client, with every label from a fixed set. | |
 | [`gowalker`](gowalker/README.md) | Struct-tag plumbing for libraries users configure with tags: field naming conventions, per-type metadata caching, inherited section tags, field readers and writers. | [Guides](gowalker/README.md#guides) |
+| [`msgpackjson`](msgpackjson/README.md) | MessagePack by `encoding/json`'s rules: the document `json.Marshal` would write, from the same tags and methods, without the JSON text. | |
 | [`process`](process/README.md) | Run a command with a timeout, separate stdout and stderr caps, and process group cleanup (Linux, macOS). | |
 | [`state`](state/README.md) | Safe local state files: atomic private writes, create-once, bounded reads, a JSON content digest and a lock file. | |
 | [`onepassword`](onepassword/README.md) | Read-only 1Password access through the `op` CLI: list a vault's items, fetch selected items in batches and read secret references, within time and size bounds. | |
@@ -40,8 +41,8 @@ go get github.com/ashtonian/pkg/httpx@latest
 go get github.com/ashtonian/pkg/httpx/codec/msgpack@latest
 ```
 
-httpx and its five add-on modules require **Go 1.26 or later**; every other
-module requires **Go 1.27 or later**.
+httpx, its five add-on modules and msgpackjson require **Go 1.26 or later**;
+every other module requires **Go 1.27 or later**.
 
 ## Contributing
 

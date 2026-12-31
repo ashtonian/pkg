@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
+# Exercise each module named by its directory as a downstream caller downloads
+# it: its tests and its README's first program in a fresh consumer, tidy, with
+# nothing outside the standard library behind it but what is allowed below.
 set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
 GOWORK=off go run "${MODARCHIVE:?the pinned modarchive, which make exports: run this through make}" -out "$scratch/proxy" -manifest "$repo_root/.release-please-manifest.json" \
-  "$repo_root/process" "$repo_root/state" "$repo_root/onepassword" > "$scratch/modules.tsv"
+  "${@/#/$repo_root/}" > "$scratch/modules.tsv"
 # -trimpath keeps the scratch module cache's path out of build cache keys,
 # so the consumer's dependencies hit the shared build cache.
 export GOWORK=off GOTOOLCHAIN=local GOFLAGS='-mod=mod -modcacherw -trimpath'
@@ -12,7 +15,7 @@ export GOMODCACHE="$scratch/modcache" GOPROXY="file://$scratch/proxy,https://pro
 # GOENV=off keeps the user's go env file out: an empty variable does not
 # override it, and a GOPRIVATE there adds a cache-only lookup pass that
 # answers a nested module's path with its cached parent.
-export GOENV=off GOPRIVATE='' GONOPROXY='' GONOSUMDB=github.com/ashtonian/pkg/process,github.com/ashtonian/pkg/state,github.com/ashtonian/pkg/onepassword
+export GOENV=off GOPRIVATE='' GONOPROXY='' GONOSUMDB=github.com/ashtonian/pkg
 while IFS=$'\t' read -r module version source; do
   name=${module##*/}
   mkdir "$scratch/consumer-$name"

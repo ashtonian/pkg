@@ -1,5 +1,5 @@
 # Published modules. Each has its own go.mod, tags and releases.
-CORE_MODULES := gowalker
+CORE_MODULES := gowalker msgpackjson
 CONFIG_MODULES := config config/kongprovider
 HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/compress/brotli httpx/metrics/prometheus
 NATIVE_MODULES := process state onepassword
@@ -57,7 +57,7 @@ GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-mer
 # (golang/go#83598).
 RACE := -race
 # Every published module's release check; CI passes only the changed ones.
-RELEASE_CHECKS := config-release-check kongprovider-release-check native-release-check gowalker-release-check httpx-release-check
+RELEASE_CHECKS := config-release-check kongprovider-release-check native-release-check gowalker-release-check msgpackjson-release-check httpx-release-check
 MODULE_PATH := github.com/ashtonian/pkg
 # The GitHub repository, owner/name, that the release tools read GitHub's API for.
 GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
@@ -101,12 +101,12 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck egress-registry-check egress-registry-update docs-check cookbook-integration cookbook-services-up cookbook-services-down cookbook-postgres-up cookbook-vault-up cookbook-aws-up go-ci-actions-pin release-tools test-ci release-config-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-msgpackjson msgpackjson-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck egress-registry-check egress-registry-update docs-check cookbook-integration cookbook-services-up cookbook-services-down cookbook-postgres-up cookbook-vault-up cookbook-aws-up go-ci-actions-pin release-tools test-ci release-config-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
 ## the test cache cannot see: processes it starts and servers.
-test: test-native-unit test-native-integration test-gowalker test-config test-httpx-unit test-httpx-integration
+test: test-native-unit test-native-integration test-gowalker test-msgpackjson test-config test-httpx-unit test-httpx-integration
 
 test-native-unit:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(NATIVE_MODULES),unit)
@@ -115,10 +115,13 @@ test-native-integration:
 	$(call scoped,go test $(RACE) -count=1 -timeout=2m,$(NATIVE_MODULES),integration)
 
 native-release-check:
-	bash tools/check-native-release.sh
+	bash tools/check-module-release.sh $(NATIVE_MODULES)
 
 test-gowalker:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),gowalker)
+
+test-msgpackjson:
+	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),msgpackjson)
 
 test-config:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(CONFIG_MODULES))
@@ -188,6 +191,11 @@ kongprovider-release-check:
 ## gowalker-release-check: download, test and run the quick start from a module ZIP
 gowalker-release-check:
 	bash tools/check-gowalker-release.sh
+
+## msgpackjson-release-check: download, test and run the quick start from a module ZIP.
+## Its allocation test runs only here: the race detector changes the count.
+msgpackjson-release-check:
+	bash tools/check-module-release.sh msgpackjson
 
 ## httpx-release-check: module ZIPs in fresh consumers, plus the examples and benchmarks
 ## This also works before the HTTPx modules' first public tags exist.

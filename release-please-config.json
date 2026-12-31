@@ -61,6 +61,10 @@
       "component": "gowalker",
       "initial-version": "0.1.0"
     },
+    "msgpackjson": {
+      "component": "msgpackjson",
+      "initial-version": "0.1.0"
+    },
     "process": {
       "component": "process",
       "initial-version": "0.1.0"

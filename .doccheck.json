@@ -6,6 +6,12 @@
       "gowalker/docs/usage.md#*": "make gowalker-release-check runs every usage program from the release archive and diffs its output against the text block below it"
     }
   },
+  "msgpackjson": {
+    "go_blocks": true,
+    "unchecked_go_blocks": {
+      "msgpackjson/README.md#quick-start": "make msgpackjson-release-check runs the quick start from the release archive and diffs its output against the text block below it"
+    }
+  },
   "process": {
     "go_blocks": true,
     "unchecked_go_blocks": {

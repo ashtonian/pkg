@@ -15,6 +15,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
 | `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks in this table. `RELEASE_CHECKS='httpx-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
+| `make msgpackjson-release-check` | msgpackjson's archive downloaded into a fresh consumer, its tests (the allocation test runs only here, since the race detector changes the count) and the README quick start |
 | `make httpx-release-check` | Six module ZIPs downloaded by fresh consumers, both tagged lanes, the Gin and tracing examples' tests and benchmark smoke tests |
 | `make docs-check` | Root links and page reachability, then every module's Markdown held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
 | `make release-config-check` | The release-please configuration against what a release needs of it: the tags, any linked group, every version a release moves, and one release PR for all of it ([Release configuration](MAINTAINING.md#release-configuration)) |
@@ -37,7 +38,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `DOCCHECK` | `github.com/ashtonian/ci/doccheck@v0.2.0` | The [doccheck](https://github.com/ashtonian/ci/tree/main/doccheck) release `make docs-check` runs, as `module@version` |
 | `MODARCHIVE` | `github.com/ashtonian/ci/modarchive@v0.2.1` | The [modarchive](https://github.com/ashtonian/ci/tree/main/modarchive) release the module archive checks run, as `module@version`; make exports it to their scripts, which refuse to run without it |
 | `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` stages the merge of the release PR its check passes and lands it once CI passes on it. `1`: it prints the `git commit-tree` and `git push` commands instead, and what CI shows on a merge already staged |
-| `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-gowalker`, `test-config` and `test-httpx-unit`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
+| `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-gowalker`, `test-msgpackjson`, `test-config` and `test-httpx-unit`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
 
 Workspace development requires Go 1.27. The release targets and `make test-ci` need
 Node.js 24 or later with npm, `curl` and `git`; `make release-pr-check` and `make release-merge`
@@ -238,9 +239,9 @@ These checks hold the documentation to the code:
   relative to the Markdown file, as the config guides quote the cookbook. Edit the example,
   then copy its lines into the Markdown.
 - The release checks run programs from the candidate archive: the first Go block of the
-  process, state and onepassword READMEs against its text block, gowalker's quick start and
+  process, state, onepassword and msgpackjson READMEs against its text block, gowalker's quick start and
   usage programs, the httpx quick starts with real HTTP, and the Gin client against its
-  server. The native and gowalker programs are no file of their module, so `.doccheck.json`
+  server. The native, msgpackjson and gowalker programs are no file of their module, so `.doccheck.json`
   names them, with that reason, and `make docs-check` leaves them to the release checks.
 
 Keep the user guides about present behaviour; contributor and release material

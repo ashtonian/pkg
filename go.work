@@ -13,6 +13,7 @@ use (
 	./httpx/compress/brotli
 	./httpx/metrics/prometheus
 	./httpx/oauth2
+	./msgpackjson
 	./onepassword
 	./process
 	./state

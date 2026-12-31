@@ -28,8 +28,9 @@ LINT_CONFIG = (".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-to
 CHECKS = {
     "config-release-check": ("config/",),
     "kongprovider-release-check": ("config/kongprovider/",),
-    "native-release-check": ("process/", "state/", "onepassword/", "tools/check-native-release.sh"),
+    "native-release-check": ("process/", "state/", "onepassword/", "tools/check-module-release.sh"),
     "gowalker-release-check": ("gowalker/", "tools/check-gowalker-release.sh"),
+    "msgpackjson-release-check": ("msgpackjson/", "tools/check-module-release.sh"),
     "httpx-release-check": ("httpx/", "tools/check-httpx-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
@@ -38,7 +39,7 @@ CHECKS = {
     "release-config-check": ("release-please-config.json", ".release-please-manifest.json"),
     # Module references and the paths to them from the repository index.
     "docs-check": (
-        "config/", "gowalker/", "httpx/", "onepassword/", "process/", "state/", ".doccheck.json",
+        "config/", "gowalker/", "httpx/", "msgpackjson/", "onepassword/", "process/", "state/", ".doccheck.json",
         "CONTRIBUTING.md", "MAINTAINING.md", "README.md", "SECURITY.md",
     ),
 }
