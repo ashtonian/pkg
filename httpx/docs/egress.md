@@ -20,6 +20,9 @@ defer client.CloseIdleConnections()
 `transport.NewEgressPolicy(allow ...netip.Prefix)` creates an immutable policy. It rejects
 invalid, unspecified, loopback, private, link-local, multicast, CGNAT
 (`100.64.0.0/10`), `0.0.0.0/8`, limited broadcast and IPv6 site-local addresses.
+It also rejects `168.63.129.16`, which looks public but reaches
+[Azure's platform services](https://learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16)
+from an Azure virtual machine.
 IPv4-mapped IPv6 is checked as IPv4. Explicit trusted prefixes may allow those
 addresses; treat the prefixes as operator configuration, never request input.
 Invalid prefixes grant no access.

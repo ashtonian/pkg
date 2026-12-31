@@ -151,6 +151,10 @@ func egressAddressCases() []egressAddressCase {
 		{"240.0.0.0", false}, {"255.255.255.254", false}, {"255.255.255.255", false},
 		{"8.8.8.8", true}, {"1.1.1.1", true},
 
+		// Azure's platform services, on an address the registries call reachable.
+		{"168.63.129.15", true}, {"168.63.129.16", false}, {"168.63.129.17", true},
+		{"::ffff:168.63.129.16", false}, {"64:ff9b::a83f:8110", false}, {"2002:a83f:8110::1", false},
+
 		// IPv6 outside 2000::/3: unspecified, loopback, IPv4-compatible,
 		// discard-only, dummy, unique local, link local, site local, multicast
 		// and reserved space.
@@ -203,6 +207,16 @@ func TestEgressSpecialPurposeAddresses(t *testing.T) {
 				t.Fatalf("Permits(%s) = %t, want %t", addr, got, tt.permits)
 			}
 		})
+	}
+}
+
+func TestEgressPlatformAddressCanBeTrusted(t *testing.T) {
+	policy := NewEgressPolicy(netip.MustParsePrefix("168.63.129.16/32"))
+	for _, raw := range []string{"168.63.129.16", "::ffff:168.63.129.16", "64:ff9b::a83f:8110"} {
+		addr := netip.MustParseAddr(raw)
+		if !policy.Permits(addr) {
+			t.Errorf("refused %s, which the policy trusts", raw)
+		}
 	}
 }
 
