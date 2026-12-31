@@ -89,8 +89,10 @@ server uses the whole budget on the first attempt, and only failures that come
 back quickly are retried. Set `retry.WithAttemptTimeout` to give each attempt a share.
 
 An attempt that needs longer than the bound fails, so choose it from the slowest
-answer you accept. For a slow endpoint or a large upload raise both timeouts,
-since a longer `WithTimeout` alone does not lengthen the attempts:
+answer you accept. A `WithTimeout` over 30 seconds says that answers may take that
+long, so `NewStandard` then sets no bound and the base's header timeout becomes as
+long as the client's. A slow endpoint or a large upload needs nothing else, and a
+stalled server is not retried. To retry it, give each attempt a share again:
 
 ```go
 client, err := httpx.NewStandard(
@@ -99,8 +101,8 @@ client, err := httpx.NewStandard(
 )
 ```
 
-`WithRetry(retry.WithAttemptTimeout(0))` removes `NewStandard`'s bound, for a long poll
-for instance.
+`WithRetry(retry.WithAttemptTimeout(0))` removes `NewStandard`'s bound and keeps its
+retries. `WithoutRetry()` removes both: each request is sent once.
 
 - **What it covers.** Everything from sending the attempt until its response
   headers arrive: the connection, uploading the request body, and waits in the
@@ -156,7 +158,10 @@ client, err := httpx.NewClient(
   layers. `retry.WithBudget` and `retry.WithHedgingBudget` set it per layer, for
   separate budgets or a transport built by hand. Several clients may share
   one budget; then they share each origin's count.
-- **Default.** Off, in `NewClient` and `NewStandard`.
+- **Default.** Off with retries alone, in `NewClient` and `NewStandard`. A client
+  they build with both `WithRetry` and `WithHedging` shares a budget of `0.2, 10`
+  between the two, since each hedge [runs a retry sequence of its own](#hedging).
+  `WithBudget(budget)` replaces it and `WithBudget(nil)` removes it.
 
 Turn it on for a client whose traffic to an origin is large enough for its
 retries to matter to that origin: a service calling another service. Leave it
@@ -348,8 +353,9 @@ are cancelled, and a response one still returns is drained and closed. The winne
 its body is finished. With retry enabled inside hedging, each hedge runs its
 own retry sequence; capacity may be consumed faster than a logical-call
 count suggests. A hedge is extra load of the same kind as a retry, and an
-origin that slows down is hedged the most: give the hedging layer a
-[retry budget](#retry-budgets) to cap it.
+origin that slows down is hedged the most. A client built with both has a
+default [retry budget](#retry-budgets); give hedging alone, or a stack built by
+hand, one to cap it.
 
 Changing `retry.WithHedgeIf` makes the application responsible for replay safety.
 Hedging does not apply retry's idempotent-method/idempotency-key gate to a

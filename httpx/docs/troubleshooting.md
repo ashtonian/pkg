@@ -28,12 +28,12 @@ each layer does with a failure.
 ## A request was not retried
 
 - **`retry.ErrAttemptTimeout`.** Check the origin's latency and upload time
-  against `retry.WithAttemptTimeout`, which `NewStandard` sets to 9 s and a
-  longer `WithTimeout` does not raise. Time spent waiting for a limiter slot
-  or rate token counts too.
+  against `retry.WithAttemptTimeout`, which `NewStandard` sets to 9 s unless
+  `WithTimeout` is over 30 s. Time spent waiting for a limiter slot or rate
+  token counts too.
 - **A stalled origin was not retried.** Check that
   `retry.WithAttemptTimeout` is set and leaves room for every attempt within
-  the client timeout.
+  the client timeout. `NewStandard` sets none when `WithTimeout` is over 30 s.
 - **A POST or PATCH did not retry.** Check for a server-supported idempotency
   key, the safe replay policy and whether the body can be replayed. See
   [retries](resilience.md#retries).

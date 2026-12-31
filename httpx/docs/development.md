@@ -96,7 +96,8 @@ package under it, and each optional dependency is a module of its own.
 | File | Responsibility |
 |------|----------------|
 | `doc.go` | Package documentation: the build order and the layer packages |
-| `client.go` | `NewClient`, `NewStandard`, `Option` and every option but `WithLifecycle`, the fixed layer order, `TransportStack` |
+| `client.go` | `NewClient`, `NewStandard`, `Option` and every option but `WithLifecycle` and `WithLayer`, the fixed layer order, `TransportStack` |
+| `layer.go` | `WithLayer`, `Position`: the places in the stack for a transport of the caller's |
 | `lifecycle.go` | `Lifecycle`, `WithLifecycle`: what a build owns and how it is released |
 | `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]`, `Body`, `NewBody`, `NewFormBody` |
 | `query.go` | `MethodQuery`, `Query[T]`, `CheckQueryRedirect`, `ParseAcceptQuery` |

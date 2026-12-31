@@ -533,10 +533,14 @@ func TestStandardRetriesAStalledServer(t *testing.T) {
 }
 
 // NewStandard's attempt timeout also ends a request that is only slow, to upload
-// as well as to answer, and a longer client timeout does not lengthen it.
+// as well as to answer. A client timeout longer than the default lifts it,
+// unless the caller sets one.
 func TestStandardBoundsSlowRequests(t *testing.T) {
 	const slow = 20 * time.Second
 	longer := WithTimeout(90 * time.Second)
+	shorter := WithTimeout(29 * time.Second)
+	unbounded := WithTimeout(0)
+	nineSeconds := WithRetry(retry.WithAttemptTimeout(9 * time.Second))
 	tests := []struct {
 		name     string
 		upload   time.Duration // before the server reads the body
@@ -546,7 +550,12 @@ func TestStandardBoundsSlowRequests(t *testing.T) {
 	}{
 		{"slow answer", 0, slow, nil, true},
 		{"slow upload", slow, 0, nil, true},
-		{"slow answer, longer client timeout", 0, slow, []Option{longer}, true},
+		{"slow answer, longer client timeout", 0, slow, []Option{longer}, false},
+		{"slow upload, longer client timeout", slow, 0, []Option{longer}, false},
+		{"slow answer, longer client timeout and an attempt timeout", 0, slow, []Option{nineSeconds, longer}, true},
+		{"slow answer, shorter client timeout", 0, slow, []Option{shorter}, true},
+		{"slow answer, no client timeout", 0, slow, []Option{unbounded}, true},
+		{"slow answer, no retry", 0, slow, []Option{WithoutRetry()}, false},
 		{"slow answer, both longer", 0, slow, []Option{longer, WithRetry(retry.WithAttemptTimeout(25 * time.Second))}, false},
 		{"slow upload, both longer", slow, 0, []Option{longer, WithRetry(retry.WithAttemptTimeout(25 * time.Second))}, false},
 		{"slow answer, no attempt timeout", 0, slow, []Option{WithRetry(retry.WithAttemptTimeout(0))}, false},

@@ -399,6 +399,103 @@ func ExampleLifecycle() {
 	// Output: cached for a second, then refreshed in the background
 }
 
+// signing is a transport of the application's own. It signs what is sent, so it
+// belongs beneath everything that changes or repeats a request.
+type signing struct {
+	next http.RoundTripper
+}
+
+func (s *signing) RoundTrip(req *http.Request) (*http.Response, error) {
+	signed := req.Clone(req.Context())
+	signed.Header.Set("Signature", "signed "+req.Header.Get("Accept-Encoding"))
+	resp, err := s.next.RoundTrip(signed)
+	return resp, err
+}
+
+func (s *signing) Unwrap() http.RoundTripper { return s.next }
+
+func (s *signing) CloseIdleConnections() {
+	client := http.Client{Transport: s.next}
+	client.CloseIdleConnections()
+}
+
+// WithLayer puts the application's transport between two that NewClient
+// builds: here each attempt is signed, after the compression layer has set
+// Accept-Encoding.
+func ExampleWithLayer() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, r.Header.Get("Signature"))
+	}))
+	defer server.Close()
+
+	client, err := httpx.NewClient(
+		httpx.WithRetry(),
+		httpx.WithCompression(),
+		httpx.WithLayer(httpx.InsideCompression, func(next http.RoundTripper) (http.RoundTripper, error) {
+			layer := &signing{next: next}
+			return layer, nil
+		}),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
+	err = errors.Join(readErr, resp.Body.Close())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("%s\n", body)
+
+	// Output: signed gzip, deflate
+}
+
+// A policy that returns http.ErrUseLastResponse follows no redirect: the
+// caller gets the 3xx response itself.
+func ExampleWithCheckRedirect() {
+	server := httptest.NewServer(http.RedirectHandler("/login", http.StatusFound))
+	defer server.Close()
+
+	client, err := httpx.NewStandard(
+		httpx.WithCheckRedirect(func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	fmt.Println(resp.StatusCode, resp.Header.Get("Location"))
+
+	// Output: 302 /login
+}
+
 // Each constructor wraps the transport before it, so the order is the
 // caller's: the cache is outermost here, and a hit skips retry and
 // compression. NewClient puts the stack on a client.

@@ -35,8 +35,10 @@ import (
 //	    httpx.WithRetry(retry.WithMaxAttempts(3)),
 //	    httpx.WithCircuitBreaker(),
 //	)
+//
+// [WithLayer] puts a transport of the caller's own between two of the layers.
 func NewClient(opts ...Option) (*http.Client, error) {
-	cfg := &clientConfig{}
+	cfg := &clientConfig{checkRedirect: CheckQueryRedirect}
 
 	for _, opt := range opts {
 		opt(cfg)
@@ -61,6 +63,11 @@ type clientConfig struct {
 	timeout      time.Duration
 	timeoutSet   bool // true when WithTimeout() was applied; zero means "default"
 	jar          http.CookieJar
+	// checkRedirect is CheckQueryRedirect unless WithCheckRedirect was applied.
+	checkRedirect func(*http.Request, []*http.Request) error
+	layers        []callerLayer
+	// standardAttempt is the attempt timeout NewStandard sets, 0 without it.
+	standardAttempt time.Duration
 
 	// Transport stack configuration
 	baseOpts        []transport.Option
@@ -80,6 +87,7 @@ type clientConfig struct {
 	hedgingDelay    time.Duration
 	hedgingOpts     []retry.HedgingOption
 	budget          *retry.Budget
+	budgetSet       bool // true when WithBudget() was applied, even with nil
 	authBindings    []auth.Binding
 	tokenBindings   []auth.TokenBinding
 	lifecycle       *Lifecycle
@@ -104,6 +112,14 @@ type clientLayer struct {
 	wrap    func(http.RoundTripper) (http.RoundTripper, error)
 }
 
+const (
+	// defaultBudgetRatio and defaultBudgetPerSecond are the budget of a client
+	// that both hedges and retries: a fifth of what the caller sends, and enough
+	// for a client that sends little.
+	defaultBudgetRatio     = 0.2
+	defaultBudgetPerSecond = 10
+)
+
 func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	if cfg.timeoutSet && cfg.timeout < 0 {
 		err = cfgerr.Invalid("WithTimeout must be >= 0, got %s", cfg.timeout)
@@ -115,6 +131,18 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	}
 	if cfg.budget != nil && !cfg.useRetry && !cfg.useHedging {
 		err = cfgerr.Invalid("WithBudget bounds retries and hedges: it needs WithRetry or WithHedging")
+		return nil, err
+	}
+	if cfg.checkRedirect == nil {
+		err = cfgerr.Invalid("WithCheckRedirect requires a non-nil function")
+		return nil, err
+	}
+	err = cfg.validateLayers()
+	if err != nil {
+		return nil, err
+	}
+	err = cfg.applyDefaults()
+	if err != nil {
 		return nil, err
 	}
 
@@ -172,10 +200,12 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	}
 	cacheOpts = slices.Concat(cacheOpts, []cache.Option{cache.WithIdentityHeaders(keyHeaders...)})
 	layers := []clientLayer{
+		cfg.layersAt(InsideCompression),
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(compress.New(rt, cfg.compressionOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
+		cfg.layersAt(InsideBreaker),
 		{"circuit breaker", cfg.useCircuitBreaker, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(breaker.New(rt, circuitOpts...))
 			return roundTripper, asRoundTripperErr
@@ -188,6 +218,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(limit.NewRate(rt, cfg.rateLimitRPS, cfg.rateLimitBurst, rateLimitOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
+		cfg.layersAt(InsideRetry),
 		{"retry", cfg.useRetry, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(retry.New(rt, retryOpts...))
 			return roundTripper, asRoundTripperErr
@@ -196,6 +227,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(retry.NewHedging(rt, cfg.hedgingDelay, hedgingOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
+		cfg.layersAt(InsideCache),
 		{"cache", cfg.useCache, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			cacheTransport, cacheErr := cache.New(rt, cfg.cacheStore, cacheOpts...)
 			if cacheErr != nil {
@@ -204,6 +236,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			owner.cache = cacheTransport
 			return cacheTransport, nil
 		}},
+		cfg.layersAt(InsideAuth),
 		{"token auth", len(cfg.tokenBindings) > 0, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(auth.NewTokenTransport(rt, cfg.tokenBindings...))
 			return roundTripper, asRoundTripperErr
@@ -212,6 +245,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(auth.New(rt, cfg.authBindings...))
 			return roundTripper, asRoundTripperErr
 		}},
+		cfg.layersAt(InsideMetrics),
 		{"metrics", cfg.useMetrics, func(rt http.RoundTripper) (http.RoundTripper, error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(metrics.New(rt, cfg.metricsHook))
 			return roundTripper, asRoundTripperErr
@@ -220,6 +254,7 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 			roundTripper, asRoundTripperErr := asRoundTripper(logging.New(rt, cfg.loggingHook, cfg.loggingOpts...))
 			return roundTripper, asRoundTripperErr
 		}},
+		cfg.layersAt(Outermost),
 	}
 	for _, l := range layers {
 		if !l.enabled {
@@ -237,18 +272,40 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		return nil, finishErr
 	}
 
-	timeout := cfg.timeout
-	if !cfg.timeoutSet {
-		timeout = DefaultTimeout
-	}
-
 	client := &http.Client{
-		CheckRedirect: CheckQueryRedirect,
+		CheckRedirect: cfg.checkRedirect,
 		Transport:     stack,
-		Timeout:       timeout,
+		Timeout:       cfg.timeout,
 		Jar:           cfg.jar,
 	}
 	return client, nil
+}
+
+// applyDefaults adds what the build sets for the layers unless the caller did:
+// each default goes before the caller's options, which therefore replace it.
+func (cfg *clientConfig) applyDefaults() error {
+	if !cfg.timeoutSet {
+		cfg.timeout = DefaultTimeout
+	}
+	// The base's response header timeout and NewStandard's attempt timeout suit
+	// the default. A caller that allows a request longer has said how long an
+	// answer may take.
+	longer := cfg.timeout > DefaultTimeout
+	if longer {
+		cfg.baseOpts = slices.Insert(cfg.baseOpts, 0, transport.WithResponseHeaderTimeout(cfg.timeout))
+	}
+	if cfg.standardAttempt > 0 && !longer {
+		cfg.retryOpts = slices.Insert(cfg.retryOpts, 0, retry.WithAttemptTimeout(cfg.standardAttempt))
+	}
+	// Each hedge runs a retry sequence of its own, so the two multiply.
+	if cfg.useRetry && cfg.useHedging && !cfg.budgetSet {
+		budget, err := retry.NewBudget(defaultBudgetRatio, defaultBudgetPerSecond)
+		if err != nil {
+			return err
+		}
+		cfg.budget = budget
+	}
+	return nil
 }
 
 func (cfg *clientConfig) baseTransport() (http.RoundTripper, error) {
@@ -328,12 +385,29 @@ func WithRetry(opts ...retry.Option) Option {
 	return option
 }
 
+// WithoutRetry sends each request once, with no attempt timeout: it drops
+// every WithRetry before it, and [NewStandard]'s retry. A later WithRetry
+// starts again from [retry.New]'s defaults.
+func WithoutRetry() Option {
+	option := func(cfg *clientConfig) {
+		cfg.useRetry = false
+		cfg.retryOpts = nil
+		cfg.standardAttempt = 0
+	}
+	return option
+}
+
 // WithBudget makes the client's retries and hedges spend from one budget,
 // so together they add at most the budget's ratio to what the caller sends
-// each origin. It needs WithRetry or WithHedging. A nil budget is none.
+// each origin. It needs WithRetry or WithHedging.
+//
+// A client with both has a budget by default, since each hedge runs a retry
+// sequence of its own: one retry or hedge for every five requests to an
+// origin, and ten a second whatever the traffic. A nil budget is none.
 func WithBudget(budget *retry.Budget) Option {
 	option := func(cfg *clientConfig) {
 		cfg.budget = budget
+		cfg.budgetSet = true
 	}
 	return option
 }
@@ -389,7 +463,8 @@ func WithCircuitBreaker(opts ...breaker.Option) Option {
 	return option
 }
 
-// WithHedging enables request hedging.
+// WithHedging enables request hedging. With WithRetry as well, the client has
+// a default budget for both; see [WithBudget].
 func WithHedging(delay time.Duration, opts ...retry.HedgingOption) Option {
 	option := func(cfg *clientConfig) {
 		cfg.useHedging = true
@@ -430,10 +505,30 @@ const DefaultTimeout = 30 * time.Second
 // WithTimeout sets the overall client timeout (applied to the whole
 // request including body read). Pass 0 to disable; default is
 // [DefaultTimeout].
+//
+// A timeout longer than the default also lets a server take that long to
+// answer: the base transport's response header timeout becomes d, and
+// [NewStandard] sets no attempt timeout, unless the caller sets
+// [transport.WithResponseHeaderTimeout] or [retry.WithAttemptTimeout]. A
+// shorter one, and 0, leave both as they are.
 func WithTimeout(d time.Duration) Option {
 	option := func(cfg *clientConfig) {
 		cfg.timeout = d
 		cfg.timeoutSet = true
+	}
+	return option
+}
+
+// WithCheckRedirect sets the client's redirect policy, http.Client's
+// CheckRedirect, in place of [CheckQueryRedirect]. A function that returns
+// [http.ErrUseLastResponse] follows no redirect and returns the 3xx response.
+//
+// CheckQueryRedirect stops after ten redirects, sends a QUERY and its body on
+// only within one origin, and follows a 303 with GET. A policy that follows
+// redirects gives those up unless it calls CheckQueryRedirect for them.
+func WithCheckRedirect(check func(req *http.Request, via []*http.Request) error) Option {
+	option := func(cfg *clientConfig) {
+		cfg.checkRedirect = check
 	}
 	return option
 }
@@ -492,9 +587,10 @@ func unwrapTransport(t http.RoundTripper) http.RoundTripper {
 //     retried
 //
 // An endpoint that needs longer to answer, or a body that takes longer to
-// upload, needs WithRetry([retry.WithAttemptTimeout](d)) as well as a longer
-// WithTimeout, which does not lengthen the attempts. An attempt timeout of 0
-// leaves them to the base transport's timeouts.
+// upload, needs a longer WithTimeout. It also lifts the 9s bound, and with it
+// the retry of a server that never answers: add
+// WithRetry([retry.WithAttemptTimeout](d)) to give each attempt a share again.
+// [WithoutRetry] sends each request once.
 //
 // No HTTP cache is wired by default. Callers that want one opt in with
 // WithCache, which partitions stored responses by the request headers that hold
@@ -516,14 +612,23 @@ func NewStandard(opts ...Option) (*http.Client, error) {
 	defaults := []Option{
 		WithBaseTransport(transport.WithHTTP2()),
 		WithCompression(),
-		WithRetry(retry.WithMaxAttempts(3), retry.WithAttemptTimeout(9*time.Second)),
-		WithTimeout(30 * time.Second),
+		WithRetry(retry.WithMaxAttempts(3)),
+		withStandardAttempt(9 * time.Second),
 	}
 	all := make([]Option, 0, len(defaults)+len(opts))
 	all = append(all, defaults...)
 	all = append(all, opts...)
 	standard, err := NewClient(all...)
 	return standard, err
+}
+
+// withStandardAttempt bounds each attempt by d unless the caller sets an
+// attempt timeout or a longer client timeout.
+func withStandardAttempt(d time.Duration) Option {
+	option := func(cfg *clientConfig) {
+		cfg.standardAttempt = d
+	}
+	return option
 }
 
 // MustNewStandard is [NewStandard] for statically known options: it panics

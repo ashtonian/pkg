@@ -99,12 +99,17 @@ includes connection setup, redirects, attempts and response-body reads.
 
 The optional `NewClient` and `NewStandard` builders default to a 30-second
 overall timeout. `transport.New` separately bounds dialing, TLS
-handshakes and response headers, and `WithRetry(retry.WithAttemptTimeout(d))` bounds
-[each attempt](resilience.md#attempt-timeouts). `WithTimeout(0)` disables the
-builder's client-wide timeout, not those bounds. A long poll may also need
-`WithBaseTransport(transport.WithResponseHeaderTimeout(...))` and, with `NewStandard`,
-`WithRetry(retry.WithAttemptTimeout(0))`: `NewStandard` bounds each attempt to 9
-seconds, uploads and requests that are sent once included. When wrapping your own
+handshakes and response headers (30 seconds), and `WithRetry(retry.WithAttemptTimeout(d))`
+bounds [each attempt](resilience.md#attempt-timeouts): 9 seconds in `NewStandard`,
+uploads and requests that are sent once included.
+
+For an endpoint that takes longer, raise `WithTimeout`. A timeout over 30 seconds
+is also how long the server may take to answer: the header timeout becomes as
+long, and `NewStandard` bounds no attempt, unless you set either yourself.
+`WithTimeout(0)` disables the client-wide timeout and neither of those bounds, so
+a stalled server still fails. A long poll without a client timeout also needs
+`WithBaseTransport(transport.WithResponseHeaderTimeout(d))` and, with `NewStandard`,
+`WithRetry(retry.WithAttemptTimeout(0))` or `WithoutRetry()`. When wrapping your own
 base transport, its connection settings remain in effect.
 
 ## HTTP QUERY
@@ -133,7 +138,8 @@ An absent field returns `nil, nil`. Any malformed item returns
 
 ### QUERY redirects
 
-Builders install `CheckQueryRedirect`. For QUERY, typed helpers use it
+Builders install `CheckQueryRedirect` unless `WithCheckRedirect` sets another
+policy, which can call it for the redirects it follows. For QUERY, typed helpers use it
 unless the client supplies a policy. Transport wrappers leave redirects
 to the client. On a client you build yourself, set
 `client.CheckRedirect = httpx.CheckQueryRedirect` before first use. Without a

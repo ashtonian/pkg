@@ -54,17 +54,20 @@ panics instead of returning the error and is meant only for literal options.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `WithTimeout(d)` | `time.Duration` | `DefaultTimeout` (30 s) | `http.Client.Timeout`; 0 disables it for long-poll / SSE |
+| `WithTimeout(d)` | `time.Duration` | `DefaultTimeout` (30 s) | `http.Client.Timeout`; 0 disables it for long-poll / SSE. Over 30 s it also sets the [response header timeout](requests.md#timeouts-and-cancellation) and lifts `NewStandard`'s attempt timeout, unless they are set |
 | `WithBaseTransport(opts...)` | `...transport.Option` | `transport.New()` defaults | Tunes the base `*http.Transport`; repeated calls apply options in order |
 | `WithTransport(rt)` | `http.RoundTripper` | none | Replaces the base transport; other base settings do not apply and combining with a base egress policy is rejected |
 | `WithJar(jar)` | `http.CookieJar` | nil | Cookie jar of the client |
+| `WithCheckRedirect(check)` | `func(*http.Request, []*http.Request) error` | `CheckQueryRedirect` | `http.Client.CheckRedirect`; one that returns `http.ErrUseLastResponse` follows no redirect. Nil is rejected |
+| `WithLayer(position, wrap)` | `Position`, `func(http.RoundTripper) (http.RoundTripper, error)` | none | Puts a transport of yours at a [position in the stack](composition.md#a-layer-of-your-own); repeat for more, the first at a position innermost |
 | `WithLifecycle(l)` | `*Lifecycle` | none | Registers the caches and base transport the builder constructs with `l`; `l.Close()` releases them. Nil or closed is rejected |
 | `WithCompression(opts...)` | `...compress.Option` | off (`NewStandard`: on) | Adds response compression negotiation and decoding |
 | `WithCache(store, opts...)` | `cache.Store`, `...cache.Option` | off | Adds `cache.Transport`; a nil store uses `cache.NewMemory()` |
 | `WithCircuitBreaker(opts...)` | `...breaker.Option` | off | Adds `breaker.Transport` |
 | `WithRetry(opts...)` | `...retry.Option` | off (`NewStandard`: 3 attempts, 9 s each) | Adds `retry.Transport` |
+| `WithoutRetry()` | — | — | Drops every `WithRetry` before it, and `NewStandard`'s: one attempt, with no attempt timeout |
 | `WithHedging(delay, opts...)` | `time.Duration`, `...retry.HedgingOption` | off | Adds `retry.HedgingTransport`; `delay > 0` |
-| `WithBudget(budget)` | `*retry.Budget` | none | Makes retries and hedges spend from one [retry budget](#retry-budget); needs `WithRetry` or `WithHedging` |
+| `WithBudget(budget)` | `*retry.Budget` | none; with both `WithRetry` and `WithHedging`, `retry.NewBudget(0.2, 10)` | Makes retries and hedges spend from one [retry budget](#retry-budget); needs `WithRetry` or `WithHedging`. Nil removes the default |
 | `WithConcurrencyLimit(n, opts...)` | `int`, `...limit.ConcurrencyOption` | off | Adds `limit.ConcurrencyTransport`; `n >= 1` in-flight requests |
 | `WithRateLimit(rps, burst, opts...)` | `float64`, `int`, `...limit.RateOption` | off | Adds `limit.RateTransport`; `rps > 0`, `burst >= 1` per origin |
 | `WithAuth(originURL, provider)` | `string`, `auth.Provider` | none | Binds credentials to one origin; repeat for more origins |
@@ -92,7 +95,7 @@ leave the first call out or set each option again.
 | `transport.WithMaxConnsPerHost(n)` | `int` | 0 (unlimited) | Total connections per host |
 | `transport.WithIdleConnTimeout(d)` | `time.Duration` | 90 s | How long an idle connection stays open |
 | `transport.WithTLSHandshakeTimeout(d)` | `time.Duration` | 10 s | TLS handshake deadline |
-| `transport.WithResponseHeaderTimeout(d)` | `time.Duration` | 30 s | Wait for response headers after the request is written |
+| `transport.WithResponseHeaderTimeout(d)` | `time.Duration` | 30 s, or a longer `WithTimeout` | Wait for response headers after the request is written |
 | `transport.WithExpectContinueTimeout(d)` | `time.Duration` | 1 s | Wait for `100 Continue` |
 | `transport.WithDialer(d)` | `*net.Dialer` | 30 s dial timeout, 30 s keep-alive | Connection dialer; nil is rejected |
 | `transport.WithEgressPolicy(policy)` | `*transport.EgressPolicy` | off | Checks every resolved address before connecting and disables all proxies; nil is rejected |
@@ -154,7 +157,7 @@ the [HTTP policy](caching.md#supported-http-policy),
 | `retry.WithMaxAttempts(n)` | `int` | 3 | Attempts including the first |
 | `retry.WithBackoff(initial, max, mult)` | `time.Duration`, `time.Duration`, `float64` | 100 ms, 10 s, 2.0 | Exponential backoff. A server's `Retry-After` is a floor under it; one above `max` is not retried |
 | `retry.WithJitter(j)` | `float64` | 0.1 | Fractional variation above/below exponential backoff, within [0, 1], capped by max wait; only added on top of a `Retry-After` that sets the wait, where the cap does not apply |
-| `retry.WithAttemptTimeout(d)` | `time.Duration` | 0 (no bound but the base transport's); `NewStandard`: 9 s | Most time an attempt may take to return response headers, the request body's upload and waits in the layers inside the retry included; the response body is not bounded. Applies to requests sent only once too. [Attempt timeouts](resilience.md#attempt-timeouts) |
+| `retry.WithAttemptTimeout(d)` | `time.Duration` | 0 (no bound but the base transport's); `NewStandard`: 9 s, or 0 with a `WithTimeout` over 30 s | Most time an attempt may take to return response headers, the request body's upload and waits in the layers inside the retry included; the response body is not bounded. Applies to requests sent only once too. [Attempt timeouts](resilience.md#attempt-timeouts) |
 | `retry.WithRetryOn(codes...)` | `...int` | 429, 502, 503, 504 | Statuses that retry, replacing the default set; transient network errors still retry. An alternative to `retry.WithRetryIf`: the last of the two applies |
 | `retry.WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and timeouts (dial, TLS handshake, response header, attempt) | Full retry predicate. An alternative to `retry.WithRetryOn`: the last of the two applies |
 | `retry.WithNonIdempotent()` | — | off | Also replay POST / PATCH without `Idempotency-Key` |
@@ -331,7 +334,7 @@ recovers; that is separate from retrying the current call.
 
 ### Constructors
 
-- `NewClient(opts...) (*http.Client, error)` — the fixed decorator stack
+- `NewClient(opts...) (*http.Client, error)` — the fixed decorator stack, with a caller's transports at the `Position`s `WithLayer` names
 - `NewStandard(opts...) (*http.Client, error)` / `MustNewStandard(opts...)` — defaults plus overrides
 - `WithLifecycle(l)` — registers what `NewClient` or `NewStandard` constructs with a `Lifecycle`; `(*Lifecycle).Close() error` releases it (see [lifecycle](composition.md#optional-builders-and-lifecycle))
 - `transport.New(opts...) (*http.Transport, error)`
