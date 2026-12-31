@@ -36,7 +36,7 @@ client, err := httpx.NewClient(
 
 With `Debug` enabled the response entry also has the response's `headers`.
 The messages are fixed strings. At a logger's `Warn` level a healthy client
-writes nothing. The logging layer is outermost in `NewClient`, so there is one
+writes nothing, and a round trip that would write nothing builds no snapshot. The logging layer is outermost in `NewClient`, so there is one
 response entry per call whatever the retries beneath it did. A nil logger logs
 nothing; the hook never falls back to `slog.Default()`.
 

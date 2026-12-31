@@ -9,6 +9,7 @@
 package logging
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -173,19 +174,49 @@ func WithLoggedQueryParams(names ...string) Option {
 
 // RoundTrip implements http.RoundTripper.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	snap := t.requestSnapshot(req)
-	t.hook.LogRequest(snap)
+	ctx := req.Context()
+	var snap *http.Request
+	if t.recordsRequest(ctx) {
+		snap = t.requestSnapshot(req)
+		t.hook.LogRequest(snap)
+	}
 
 	start := time.Now()
 	resp, err := t.base.RoundTrip(req)
 	duration := time.Since(start)
 
+	if !t.recordsResponse(ctx, resp, err) {
+		return resp, err
+	}
+	if snap == nil {
+		snap = t.requestSnapshot(req)
+	}
 	if err != nil {
 		t.hook.LogResponse(snap, t.responseSnapshot(resp, snap), duration, t.redactError(err, req.URL))
 		return resp, err
 	}
 	t.hook.LogResponse(snap, t.responseSnapshot(resp, snap), duration, nil)
 	return resp, nil
+}
+
+// recordsRequest reports whether the hook may record a request.
+func (t *Transport) recordsRequest(ctx context.Context) bool {
+	selective, ok := t.hook.(selectiveHook)
+	if !ok {
+		return true
+	}
+	records := selective.recordsRequest(ctx)
+	return records
+}
+
+// recordsResponse reports whether the hook may record this outcome.
+func (t *Transport) recordsResponse(ctx context.Context, resp *http.Response, err error) bool {
+	selective, ok := t.hook.(selectiveHook)
+	if !ok {
+		return true
+	}
+	records := selective.recordsResponse(ctx, resp, err)
+	return records
 }
 
 func (t *Transport) requestSnapshot(req *http.Request) *http.Request {
@@ -510,8 +541,20 @@ type Hook interface {
 	LogResponse(req *http.Request, resp *http.Response, duration time.Duration, err error)
 }
 
+// selectiveHook is a Hook that knows, before a snapshot is built, that it would
+// drop the record. It is asked about the live response, so it reads only what
+// decides that and keeps nothing.
+type selectiveHook interface {
+	recordsRequest(ctx context.Context) bool
+	recordsResponse(ctx context.Context, resp *http.Response, err error) bool
+}
+
 // noopHook is internal - pass nil to transports instead.
 type noopHook struct{}
+
+func (noopHook) recordsRequest(context.Context) bool { return false }
+
+func (noopHook) recordsResponse(context.Context, *http.Response, error) bool { return false }
 
 func (noopHook) LogRequest(*http.Request) {}
 
