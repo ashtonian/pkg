@@ -16,9 +16,12 @@ type plan struct {
 	// direct is set when the CBOR library selects the fields and methods
 	// encoding/json would. Other types go through their JSON document.
 	direct bool
-	times  bool
-	enc    wire.EncMode
-	dec    wire.DecMode
+	// viaDocument is set when a direct type is still read through its JSON
+	// document.
+	viaDocument bool
+	times       bool
+	enc         wire.EncMode
+	dec         wire.DecMode
 }
 
 func (c *Codec) planFor(t reflect.Type) (*plan, error) {
@@ -28,7 +31,7 @@ func (c *Codec) planFor(t reflect.Type) (*plan, error) {
 	}
 	in := inspection{seen: map[reflect.Type]bool{}}
 	in.visit(t)
-	p := &plan{times: in.times}
+	p := &plan{times: in.times, viaDocument: in.textUUID}
 	// The library's binary option covers every type at once: with it on, a
 	// type that has a text form as well would lose it.
 	p.direct = !in.differs && (in.uuid == nil || !in.binary)
@@ -49,6 +52,10 @@ type inspection struct {
 	times   bool
 	binary  bool         // a type other than a UUID has MarshalBinary
 	uuid    reflect.Type // the UUID type that has MarshalBinary
+	// textUUID is set for a UUID type with text methods only, such as the
+	// standard library's. The library would copy a byte string of any length
+	// into it.
+	textUUID bool
 }
 
 func (in *inspection) visit(t reflect.Type) {
@@ -96,6 +103,7 @@ func (in *inspection) visit(t reflect.Type) {
 		in.binary = true
 	}
 	if hasText {
+		in.textUUID = in.textUUID || isUUID(t)
 		return
 	}
 	in.visitKind(t)

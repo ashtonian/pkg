@@ -128,7 +128,7 @@ func (c *Codec) Decode(data []byte, v any) error {
 	if err != nil {
 		return err
 	}
-	if !p.direct {
+	if !p.direct || p.viaDocument {
 		err = c.decodeDocument(data, v)
 		return err
 	}
