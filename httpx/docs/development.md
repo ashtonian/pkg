@@ -127,6 +127,7 @@ package under it, and each optional dependency is a module of its own.
 | `auth/format.go` | How the providers and the token source print: without their credential |
 | `auth/token.go` | `auth.RefreshingTokenSource` and `auth.TokenTransport`: shared refresh, origin-bound tokens and one replay after a 401 |
 | `breaker/breaker.go` | `breaker.Transport`, `breaker.State`, a gobreaker breaker per origin |
+| `breaker/window.go` | The outcomes a failure ratio is judged on, by when each request completed |
 | `limit/concurrency.go` | `limit.ConcurrencyTransport` |
 | `limit/rate.go` | `limit.RateTransport`, a token bucket per origin |
 | `logging/logging.go` | `logging.Transport`, redaction, `logging.StructuredHook`, `logging.Entry` |

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -295,6 +296,93 @@ func TestCircuitSuccessResetsConsecutiveFailures(t *testing.T) {
 	if s != StateClosed {
 		t.Fatalf("failures are consecutive, state %s", s)
 	}
+}
+
+// outcomesOf sends one request to origin A for each letter of script: "f" fails,
+// "s" succeeds, and "." lets a second pass instead.
+func outcomesOf(t *testing.T, ct *Transport, script string) {
+	t.Helper()
+	for _, outcome := range script {
+		switch outcome {
+		case 'f':
+			_ = httpxtest.Send(t, ct, httpxtest.OriginA+"/fail")
+		case 's':
+			_ = httpxtest.Send(t, ct, httpxtest.OriginA+"/ok")
+		case '.':
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func TestCircuitOpensOnAFailureRatio(t *testing.T) {
+	half := WithFailureRatio(0.5, 10)
+	tests := []struct {
+		name   string
+		opts   []Option
+		script string
+		want   State
+	}{
+		{"every other request, without a ratio", nil, "sfsfsfsfsfsf", StateClosed},
+		{"every other request", []Option{half}, "sfsfsfsfsf", StateOpen},
+		{"too few requests", []Option{half}, "sfsfsfsff", StateClosed},
+		{"below the ratio", []Option{half}, "ssfssfssfssfssf", StateClosed},
+		{"exactly 7 of 100", []Option{WithFailureRatio(0.07, 100)}, strings.Repeat("s", 87) + "fsfsfsfsfsfsf", StateOpen},
+		{"failures left the window", []Option{half}, "sfsfsfsf...........sf", StateClosed},
+		{"failures within the window", []Option{half}, "sfsfsfsf........sf", StateOpen},
+		{"a longer window", []Option{half, WithFailureWindow(time.Minute)}, "sfsfsfsf...........sf", StateOpen},
+		{"a long silence", []Option{half}, "sfsfsfsf" + strings.Repeat(".", 1000) + "sf", StateClosed},
+		{"consecutive failures still open it", []Option{half}, "fffff", StateOpen},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := httpxtest.NewPathUpstream()
+				p.Respond("/fail", http.StatusInternalServerError)
+				ct := httpxtest.Must(New(p, tt.opts...))
+				outcomesOf(t, ct, tt.script)
+				s := ct.State(httpxtest.Must(origin.Parse(httpxtest.OriginA)))
+				if s != tt.want {
+					t.Errorf("after %q the circuit is %s, want %s", tt.script, s, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// A failure counts when it completes, so one that took longer than the window
+// does, and one admitted before the circuit last changed state does not.
+func TestCircuitRatioCountsAtCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := httpxtest.NewPathUpstream()
+		p.Respond("/fail", http.StatusInternalServerError)
+		p.Respond("/slow", http.StatusInternalServerError)
+		ct := httpxtest.Must(New(p, WithFailureRatio(0.5, 4), WithFailureThreshold(100), WithSuccessThreshold(1), WithOpenTimeout(time.Second)))
+		a := httpxtest.Must(origin.Parse(httpxtest.OriginA))
+
+		release := p.Gate("/slow")
+		slow := httpxtest.SendAsync(t.Context(), ct, httpxtest.OriginA+"/slow")
+		late := httpxtest.SendAsync(t.Context(), ct, httpxtest.OriginA+"/slow")
+		outcomesOf(t, ct, strings.Repeat(".", 60)+"ssf")
+		s := ct.State(a)
+		if s != StateClosed {
+			t.Fatalf("three requests are below the minimum, state %s", s)
+		}
+		release()
+		_, _ = <-slow, <-late
+		s = ct.State(a)
+		if s != StateOpen {
+			t.Fatalf("a failure that took a minute counts, state %s", s)
+		}
+
+		// Closed again by a probe, it has counted nothing: neither what opened
+		// it nor a request from before.
+		outcomesOf(t, ct, "..s")
+		outcomesOf(t, ct, "sff")
+		s = ct.State(a)
+		if s != StateClosed {
+			t.Errorf("the count starts again with the closed circuit, state %s", s)
+		}
+	})
 }
 
 func TestCircuitHalfOpenAdmitsSuccessThresholdProbes(t *testing.T) {

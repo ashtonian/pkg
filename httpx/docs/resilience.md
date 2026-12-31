@@ -170,9 +170,9 @@ off for a tool that makes a handful of requests.
 A budget and a [circuit breaker](#circuit-breakers) protect differently. The
 breaker opens after consecutive failures and then stops every request to the
 origin. A budget never stops a request; it caps the extra ones. An origin
-that fails one request in three never fails five in a row, so the breaker
-stays closed while every third request is retried twice. The budget is what
-bounds that.
+that fails one request in three rarely fails five in a row, so without a
+[failure ratio](#circuit-breakers) the breaker stays closed while every third
+request is retried. The budget is what bounds that.
 
 ## Failure handling and failover
 
@@ -257,6 +257,19 @@ another request through the same transport.
 
 At `WithMaxBreakers(n)` pending events, new requests across all origins wait
 for the queue to drain below `n` or their context to end. Requests already
+Consecutive failures do not find an origin that fails every other request. Add a
+failure ratio to open on the share that fails, over the last ten seconds
+(`breaker.WithFailureWindow`) and once enough requests have completed to judge:
+
+```go
+transport, err := breaker.New(http.DefaultTransport, breaker.WithFailureRatio(0.5, 10))
+```
+
+The ratio is judged at each failure and adds to the consecutive rule; raise
+`breaker.WithFailureThreshold` to open on the ratio alone. A request counts when it
+completes, so a timeout longer than the window counts too. The count starts again
+whenever the circuit changes state.
+
 admitted can finish. Their outcomes, timeouts observed by `State` and
 `Reset` can add events for the retained breakers while admission is paused.
 The queue therefore scales with the origin cap. If requests stall, check

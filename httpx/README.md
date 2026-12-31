@@ -167,7 +167,7 @@ defaults are:
 | Retry backoff | 100 ms to 10 s, ×2, jitter 0.1 |
 | Attempt timeout | none; `NewStandard`: 9 s, none with a `WithTimeout` over 30 s |
 | Replayable body | 1 MiB (`retry.DefaultMaxReplayBytes`) |
-| Breaker opens after | 5 consecutive failures |
+| Breaker opens after | 5 consecutive failures; a failure ratio is off |
 | Breaker stays open | 30 s |
 | Breaker closes after | 2 successful probes |
 | Hedged attempts | 2 per call |
