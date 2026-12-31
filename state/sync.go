@@ -8,13 +8,13 @@ import (
 	"runtime"
 )
 
-// SyncRoot syncs root's directory, making its entry changes durable. It checks
-// ctx before it starts and not again, and does not close root. On Windows,
-// which syncs only a directory opened for writing, its error matches
-// [errors.ErrUnsupported], as every write's does.
-func SyncRoot(ctx context.Context, root *os.Root) error {
-	if root == nil {
-		err := errors.New("directory sync requires a root handle")
+// Sync syncs the directory, making its entry changes durable. It checks ctx
+// before it starts and not again. On Windows, which syncs only a directory
+// opened for writing, its error matches [errors.ErrUnsupported], as every
+// write's does.
+func (d *Dir) Sync(ctx context.Context) error {
+	if d.root == nil {
+		err := errNotOpen()
 		return err
 	}
 	err := writePlatform()
@@ -25,7 +25,7 @@ func SyncRoot(ctx context.Context, root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	err = syncDirectory(root)
+	err = syncDirectory(d.root)
 	return err
 }
 

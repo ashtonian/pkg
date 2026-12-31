@@ -13,17 +13,19 @@ two runs both think they went first.
   `fs.ErrExist`.
 - **Bounded:** every read and write has a byte limit, and a read refuses FIFOs
   and devices without blocking.
-- **Directory handles:** the `...At` functions work through an `os.Root`, so
-  renaming or replacing the directory's path cannot redirect them.
+- **One directory:** a `Dir` works through an `os.Root`, so renaming or
+  replacing the directory's path cannot redirect it.
+- **Honest failures:** an error says whether the document is in place all the
+  same, and `Sweep` removes what a killed write left.
 - **Lock file:** one holder at a time across processes on a host.
 - **Content digest:** a SHA-256 of a JSON document that ignores key order and
   whitespace.
 
 Requires Go 1.27 or later, on Linux or macOS, the platforms its writes and
 lock are tested on. On Windows, which syncs only a directory opened for
-writing, every write and `SyncRoot` return an error matching
+writing, every write and `Dir.Sync` return an error matching
 `errors.ErrUnsupported` before they create anything; outside Linux and macOS,
-so do `LockFile` and `LockFileWait`. Reads, digests and validation make no platform-specific
+so do `Dir.Lock` and `Dir.LockWait`. Reads, digests and validation make no platform-specific
 call. The module is pre-1.0: a minor version may change its API.
 
 ## Install
@@ -41,7 +43,6 @@ import (
     "context"
     "fmt"
     "os"
-    "path/filepath"
 
     "github.com/ashtonian/pkg/state"
 )
@@ -50,12 +51,15 @@ func main() {
     directory, err := os.MkdirTemp("", "state-example-")
     if err != nil { panic(err) }
     defer os.RemoveAll(directory)
-    file := filepath.Join(directory, "receipt.json")
+    dir, err := state.OpenDir(directory)
+    if err != nil { panic(err) }
+    defer dir.Close()
     ctx := context.Background()
-    err = state.CreateJSON(ctx, file, 1024, map[string]string{"phase": "prepared"})
+
+    err = dir.CreateJSON(ctx, "receipt.json", map[string]string{"phase": "prepared"})
     if err != nil { panic(err) }
     var receipt map[string]string
-    err = state.ReadJSONStrict(ctx, file, 1024, &receipt)
+    err = dir.ReadJSONStrict(ctx, "receipt.json", &receipt)
     if err != nil { panic(err) }
     fmt.Println(receipt["phase"])
 }
@@ -67,60 +71,64 @@ prepared
 
 ## Usage
 
-### Choose a function
+### Open a directory
 
-Every operation takes a path, or an `os.Root` and a leaf name, and a byte bound,
-`maxBytes`:
+`OpenDir` opens a directory by path, creating it and its missing parents with
+mode 0700. `NewDir` takes an `os.Root` you already have, which stays yours to
+close; use it to read a directory without creating a missing one, for a nested
+directory from `root.OpenRoot`, and to give files in one directory different
+bounds.
 
-| Operation | By path | In an `os.Root` |
-|---|---|---|
-| Read bytes | `ReadFile` | `ReadFileAt` |
-| Read JSON | `ReadJSON` | `ReadJSONAt` |
-| Read JSON, refusing unknown fields and trailing data | `ReadJSONStrict` | `ReadJSONStrictAt` |
-| Replace with JSON | `WriteJSON` | `WriteJSONAt` |
-| Replace with bytes | `WriteBytes` | `WriteBytesAt` |
-| Create once from JSON | `CreateJSON` | `CreateJSONAt` |
-| Create once from bytes | `CreateBytes` | `CreateBytesAt` |
+| Operation | Method |
+|---|---|
+| Read bytes | `ReadBytes` |
+| Read JSON | `ReadJSON` |
+| Read JSON, refusing unknown fields and trailing data | `ReadJSONStrict` |
+| Replace with JSON, or bytes | `WriteJSON`, `WriteBytes` |
+| Create once from JSON, or bytes | `CreateJSON`, `CreateBytes` |
+| Lock a file, or wait for the lock | `Lock`, `LockWait` |
+| Remove what killed writes left | `Sweep` |
+| Sync the directory | `Sync` |
 
-By path, a read follows symlinks, and a write creates missing parent directories
-with mode 0700 and replaces a symlink at the path instead of writing through it.
-In a root, a read refuses a symlink.
+Each takes a leaf name. None follows a symlink: a read refuses one, and a write
+replaces it instead of writing through it. To read a file through symlinks, as a
+secret another program manages often is, use the function `ReadFile`, which
+takes a path and a bound.
 
-### Write through a directory handle
+### Replace and read
 
-Open the directory once as an `os.Root` and pass leaf names. A write replaces
-the document atomically; a strict read refuses unknown fields and symlinks.
+A write replaces the document atomically; a strict read refuses unknown fields.
 
 ```go
 ctx := context.Background()
-err = state.WriteJSONAt(ctx, root, "receipt.json", 1<<20, receipt{Phase: "prepared"})
+err = dir.WriteJSON(ctx, "receipt.json", receipt{Phase: "prepared"})
 if err != nil {
 	panic(err)
 }
-err = state.WriteJSONAt(ctx, root, "receipt.json", 1<<20, receipt{Phase: "applied"})
+err = dir.WriteJSON(ctx, "receipt.json", receipt{Phase: "applied"})
 if err != nil {
 	panic(err)
 }
 var got receipt
-err = state.ReadJSONStrictAt(ctx, root, "receipt.json", 1<<20, &got)
+err = dir.ReadJSONStrict(ctx, "receipt.json", &got)
 if err != nil {
 	panic(err)
 }
 ```
 
-Open nested directories with `root.OpenRoot`.
-
 ### Create once
 
-`Create...` publishes the document only if no entry has its name, symlinks
-included, so exactly one of several racing processes succeeds:
+`CreateJSON` and `CreateBytes` publish the document only if no entry has its
+name, symlinks included, so exactly one of several racing processes succeeds:
 
 ```go
 for _, phase := range []string{"first", "second"} {
-	err = state.CreateJSONAt(ctx, root, "run.json", 1<<20, receipt{Phase: phase})
+	err = dir.CreateJSON(ctx, "run.json", receipt{Phase: phase})
 	switch {
 	case errors.Is(err, fs.ErrExist):
 		fmt.Println(phase, "found an existing run")
+	case errors.Is(err, state.ErrPublished):
+		fmt.Println(phase, "created the run:", err)
 	case err != nil:
 		panic(err)
 	default:
@@ -129,20 +137,34 @@ for _, phase := range []string{"first", "second"} {
 }
 ```
 
+### Sweep at start
+
+A process killed while it writes leaves its temporary file. Remove them when the
+program starts, with an age longer than any write takes:
+
+```go
+removed, err := dir.Sweep(context.Background(), time.Hour)
+if err != nil {
+	panic(err)
+}
+```
+
+A write still running when its file is swept fails, with nothing published.
+
 ### Hold a lock
 
-`LockFile` takes a non-blocking exclusive lock on a file under the root.
+`Lock` takes a non-blocking exclusive lock on a file in the directory.
 Another holder makes it fail with `ErrLocked`:
 
 ```go
 ctx := context.Background()
-lock, err := state.LockFile(ctx, root, "controller.lock")
+lock, err := dir.Lock(ctx, "controller.lock")
 if err != nil {
 	panic(err)
 }
 defer func() { _ = lock.Close() }()
 
-_, err = state.LockFile(ctx, root, "controller.lock")
+_, err = dir.Lock(ctx, "controller.lock")
 fmt.Println(errors.Is(err, state.ErrLocked))
 ```
 
@@ -151,18 +173,18 @@ dropped without `Close` stays held, and commands the process starts do not
 inherit it. The lock file is created with mode 0600 and left in place, and a
 symlink in its place is refused.
 
-`LockFileWait` waits while another holder has the lock, until its context ends:
+`LockWait` waits while another holder has the lock, until its context ends:
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 defer cancel()
-_, err = state.LockFileWait(ctx, root, "controller.lock")
+_, err = dir.LockWait(ctx, "controller.lock")
 fmt.Println(errors.Is(err, context.DeadlineExceeded))
 ```
 
 It tries at once, then after 10 ms, doubling up to 250 ms, with each wait drawn
 at random from the upper half of its step. A released lock goes to whoever tries
-first: waiters have no order. For another schedule, loop over `LockFile`.
+first: waiters have no order. For another schedule, loop over `Lock`.
 
 ### Digest a document
 
@@ -197,13 +219,14 @@ format.
 
 | The error matches | When |
 |---|---|
-| `fs.ErrExist` | A `Create...` function found an entry with the name |
+| `ErrPublished` | A write failed after its document was in place: the directory could not be synced, or the temporary file could not be removed. An error without it published nothing |
+| `fs.ErrExist` | `CreateJSON` or `CreateBytes` found an entry with the name |
 | `os.ErrNotExist` | A read found no file |
-| `ErrTooLarge` | A read found a file over `maxBytes`, or a write's document is over it; the write created nothing |
+| `ErrTooLarge` | A read found a file over the bound, or a write's document is over it; the write created nothing |
 | `ErrNotRegular` | A read or a lock found a directory, FIFO, device or socket, or a symlink where it follows none |
-| `ErrLocked` | `LockFile` found the lock held |
-| `errors.ErrUnsupported` | A write or `SyncRoot` on Windows, or `LockFile` or `LockFileWait` outside Linux and macOS; nothing was created |
-| `context.Canceled`, `context.DeadlineExceeded` | The context ended first: a write published nothing, a read returned nothing, and `LockFileWait` holds no lock |
+| `ErrLocked` | `Lock` found the lock held |
+| `errors.ErrUnsupported` | A write or `Sync` on Windows, or `Lock` or `LockWait` outside Linux and macOS; nothing was created |
+| `context.Canceled`, `context.DeadlineExceeded` | The context ended first: a write published nothing, a read returned nothing, and `LockWait` holds no lock |
 
 A size, file type or decode error names the file as you gave it. A name or a
 bound that is not accepted has its own message. A read that fails returns nothing
@@ -215,14 +238,14 @@ to use: discard `target`.
 
 ## Configuration
 
-The module has no configuration, environment variables or global state. Each
-call takes its own bounds:
+The module has no environment variables or global state.
 
-| Parameter | Accepted |
-|---|---|
-| `maxBytes` | 1 byte to 128 MiB, the most a read accepts or a write produces |
-| `name` (`...At` functions) | One leaf name: no separator, `.` or `..` |
-| `file` (path functions) | A path ending in a file name |
+| Setting | Default | Accepted |
+|---|---|---|
+| `WithMaxBytes` | `DefaultMaxBytes`, 1 MiB | 1 byte to 128 MiB, the most a `Dir`'s read accepts or its write produces |
+| `maxBytes` (`ReadFile`) | none | 1 byte to 128 MiB |
+| `name` (every method) | none | One leaf name: no separator, `.` or `..` |
+| `age` (`Sweep`) | none | Positive, and longer than any write takes |
 
 ## Operations
 
@@ -231,14 +254,14 @@ between steps, until a write has published its document or a read has the
 whole file; a JSON read checks once more before it decodes. A context that ends
 after that does not fail the call.
 
-- **An error after publication:** syncing the directory, or removing the
-  temporary file after an exclusive link, can fail after the document is in
-  place. Read the document before deciding what to do; a retried `Create...`
-  fails with `fs.ErrExist`. Never repeat an external side effect only because
-  its receipt write failed.
+- **`ErrPublished`:** the document is in place and readers see it. Until the
+  directory is synced, a power loss can still undo the write: call `Sync`, or
+  write the document again. A repeated create fails with `fs.ErrExist`. Never
+  repeat an external side effect because its receipt's write matched this error.
 - **Leftover `.state-*` files:** a process killed mid-write leaves its
-  mode-0600 temporary file, which v0.3.0 and earlier named `.ops-state-*`.
-  Remove both once no process is writing to the directory.
+  mode-0600 temporary file. `Sweep` removes those older than the age you give
+  it. It leaves the `.ops-state-*` files of v0.3.0 and earlier, which are safe
+  to remove by hand.
 - **`ErrLocked`:** another process holds the lock; find it with
   `lsof <dir>/<name>`.
 
@@ -249,11 +272,11 @@ directory.
 
 - Use private, trusted directories: the package is not a sandbox against a
   user who can rewrite them.
-- Rooted operations stay in the opened directory even if its path changes.
-  For a symlink named `link.json` pointing at `claim.json`, `ReadJSONStrictAt`
-  refuses the link, `CreateJSONAt` returns an error matching `os.ErrExist` and
-  `WriteJSONAt` replaces the link with a regular file. The target stays
-  unchanged. Path-based reads follow symlinks.
+- A `Dir` stays in the opened directory even if its path changes.
+  For a symlink named `link.json` pointing at `claim.json`, `ReadJSONStrict`
+  refuses the link, `CreateJSON` returns an error matching `os.ErrExist` and
+  `WriteJSON` replaces the link with a regular file. The target stays
+  unchanged. `ReadFile` follows symlinks.
 - A lock coordinates processes on one host's filesystem, not across hosts.
 - Contents are never logged.
 
@@ -274,15 +297,17 @@ of the development loop.
 
 | File | Responsibility |
 |---|---|
-| `files.go` | JSON and byte reads and writes, exclusive creation, atomic publication |
-| `input.go` | Bounded regular-file reads |
-| `sync.go` | `SyncRoot`, directory durability, and the platform writes refuse |
-| `lock.go` | `LockFile`, `LockFileWait`, `Lock` and `ErrLocked` |
-| `errors.go` | `ErrTooLarge`, `ErrNotRegular`, and the checks on bounds and leaf names |
+| `dir.go` | `Dir`, its constructors and options, and the check on names |
+| `files.go` | `Dir`'s JSON and byte reads and writes, exclusive creation, atomic publication |
+| `sweep.go` | `Dir.Sweep` and the names of temporary files |
+| `input.go` | `ReadFile`, and what every bounded read checks |
+| `sync.go` | `Dir.Sync`, directory durability, and the platform writes refuse |
+| `lock.go` | `Dir.Lock`, `Dir.LockWait`, `Lock` and `ErrLocked` |
+| `errors.go` | `ErrPublished`, `ErrTooLarge`, `ErrNotRegular`, and the check on bounds |
 | `platform_unix.go`, `platform_other.go` | What Linux and macOS give the package and other platforms do not: `flock(2)` and the non-blocking open flag |
 | `digest.go` | `JSONDigest` and `ValidSHA256` |
 | `example_test.go`, `example_unix_test.go` | The examples on pkg.go.dev and in this README |
-| `*_integration_test.go`, `digest_test.go`, `platform_windows_test.go` | Real files, modes, races, cancellation, locks and digests; on Windows, the refusals |
+| `*_integration_test.go`, `digest_test.go`, `platform_windows_test.go` | Real files, modes, races, cancellation, sweeps, locks and digests; on Windows, the refusals |
 
 ## License
 

@@ -15,23 +15,22 @@ import (
 )
 
 func TestDocumentReadRejectsSpecialFiles(t *testing.T) {
-	path := os.Getenv("STATE_SPECIAL_FILE_HELPER")
-	if path != "" {
-		var value any
-		err := ReadJSON(t.Context(), path, 1024, &value)
+	pipe := os.Getenv("STATE_SPECIAL_FILE_HELPER")
+	if pipe != "" {
+		_, err := ReadFile(t.Context(), pipe, 1024)
 		require.ErrorIs(t, err, ErrNotRegular)
 		return
 	}
-	path = filepath.Join(t.TempDir(), "input.pipe")
-	require.NoError(t, syscall.Mkfifo(path, 0o600))
-	info, err := os.Stat(path)
+	pipe = filepath.Join(t.TempDir(), "input.pipe")
+	require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+	info, err := os.Stat(pipe)
 	require.NoError(t, err)
 	require.NotZero(t, info.Mode()&os.ModeNamedPipe)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDocumentReadRejectsSpecialFiles$")
 	cmd.WaitDelay = time.Second
-	cmd.Env = append(os.Environ(), "STATE_SPECIAL_FILE_HELPER="+path)
+	cmd.Env = append(os.Environ(), "STATE_SPECIAL_FILE_HELPER="+pipe)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, ctx.Err(), "document open blocked before rejecting its source")
 	require.NoError(t, err, "%s", output)
@@ -60,22 +59,19 @@ func TestManagedFileReadKeepsBoundedRegularSource(t *testing.T) {
 // them all. Every context error must come without data, and the read that
 // reached the end of the file must return it.
 func TestAContextErrorMeansNothingWasRead(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	require.NoError(t, err)
-	defer func() { require.NoError(t, root.Close()) }()
+	dir := openDir(t)
 	content := []byte(`{"owner":"a"}`)
-	file := filepath.Join(root.Name(), "claim.json")
-	require.NoError(t, os.WriteFile(file, content, 0o600))
+	require.NoError(t, dir.WriteBytes(t.Context(), "claim.json", content))
 	tests := []struct {
 		name string
 		read func(ctx context.Context) ([]byte, error)
 	}{
 		{"ReadFile", func(ctx context.Context) ([]byte, error) {
-			data, err := ReadFile(ctx, file, 1024)
+			data, err := ReadFile(ctx, path(dir, "claim.json"), 1024)
 			return data, err
 		}},
-		{"ReadFileAt", func(ctx context.Context) ([]byte, error) {
-			data, err := ReadFileAt(ctx, root, "claim.json", 1024)
+		{"ReadBytes", func(ctx context.Context) ([]byte, error) {
+			data, err := dir.ReadBytes(ctx, "claim.json")
 			return data, err
 		}},
 	}
@@ -84,50 +80,58 @@ func TestAContextErrorMeansNothingWasRead(t *testing.T) {
 			const enough = 20
 			for check := 1; ; check++ {
 				require.Less(t, check, enough, "the read never outlasted its context checks")
-				ctx := &endsAtCheck{Context: t.Context(), check: check}
-				data, readErr := tt.read(ctx)
-				if readErr != nil {
-					require.ErrorIs(t, readErr, context.Canceled)
-					require.Nil(t, data, "the context ended at check %d", check)
-					continue
+				data, readErr := tt.read(&endsAtCheck{Context: t.Context(), check: check})
+				if readErr == nil {
+					require.Equal(t, content, data)
+					return
 				}
-				require.Equal(t, content, data)
-
-				// ReadJSON checks once more, between the read and the decode.
-				ctx = &endsAtCheck{Context: t.Context(), check: check}
-				target := map[string]string{"owner": "untouched"}
-				require.ErrorIs(t, ReadJSON(ctx, file, 1024, &target), context.Canceled)
-				require.Equal(t, map[string]string{"owner": "untouched"}, target)
-				return
+				require.ErrorIs(t, readErr, context.Canceled)
+				require.Nil(t, data, "the context ended at check %d", check)
 			}
 		})
+	}
+}
+
+// A JSON read checks its context once more than ReadBytes, between the read
+// and the decode, so every context error leaves the target alone.
+func TestAContextErrorMeansNothingWasDecoded(t *testing.T) {
+	dir := openDir(t)
+	require.NoError(t, dir.WriteBytes(t.Context(), "claim.json", []byte(`{"owner":"a"}`)))
+	reading := &endsAtCheck{Context: t.Context(), check: 1000}
+	_, err := dir.ReadBytes(reading, "claim.json")
+	require.NoError(t, err)
+	for name, read := range map[string]func(context.Context, string, any) error{
+		"ReadJSON":       dir.ReadJSON,
+		"ReadJSONStrict": dir.ReadJSONStrict,
+	} {
+		target := map[string]string{"owner": "untouched"}
+		readErr := read(&endsAtCheck{Context: t.Context(), check: reading.checks + 1}, "claim.json", &target)
+		require.ErrorIs(t, readErr, context.Canceled, name)
+		require.Equal(t, map[string]string{"owner": "untouched"}, target, name)
 	}
 }
 
 // A caller can raise the bound for a file over it and report anything else, and
 // can tell from the text which of several files a read refused.
 func TestReadErrorsTellTheirCausesApart(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	require.NoError(t, err)
-	defer func() { require.NoError(t, root.Close()) }()
-	big := filepath.Join(root.Name(), "big.json")
+	dir := openDir(t)
+	big, directory := path(dir, "big.json"), path(dir, "directory")
 	require.NoError(t, os.WriteFile(big, make([]byte, 100), 0o600))
-	directory := filepath.Join(root.Name(), "directory")
 	require.NoError(t, os.Mkdir(directory, 0o700))
 
 	_, tooLarge := ReadFile(t.Context(), big, 10)
-	_, tooLargeAt := ReadFileAt(t.Context(), root, "big.json", 10)
+	_, tooLargeIn := bounded(t, dir, 10).ReadBytes(t.Context(), "big.json")
 	_, notRegular := ReadFile(t.Context(), directory, 10)
-	_, notRegularAt := ReadFileAt(t.Context(), root, "directory", 10)
+	_, notRegularIn := dir.ReadBytes(t.Context(), "directory")
 	require.EqualError(t, tooLarge, "state file "+big+" is over its byte bound: 100 bytes, at most 10")
-	require.EqualError(t, tooLargeAt, "state file big.json is over its byte bound: 100 bytes, at most 10")
+	require.EqualError(t, tooLargeIn, "state file big.json is over its byte bound: 100 bytes, at most 10")
 	require.EqualError(t, notRegular, "state file "+directory+" is not a regular file")
-	require.EqualError(t, notRegularAt, "state file directory is not a regular file")
-	for _, readErr := range []error{tooLarge, tooLargeAt} {
+	require.EqualError(t, notRegularIn, "state file directory is not a regular file")
+	for _, readErr := range []error{tooLarge, tooLargeIn} {
 		require.ErrorIs(t, readErr, ErrTooLarge)
 		require.NotErrorIs(t, readErr, ErrNotRegular)
 	}
-	for _, readErr := range []error{notRegular, notRegularAt} {
+	for _, readErr := range []error{notRegular, notRegularIn} {
 		require.ErrorIs(t, readErr, ErrNotRegular)
 		require.NotErrorIs(t, readErr, ErrTooLarge)
 	}
@@ -162,46 +166,15 @@ func TestAFileThatGrowsDuringAReadIsTooLarge(t *testing.T) {
 	require.Nil(t, data)
 }
 
-// Both decode errors name the file, by the path or name the caller gave.
 func TestDecodeErrorsNameTheirFile(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	require.NoError(t, err)
-	defer func() { require.NoError(t, root.Close()) }()
+	dir := openDir(t)
 	for name, content := range map[string]string{"broken.json": "{", "two.json": `{} {}`} {
-		file := filepath.Join(root.Name(), name)
-		require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+		require.NoError(t, dir.WriteBytes(t.Context(), name, []byte(content)))
 		var target map[string]any
-		for call, readErr := range map[string]error{
-			"ReadJSON":       ReadJSON(t.Context(), file, 64, &target),
-			"ReadJSONStrict": ReadJSONStrict(t.Context(), file, 64, &target),
-		} {
-			require.ErrorContains(t, readErr, "decode state "+file+": ", call)
-		}
-		for call, readErr := range map[string]error{
-			"ReadJSONAt":       ReadJSONAt(t.Context(), root, name, 64, &target),
-			"ReadJSONStrictAt": ReadJSONStrictAt(t.Context(), root, name, 64, &target),
-		} {
-			require.ErrorContains(t, readErr, "decode state "+name+": ", call)
-		}
+		require.ErrorContains(t, dir.ReadJSON(t.Context(), name, &target), "decode state "+name+": ")
+		require.ErrorContains(t, dir.ReadJSONStrict(t.Context(), name, &target), "decode state "+name+": ")
 	}
 	var target map[string]any
-	strictErr := ReadJSONStrictAt(t.Context(), root, "two.json", 64, &target)
+	strictErr := dir.ReadJSONStrict(t.Context(), "two.json", &target)
 	require.EqualError(t, strictErr, "decode state two.json: it must contain exactly one JSON document")
-}
-
-// ReadJSONAt takes the fields ReadJSON does, from the handle's directory, and
-// follows no symlink.
-func TestReadJSONAtIsLenientAndRooted(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	require.NoError(t, err)
-	defer func() { require.NoError(t, root.Close()) }()
-	require.NoError(t, WriteBytesAt(t.Context(), root, "claim.json", 64, []byte(`{"owner":"a","unknown":true}`)))
-	var target struct {
-		Owner string `json:"owner"`
-	}
-	require.NoError(t, ReadJSONAt(t.Context(), root, "claim.json", 64, &target))
-	require.Equal(t, "a", target.Owner)
-	require.NoError(t, root.Symlink("claim.json", "link.json"))
-	require.ErrorIs(t, ReadJSONAt(t.Context(), root, "link.json", 64, &target), ErrNotRegular)
-	require.ErrorIs(t, ReadJSONAt(t.Context(), root, "absent.json", 64, &target), os.ErrNotExist)
 }

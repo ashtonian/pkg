@@ -19,28 +19,28 @@ import (
 )
 
 func TestControllerOwnershipRetainsItsFileIdentity(t *testing.T) {
-	root := openRoot(t)
-	first, err := LockFile(t.Context(), root, "controller.lock")
+	dir := openDir(t)
+	first, err := dir.Lock(t.Context(), "controller.lock")
 	require.NoError(t, err)
-	_, err = LockFile(t.Context(), root, "controller.lock")
+	_, err = dir.Lock(t.Context(), "controller.lock")
 	require.ErrorIs(t, err, ErrLocked)
 	require.EqualError(t, err, "lock state file controller.lock: state lock is already held")
 	require.NoError(t, first.Close())
-	second, err := LockFile(t.Context(), root, "controller.lock")
+	second, err := dir.Lock(t.Context(), "controller.lock")
 	require.NoError(t, err)
 
 	// The first holder's descriptor number can be the second's by now.
 	require.ErrorIs(t, first.Close(), os.ErrClosed)
-	_, err = LockFile(t.Context(), root, "controller.lock")
+	_, err = dir.Lock(t.Context(), "controller.lock")
 	require.ErrorIs(t, err, ErrLocked)
 	require.NoError(t, second.Close())
 
-	_, err = LockFile(t.Context(), root, "../controller.lock")
+	_, err = dir.Lock(t.Context(), "../controller.lock")
 	require.Error(t, err)
-	require.NoError(t, root.Symlink("controller.lock", "alias.lock"))
-	require.NoError(t, root.Mkdir("directory.lock", 0o700))
+	require.NoError(t, dir.root.Symlink("controller.lock", "alias.lock"))
+	require.NoError(t, dir.root.Mkdir("directory.lock", 0o700))
 	for _, name := range []string{"alias.lock", "directory.lock"} {
-		_, err = LockFile(t.Context(), root, name)
+		_, err = dir.Lock(t.Context(), name)
 		require.ErrorIs(t, err, ErrNotRegular)
 		require.EqualError(t, err, "state lock "+name+" is not a regular file")
 	}
@@ -49,7 +49,7 @@ func TestControllerOwnershipRetainsItsFileIdentity(t *testing.T) {
 // macOS fails one of two opens that create the same file at once, unless the
 // lock tries again.
 func TestCallersThatCreateTheLockTogetherOnlyFindItHeld(t *testing.T) {
-	root := openRoot(t)
+	dir := openDir(t)
 	for round := range 200 {
 		name := strconv.Itoa(round) + ".lock"
 		start := make(chan struct{})
@@ -58,7 +58,7 @@ func TestCallersThatCreateTheLockTogetherOnlyFindItHeld(t *testing.T) {
 		for caller := range errs {
 			callers.Go(func() {
 				<-start
-				lock, err := LockFile(t.Context(), root, name)
+				lock, err := dir.Lock(t.Context(), name)
 				if err == nil {
 					err = lock.Close()
 				}
@@ -76,17 +76,17 @@ func TestCallersThatCreateTheLockTogetherOnlyFindItHeld(t *testing.T) {
 }
 
 func TestARemovedDirectoryHasNoLock(t *testing.T) {
-	root := openRoot(t)
-	require.NoError(t, os.Remove(root.Name()))
-	_, err := LockFile(t.Context(), root, "run.lock")
+	dir := openDir(t)
+	require.NoError(t, os.Remove(dir.root.Name()))
+	_, err := dir.Lock(t.Context(), "run.lock")
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestLockFileKeepsTheLockPrivate(t *testing.T) {
-	root := openRoot(t)
-	file := filepath.Join(root.Name(), "run.lock")
+func TestLockKeepsTheLockPrivate(t *testing.T) {
+	dir := openDir(t)
+	file := filepath.Join(dir.root.Name(), "run.lock")
 	require.NoError(t, os.WriteFile(file, []byte("kept"), 0o644))
-	lock, err := LockFile(t.Context(), root, "run.lock")
+	lock, err := dir.Lock(t.Context(), "run.lock")
 	require.NoError(t, err)
 	require.NoError(t, lock.Close())
 	info, err := os.Stat(file)
@@ -106,13 +106,13 @@ func TestAZeroLockHoldsNothing(t *testing.T) {
 // A lock nobody refers to any more stays held: losing the variable is a leak,
 // not a silent release.
 func TestADroppedLockStaysHeld(t *testing.T) {
-	root := openRoot(t)
-	_, err := LockFile(t.Context(), root, "run.lock")
+	dir := openDir(t)
+	_, err := dir.Lock(t.Context(), "run.lock")
 	require.NoError(t, err)
 	for range 3 {
 		runtime.GC()
 	}
-	_, err = LockFile(t.Context(), root, "run.lock")
+	_, err = dir.Lock(t.Context(), "run.lock")
 	require.ErrorIs(t, err, ErrLocked)
 }
 
@@ -120,8 +120,8 @@ func TestADroppedLockStaysHeld(t *testing.T) {
 // holder that dies releases the lock though the command lives on. Closing the
 // descriptor alone, as a death does, leaves out the unlock in Close.
 func TestACommandDoesNotInheritTheLock(t *testing.T) {
-	root := openRoot(t)
-	lock, err := LockFile(t.Context(), root, "run.lock")
+	dir := openDir(t)
+	lock, err := dir.Lock(t.Context(), "run.lock")
 	require.NoError(t, err)
 	command := exec.CommandContext(t.Context(), "sleep", "60")
 	require.NoError(t, command.Start())
@@ -130,7 +130,7 @@ func TestACommandDoesNotInheritTheLock(t *testing.T) {
 		_ = command.Wait()
 	}()
 	require.NoError(t, syscall.Close(lock.descriptor))
-	next, err := LockFile(t.Context(), root, "run.lock")
+	next, err := dir.Lock(t.Context(), "run.lock")
 	require.NoError(t, err)
 	require.NoError(t, next.Close())
 }
@@ -138,40 +138,40 @@ func TestACommandDoesNotInheritTheLock(t *testing.T) {
 // A waiter tries again and again for a lock it does not hold, so an attempt
 // changes the file only when its mode is wrong.
 func TestALockAttemptSetsTheModeOnlyWhenItDiffers(t *testing.T) {
-	root := openRoot(t)
-	holder, err := LockFile(t.Context(), root, "run.lock")
+	dir := openDir(t)
+	holder, err := dir.Lock(t.Context(), "run.lock")
 	require.NoError(t, err)
-	created, err := root.Stat("run.lock")
+	created, err := dir.root.Stat("run.lock")
 	require.NoError(t, err)
 	time.Sleep(20 * time.Millisecond) // more than the change time's resolution
-	_, err = LockFile(t.Context(), root, "run.lock")
+	_, err = dir.Lock(t.Context(), "run.lock")
 	require.ErrorIs(t, err, ErrLocked)
-	attempted, err := root.Stat("run.lock")
+	attempted, err := dir.root.Stat("run.lock")
 	require.NoError(t, err)
 	require.Equal(t, changeTime(t, created), changeTime(t, attempted))
 	require.NoError(t, holder.Close())
 
-	require.NoError(t, root.Chmod("run.lock", 0o644))
-	lock, err := LockFile(t.Context(), root, "run.lock")
+	require.NoError(t, dir.root.Chmod("run.lock", 0o644))
+	lock, err := dir.Lock(t.Context(), "run.lock")
 	require.NoError(t, err)
 	require.NoError(t, lock.Close())
-	locked, err := root.Stat("run.lock")
+	locked, err := dir.root.Stat("run.lock")
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), locked.Mode())
 }
 
-func TestLockFileWaitTakesALockSoonAfterItsRelease(t *testing.T) {
-	root := openRoot(t)
+func TestLockWaitTakesALockSoonAfterItsRelease(t *testing.T) {
+	dir := openDir(t)
 	for _, held := range []time.Duration{0, time.Millisecond, 100 * time.Millisecond, time.Minute} {
 		synctest.Test(t, func(t *testing.T) {
-			holder, err := LockFile(t.Context(), root, "run.lock")
+			holder, err := dir.Lock(t.Context(), "run.lock")
 			require.NoError(t, err)
 			start := time.Now()
 			go func() {
 				time.Sleep(held)
 				_ = holder.Close()
 			}()
-			lock, err := LockFileWait(t.Context(), root, "run.lock")
+			lock, err := dir.LockWait(t.Context(), "run.lock")
 			require.NoError(t, err)
 			require.NoError(t, lock.Close())
 			waited := time.Since(start)
@@ -181,15 +181,15 @@ func TestLockFileWaitTakesALockSoonAfterItsRelease(t *testing.T) {
 	}
 }
 
-func TestLockFileWaitEndsWithItsContext(t *testing.T) {
-	root := openRoot(t)
+func TestLockWaitEndsWithItsContext(t *testing.T) {
+	dir := openDir(t)
 	synctest.Test(t, func(t *testing.T) {
-		holder, err := LockFile(t.Context(), root, "run.lock")
+		holder, err := dir.Lock(t.Context(), "run.lock")
 		require.NoError(t, err)
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(t.Context(), 1234*time.Millisecond)
 		defer cancel()
-		lock, err := LockFileWait(ctx, root, "run.lock")
+		lock, err := dir.LockWait(ctx, "run.lock")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.NotErrorIs(t, err, ErrLocked)
 		require.Nil(t, lock)
@@ -199,21 +199,13 @@ func TestLockFileWaitEndsWithItsContext(t *testing.T) {
 }
 
 // Only a held lock is waited for.
-func TestLockFileWaitReturnsAnyOtherErrorAtOnce(t *testing.T) {
-	root := openRoot(t)
-	require.NoError(t, root.Mkdir("run.lock", 0o700))
+func TestLockWaitReturnsAnyOtherErrorAtOnce(t *testing.T) {
+	dir := openDir(t)
+	require.NoError(t, dir.root.Mkdir("run.lock", 0o700))
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		_, err := LockFileWait(t.Context(), root, "run.lock")
+		_, err := dir.LockWait(t.Context(), "run.lock")
 		require.ErrorIs(t, err, ErrNotRegular)
 		require.Zero(t, time.Since(start))
 	})
-}
-
-func openRoot(t *testing.T) *os.Root {
-	t.Helper()
-	root, err := os.OpenRoot(t.TempDir())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, root.Close()) })
-	return root
 }

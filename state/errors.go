@@ -3,10 +3,9 @@ package state
 import (
 	"errors"
 	"fmt"
-	"os"
 )
 
-// maxDocumentBytes is the largest bound a read or write takes.
+// maxDocumentBytes is the largest bound a [Dir] or a [ReadFile] takes.
 const maxDocumentBytes = 128 << 20
 
 // ErrTooLarge reports a file over the maxBytes of the read that asked for it,
@@ -18,6 +17,12 @@ var ErrTooLarge = errors.New("over its byte bound")
 // lock needs a regular file, or a symlink where it does not follow one. The
 // error that matches it names the file.
 var ErrNotRegular = errors.New("not a regular file")
+
+// ErrPublished reports a write that failed after its document was in place: the
+// directory could not be synced, so a power loss may still undo the write, or
+// its temporary file could not be removed. A write's error that does not match
+// it published nothing. Do not repeat what the document records because of it.
+var ErrPublished = errors.New("is in place, but the write did not finish")
 
 func tooLarge(name string, size, maxBytes int64) error {
 	err := fmt.Errorf("state file %s is %w: %d bytes, at most %d", name, ErrTooLarge, size, maxBytes)
@@ -32,18 +37,6 @@ func notRegular(kind, name string) error {
 func checkBound(maxBytes int64) error {
 	if maxBytes < 1 || maxBytes > maxDocumentBytes {
 		err := fmt.Errorf("state byte bound must be between 1 and %d, got %d", maxDocumentBytes, maxBytes)
-		return err
-	}
-	return nil
-}
-
-func checkLeaf(root *os.Root, name string) error {
-	if root == nil {
-		err := errors.New("state root must not be nil")
-		return err
-	}
-	if !stateName(name) {
-		err := fmt.Errorf("state name %q must be one leaf name", name)
 		return err
 	}
 	return nil

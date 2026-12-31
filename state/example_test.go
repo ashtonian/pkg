@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/ashtonian/pkg/state"
 )
@@ -17,30 +18,30 @@ type receipt struct {
 }
 
 // Replace a document atomically, then read it back strictly, through a
-// directory handle that a rename of the directory's path cannot redirect.
-func ExampleWriteJSONAt() {
+// directory that a rename of its path cannot redirect.
+func ExampleDir_WriteJSON() {
 	directory, err := os.MkdirTemp("", "state-example-")
 	if err != nil {
 		panic(err)
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
-	root, err := os.OpenRoot(directory)
+	dir, err := state.OpenDir(directory, state.WithMaxBytes(64<<10))
 	if err != nil {
 		panic(err)
 	}
-	defer func() { _ = root.Close() }()
+	defer func() { _ = dir.Close() }()
 
 	ctx := context.Background()
-	err = state.WriteJSONAt(ctx, root, "receipt.json", 1<<20, receipt{Phase: "prepared"})
+	err = dir.WriteJSON(ctx, "receipt.json", receipt{Phase: "prepared"})
 	if err != nil {
 		panic(err)
 	}
-	err = state.WriteJSONAt(ctx, root, "receipt.json", 1<<20, receipt{Phase: "applied"})
+	err = dir.WriteJSON(ctx, "receipt.json", receipt{Phase: "applied"})
 	if err != nil {
 		panic(err)
 	}
 	var got receipt
-	err = state.ReadJSONStrictAt(ctx, root, "receipt.json", 1<<20, &got)
+	err = dir.ReadJSONStrict(ctx, "receipt.json", &got)
 	if err != nil {
 		panic(err)
 	}
@@ -49,25 +50,27 @@ func ExampleWriteJSONAt() {
 }
 
 // Create a document only if no entry has its name, and tell "already there"
-// apart from a failure.
-func ExampleCreateJSONAt() {
+// and "there, but perhaps not durable" apart from a failure.
+func ExampleDir_CreateJSON() {
 	directory, err := os.MkdirTemp("", "state-example-")
 	if err != nil {
 		panic(err)
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
-	root, err := os.OpenRoot(directory)
+	dir, err := state.OpenDir(directory)
 	if err != nil {
 		panic(err)
 	}
-	defer func() { _ = root.Close() }()
+	defer func() { _ = dir.Close() }()
 
 	ctx := context.Background()
 	for _, phase := range []string{"first", "second"} {
-		err = state.CreateJSONAt(ctx, root, "run.json", 1<<20, receipt{Phase: phase})
+		err = dir.CreateJSON(ctx, "run.json", receipt{Phase: phase})
 		switch {
 		case errors.Is(err, fs.ErrExist):
 			fmt.Println(phase, "found an existing run")
+		case errors.Is(err, state.ErrPublished):
+			fmt.Println(phase, "created the run:", err)
 		case err != nil:
 			panic(err)
 		default:
@@ -77,6 +80,27 @@ func ExampleCreateJSONAt() {
 	// Output:
 	// first created the run
 	// second found an existing run
+}
+
+// Remove what crashed writes left behind when the program starts.
+func ExampleDir_Sweep() {
+	directory, err := os.MkdirTemp("", "state-example-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(directory) }()
+	dir, err := state.OpenDir(directory)
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = dir.Close() }()
+
+	removed, err := dir.Sweep(context.Background(), time.Hour)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(removed)
+	// Output: 0
 }
 
 // Key order and whitespace do not change a digest; a document with a
