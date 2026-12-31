@@ -2,11 +2,9 @@
 // be changed through the original. config copies defaults, provider data and
 // configs between pipeline stages with it.
 //
-// The config/kongprovider module copies flag targets and the published config
-// with it. kongprovider is a separate module, so every kongprovider release
-// must build against every later config release: Value's signature and the
-// contract below are a cross-module API that changes only
-// source-compatibly.
+// Releases of the config/kongprovider module up to v0.12.0 import it, and a
+// program can pair one of them with any later config release: the package's
+// path and Value's signature and contract change only source-compatibly.
 //
 // The copy owns every map, slice, array element, pointer target and
 // interface value it can reach through exported fields — including the
