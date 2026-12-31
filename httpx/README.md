@@ -197,9 +197,9 @@ defaults are:
   client span; `retry.ResendCount` numbers the retries and hedges for it. See
   [tracing](docs/observability.md#tracing).
 - **Cache storage failures.** `cache.WithOnError` receives each `cache.Error`.
-  A store failure on a write or an invalidation disables that key's
-  coordination stripe, though a write refused with `cache.ErrCapacity` does
-  not; the response still reaches the caller.
+  A failed write or invalidation takes 1/256 of the keys out of the cache for
+  10 seconds or more, though a write refused with `cache.ErrCapacity` does not;
+  the response still reaches the caller.
 - **Local refusals.** `breaker.ErrOpen`, `limit.ErrRateLimited`, `limit.ErrAcquireTimeout`
   and `transport.ErrDestinationRefused` mean the request was not sent;
   [troubleshooting](docs/troubleshooting.md) says what to check for each.

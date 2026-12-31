@@ -16,9 +16,12 @@ var (
 	// ErrCapacity is a store's Set error for an entry larger than the
 	// store can hold. A store returns it only when it holds nothing under
 	// the key afterwards, an older entry included, so Transport reports
-	// the write and goes on caching: other failures disable the key's stripe.
+	// the write and goes on caching: other failures pause the key's stripe.
 	ErrCapacity = errors.New("httpx: cache entry exceeds capacity")
-	ErrDisabled = errors.New("httpx: cache stripe disabled after storage mutation failure")
+	// ErrDisabled is what a lookup reports while its key's stripe pauses after
+	// a write or delete that may or may not have happened (see
+	// [WithFailurePause]).
+	ErrDisabled = errors.New("httpx: cache stripe paused after storage mutation failure")
 )
 
 // Operation identifies storage work without including keys or URLs.
@@ -85,10 +88,11 @@ func (s *cacheStripe) unlock() { <-s.gate }
 // A key and a value are opaque to it. Get returns every field of the Response
 // that Set was given under exactly that key: the times, and in VaryHeaders the
 // names that have no values. Not every value is an HTTP response: the index of a
-// resource's Vary variants has StatusCode 0, a nil Header and a Body of its own
-// format. So a store does not validate, normalize or filter values. One that
-// refuses an index takes its key's stripe out of the cache, and one that drops a
-// field makes the transport read its entries as misses, or serve the wrong one.
+// resource's Vary variants has StatusCode 0, a nil Header, no ResponseTime and a
+// Body of its own format. So a store does not validate, normalize or filter
+// values. One that refuses an index keeps taking its key's stripe out of use, and
+// one that drops a field makes the transport read its entries as misses, or serve
+// the wrong one.
 //
 // Implementations must be
 // safe for concurrent use and must treat stored values as immutable. ttl > 0

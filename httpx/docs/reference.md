@@ -140,6 +140,7 @@ decoded and which responses stay encoded.
 | `cache.WithRevalidation(timeout, n)` | `time.Duration`, `int` | `cache.DefaultRevalidateTimeout` (30 s), `cache.DefaultMaxConcurrentRevalidates` (8) | Timeout and concurrency of background revalidations; `cache.Transport.Close`, or the builder's `Lifecycle.Close`, stops them |
 | `cache.WithMaxVaryVariants(n)` | `int` | `cache.DefaultMaxVaryVariants` (8) | Most [`Vary` variants](caching.md#supported-http-policy) kept per key; the least recently stored makes room |
 | `cache.WithCoalesceTimeout(d)` | `time.Duration` | `cache.DefaultCoalesceTimeout` (2 s) | Longest a request waits for [another's fetch of the same key](caching.md#concurrent-requests) before it sends its own; 0 turns waiting off |
+| `cache.WithFailurePause(first, longest)` | `time.Duration`, `time.Duration` | `cache.DefaultFailurePause` (10 s), `cache.DefaultMaxFailurePause` (5 min) | How long 1/256 of the keys stays out of use [after a failed store write or delete](caching.md#after-a-failed-write-or-delete); each failure in a row doubles it. Must be positive, and `longest` no shorter than `first` |
 | `cache.WithHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnCacheHit` / `OnCacheMiss` |
 | `cache.WithOnError(fn)` | `func(context.Context, *cache.Error)` | nil | Synchronous bounded storage-failure event; must be quick, concurrent-safe and non-reentrant |
 | `cache.WithMaxEntries(n)` (`cache.NewMemory`) | `int` | `cache.DefaultMemoryMaxEntries` (1024) | Entry cap; least recently used evicted first |
@@ -323,7 +324,7 @@ httpx defines sentinels, not E-codes; match them with `errors.Is`.
 | `auth.ErrRefresh` | token acquisition and refresh | Classify the wrapped cause; repair credentials or persistence; error text excludes callback details |
 | `auth.ErrTokenSourceClosed` | a closed token source | Stop using the source or construct an owned replacement |
 | `cache.ErrCapacity` | `cache.Memory.Set` | Increase the deliberate storage limit or reduce entry size |
-| `cache.ErrDisabled` | cache observer after uncertain storage mutation | Repair and purge/switch the durable namespace before replacing the transport |
+| `cache.ErrDisabled` | cache observer, while a key's stripe [pauses](caching.md#after-a-failed-write-or-delete) after a failed store write or delete | Repair the store; the stripe resumes by itself |
 | `ErrNotProblem` | `DecodeProblem` | Inspect the body using the API's own error format: untouched for an unselected media type, replaying the bytes read for an `application/json` document that is no problem |
 | `ErrProblemExtensionNotFound` | `Problem.Extension` | Handle an absent optional member |
 | `ErrInvalidAcceptQuery` | `ParseAcceptQuery` | The server's `Accept-Query` field is malformed; fall back to the query formats its documentation names |
@@ -388,7 +389,7 @@ recovers; that is separate from retrying the current call.
 - `retry.IdempotencyKeyHeader` — the header that makes a POST or PATCH replayable
 - `cache.OpRead`, `cache.OpWrite`, `cache.OpDelete` — the `cache.Operation` a `cache.Error` reports
 - `retry.CauseStatus`, `retry.CauseNetwork`, `retry.CauseTimeout`, `retry.CauseUnknown` — the causes `OnRetry` receives
-- Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `retry.DefaultMaxReplayBytes`, `breaker.DefaultFailureThreshold`, `breaker.DefaultFailureWindow`, `breaker.DefaultSuccessThreshold`, `breaker.DefaultOpenTimeout`, `breaker.DefaultMaxBreakers`, `limit.DefaultMaxBuckets`, `retry.DefaultBudgetMaxOrigins`, `retry.DefaultBudgetWindow`, `cache.DefaultMaxBodyBytes`, `cache.DefaultMaxRetention`, `cache.DefaultRevalidateTimeout`, `cache.DefaultMaxConcurrentRevalidates`, `cache.DefaultMaxVaryVariants`, `cache.DefaultCoalesceTimeout`, `cache.DefaultMemoryMaxEntries`, `cache.DefaultMemoryMaxBytes`, `metrics.DefaultLatencyWindow`, `auth.DefaultRefreshMargin`, `auth.DefaultRefreshTimeout`, `auth.DefaultRefreshBackoffInitial`, `auth.DefaultRefreshBackoffMax`
+- Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `retry.DefaultMaxReplayBytes`, `breaker.DefaultFailureThreshold`, `breaker.DefaultFailureWindow`, `breaker.DefaultSuccessThreshold`, `breaker.DefaultOpenTimeout`, `breaker.DefaultMaxBreakers`, `limit.DefaultMaxBuckets`, `retry.DefaultBudgetMaxOrigins`, `retry.DefaultBudgetWindow`, `cache.DefaultMaxBodyBytes`, `cache.DefaultMaxRetention`, `cache.DefaultRevalidateTimeout`, `cache.DefaultMaxConcurrentRevalidates`, `cache.DefaultMaxVaryVariants`, `cache.DefaultCoalesceTimeout`, `cache.DefaultFailurePause`, `cache.DefaultMaxFailurePause`, `cache.DefaultMemoryMaxEntries`, `cache.DefaultMemoryMaxBytes`, `metrics.DefaultLatencyWindow`, `auth.DefaultRefreshMargin`, `auth.DefaultRefreshTimeout`, `auth.DefaultRefreshBackoffInitial`, `auth.DefaultRefreshBackoffMax`
 
 ### Interfaces
 

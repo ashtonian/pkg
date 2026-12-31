@@ -324,8 +324,8 @@ type Store interface {
 as it was given, and do not validate, normalize or filter values. A store that
 drops the times or `VaryHeaders` fails no call, and none of its entries is
 served. One that refuses a value because its status is not an HTTP status refuses
-the index of every response with `Vary`, which takes the key's
-[stripe](#storage-failures) out of the cache.
+the index of every response with `Vary`, which keeps taking the key's
+[stripe](#storage-failures) out of use.
 
 **Check it with `cachetest`.** The suite in `httpx/cache/cachetest` holds a store
 to this contract from the store's own tests, and names the field or the value a
@@ -382,7 +382,7 @@ One generation counter per in-flight key prevents stale writes after
 invalidation. The last reader or refresh releases it. Lookup averages O(1).
 Writes visit only the target's active and stored keys.
 
-Coalescing, the generation counters and a stripe disabled after a storage
+Coalescing, the generation counters and the pause of a stripe after a storage
 failure belong to one `cache.Transport`; they are not distributed coordination between processes or
 transports sharing a store. A persistent adapter must own cross-process
 invalidation, durability and namespace isolation.
@@ -393,9 +393,9 @@ invalidation, durability and namespace isolation.
 |---|---|
 | Lookup error | Report `cache.OpRead` and fetch from the origin; `only-if-cached` returns 504 with `detail=store-error` |
 | Canceled lookup or stripe wait | Return the caller's context error before origin delivery |
-| Failed `Set` | Return the received response without `stored`; report `cache.OpWrite` and disable the affected stripe |
+| Failed `Set` | Return the received response without `stored`; report `cache.OpWrite` and [pause the stripe](#after-a-failed-write-or-delete) |
 | `Set` refused with `cache.ErrCapacity` | Return the received response without `stored` and report `cache.OpWrite`; the stripe goes on caching, since the store holds nothing under the key |
-| Failed or canceled invalidation | Preserve the acknowledged unsafe-method response; report `cache.OpDelete`, mark `detail=invalidation-error`, and disable the affected stripe |
+| Failed or canceled invalidation | Preserve the acknowledged unsafe-method response; report `cache.OpDelete`, mark `detail=invalidation-error`, and [pause the stripe](#after-a-failed-write-or-delete) |
 | Failed 304 metadata replacement | Serve the validated response for this request, mark `detail=store-error`, and prevent reuse of older metadata |
 
 A storage failure after origin delivery is a maintenance failure. It must not
@@ -406,19 +406,39 @@ underlying cause for classification; do not log an unwrapped backend error
 without redaction. Hooks must be quick, concurrent-safe and non-reentrant.
 Cache keys, URLs, credential headers and bodies are never observer fields.
 
-The cache uses a fixed 256-stripe coordination table. An uncertain mutation
-disables its stripe, including unrelated keys mapped there, for the remaining
-transport lifetime. Later requests bypass storage and carry
-`detail=store-error`; a lookup reports `cache.ErrDisabled`. This bounded fail-closed
-state prevents an older durable entry or in-flight fetch from reappearing.
-After repairing storage, purge the affected durable namespace or switch to a
-new namespace before constructing a replacement cache transport. Reconstructing
-a transport over untouched old entries would discard its safety state.
+### After a failed write or delete
+
+A `Set` or `Delete` that fails may have happened all the same, or may still
+happen, so the store can hold a response that should be gone. Canceling the
+request while the cache waits to delete counts as such a failure. The key's
+stripe then pauses, and with it the 1/256 of all keys that share it:
+
+1. **It is out of use** for 10 seconds. Requests go to the origin and carry
+   `detail=store-error`, and each lookup reports `cache.ErrDisabled`. An
+   invalidation still deletes from the store.
+2. **It resumes with the next request.** Whatever was requested before that
+   moment counts as missing, even when a delayed write brings it back.
+3. **A failure that follows doubles the pause,** up to 5 minutes. Once the store
+   has carried out a write or delete, the next pause is 10 seconds again.
+
+`cache.WithFailurePause` sets both lengths. The keys stay the same, so other
+processes that share the store go on invalidating what this one stores.
+
+Two limits matter for a store that outlives the process or serves several:
+
+- **Clocks.** Resuming compares the time a response was requested with the time
+  the stripe resumed. Keep the first pause longer than the clocks of the hosts
+  can differ, and than a clock may be set back. `cache.Memory` in one process has
+  no such limit.
+- **Other processes and restarts.** Only the transport that saw the failure
+  refuses the old response. Another one, or this program after a restart, can
+  serve it until it goes stale or its next fetch replaces it. After an outage of
+  the store, purge the affected namespace or switch to a new one if that matters.
 
 `cache.Memory` uses the same interface. It returns `cache.ErrCapacity` when a
 single entry exceeds `cache.WithMaxBytes`; that entry is not stored, nor is an
-older entry under its key kept, so the transport reports the write and keeps
-the stripe. Set `cache.WithMaxBytes` well above `cache.WithMaxBodyBytes` so that
+older entry under its key kept, so the transport reports the write and the
+stripe stays in use. Set `cache.WithMaxBytes` well above `cache.WithMaxBodyBytes` so that
 every body the transport would cache fits. A persistent adapter returns
 `cache.ErrCapacity` only under the same condition: nothing remains under the
 key. Size limits,

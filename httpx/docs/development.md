@@ -118,6 +118,7 @@ package under it, and each optional dependency is a module of its own.
 | `cache/key.go` | The cache's partition: which request headers are in the key, how the URL's credentials are hidden in it, what an unsafe request invalidates, and `cache.WithQuery`'s keys |
 | `cache/variants.go` | `Vary` variants: the index under a key, the choice of a variant, and its bound |
 | `cache/flight.go` | Coalescing: the one origin request per key that others wait for |
+| `cache/recovery.go` | The pause of a stripe after a store change that may or may not have happened, and what counts as missing afterwards |
 | `cache/store.go` | `cache.Store`, `cache.Response`, `cache.Error`, and `cache.Memory`, the bounded LRU store |
 | `cache/cachetest/cachetest.go` | The conformance suite's entry points and options, for a custom store's own tests |
 | `cache/cachetest/checks.go` | What the suite checks, one requirement of `cache.Store` or `cache.QueryStore` each |
