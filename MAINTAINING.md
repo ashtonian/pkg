@@ -300,7 +300,7 @@ Published modules contain no local replacements, and a module requires released 
 the others ([Modules](CONTRIBUTING.md#modules)). Validate candidate archives with
 `make release-check`, or one module's check: `native-release-check` (process, state and
 onepassword), `gowalker-release-check`, `httpx-release-check`, and the standalone builds
-`config-release-check` and `kongprovider-release-check`. Verify public-proxy installation after
+`config-release-check`, `kongprovider-release-check` and `errcontract-release-check`. Verify public-proxy installation after
 a release.
 
 `httpx-release-check` builds separate archives for httpx and its five add-on modules (OAuth2,

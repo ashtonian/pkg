@@ -6,6 +6,7 @@ go 1.27.0
 use (
 	./config
 	./config/kongprovider
+	./errcontract
 	./gowalker
 	./httpx
 	./httpx/codec/cbor

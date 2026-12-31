@@ -18,6 +18,7 @@ A module's import path is `github.com/ashtonian/pkg/` followed by its directory.
 | [`httpx/codec/proto`](httpx/codec/proto/README.md) | A Protocol Buffers codec for httpx, for `application/protobuf`. | |
 | [`httpx/compress/brotli`](httpx/compress/brotli/README.md) | Brotli for httpx's compression layer. | |
 | [`httpx/metrics/prometheus`](httpx/metrics/prometheus/README.md) | Prometheus metrics for an httpx client, with every label from a fixed set. | |
+| [`errcontract`](errcontract/README.md) | Error codes that packages share: the definition of a code, the interfaces an error with one satisfies, and sentinels for the usual kinds of failure. | |
 | [`gowalker`](gowalker/README.md) | Struct-tag plumbing for libraries users configure with tags: field naming conventions, per-type metadata caching, inherited section tags, field readers and writers. | [Guides](gowalker/README.md#guides) |
 | [`process`](process/README.md) | Run a command with a timeout, separate stdout and stderr caps, and process group cleanup (Linux, macOS). | |
 | [`state`](state/README.md) | Safe local state files: atomic private writes, create-once, bounded reads, a JSON content digest and a lock file. | |
