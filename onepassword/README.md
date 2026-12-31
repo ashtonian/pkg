@@ -107,9 +107,10 @@ if err != nil {
   `Field.Value`. Printing, logging or JSON-encoding a `Field`, or an `Item` that
   holds it, shows `[REDACTED]` there; `Value` itself and `Read`'s bytes are the
   secret, so never log them.
-- `MaxNativeBytes` bounds the total of one `Get` call's responses, not each
-  batch. At the defaults, selecting all 10,000 items allowed leaves about
-  1.6 KiB per item; raise the bound or split a large selection.
+- `MaxGetBytes` bounds the total of one `Get` call's responses, over all its
+  batches, and so the memory the call takes. At the defaults, selecting all
+  10,000 items allowed leaves about 1.6 KiB per item; raise the bound or split a
+  large selection.
 - `Get` with an empty selection returns an empty map without running `op`.
 - `Read` uses `op read --no-newline` and returns the exact bytes, binary
   included. Prefer `Get` for whole items.
@@ -165,7 +166,8 @@ never by title or value.
 | `Policy.MaxItems` | int | `10000` | Items `List` accepts and `Get` selects; at most 100000 |
 | `Policy.MaxFields` | int | `1000` | Each item's fields, files and sections, each array on its own; at most 10000 |
 | `Policy.BatchSize` | int | `32` | Item IDs per `Get` batch; at most 128 |
-| `Policy.MaxNativeBytes` | int | `16777216` | Each stream `op` writes, `Get`'s batch input, a `Read` reference, and the total of one `Get` call's responses; at most 67108864 |
+| `Policy.MaxNativeBytes` | int | `16777216` | Each stream of each `op` process: a `List`, a `Read` or one `Get` batch; at most 67108864 |
+| `Policy.MaxGetBytes` | int | `16777216` | What the batches of one `Get` return in total; at most 1073741824 |
 
 A runner you pass must allow at least the policy: a deadline of at least the
 longer of `ListTimeout` and `ItemTimeout`, and a per-stream cap of at least
@@ -185,7 +187,7 @@ Input rules:
 | Vault and account names | Not blank, at most 1024 bytes, no control characters |
 | Item and vault IDs | 1 to 1024 characters from `A-Z a-z 0-9 - _` |
 | Item titles | Any non-empty title `op` reports |
-| References | `op://` and more, at most `MaxNativeBytes`, no control characters |
+| References | `op://` and more, at most 8192 bytes, no control characters |
 
 ## Runner contract
 
