@@ -79,7 +79,7 @@ func TestAnEndedContextStartsNothing(t *testing.T) {
 			result, runErr := supervisor.Run(tt.ctx, Command{Name: "touch", Args: []string{marker}})
 			require.ErrorIs(t, runErr, tt.want)
 			require.EqualError(t, runErr, "execute touch: "+tt.want.Error())
-			require.Zero(t, result)
+			require.Equal(t, Result{ExitCode: -1}, result)
 			require.NoFileExists(t, marker)
 		})
 	}
@@ -135,6 +135,78 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 
 // The identities Run's godoc lists for a command that cannot start and for
 // one that exits while a process it started holds its output.
+// writerFunc is a writer in one function.
+type writerFunc func([]byte) (int, error)
+
+func (w writerFunc) Write(data []byte) (int, error) {
+	n, err := w(data)
+	return n, err
+}
+
+func TestARunSaysWhyItFailedAndHowItEnded(t *testing.T) {
+	supervisor, err := New(WithTimeout(500*time.Millisecond), WithGrace(100*time.Millisecond), WithMaxOutputBytes(4))
+	require.NoError(t, err)
+	broken := errors.New("broken writer")
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		command  Command
+		reason   Reason
+		matches  error
+		exitCode int
+		text     string
+	}{
+		{name: "success", command: Command{Name: "true"}},
+		{name: "exit", command: Command{Name: "sh", Args: []string{"-c", "exit 7"}}, reason: ReasonExit, exitCode: 7, text: "execute sh: exit status 7"},
+		{name: "signal", command: Command{Name: "sh", Args: []string{"-c", "kill -KILL $$"}}, reason: ReasonExit, exitCode: -1, text: "execute sh: signal: killed"},
+		{name: "timeout", command: Command{Name: "sleep", Args: []string{"60"}}, reason: ReasonTimeout, matches: context.DeadlineExceeded, exitCode: -1, text: "execute sleep: context deadline exceeded; signal: terminated"},
+		{name: "cancelled before the start", ctx: cancelled, command: Command{Name: "true"}, reason: ReasonCanceled, matches: context.Canceled, exitCode: -1, text: "execute true: context canceled"},
+		{name: "output limit", command: Command{Name: "sh", Args: []string{"-c", "printf 123456789; sleep 60"}}, reason: ReasonOutputLimit, matches: ErrOutputLimit, exitCode: -1},
+		{name: "output writer", command: Command{Name: "sh", Args: []string{"-c", "echo a; sleep 60"}, Output: writerFunc(func([]byte) (int, error) { return 0, broken })}, reason: ReasonOutput, matches: broken, exitCode: -1},
+		{name: "lingering", command: Command{Name: "sh", Args: []string{"-c", "sleep 60 &"}}, reason: ReasonLingering, matches: exec.ErrWaitDelay},
+		{name: "not found", command: Command{Name: "process-test-no-such-command"}, reason: ReasonStart, matches: exec.ErrNotFound, exitCode: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := tt.ctx
+			if ctx == nil {
+				ctx = t.Context()
+			}
+			result, runErr := supervisor.Run(ctx, tt.command)
+			require.Equal(t, tt.exitCode, result.ExitCode)
+			require.Equal(t, result.PID != 0, result.Duration > 0, "only a command that started has a duration")
+			if tt.reason == "" {
+				require.NoError(t, runErr)
+				return
+			}
+			failed, ok := errors.AsType[*Error](runErr)
+			require.True(t, ok, "%T", runErr)
+			require.Equal(t, tt.reason, failed.Reason)
+			require.Equal(t, tt.command.Name, failed.Name)
+			require.NotContains(t, runErr.Error(), "\n")
+			if tt.matches != nil {
+				require.ErrorIs(t, runErr, tt.matches)
+			}
+			if tt.text != "" {
+				require.EqualError(t, runErr, tt.text)
+			}
+		})
+	}
+}
+
+func TestDurationCountsFromTheStart(t *testing.T) {
+	supervisor, err := New()
+	require.NoError(t, err)
+	before := time.Now()
+	result, err := supervisor.Run(t.Context(), Command{Name: "sleep", Args: []string{"0.2"}})
+	took := time.Since(before)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, result.Duration, 200*time.Millisecond)
+	require.LessOrEqual(t, result.Duration, took)
+}
+
 // The group ignores SIGTERM, so stopping it for its output takes the whole
 // grace period, and the deadline passes meanwhile.
 func TestADeadlineThatPassesDuringCleanupIsNotTheCause(t *testing.T) {

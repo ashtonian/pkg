@@ -21,10 +21,10 @@ import (
 // group: until then the leader, running or a zombie, holds its PID and so the
 // group ID, and a signal cannot reach a group that reused the ID.
 func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
-	var result Result
+	result := Result{ExitCode: -1}
 	err := ctx.Err()
 	if err != nil {
-		err = fmt.Errorf("execute %s: %w", command.Name, err)
+		err = failure(command.Name, ended(err))
 		return result, err
 	}
 	deadline, cancelDeadline := context.WithTimeout(ctx, s.timeout)
@@ -38,18 +38,20 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 
 	pipes, err := openPipes(command.Output)
 	if err != nil {
+		err = failure(command.Name, cause{ReasonStart, err})
 		return result, err
 	}
 	cmd := exec.Command(command.Name, command.Args...) //nolint:noctx // run signals the group itself; exec's context kill could race the reap
 	cmd.Dir, cmd.Env, cmd.ExtraFiles = command.Dir, command.Env, command.ExtraFiles
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pipes.childStdin, pipes.childStdout, pipes.childStderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	started := time.Now()
 	startErr := cmd.Start()
 	childCloseErr := pipes.closeChildEnds()
 	if startErr != nil {
 		parentCloseErr := pipes.closeParentEnds()
-		err = fmt.Errorf("start %s: %w", command.Name, startErr)
-		err = errors.Join(err, childCloseErr, parentCloseErr)
+		closeErr := errors.Join(childCloseErr, parentCloseErr)
+		err = failure(command.Name, cause{ReasonStart, startErr}, cause{ReasonSupervision, closeErr})
 		return result, err
 	}
 	result.PID = cmd.Process.Pid
@@ -89,6 +91,8 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	<-outputClosed
 	input.Wait()
 	waitErr := cmd.Wait()
+	result.Duration = time.Since(started)
+	result.ExitCode = cmd.ProcessState.ExitCode()
 
 	result.Stdout, result.Stderr = stdout.data.Bytes(), stderr.data.Bytes()
 	var lingerErr, outputErr error
@@ -99,12 +103,32 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 		outputErr = ErrOutputLimit
 	}
 	cleanupErr := errors.Join(outcome.err, killErr, cutErr, childCloseErr, stdout.err, stderr.err, inputErr)
-	err = errors.Join(waitErr, endedErr, lingerErr, outputErr, followed.err, cleanupErr)
-	if err != nil {
-		err = fmt.Errorf("execute %s: %w", command.Name, err)
-		return result, err
+	exit := cause{ReasonSupervision, waitErr}
+	_, isExit := errors.AsType[*exec.ExitError](waitErr)
+	if isExit {
+		exit.reason = ReasonExit
 	}
-	return result, nil
+	err = failure(command.Name,
+		ended(endedErr),
+		cause{ReasonOutputLimit, outputErr},
+		cause{ReasonOutput, followed.err},
+		exit,
+		cause{ReasonLingering, lingerErr},
+		cause{ReasonSupervision, cleanupErr},
+	)
+	return result, err
+}
+
+func platform() error { return nil }
+
+// ended is a context's error as a cause.
+func ended(ctxErr error) cause {
+	reason := ReasonCanceled
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		reason = ReasonTimeout
+	}
+	c := cause{reason, ctxErr}
+	return c
 }
 
 // errOutputStopped is why work ends when a stream overflows or the Output

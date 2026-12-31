@@ -128,26 +128,36 @@ To keep the output as well, pass an `io.MultiWriter` with a buffer of your own.
 
 ### Read failures
 
-`Run` fills the result on failure too, so stderr explains a nonzero exit:
+A run that fails returns a `*process.Error`, whose `Reason` says why. `Run` fills
+the result on failure too, so its exit code and stderr explain a nonzero exit:
 
 ```go
 result, err := supervisor.Run(context.Background(), process.Command{Name: "sh", Args: []string{"-c", "echo denied >&2; exit 3"}})
-exit, isExit := errors.AsType[*exec.ExitError](err)
-if isExit {
-	fmt.Printf("exit status %d: %s", exit.ExitCode(), result.Stderr)
+failure, failed := errors.AsType[*process.Error](err)
+if failed {
+	fmt.Printf("%s %d: %s", failure.Reason, result.ExitCode, result.Stderr)
 }
 ```
 
-| The error matches | When |
-|---|---|
-| `*exec.ExitError` | The command exited nonzero or by a signal |
-| `context.Canceled` | The caller's context was cancelled before the command had exited and its output closed |
-| `context.DeadlineExceeded` | The caller's deadline or the supervisor's timeout passed before the command had exited and its output closed |
-| `ErrOutputLimit` | A stream exceeded the cap |
-| The writer's own error | A write to `Output` failed |
-| `exec.ErrWaitDelay` | The command exited, but a process it started still held its output after the grace period; never when `Output` is an `*os.File` |
-| `exec.ErrNotFound` | `Name` was not found in `PATH` |
-| `ErrUnsupportedPlatform` | Not Linux or macOS |
+`ExitCode` is -1 when the command did not start or a signal ended it, and
+`Duration` counts from its start until `Run` had cleaned up after it. An error
+matches every cause, and `Reason` is the one that came first: a command the
+timeout stopped matches `*exec.ExitError` too, and its reason is
+`ReasonTimeout`.
+
+| `Reason` | The error matches | When |
+|---|---|---|
+| `ReasonExit` | `*exec.ExitError` | The command exited nonzero or by a signal |
+| `ReasonCanceled` | `context.Canceled` | The caller's context was cancelled before the command had exited and its output closed |
+| `ReasonTimeout` | `context.DeadlineExceeded` | The caller's deadline or the supervisor's timeout passed before the command had exited and its output closed |
+| `ReasonOutputLimit` | `ErrOutputLimit` | A stream exceeded the cap |
+| `ReasonOutput` | The writer's own error | A write to `Output` failed |
+| `ReasonLingering` | `exec.ErrWaitDelay` | The command exited, but a process it started still held its output after the grace period; never when `Output` is an `*os.File` |
+| `ReasonStart` | `exec.ErrNotFound`, or the system's error | The command did not start; `ErrNotFound` when `Name` was not in `PATH` |
+| `ReasonSupervision` | The system's error | Watching the command or cleaning up after it failed, and nothing above did |
+
+`New` returns `ErrUnsupportedPlatform` outside Linux and macOS, so a program
+learns it before its first command.
 
 ## Documentation
 
@@ -219,12 +229,13 @@ of the development loop.
 | File | Responsibility |
 |---|---|
 | `run.go` | `Supervisor`, `Command`, `Result`, options and `Run` |
+| `error.go` | `Error`, `Reason`, and which cause of several is the reason |
 | `supervise_unix.go` | Linux and macOS: the process group, pipes, bounded capture or the `Output` writer, SIGTERM then SIGKILL, and reaping last |
 | `group_linux.go`, `group_darwin.go` | Waiting for the command to exit without reaping it (`waitid` with `WNOWAIT`, kqueue `NOTE_EXIT`), and what a group kill's error means |
 | `supervise_other.go` | `ErrUnsupportedPlatform` elsewhere |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
-| `run_test.go` | The options `New` refuses |
-| `run_integration_test.go` | Real processes: cancellation, descendants, overflow, followed output, exit status and error identities |
+| `run_test.go` | The options `New` refuses, and an error's text and reason |
+| `run_integration_test.go` | Real processes: cancellation, descendants, overflow, followed output, exit codes, durations, reasons and error identities |
 
 ## License
 

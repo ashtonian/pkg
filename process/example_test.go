@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"time"
 
 	"github.com/ashtonian/pkg/process"
@@ -68,16 +67,16 @@ func ExampleSupervisor_Run_follow() {
 	// done
 }
 
-// A nonzero exit is an *exec.ExitError; stderr is in the result.
+// The error says why a run failed; the result has the exit code and stderr.
 func ExampleSupervisor_Run_exitStatus() {
 	supervisor, err := process.New()
 	if err != nil {
 		panic(err)
 	}
 	result, err := supervisor.Run(context.Background(), process.Command{Name: "sh", Args: []string{"-c", "echo denied >&2; exit 3"}})
-	exit, isExit := errors.AsType[*exec.ExitError](err)
-	if isExit {
-		fmt.Printf("exit status %d: %s", exit.ExitCode(), result.Stderr)
+	failure, failed := errors.AsType[*process.Error](err)
+	if failed {
+		fmt.Printf("%s %d: %s", failure.Reason, result.ExitCode, result.Stderr)
 	}
-	// Output: exit status 3: denied
+	// Output: exit 3: denied
 }
