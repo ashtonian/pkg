@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.4.1...httpx/oauth2/v0.4.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* bound breaker events, preserve cache and reload state, and align the guides ([#845](https://github.com/ashtonian/pkg/issues/845)) ([c3dfdeb](https://github.com/ashtonian/pkg/commit/c3dfdeb27c3cb5cfa03bf88273f95c1fde6dbaf9))
+
 ## [0.4.1](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.4.0...httpx/oauth2/v0.4.1) (2026-12-27)
 
 

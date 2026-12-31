@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.2.0...httpx/metrics/prometheus/v0.3.0) (2026-12-31)
+
+
+### Features
+
+* **httpx:** limit.WithServerPause holds an origin's requests back after a 429 ([#849](https://github.com/ashtonian/pkg/issues/849)) ([af7299a](https://github.com/ashtonian/pkg/commit/af7299a37169db79d53ae85c45dc7c4e6c8b642c)), refs [#843](https://github.com/ashtonian/pkg/issues/843)
+
+
+### Bug Fixes
+
+* bound breaker events, preserve cache and reload state, and align the guides ([#845](https://github.com/ashtonian/pkg/issues/845)) ([c3dfdeb](https://github.com/ashtonian/pkg/commit/c3dfdeb27c3cb5cfa03bf88273f95c1fde6dbaf9))
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.1.1...httpx/metrics/prometheus/v0.2.0) (2026-12-27)
 
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.15.0](https://github.com/ashtonian/pkg/compare/httpx/v0.14.0...httpx/v0.15.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* At WithMaxBreakers(n) queued transitions, new requests wait for delivery or context cancellation across all origins. Keep hooks short and never wait for another request through the same transport. State and Reset remain safe to call from a hook.
+
+### Features
+
+* **httpx:** limit.WithServerPause holds an origin's requests back after a 429 ([#849](https://github.com/ashtonian/pkg/issues/849)) ([af7299a](https://github.com/ashtonian/pkg/commit/af7299a37169db79d53ae85c45dc7c4e6c8b642c)), refs [#843](https://github.com/ashtonian/pkg/issues/843)
+
+
+### Bug Fixes
+
+* bound breaker events, preserve cache and reload state, and align the guides ([#845](https://github.com/ashtonian/pkg/issues/845)) ([c3dfdeb](https://github.com/ashtonian/pkg/commit/c3dfdeb27c3cb5cfa03bf88273f95c1fde6dbaf9))
+
 ## [0.14.0](https://github.com/ashtonian/pkg/compare/httpx/v0.13.0...httpx/v0.14.0) (2026-12-27)
 
 
