@@ -18,7 +18,9 @@ func TestOpenDirCreatesMissingDirectoriesPrivately(t *testing.T) {
 	for _, created := range []string{parent, directory} {
 		info, statErr := os.Stat(created)
 		require.NoError(t, statErr)
-		require.Equal(t, os.ModeDir|0o700, info.Mode())
+		require.True(t, info.IsDir())
+		// Perm leaves out setgid, which Linux hands down from the parent.
+		require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
 	}
 	require.NoError(t, dir.WriteBytes(t.Context(), "claim", []byte("a")))
 	require.NoError(t, dir.Close())
