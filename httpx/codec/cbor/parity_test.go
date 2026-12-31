@@ -5,11 +5,13 @@ package cbor
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"net"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +151,26 @@ func TestEncodeMatchesJSON(t *testing.T) {
 			N int64 `json:"n,string"`
 			B bool  `json:"b,string"`
 		}{1 << 60, true}},
+		{"string option on an integer", struct {
+			N int64  `json:"n,string"`
+			P *uint8 `json:"p,omitempty,string"`
+			Q *int   `json:"q,string"`
+			S status `json:"s,string"`
+		}{N: math.MinInt64, P: new(uint8)}},
+		{"omitted when empty, with a method", struct {
+			Raw   json.RawMessage `json:"raw,omitempty"`
+			Zero  status          `json:"zero,omitempty"`
+			List  jsonList        `json:"list,omitempty"`
+			Addr  netip.Addr      `json:"addr,omitempty"`
+			Held  json.Marshaler  `json:"held,omitempty"`
+			Price decimal         `json:"price,omitempty"`
+		}{}},
+		{"kept when not empty, with a method", struct {
+			Raw  json.RawMessage `json:"raw,omitempty"`
+			One  status          `json:"one,omitempty"`
+			List jsonList        `json:"list,omitempty"`
+			Addr netip.Addr      `json:"addr,omitempty"`
+		}{json.RawMessage(`{"a":1}`), 1, jsonList{1}, netip.MustParseAddr("192.0.2.1")}},
 		{"cbor tags are ignored", struct {
 			A int `json:"a" cbor:"other"`
 			B int `cbor:"-"`
@@ -245,7 +267,11 @@ func TestEncodeMatchesJSON(t *testing.T) {
 			codec := newCodec(t)
 			data, err := codec.Encode(tt.value)
 			require.NoError(t, err)
-			got, err := toJSON(codec.document, data)
+			var g *guard
+			if tt.value != nil {
+				g = codec.shapeOf(reflect.TypeOf(tt.value), true).guard
+			}
+			got, err := toJSON(codec.document, data, g)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(want), string(got))
 		})
@@ -261,6 +287,14 @@ func (l *level) UnmarshalText(b []byte) error {
 	}
 	*l = 1
 	return nil
+}
+
+// jsonList is a slice with a JSON method of its own.
+type jsonList []int
+
+func (l jsonList) MarshalJSON() ([]byte, error) {
+	text := fmt.Appendf(nil, `{"length":%d}`, len(l))
+	return text, nil
 }
 
 // onlyWrites and onlyReads each have a JSON method for one direction.
@@ -376,7 +410,7 @@ func TestDecodeMatchesJSON(t *testing.T) {
 			codec := newCodec(t)
 			data, err := wire.Marshal(tt.value)
 			require.NoError(t, err)
-			text, err := toJSON(codec.document, data)
+			text, err := toJSON(codec.document, data, nil)
 			want := tt.target()
 			if err == nil {
 				err = json.Unmarshal(text, want)
@@ -437,7 +471,7 @@ func TestNativeFormsThatDiffer(t *testing.T) {
 			codec := newCodec(t)
 			data, err := codec.Encode(tt.value)
 			require.NoError(t, err)
-			got, err := toJSON(codec.document, data)
+			got, err := toJSON(codec.document, data, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, string(got))
 		})

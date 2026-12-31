@@ -68,6 +68,7 @@ if err != nil {
 | `time.Time` | Tag 1, seconds as a float | RFC 3339 text |
 | `[]byte` | Byte string | Base64 text |
 | Integer, `*big.Int` | Integer, or a bignum beyond 64 bits | A float with no fraction |
+| Integer with `json:",string"` | Integer | Its text |
 | `float64`, `float32` | Float of the same size | Integer |
 | Type with `MarshalJSON` | Its JSON output, converted | The same |
 | Type with only `MarshalText` | Text | The same |
@@ -100,8 +101,14 @@ reads each form, so this changes only the size and the speed.
   `MarshalText` or a UUID that becomes text
 - a type whose marshal method has a pointer receiver, held by value
 - a map whose keys are not plain strings, or a `json.Number`
-- a field with a `cbor` tag, which is ignored as `encoding/json` ignores it, or
-  with a `json` option other than `omitempty` and `omitzero`
+- a field with a `cbor` tag, which is ignored as `encoding/json` ignores it
+- a field with `omitempty` whose type has `MarshalText`, or has `MarshalJSON`
+  and is not a struct, such as `json.RawMessage`; pointers, times and UUIDs are
+  not affected
+- a field with `string` that is not a plain integer, or with an option other
+  than `omitempty`, `omitzero` and `string`
+- an integer with `string`, beside a type with `UnmarshalJSON` and no
+  `MarshalJSON`
 
 Encoding such a value takes about twice as long as its JSON.
 
@@ -119,7 +126,10 @@ alike. A pointer already in an `any` is decoded into, as in JSON.
   `1.100000023841858` in an untyped target.
 - A `time.Time` can also be read from a number without a tag, in seconds since
   1970, and can lie beyond the year 9999.
-- A type with a `MarshalCBOR` method is written by it.
+- An integer with `json:",string"` is written as a number. An untyped target
+  receives a `float64`, exact up to 2^53, where JSON gives it text.
+- A type with a `MarshalCBOR` method is written by it, and `omitempty` never
+  leaves it out.
 
 ### What is refused
 

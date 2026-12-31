@@ -16,11 +16,15 @@ const (
 	guardList
 	guardMap
 	guardStruct
+	guardInteger // JSON has it in quotes
 )
 
-// guard finds the items of a document that the library would store in a Go
-// value without calling its UnmarshalText: an integer for an enumeration, or
-// bytes of any length for an array. A nil guard finds none.
+// guard says where a document needs care that depends on the Go type it is read
+// into. A nil guard asks for none.
+//
+//   - The library would store an item without calling the type's UnmarshalText:
+//     an integer for an enumeration, or bytes of any length for an array.
+//   - encoding/json wants quotes around an integer with the string option.
 type guard struct {
 	kind   guardKind
 	elem   *guard
@@ -28,8 +32,10 @@ type guard struct {
 }
 
 type guardField struct {
-	name  string
-	guard *guard
+	name   string
+	guard  *guard
+	depth  int // how many embedded structs it is in
+	tagged bool
 }
 
 type guards map[reflect.Type]*guard
@@ -43,7 +49,7 @@ func (gs guards) of(t reflect.Type) *guard {
 		return made
 	}
 	in := inspect(t, true)
-	if !in.guarded {
+	if !in.guarded && !in.needs.quoted {
 		return nil
 	}
 	g := &guard{}
@@ -62,47 +68,80 @@ func (gs guards) of(t reflect.Type) *guard {
 		g.elem = gs.of(t.Elem())
 	case t.Kind() == reflect.Struct:
 		g.kind = guardStruct
-		gs.addFields(g, t, map[reflect.Type]bool{})
+		gs.addFields(g, t)
 	}
 	return g
 }
 
-func (gs guards) addFields(g *guard, t reflect.Type, embedded map[reflect.Type]bool) {
-	if embedded[t] {
+// addFields adds the fields of t, and of the structs it embeds level by level,
+// as encoding/json explores them.
+func (gs guards) addFields(g *guard, t reflect.Type) {
+	seen := map[reflect.Type]bool{t: true}
+	level := []reflect.Type{t}
+	for depth := 0; len(level) > 0; depth++ {
+		var next []reflect.Type
+		for _, owner := range level {
+			for field := range owner.Fields() {
+				tag := field.Tag.Get("json")
+				if tag == "-" {
+					continue
+				}
+				name, options, _ := strings.Cut(tag, ",")
+				target := dereference(field.Type)
+				isStruct := name == "" && target.Kind() == reflect.Struct
+				// Go 1.27 reads the embed option and Go 1.26 does not, so such
+				// a field is found both ways.
+				isOption := slices.Contains(strings.Split(options, ","), "embed")
+				isEmbedded := isStruct && (field.Anonymous || isOption)
+				if isEmbedded && !seen[target] {
+					seen[target] = true
+					next = append(next, target)
+				}
+				if isStruct && field.Anonymous || !field.IsExported() {
+					continue
+				}
+				added := guardField{name: name, guard: gs.of(field.Type), depth: depth, tagged: name != ""}
+				if !added.tagged {
+					added.name = field.Name
+				}
+				isQuoted := slices.Contains(strings.Split(options, ","), "string") && isPlainInteger(field.Type)
+				if isQuoted {
+					added.guard = &guard{kind: guardInteger}
+				}
+				g.add(added)
+			}
+		}
+		level = next
+	}
+}
+
+// add keeps the field encoding/json would choose for a name: the shallowest,
+// then the one with a tag. Fields come in the order of their depth.
+func (g *guard) add(field guardField) {
+	taken := slices.IndexFunc(g.fields, func(f guardField) bool {
+		isSame := f.name == field.name
+		return isSame
+	})
+	if taken < 0 {
+		g.fields = append(g.fields, field)
 		return
 	}
-	embedded[t] = true
-	for field := range t.Fields() {
-		tag := field.Tag.Get("json")
-		if tag == "-" {
-			continue
-		}
-		name, _, _ := strings.Cut(tag, ",")
-		target := dereference(field.Type)
-		isEmbedded := field.Anonymous && name == "" && target.Kind() == reflect.Struct
-		if isEmbedded {
-			gs.addFields(g, target, embedded)
-			continue
-		}
-		if !field.IsExported() {
-			continue
-		}
-		if name == "" {
-			name = field.Name
-		}
-		own := gs.of(field.Type)
-		taken := slices.IndexFunc(g.fields, func(f guardField) bool {
-			isSame := f.name == name
-			return isSame
-		})
-		if taken < 0 {
-			g.fields = append(g.fields, guardField{name: name, guard: own})
-			continue
-		}
-		if g.fields[taken].guard != own {
-			g.fields[taken].guard = &guard{kind: guardRefuse}
-		}
+	known := &g.fields[taken]
+	switch {
+	case known.depth < field.depth || known.tagged && !field.tagged:
+	case field.tagged && !known.tagged:
+		*known = field
+	case known.guard != field.guard:
+		known.guard = &guard{kind: guardRefuse}
 	}
+}
+
+// element returns the guard of what a list or map holds.
+func (g *guard) element(kind guardKind) *guard {
+	if g == nil || g.kind != kind {
+		return nil
+	}
+	return g.elem
 }
 
 // admits reports whether the next item suits the guarded type, and moves past
@@ -127,6 +166,9 @@ func (g *guard) admits(c *cursor) bool {
 		c.skipContent(item)
 		isText := item.major == majorText
 		return isText
+	case guardInteger:
+		c.skipContent(item)
+		return true
 	case guardUUID:
 		c.skipContent(item)
 		isNative := item.major == majorBytes && item.info != infoIndefinite && item.argument == 16 && tag == tagUUID

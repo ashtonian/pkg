@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,8 +16,9 @@ import (
 // read. It covers every type the type can reach except those behind an
 // interface.
 type shape struct {
-	needs needs
-	guard *guard // reading only
+	needs   needs
+	guard   *guard // reading only
+	guarded bool   // guard has to admit a document
 	// walk is set when a value has to be walked. Writing, it can hold
 	// interfaces or contain itself. Reading, it can hold interfaces or times.
 	walk   bool
@@ -34,6 +36,8 @@ type needs struct {
 	uuid       reflect.Type
 	binaryUUID bool // uuid has MarshalBinary
 	uuids      bool // there is more than one UUID type
+	quoted     bool // an integer that JSON quotes is written as a number
+	readsJSON  bool // a type that only reads JSON would find the number unquoted
 }
 
 func (n *needs) merge(other needs) {
@@ -43,6 +47,8 @@ func (n *needs) merge(other needs) {
 	n.noBinary = n.noBinary || other.noBinary
 	n.byteArrays = n.byteArrays || other.byteArrays
 	n.uuids = n.uuids || other.uuids
+	n.quoted = n.quoted || other.quoted
+	n.readsJSON = n.readsJSON || other.readsJSON
 	if other.uuid == nil || other.uuid == n.uuid {
 		return
 	}
@@ -62,8 +68,8 @@ func (c *Codec) shapeOf(t reflect.Type, reading bool) *shape {
 		return known
 	}
 	in := inspect(t, reading)
-	s := &shape{needs: in.needs, walk: in.walks()}
-	if in.guarded && !in.needs.document {
+	s := &shape{needs: in.needs, walk: in.walks(), guarded: in.guarded}
+	if reading {
 		s.guard = guards{}.of(t)
 	}
 	kind := t.Kind()
@@ -169,6 +175,7 @@ func (in *inspection) visitMarshalers(t, target reflect.Type) {
 	default:
 		in.needs.noBinary = in.needs.noBinary || hasBinary
 		in.needs.text = in.needs.text || hasText
+		in.needs.readsJSON = in.needs.readsJSON || pointer.Implements(reflect.TypeFor[json.Unmarshaler]())
 		if !hasText {
 			in.visitKind(target)
 		}
@@ -200,10 +207,7 @@ func (in *inspection) visitKind(t reflect.Type) {
 		in.visit(t.Elem())
 	case reflect.Map:
 		key := t.Key()
-		if !isPlainKey(key) {
-			in.needs.document = true
-			return
-		}
+		in.needs.document = in.needs.document || !isPlainKey(key)
 		in.visit(t.Elem())
 	case reflect.Struct:
 		for field := range t.Fields() {
@@ -214,20 +218,74 @@ func (in *inspection) visitKind(t reflect.Type) {
 
 func (in *inspection) visitField(field reflect.StructField) {
 	_, tagged := field.Tag.Lookup("cbor")
-	if tagged {
-		in.needs.document = true
-		return
-	}
+	in.needs.document = in.needs.document || tagged
 	tag := field.Tag.Get("json")
 	if tag == "-" || !isWritten(field) {
 		return
 	}
 	name, options, _ := strings.Cut(tag, ",")
-	if !isPlainName(name) || !areKnownOptions(options) {
-		in.needs.document = true
-		return
+	in.needs.document = in.needs.document || !isPlainName(name)
+	for option := range strings.SplitSeq(options, ",") {
+		in.visitOption(field.Type, option)
 	}
 	in.visit(field.Type)
+}
+
+func (in *inspection) visitOption(t reflect.Type, option string) {
+	switch option {
+	case "", "omitzero":
+	case "omitempty":
+		in.needs.document = in.needs.document || !in.reading && !agreesOnEmpty(t)
+	case "string":
+		isInteger := isPlainInteger(t)
+		in.needs.quoted = in.needs.quoted || isInteger
+		in.needs.document = in.needs.document || !isInteger
+	default:
+		in.needs.document = true
+	}
+}
+
+// agreesOnEmpty reports whether the library and encoding/json leave out the
+// same values of t under omitempty. encoding/json looks at the Go value. The
+// library never leaves out one with a MarshalJSON method, and looks at what
+// MarshalText returns.
+func agreesOnEmpty(t reflect.Type) bool {
+	kind := t.Kind()
+	if kind == reflect.Pointer || kind == reflect.Interface || isTime(t) || isUUID(t) {
+		return true
+	}
+	pointer := reflect.PointerTo(t)
+	hasCBOR := pointer.Implements(reflect.TypeFor[wire.Marshaler]())
+	if hasCBOR {
+		return true
+	}
+	hasJSON := t.Implements(reflect.TypeFor[json.Marshaler]())
+	if hasJSON {
+		// encoding/json never leaves out a struct.
+		isStruct := kind == reflect.Struct
+		return isStruct
+	}
+	hasText := t.Implements(reflect.TypeFor[encoding.TextMarshaler]())
+	agrees := !hasText
+	return agrees
+}
+
+// isPlainInteger reports whether t is an integer, or a pointer to one, that
+// neither encoding/json nor the library leaves to a method.
+func isPlainInteger(t reflect.Type) bool {
+	target := dereference(t)
+	kind := target.Kind()
+	if kind < reflect.Int || kind > reflect.Uint64 {
+		return false
+	}
+	pointer := reflect.PointerTo(target)
+	methods := []reflect.Type{
+		reflect.TypeFor[json.Marshaler](), reflect.TypeFor[json.Unmarshaler](),
+		reflect.TypeFor[encoding.TextMarshaler](), reflect.TypeFor[encoding.TextUnmarshaler](),
+		reflect.TypeFor[wire.Marshaler](), reflect.TypeFor[wire.Unmarshaler](),
+	}
+	isPlain := !slices.ContainsFunc(methods, pointer.Implements)
+	return isPlain
 }
 
 // isWritten reports whether encoding/json looks at a field: an unexported one
@@ -255,15 +313,6 @@ func isPlainName(name string) bool {
 		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 		digit := r >= '0' && r <= '9'
 		if !letter && !digit && r != '_' && r != '-' && r != '.' {
-			return false
-		}
-	}
-	return true
-}
-
-func areKnownOptions(options string) bool {
-	for option := range strings.SplitSeq(options, ",") {
-		if option != "" && option != "omitempty" && option != "omitzero" {
 			return false
 		}
 	}

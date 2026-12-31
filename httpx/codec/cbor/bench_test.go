@@ -80,6 +80,20 @@ func newMixedPage() ([]pricedRow, []mixedRow) {
 	return priced, mixed
 }
 
+// serialRow adds an integer that JSON has in quotes.
+type serialRow struct {
+	pageRow
+	Serial int64 `json:"serial,string"`
+}
+
+func newSerialPage() []serialRow {
+	var rows []serialRow
+	for i, row := range newPage() {
+		rows = append(rows, serialRow{pageRow: row, Serial: 1<<60 + int64(i)})
+	}
+	return rows
+}
+
 func newDocument() map[string]any {
 	rows := []any{}
 	for _, row := range newPage() {
@@ -114,6 +128,7 @@ func BenchmarkPage(b *testing.B) {
 	require.NoError(b, err)
 	page := newPage()
 	priced, mixed := newMixedPage()
+	serial := newSerialPage()
 	newHeld := func() any {
 		target := &loosePage{Next: new([]pageRow)}
 		return target
@@ -133,6 +148,8 @@ func BenchmarkPage(b *testing.B) {
 		{"decimal/cbor", native, priced, newTarget[[]pricedRow]},
 		{"mixed/json", jsonCodec{}, mixed, newTarget[[]mixedRow]},
 		{"mixed/cbor", native, mixed, newTarget[[]mixedRow]},
+		{"serial/json", jsonCodec{}, serial, newTarget[[]serialRow]},
+		{"serial/cbor", native, serial, newTarget[[]serialRow]},
 		{"map/json", jsonCodec{}, newDocument(), newTarget[map[string]any]},
 		{"map/cbor", native, newDocument(), newTarget[map[string]any]},
 		{"held/json", jsonCodec{}, loosePage{Next: &page}, newHeld},

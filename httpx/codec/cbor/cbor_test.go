@@ -5,6 +5,7 @@ package cbor
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"net/netip"
 	"testing"
@@ -350,8 +351,149 @@ func TestDecodeRefusesHostileInput(t *testing.T) {
 			var document any
 			err := codec.Decode(tt.data, &document)
 			require.Error(t, err)
-			_, err = toJSON(codec.document, tt.data)
+			_, err = toJSON(codec.document, tt.data, nil)
 			assert.Error(t, err)
 		})
 	}
+}
+
+// inner and quotedRow have integers that encoding/json reads in quotes only.
+type inner struct {
+	Serial int64 `json:"serial,string"`
+}
+
+type quotedRow struct {
+	inner
+	ID     uuid.UUID        `json:"id"`
+	At     time.Time        `json:"at"`
+	Low    int64            `json:"low,string"`
+	High   *uint64          `json:"high,string"`
+	Raw    []byte           `json:"raw"`
+	Rows   []inner          `json:"rows"`
+	Named  map[string]inner `json:"named"`
+	Plain  int64            `json:"plain"`
+	Absent *int64           `json:"absent,string"`
+}
+
+func newQuotedRow() quotedRow {
+	high := uint64(math.MaxUint64)
+	row := quotedRow{
+		inner: inner{math.MaxInt64},
+		ID:    uuid.MustParse("0198a3c2-7a1e-7c00-8000-000000000001"),
+		At:    time.Date(2026, 12, 31, 7, 0, 0, 123456000, time.UTC),
+		Low:   math.MinInt64,
+		High:  &high,
+		Raw:   []byte{1, 2},
+		Rows:  []inner{{1}, {-2}},
+		Named: map[string]inner{"a": {3}},
+		Plain: 4,
+	}
+	return row
+}
+
+func TestQuotedIntegersKeepNativeForms(t *testing.T) {
+	type quoted struct {
+		ID    uuid.UUID `json:"id"`
+		At    time.Time `json:"at"`
+		Count int64     `json:"count,string"`
+	}
+	row := newQuotedRow()
+	data, err := newCodec(t).Encode(quoted{row.ID, row.At.Truncate(time.Second), 7})
+	require.NoError(t, err)
+	shown, err := wire.Diagnose(data)
+	require.NoError(t, err)
+	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400.0), "count": 7}`, shown)
+}
+
+// A document can hold an integer in quotes, as v0.1.0 wrote it, or beside
+// something that sends the whole document through JSON.
+func TestQuotedIntegersAreReadInBothForms(t *testing.T) {
+	codec := newCodec(t)
+	row := newQuotedRow()
+	native, err := codec.Encode(row)
+	require.NoError(t, err)
+	text, err := encodeDocument(row)
+	require.NoError(t, err)
+	mixed := map[string]any{}
+	err = wire.Unmarshal(native, &mixed)
+	require.NoError(t, err)
+	mixed["raw"] = "AQI="
+	mixed["id"] = row.ID.String()
+	mixed["at"] = wire.Tag{Number: tagEpoch, Content: float64(row.At.UnixMicro()) / 1e6}
+	beside, err := wire.Marshal(mixed)
+	require.NoError(t, err)
+	for name, data := range map[string][]byte{"native": native, "text": text, "beside text for bytes": beside} {
+		t.Run(name, func(t *testing.T) {
+			var got quotedRow
+			err := codec.Decode(data, &got)
+			require.NoError(t, err)
+			assert.Equal(t, row, got)
+			// A json.Number sends this target through JSON.
+			type wide struct {
+				quotedRow
+				Number json.Number `json:"number"`
+			}
+			var other wide
+			err = codec.Decode(data, &other)
+			require.NoError(t, err)
+			assert.Equal(t, row, other.quotedRow)
+		})
+	}
+}
+
+func TestQuotedIntegersRefuseOtherValues(t *testing.T) {
+	codec := newCodec(t)
+	for name, value := range map[string]any{
+		"words": "seven", "a fraction": 7.5, "a bool": true, "too large": uint64(math.MaxUint64), "a list": []int{1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := wire.Marshal(map[string]any{"serial": value})
+			require.NoError(t, err)
+			var got inner
+			err = codec.Decode(data, &got)
+			assert.Error(t, err)
+		})
+	}
+}
+
+// readsQuoted reads itself with encoding/json, which wants the quotes.
+type readsQuoted struct{ Row inner }
+
+func (r *readsQuoted) UnmarshalJSON(text []byte) error {
+	var fields map[string]inner
+	err := json.Unmarshal(text, &fields)
+	r.Row = fields["Row"]
+	return err
+}
+
+func TestQuotedIntegersInATypeThatReadsJSON(t *testing.T) {
+	codec := newCodec(t)
+	for _, value := range []any{readsQuoted{inner{5}}, struct{ Held any }{readsQuoted{inner{5}}}} {
+		data, err := codec.Encode(value)
+		require.NoError(t, err)
+		shown, err := wire.Diagnose(data)
+		require.NoError(t, err)
+		assert.Contains(t, shown, `"serial": "5"`)
+	}
+	data, err := codec.Encode(readsQuoted{inner{5}})
+	require.NoError(t, err)
+	var got readsQuoted
+	err = codec.Decode(data, &got)
+	require.NoError(t, err)
+	assert.Equal(t, readsQuoted{inner{5}}, got)
+}
+
+func TestOmitEmptyKeepsNativeForms(t *testing.T) {
+	type row struct {
+		ID   uuid.UUID  `json:"id,omitempty"`
+		At   time.Time  `json:"at,omitempty"`
+		Next *uuid.UUID `json:"next,omitempty"`
+		Held any        `json:"held,omitempty"`
+	}
+	full := newQuotedRow()
+	data, err := newCodec(t).Encode(row{ID: full.ID, At: full.At.Truncate(time.Second)})
+	require.NoError(t, err)
+	shown, err := wire.Diagnose(data)
+	require.NoError(t, err)
+	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400.0)}`, shown)
 }

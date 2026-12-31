@@ -44,7 +44,7 @@ func TestJSONText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			data, err := fromJSON([]byte(tt.text))
 			require.NoError(t, err)
-			back, err := toJSON(document, data)
+			back, err := toJSON(document, data, nil)
 			require.NoError(t, err)
 			assert.JSONEq(t, tt.text, string(back))
 			var value any
@@ -58,7 +58,7 @@ func TestJSONTextKeepsDigits(t *testing.T) {
 	const text = `[18446744073709551615,-9223372036854775809,123456789012345678901234567890,0.1,-0,100000]`
 	data, err := fromJSON([]byte(text))
 	require.NoError(t, err)
-	back, err := toJSON(newCodec(t).document, data)
+	back, err := toJSON(newCodec(t).document, data, nil)
 	require.NoError(t, err)
 	assert.Equal(t, text, string(back))
 }

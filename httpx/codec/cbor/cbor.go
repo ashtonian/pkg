@@ -143,21 +143,21 @@ func (c *Codec) Decode(data []byte, v any) error {
 	target = target.Elem()
 	sh := c.shapeOf(target.Type(), true)
 	if sh.needs.document || c.isFilled(target, sh, 0) {
-		err := c.decodeDocument(data, v)
+		err := c.decodeDocument(data, v, sh.guard)
 		return err
 	}
 	err := c.decoder.Unmarshal(data, v)
 	_, isMismatch := errors.AsType[*wire.UnmarshalTypeError](err)
 	if isMismatch {
 		// The writer may have used a JSON form, such as base64 for bytes.
-		err = c.decodeDocument(data, v)
+		err = c.decodeDocument(data, v, sh.guard)
 		return err
 	}
 	if err != nil {
 		return err
 	}
-	if !sh.guard.admits(&cursor{data: data}) {
-		err = c.decodeDocument(data, v)
+	if sh.guarded && !sh.guard.admits(&cursor{data: data}) {
+		err = c.decodeDocument(data, v, sh.guard)
 		return err
 	}
 	epochs := sh.walk && hasEpoch(data)

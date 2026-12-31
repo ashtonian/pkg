@@ -47,7 +47,7 @@ func (t cborToJSON) Transcode(w io.Writer, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	text, err := toJSON(t.document, data)
+	text, err := toJSON(t.document, data, nil)
 	if err != nil {
 		return err
 	}
@@ -68,9 +68,10 @@ func encodeDocument(v any) ([]byte, error) {
 	return data, err
 }
 
-// decodeDocument reads v from the JSON document of data.
-func (c *Codec) decodeDocument(data []byte, v any) error {
-	text, err := toJSON(c.document, data)
+// decodeDocument reads v from the JSON document of data. g is the guard of the
+// type v points to.
+func (c *Codec) decodeDocument(data []byte, v any, g *guard) error {
+	text, err := toJSON(c.document, data, g)
 	if err != nil {
 		return err
 	}
@@ -321,14 +322,14 @@ func (w *cborWriter) bigInteger(token string) error {
 }
 
 // toJSON returns the JSON text of one CBOR document, within the limits of the
-// decoder document.
-func toJSON(document wire.DecMode, data []byte) ([]byte, error) {
+// decoder document. g is the guard of the type the text is for.
+func toJSON(document wire.DecMode, data []byte, g *guard) ([]byte, error) {
 	err := document.Wellformed(data)
 	if err != nil {
 		return nil, err
 	}
 	w := jsonWriter{document: document, in: cursor{data: data}, out: make([]byte, 0, 2*len(data))}
-	err = w.value()
+	err = w.value(g)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +344,21 @@ type jsonWriter struct {
 	names    []span // the keys of the maps being written, innermost last
 }
 
-func (w *jsonWriter) value() error {
+func (w *jsonWriter) value(g *guard) error {
+	start := len(w.out)
+	err := w.item(g)
+	if err != nil || g == nil || g.kind != guardInteger {
+		return err
+	}
+	first := w.out[start]
+	if first == '-' || first >= '0' && first <= '9' {
+		w.out = slices.Insert(w.out, start, '"')
+		w.out = append(w.out, '"')
+	}
+	return nil
+}
+
+func (w *jsonWriter) item(g *guard) error {
 	item := w.in.data
 	h := w.in.head()
 	switch h.major {
@@ -365,13 +380,13 @@ func (w *jsonWriter) value() error {
 		err := w.string(w.in.content(h))
 		return err
 	case majorArray:
-		err := w.array(h)
+		err := w.array(h, g.element(guardList))
 		return err
 	case majorMap:
-		err := w.object(h)
+		err := w.object(h, g)
 		return err
 	case majorTag:
-		err := w.tagged(h, item)
+		err := w.tagged(h, item, g)
 		return err
 	default:
 		err := w.simple(h, item)
@@ -400,13 +415,13 @@ func (w *jsonWriter) string(content []byte) error {
 	return nil
 }
 
-func (w *jsonWriter) array(h head) error {
+func (w *jsonWriter) array(h head, element *guard) error {
 	w.out = append(w.out, '[')
 	for first := true; w.in.next(&h); first = false {
 		if !first {
 			w.out = append(w.out, ',')
 		}
-		err := w.value()
+		err := w.value(element)
 		if err != nil {
 			return err
 		}
@@ -415,9 +430,12 @@ func (w *jsonWriter) array(h head) error {
 	return nil
 }
 
-func (w *jsonWriter) object(h head) error {
+func (w *jsonWriter) object(h head, g *guard) error {
 	w.out = append(w.out, '{')
 	outer := len(w.names)
+	value := g.element(guardMap)
+	isStruct := g != nil && g.kind == guardStruct
+	expected := 0
 	for w.in.next(&h) {
 		if len(w.names) > outer {
 			w.out = append(w.out, ',')
@@ -427,15 +445,19 @@ func (w *jsonWriter) object(h head) error {
 			err := errors.New("a map key is not text")
 			return err
 		}
+		content := w.in.content(key)
+		if isStruct {
+			value, expected = g.field(content, expected)
+		}
 		name := span{start: len(w.out)}
-		err := w.string(w.in.content(key))
+		err := w.string(content)
 		if err != nil {
 			return err
 		}
 		name.end = len(w.out)
 		w.names = append(w.names, name)
 		w.out = append(w.out, ':')
-		err = w.value()
+		err = w.value(value)
 		if err != nil {
 			return err
 		}
@@ -451,7 +473,7 @@ func (w *jsonWriter) object(h head) error {
 
 // tagged writes the content of a tag, in the JSON form of what the tag says it
 // is.
-func (w *jsonWriter) tagged(h head, item []byte) error {
+func (w *jsonWriter) tagged(h head, item []byte, g *guard) error {
 	content := w.in
 	contentHead := content.head()
 	switch {
@@ -484,7 +506,7 @@ func (w *jsonWriter) tagged(h head, item []byte) error {
 		w.out = append(w.out, '"')
 		return nil
 	}
-	err := w.value()
+	err := w.value(g)
 	return err
 }
 
