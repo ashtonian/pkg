@@ -255,7 +255,7 @@ pin.
 
 `last-release-sha` is the shared history floor after config `v0.6.0` and gowalker `v0.2.0`; each module's newer releases still set its own boundary. Leave it in place unless you mean to reset the release history. release-please finds a module's boundary by the files its release commit changed, so never fast-forward only the last commit of a release PR onto main: a commit that changes one module makes another's released changes look unreleased.
 
-Every directory under `packages` holds its own `LICENSE`, a copy of the root file: `tools/test_ci_module_licenses.py`, which the change-scope job runs, fails for one that tracks none.
+Every directory under `packages` holds its own `LICENSE`, a copy of the root file, and its own `CHANGELOG.md`, linked from the module's README. A new module commits an empty changelog and release-please fills it in. Without one, the first release adds a file that no README links, and `make docs-check` fails on the release commit. `tools/test_ci_module_files.py`, which the change-scope job runs, fails for a directory that lacks either file.
 
 A new module uses `initial-version` to choose its first version; a `0.0.0` manifest entry is only a pre-release marker. A README that pins its module's version for `go run` or `go install` wraps each pinned block in `<!-- x-release-please-start-version -->` and `<!-- x-release-please-end -->` and lists the README as a `generic` extra file of its package, so each release moves the pin.
 
