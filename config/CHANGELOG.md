@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.24.0](https://github.com/ashtonian/pkg/compare/config/v0.23.1...config/v0.24.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** a section's Validate runs in every load, where only the config's own did. A config whose Validate calls its sections' runs them twice; drop those calls. An error a section returns has its key in front, so its text names keys from the section down.
+* a reload.WithOnError callback takes the reload's context as its first parameter, before the trigger and the error.
+
+### Features
+
+* **config:** copy a config with Clone ([#865](https://github.com/ashtonian/pkg/issues/865)) ([89050c7](https://github.com/ashtonian/pkg/commit/89050c70859ab598e958e13863ca5ff42a897134)), refs [#851](https://github.com/ashtonian/pkg/issues/851)
+* **config:** run the Validate method of every section ([#861](https://github.com/ashtonian/pkg/issues/861)) ([e326646](https://github.com/ashtonian/pkg/commit/e326646851978fc93bbb8b809273610926441ff7)), refs [#851](https://github.com/ashtonian/pkg/issues/851)
+* **kongprovider:** declare a command's config with a Bound field ([#862](https://github.com/ashtonian/pkg/issues/862)) ([b228965](https://github.com/ashtonian/pkg/commit/b2289657cf26ace0d8e1c4a0d46cac3d788d0d4c)), refs [#851](https://github.com/ashtonian/pkg/issues/851)
+
+
+### Bug Fixes
+
+* give WithOnError the reload's context, and correct deadlines, lock files and dropped logs ([#856](https://github.com/ashtonian/pkg/issues/856)) ([0650db5](https://github.com/ashtonian/pkg/commit/0650db539de59f83b1086073983f8993b7426483)), refs [#851](https://github.com/ashtonian/pkg/issues/851)
+
 ## [0.23.1](https://github.com/ashtonian/pkg/compare/config/v0.23.0...config/v0.23.1) (2026-12-31)
 
 

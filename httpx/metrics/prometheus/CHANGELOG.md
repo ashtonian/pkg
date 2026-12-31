@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.3.0...httpx/metrics/prometheus/v0.4.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx:** retry.Hook, and metrics.Hook with it, has a new method OnAttempt; embed metrics.BaseHook to go without it. Cache keys of URLs with a userinfo or a credential in the query change, so what a persistent store holds for them is fetched again.
+
+### Features
+
+* **httpx:** place a caller's layer, bound a shutdown and follow the caller's timeout ([#863](https://github.com/ashtonian/pkg/issues/863)) ([b669b4a](https://github.com/ashtonian/pkg/commit/b669b4a21116931fc2db8207a157176076547397)), refs [#850](https://github.com/ashtonian/pkg/issues/850)
+
 ## [0.3.0](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.2.0...httpx/metrics/prometheus/v0.3.0) (2026-12-31)
 
 

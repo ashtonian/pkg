@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/ashtonian/pkg/compare/gowalker/v0.11.2...gowalker/v0.12.0) (2026-12-31)
+
+
+### Features
+
+* **gowalker:** open the JSON rules, report uncached types and copy no paths ([#860](https://github.com/ashtonian/pkg/issues/860)) ([4e1426b](https://github.com/ashtonian/pkg/commit/4e1426be9e4e815918b3b5bf5e134bd5a6568c85)), refs [#852](https://github.com/ashtonian/pkg/issues/852)
+
 ## [0.11.2](https://github.com/ashtonian/pkg/compare/gowalker/v0.11.1...gowalker/v0.11.2) (2026-12-26)
 
 

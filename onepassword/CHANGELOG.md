@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/ashtonian/pkg/compare/onepassword/v0.4.1...onepassword/v0.5.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **onepassword:** a policy that raised MaxNativeBytes so that Get could return more sets MaxGetBytes (max_get_bytes) as well. Its default is what MaxNativeBytes allowed, 16 MiB.
+
+### Features
+
+* **onepassword:** bound a stream and a call's total apart ([#859](https://github.com/ashtonian/pkg/issues/859)) ([98e5d7e](https://github.com/ashtonian/pkg/commit/98e5d7ee8d1c4668675ce4526847fda3a663d138)), refs [#855](https://github.com/ashtonian/pkg/issues/855)
+
 ## [0.4.1](https://github.com/ashtonian/pkg/compare/onepassword/v0.4.0...onepassword/v0.4.1) (2026-12-31)
 
 

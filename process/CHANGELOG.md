@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/process/v0.2.0...process/v0.3.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **process:** New fails outside Linux and macOS, where only Run did. The Result of a run that starts nothing has ExitCode -1 and is no longer the zero Result. A start failure's text begins with "execute &lt;name&gt;" as every other failure's does.
+
+### Features
+
+* **process:** say why a run failed, and how the command ended ([#858](https://github.com/ashtonian/pkg/issues/858)) ([0c75af5](https://github.com/ashtonian/pkg/commit/0c75af504aaad091c74367111f7b3e003aca1708)), refs [#854](https://github.com/ashtonian/pkg/issues/854)
+
+
+### Bug Fixes
+
+* give WithOnError the reload's context, and correct deadlines, lock files and dropped logs ([#856](https://github.com/ashtonian/pkg/issues/856)) ([0650db5](https://github.com/ashtonian/pkg/commit/0650db539de59f83b1086073983f8993b7426483)), refs [#854](https://github.com/ashtonian/pkg/issues/854)
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/process/v0.1.2...process/v0.2.0) (2026-12-27)
 
 
