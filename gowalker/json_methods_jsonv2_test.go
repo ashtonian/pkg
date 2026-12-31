@@ -53,3 +53,10 @@ func TestJSONNaming_PrivateEmbedsWithStreamingMethods(t *testing.T) {
 		checkJSONMembers(t, engine(t, gowalker.WithJSONFields("json", options...)), label, jsonStreamedPrivately{N: 7})
 	}
 }
+
+func TestWithJSONFields_EmbedJSONText(t *testing.T) {
+	type object struct {
+		Rest jsontext.Value `json:",embed"`
+	}
+	checkJSONMembers(t, engine(t, gowalker.WithJSONFields("json")), "embed", object{Rest: jsontext.Value(`{}`)})
+}
