@@ -402,7 +402,7 @@ func (c *Client) get(ctx context.Context, vault string, selected []ItemMetadata)
 		}
 	}
 	result := map[string]Item{}
-	remaining := c.policy.MaxNativeBytes
+	remaining := c.policy.MaxGetBytes
 	for batch := range slices.Chunk(selected, c.policy.BatchSize) {
 		size, err := c.getBatch(ctx, vault, batch, remaining, result)
 		if err != nil {
@@ -430,17 +430,13 @@ func (c *Client) getBatch(ctx context.Context, vault string, batch []ItemMetadat
 	if err != nil {
 		return 0, err
 	}
-	if len(payload) > c.policy.MaxNativeBytes {
-		err = fmt.Errorf("the IDs of a batch of %d items take more than Policy.MaxNativeBytes (%d); lower Policy.BatchSize", len(batch), c.policy.MaxNativeBytes)
-		return 0, err
-	}
 	data, err := c.call(ctx, c.policy.ItemTimeout, []string{"item", "get", "-", "--vault", vault, "--format", "json", "--reveal"}, payload)
 	if err != nil {
 		return 0, err
 	}
 	size := len(data)
 	if size > remaining {
-		err = fmt.Errorf("the responses take more than Policy.MaxNativeBytes (%d) in total; raise it or select fewer items", c.policy.MaxNativeBytes)
+		err = fmt.Errorf("the responses take more than Policy.MaxGetBytes (%d) in total; raise it or select fewer items", c.policy.MaxGetBytes)
 		return 0, err
 	}
 	err = c.decodeBatch(ctx, data, expected, result)
@@ -548,6 +544,10 @@ func WithAccount(value string) Option {
 	return option
 }
 
+// maxReferenceBytes is room for a vault, item, section and field, each as long
+// as [validLabel] allows, and a query.
+const maxReferenceBytes = 8 << 10
+
 // Read returns the exact bytes an op:// secret reference resolves to, binary
 // included and with no newline added. They are the secret itself. To read
 // several fields of an item, or several items, use Get, which asks op once.
@@ -565,8 +565,8 @@ func (c *Client) read(ctx context.Context, reference string) ([]byte, error) {
 		err := errors.New("the reference must start with op://, name a field and hold no control characters")
 		return nil, err
 	}
-	if len(reference) > c.policy.MaxNativeBytes {
-		err := fmt.Errorf("the reference is longer than Policy.MaxNativeBytes (%d)", c.policy.MaxNativeBytes)
+	if len(reference) > maxReferenceBytes {
+		err := fmt.Errorf("the reference is %d bytes long, more than %d", len(reference), maxReferenceBytes)
 		return nil, err
 	}
 	data, err := c.call(ctx, c.policy.ItemTimeout, []string{"read", "--no-newline", reference}, nil)

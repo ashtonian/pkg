@@ -144,7 +144,7 @@ func TestReadPreservesBinaryBytesAndSanitizesNativeFailure(t *testing.T) {
 func TestSelectedBatchesShareTheCompleteObservationByteBudget(t *testing.T) {
 	policy := DefaultPolicy()
 	policy.BatchSize = 1
-	policy.MaxNativeBytes = 128
+	policy.MaxGetBytes = 128
 	calls := 0
 	client, err := New(WithPolicy(policy), WithRunner(runnerFunc(func(_ context.Context, command process.Command) (process.Result, error) {
 		var input []map[string]string
@@ -153,16 +153,56 @@ func TestSelectedBatchesShareTheCompleteObservationByteBudget(t *testing.T) {
 		item := Item{ItemMetadata: ItemMetadata{ID: input[0]["id"], Title: input[0]["id"], Vault: Vault{ID: "v"}}}
 		data, err := json.Marshal(item)
 		require.NoError(t, err)
-		require.Less(t, len(data), policy.MaxNativeBytes)
+		require.Less(t, len(data), policy.MaxGetBytes)
 		r := process.Result{Stdout: data}
 		return r, nil
 	})))
 	require.NoError(t, err)
 	selected := []ItemMetadata{{ID: "a", Title: "a", Vault: Vault{ID: "v"}}, {ID: "b", Title: "b", Vault: Vault{ID: "v"}}}
 	items, err := client.Get(t.Context(), "example-vault", selected)
-	require.EqualError(t, err, "onepassword: get items: the responses take more than Policy.MaxNativeBytes (128) in total; raise it or select fewer items")
+	require.EqualError(t, err, "onepassword: get items: the responses take more than Policy.MaxGetBytes (128) in total; raise it or select fewer items")
 	require.Nil(t, items)
 	require.Equal(t, 2, calls)
+}
+
+// A call's total may pass what one process may write, and the other way round.
+func TestTheTotalAndTheStreamBoundAreApart(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.BatchSize = 1
+	policy.MaxNativeBytes = 128
+	policy.MaxGetBytes = 1024
+	client, err := New(WithPolicy(policy), WithRunner(runnerFunc(func(_ context.Context, command process.Command) (process.Result, error) {
+		var input []map[string]string
+		require.NoError(t, json.Unmarshal(command.Input, &input))
+		data, err := json.Marshal(Item{ItemMetadata: ItemMetadata{ID: input[0]["id"], Title: "title", Vault: Vault{ID: "v"}}})
+		require.NoError(t, err)
+		require.Greater(t, 3*len(data), policy.MaxNativeBytes)
+		r := process.Result{Stdout: data}
+		return r, nil
+	})))
+	require.NoError(t, err)
+	var selected []ItemMetadata
+	for _, id := range []string{"a", "b", "c"} {
+		selected = append(selected, ItemMetadata{ID: id, Title: "title", Vault: Vault{ID: "v"}})
+	}
+	items, err := client.Get(t.Context(), "example-vault", selected)
+	require.NoError(t, err)
+	require.Len(t, items, 3)
+}
+
+func TestReadBoundsItsReference(t *testing.T) {
+	runs := 0
+	client, err := New(WithRunner(runnerFunc(func(context.Context, process.Command) (process.Result, error) {
+		runs++
+		return process.Result{}, nil
+	})))
+	require.NoError(t, err)
+	longest := "op://" + strings.Repeat("a", 8<<10-len("op://"))
+	_, err = client.Read(t.Context(), longest)
+	require.NoError(t, err)
+	_, err = client.Read(t.Context(), longest+"a")
+	require.EqualError(t, err, "onepassword: read reference: the reference is 8193 bytes long, more than 8192")
+	require.Equal(t, 1, runs)
 }
 
 // An output-limit failure keeps its class whether the runner reports it or
