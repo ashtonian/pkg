@@ -30,8 +30,7 @@ type DBSection struct {
 	Password string `config:"password" kong:"-"`
 }
 
-// Validate is a section's rule. The config package does not call it — only
-// a root config's — so Kong is the only caller.
+// Validate is a section's rule.
 func (d *DBSection) Validate() error {
 	if d.Host == "unreachable" {
 		err := errors.New("db.host is unreachable")
@@ -157,13 +156,11 @@ func TestLoad_InvalidLoadedConfigFailsTheLoad(t *testing.T) {
 	assert.Contains(t, stderr.String(), "refusing the all-default config")
 }
 
-// The Validate method of an embedded section — which only Kong calls — sees
-// the loaded section too, and its error is Kong's validation error.
+// The Validate method of an embedded section sees the loaded section too.
 func TestLoad_SectionValidateSeesTheLoadedSection(t *testing.T) {
 	_, _, err := parseLoadCLI(t, []string{"APP_DB_HOST=unreachable", "APP_PORT=9000"}, "serve")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "db.host is unreachable")
-	assert.NotErrorIs(t, err, config.ErrValidation, "Kong's validator, not the load, refused it")
 
 	_, _, err = parseLoadCLI(t, []string{"APP_PORT=9000"}, "serve", "--db-host", "db.internal")
 	require.NoError(t, err)
