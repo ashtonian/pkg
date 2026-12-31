@@ -80,9 +80,11 @@ and `cookie`. The query parameter `code` is redacted too, as a whole name only:
   their order. So do the names in those options' [defaults](reference.md#metrics-and-logging),
   `Authorization` and `Cookie` among them: no option shows one.
 - **The cache's key too.** `cache.Transport` keeps callers apart by the request
-  headers this rule matches ([identity](caching.md#identity-and-authority)). The
+  headers this rule matches, and hides the values of the query parameters it
+  matches from its store ([identity](caching.md#identity-and-authority)). The
   logging options don't change that: name a missed header with
-  `cache.WithIdentityHeaders` as well.
+  `cache.WithIdentityHeaders` and a missed parameter with
+  `cache.WithSensitiveQueryParams` as well.
 
 ### Private paths
 
@@ -119,6 +121,12 @@ which of that text is private.
 `metrics.New` reports round-trip events, and one `metrics.Hook`
 receives every other layer's events as well:
 
+- **`OnAttempt`**: an attempt the retry layer sent, the first of a request
+  included, with its number, its response or error and how long it took. It
+  tells a slow origin from a request that was retried, which the request's own
+  duration does not. A cache hit has none. The time includes waits in the
+  layers beneath retry: the rate limiter, the concurrency limiter and any
+  transport of yours.
 - **`OnRetry`**: a retry scheduled before the cancellable backoff and its
   cause, one of `status`, `network`, `timeout` and `unknown`.
 - **`OnCacheHit`, `OnCacheMiss`**: what the cache answered.
@@ -165,7 +173,8 @@ client, err := httpx.NewClient(httpx.WithMetrics(hook), httpx.WithTimeout(5*time
 
 For Prometheus, the [metrics/prometheus](../metrics/prometheus/README.md)
 module is that export: a `metrics.Hook` that registers counters, gauges and
-two histograms, of request durations and of waits for a rate limiter token,
+histograms of request durations, attempt durations and waits for a rate
+limiter token,
 all named `httpx_…`, on a registry you give it. Every
 label value comes from a fixed set, and the origin is a label only through a
 function that maps it to a set you bound. Its README lists the metrics, the

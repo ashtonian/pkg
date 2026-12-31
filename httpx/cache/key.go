@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ashtonian/pkg/httpx/internal/credname"
 	"github.com/ashtonian/pkg/httpx/internal/httpbody"
 	"github.com/ashtonian/pkg/httpx/internal/semantics"
 )
@@ -60,9 +63,23 @@ func (t *Transport) detectedCredentials(h http.Header) []string {
 }
 
 // partitionKey is the store key of req's URI for the caller its identity
-// headers and the detected ones name.
+// headers and the detected ones name. A store may write its keys to disk or to
+// a log, so the credentials of the URL are in the digest with the headers' and
+// not in what the key shows.
 func (t *Transport) partitionKey(req *http.Request, detected []string) string {
 	var id strings.Builder
+	target := *req.URL
+	target.Host = effectiveHost(req)
+	target.Fragment, target.RawFragment = "", ""
+	if target.User != nil {
+		writeSecret(&id, "userinfo", target.User.String())
+		target.User = nil
+	}
+	shown := t.withoutCredentials(target.RawQuery)
+	if shown != target.RawQuery {
+		writeSecret(&id, "query", target.RawQuery)
+		target.RawQuery = shown
+	}
 	for _, names := range [...][]string{t.identityHeaders, detected} {
 		for _, name := range names {
 			for _, value := range semantics.HeaderValuesFold(req.Header, name) {
@@ -73,9 +90,6 @@ func (t *Transport) partitionKey(req *http.Request, detected []string) string {
 			}
 		}
 	}
-	target := *req.URL
-	target.Host = effectiveHost(req)
-	target.Fragment, target.RawFragment = "", ""
 	key := http.MethodGet + " " + target.String()
 	idLen := id.Len()
 	if idLen > 0 {
@@ -83,6 +97,57 @@ func (t *Transport) partitionKey(req *http.Request, detected []string) string {
 		key += " id:" + hex.EncodeToString(sum[:])
 	}
 	return key
+}
+
+// writeSecret adds the part of the URL called part to a key's digest. The space
+// keeps it apart from a header, whose name has none.
+func writeSecret(id *strings.Builder, part, value string) {
+	id.WriteString("url ")
+	id.WriteString(part)
+	id.WriteByte(':')
+	id.WriteString(strconv.Quote(value))
+	id.WriteByte('\n')
+}
+
+// withoutCredentials is a raw query with the value of each parameter that holds
+// a credential replaced, or the query itself when none does.
+func (t *Transport) withoutCredentials(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	pairs := strings.Split(rawQuery, "&")
+	replaced := false
+	for i, pair := range pairs {
+		rawName, _, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		// An origin may split at a semicolon, which starts a parameter whose
+		// name is not judged here.
+		if err != nil || strings.Contains(pair, ";") {
+			pairs[i] = credname.Redacted
+			replaced = true
+			continue
+		}
+		if t.isSensitiveParam(name) {
+			pairs[i] = rawName + "=" + credname.Redacted
+			replaced = true
+		}
+	}
+	if !replaced {
+		return rawQuery
+	}
+	shown := strings.Join(pairs, "&")
+	return shown
+}
+
+func (t *Transport) isSensitiveParam(name string) bool {
+	if t.credentialParams.IsCredentialParam(name) {
+		return true
+	}
+	if len(t.sensitiveParams) == 0 {
+		return false
+	}
+	sensitive := slices.Contains(t.sensitiveParams, strings.ToLower(name))
+	return sensitive
 }
 
 // isSetCookieHeader reports whether name is a response header that sets a

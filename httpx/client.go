@@ -194,11 +194,15 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		retryOpts = append([]retry.Option{retry.WithBudget(cfg.budget)}, retryOpts...)
 		hedgingOpts = append([]retry.HedgingOption{retry.WithHedgingBudget(cfg.budget)}, hedgingOpts...)
 	}
-	var keyHeaders []string
+	var keyHeaders, keyParams []string
 	for _, binding := range cfg.authBindings {
 		keyHeaders = append(keyHeaders, auth.APIKeyHeaders(binding.Provider)...)
+		keyParams = append(keyParams, auth.QueryParamNames(binding.Provider)...)
 	}
-	cacheOpts = slices.Concat(cacheOpts, []cache.Option{cache.WithIdentityHeaders(keyHeaders...)})
+	cacheOpts = slices.Concat(cacheOpts, []cache.Option{
+		cache.WithIdentityHeaders(keyHeaders...),
+		cache.WithSensitiveQueryParams(keyParams...),
+	})
 	layers := []clientLayer{
 		cfg.layersAt(InsideCompression),
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {

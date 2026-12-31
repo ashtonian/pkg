@@ -295,6 +295,75 @@ func TestCacheKeyKeepsTargetDistinctions(t *testing.T) {
 	}
 }
 
+// keyStore keeps the keys a cache uses.
+type keyStore struct {
+	Store
+	keys map[string]bool
+}
+
+func (s *keyStore) Set(ctx context.Context, key string, value *Response, ttl time.Duration) error {
+	s.keys[key] = true
+	err := s.Store.Set(ctx, key, value, ttl)
+	return err
+}
+
+// A store may write its keys anywhere, so none holds a credential the URL
+// carries, and each still tells one credential from another.
+func TestCacheKeyHidesTheCredentialsOfTheURL(t *testing.T) {
+	const at = "https://api.example.com/export?"
+	tests := []struct {
+		name  string
+		opts  []Option
+		urls  [2]string // differ in the secret alone
+		shown string    // what the key still says of the URL
+	}{
+		{"a credential by its name", nil, [2]string{at + "page=2&access_token=s3cret-a", at + "page=2&access_token=s3cret-b"}, "?page=2&access_token=[REDACTED]"},
+		{"a presigned URL", nil, [2]string{at + "X-Amz-Signature=s3cret-a&x=1", at + "X-Amz-Signature=s3cret-b&x=1"}, "?X-Amz-Signature=[REDACTED]&x=1"},
+		{"an escaped name", nil, [2]string{at + "%74oken=s3cret-a", at + "%74oken=s3cret-b"}, "?%74oken=[REDACTED]"},
+		{"a name the caller adds", []Option{WithSensitiveQueryParams("Ticket")}, [2]string{at + "ticket=s3cret-a", at + "ticket=s3cret-b"}, "?ticket=[REDACTED]"},
+		{"after a semicolon", nil, [2]string{at + "a=1;token=s3cret-a&b=2", at + "a=1;token=s3cret-b&b=2"}, "?[REDACTED]&b=2"},
+		{"a malformed name", nil, [2]string{at + "%zz=s3cret-a", at + "%zz=s3cret-b"}, "?[REDACTED]"},
+		{"userinfo", nil, [2]string{"https://ann:s3cret-a@api.example.com/export", "https://ann:s3cret-b@api.example.com/export"}, "GET https://api.example.com/export "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := &httpxtest.Upstream{Respond: func(n int, _ *http.Request) *http.Response {
+				number := strconv.Itoa(n)
+				resp := httpxtest.Reply(200, number, "Cache-Control", "max-age=600")
+				return resp
+			}}
+			store := &keyStore{Store: httpxtest.Must(NewMemory()), keys: map[string]bool{}}
+			ct := httpxtest.Must(New(o, store, tt.opts...))
+			defer func() { _ = ct.Close() }()
+			for i, want := range []string{"1", "2", "1", "2"} {
+				_, body, _ := httpxtest.Get(t, ct, tt.urls[i%2])
+				if body != want {
+					t.Errorf("request %d received response %s, want %s", i+1, body, want)
+				}
+			}
+			for key := range store.keys {
+				if strings.Contains(key, "s3cret") || !strings.Contains(key, tt.shown) {
+					t.Errorf("key %q, want one with %q and no secret", key, tt.shown)
+				}
+			}
+			if len(store.keys) != 2 {
+				t.Errorf("%d keys, want 2", len(store.keys))
+			}
+		})
+	}
+}
+
+// Parameters that hold no credential leave the key as it was, so what a
+// persistent store holds for them is still found.
+func TestCacheKeyKeepsOrdinaryQueries(t *testing.T) {
+	ct := newCache(t, &httpxtest.Upstream{})
+	req := httpxtest.NewGet(t, "https://api.example.com/items?page=2&q=a%20b&empty=&flag")
+	key := ct.targetKey(req)
+	if key != "GET https://api.example.com/items?page=2&q=a%20b&empty=&flag" {
+		t.Errorf("key %q", key)
+	}
+}
+
 func cacheQuery(t *testing.T, rt http.RoundTripper, body, directives string, status int) string {
 	t.Helper()
 	req := httpxtest.Must(http.NewRequestWithContext(t.Context(), semantics.MethodQuery, httpxtest.ItemsURL, strings.NewReader(body)))

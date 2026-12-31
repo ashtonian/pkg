@@ -19,8 +19,8 @@
 // and representation headers. Conditional, ranged, HEAD and body-bearing GET
 // requests bypass the cache.
 //
-// Call [Transport.Close] to stop background revalidations before closing the
-// client's idle connections.
+// Call [Transport.Close], or [Transport.Shutdown] to bound the wait, to stop
+// background revalidations before closing the client's idle connections.
 package cache
 
 import (
@@ -43,6 +43,7 @@ import (
 	"github.com/ashtonian/pkg/httpx/internal/credname"
 	"github.com/ashtonian/pkg/httpx/internal/httpbody"
 	"github.com/ashtonian/pkg/httpx/internal/semantics"
+	"github.com/ashtonian/pkg/httpx/internal/shutdown"
 	"github.com/ashtonian/pkg/httpx/origin"
 )
 
@@ -76,6 +77,10 @@ var storableStatuses = map[int]bool{
 // responses from another. Callers the request does not tell apart, such as two
 // client certificates, need separate stores.
 //
+// A store sees the URL without its credentials: the values of query parameters
+// named like one, and of those [WithSensitiveQueryParams] adds, are in the key's
+// digest alone, as the headers' are.
+//
 // Set-Cookie reaches only the caller whose request went to the origin
 // ([WithSetCookieReplay]).
 //
@@ -99,6 +104,8 @@ type Transport struct {
 	onError              func(context.Context, *Error)
 	identityHeaders      []string // canonical; in the key ahead of the detected credentials
 	credentialHeaders    credname.HeaderMemo
+	credentialParams     credname.ParamMemo
+	sensitiveParams      []string // lower-case
 	replaySetCookie      bool
 	staleIfError         time.Duration
 	staleWhileRevalidate time.Duration
@@ -113,6 +120,7 @@ type Transport struct {
 	// time, all stopped by Close.
 	closeCtx context.Context
 	stop     context.CancelFunc
+	stopped  func() <-chan struct{} // closed once they have; call it after stop
 	slots    chan struct{}
 	mu       sync.Mutex // orders wg.Add before Close's wait
 	wg       sync.WaitGroup
@@ -294,6 +302,14 @@ func New(base http.RoundTripper, store Store, opts ...Option) (*Transport, error
 	}
 	t.slots = make(chan struct{}, t.maxRevalidations)
 	t.closeCtx, t.stop = context.WithCancel(context.Background())
+	t.stopped = sync.OnceValue(func() <-chan struct{} {
+		stopped := make(chan struct{})
+		go func() {
+			t.wg.Wait()
+			close(stopped)
+		}()
+		return stopped
+	})
 	return t, nil
 }
 
@@ -333,6 +349,9 @@ func (t *Transport) validate() error {
 		if h == "" {
 			errs = append(errs, cfgerr.Invalid("cache: WithIdentityHeaders contains an empty header name"))
 		}
+	}
+	if slices.Contains(t.sensitiveParams, "") {
+		errs = append(errs, cfgerr.Invalid("cache: WithSensitiveQueryParams contains an empty parameter name"))
 	}
 	err := errors.Join(errs...)
 	return err
@@ -399,6 +418,19 @@ func WithIdentityHeaders(names ...string) Option {
 	return cacheOption
 }
 
+// WithSensitiveQueryParams adds query parameters whose values the store's keys
+// hold only as part of a digest, in addition to those that hold a credential by
+// their name: access_token, signature, X-Amz-Signature and the like. A key
+// always tells one value from another. Names are matched case-insensitively.
+func WithSensitiveQueryParams(names ...string) Option {
+	cacheOption := func(t *Transport) {
+		for _, name := range names {
+			t.sensitiveParams = append(t.sensitiveParams, strings.ToLower(name))
+		}
+	}
+	return cacheOption
+}
+
 // WithSetCookieReplay stores a response's Set-Cookie and replays it on every
 // hit. By default only the caller whose request reached the origin receives
 // it, since a replayed session cookie signs its receiver in as that caller.
@@ -450,13 +482,24 @@ func WithMaxVaryVariants(n int) Option {
 	return cacheOption
 }
 
-// Close stops background revalidations and waits for them to finish.
+// Close stops background revalidations and waits for them to finish. It waits
+// for as long as the store and the wrapped transport take to notice that they
+// were cancelled; [Transport.Shutdown] bounds that.
 func (t *Transport) Close() error {
+	err := t.Shutdown(context.Background())
+	return err
+}
+
+// Shutdown is Close that waits no longer than ctx: when ctx ends first it
+// returns an error wrapping ctx's. The revalidations are cancelled all the
+// same, and end when the store or transport that holds them returns. A later
+// Close or Shutdown waits for them again.
+func (t *Transport) Shutdown(ctx context.Context) error {
 	t.mu.Lock()
 	t.stop()
 	t.mu.Unlock()
-	t.wg.Wait()
-	return nil
+	err := shutdown.Wait(ctx, t.stopped(), "background revalidations")
+	return err
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -1099,6 +1142,10 @@ func storageBypass(req *http.Request) string {
 	}
 	if len(req.Trailer) != 0 {
 		return "bypass"
+	}
+	encoded := semantics.DeclaredEncoded(req.Context())
+	if encoded {
+		return "bypass" // the store holds decoded bodies; this caller wants the encoded one
 	}
 	if req.Method == http.MethodGet && req.Body != nil && req.Body != http.NoBody {
 		return "bypass" // a GET body has no defined meaning; send it to the origin as is

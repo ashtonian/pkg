@@ -101,6 +101,13 @@ func TestCountingHook(t *testing.T) {
 		t.Errorf("expected 2 responses, 1 error")
 	}
 
+	hook.OnAttempt(req, 1, &http.Response{StatusCode: 503}, time.Second, nil)
+	hook.OnAttempt(req, 2, nil, time.Second, http.ErrHandlerTimeout)
+	attempts := hook.Attempts.Load()
+	if attempts != 2 {
+		t.Errorf("expected 2 attempts, got %d", attempts)
+	}
+
 	hook.OnRetry(req, 1, retry.CauseStatus, nil)
 	hook.OnRetry(req, 2, retry.CauseNetwork, http.ErrHandlerTimeout)
 	retries := hook.Retries.Load()
@@ -192,6 +199,12 @@ func TestMultiHook(t *testing.T) {
 	unexpected = hook1.Responses.Load() != 1 || hook2.Responses.Load() != 1
 	if unexpected {
 		t.Error("expected both hooks to receive response")
+	}
+
+	multi.OnAttempt(req, 1, nil, time.Second, nil)
+	unexpected = hook1.Attempts.Load() != 1 || hook2.Attempts.Load() != 1
+	if unexpected {
+		t.Error("expected both hooks to receive the attempt")
 	}
 
 	multi.OnRetry(req, 1, retry.CauseStatus, nil)

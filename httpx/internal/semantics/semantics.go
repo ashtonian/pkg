@@ -3,6 +3,7 @@
 package semantics
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -100,4 +101,20 @@ func RetryAfter(h http.Header) (time.Duration, bool) {
 	}
 	delay := max(time.Until(at), 0)
 	return delay, true
+}
+
+// encodedKey is the context key of compress.WithoutDecoding's declaration.
+type encodedKey struct{}
+
+// DeclareEncoded is ctx with compress.WithoutDecoding's declaration.
+func DeclareEncoded(ctx context.Context) context.Context {
+	declared := context.WithValue(ctx, encodedKey{}, true)
+	return declared
+}
+
+// DeclaredEncoded reports whether ctx carries compress.WithoutDecoding's
+// declaration.
+func DeclaredEncoded(ctx context.Context) bool {
+	declared, _ := ctx.Value(encodedKey{}).(bool)
+	return declared
 }

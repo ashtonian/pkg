@@ -11,6 +11,7 @@ import (
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
 	"github.com/ashtonian/pkg/httpx/internal/httpbody"
 	"github.com/ashtonian/pkg/httpx/internal/replay"
+	"github.com/ashtonian/pkg/httpx/internal/shutdown"
 	"github.com/ashtonian/pkg/httpx/origin"
 )
 
@@ -312,9 +313,19 @@ func (s *RefreshingTokenSource) run(ctx context.Context, f *tokenFlight) {
 	s.mu.Unlock()
 }
 
-// Close cancels refresh and waits for its cooperative callback to finish.
+// Close cancels refresh and waits for its cooperative callback to finish;
+// [RefreshingTokenSource.Shutdown] bounds the wait.
 // A transport borrows its sources; the owner closes each shared source once.
 func (s *RefreshingTokenSource) Close() error {
+	err := s.Shutdown(context.Background())
+	return err
+}
+
+// Shutdown is Close that waits no longer than ctx: when ctx ends first it
+// returns an error wrapping ctx's. The refresh is cancelled all the same, and
+// what its callback returns later is not used. A later Close or Shutdown waits
+// for it again.
+func (s *RefreshingTokenSource) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	s.closed = true
 	f := s.flight
@@ -322,10 +333,11 @@ func (s *RefreshingTokenSource) Close() error {
 		f.cancel()
 	}
 	s.mu.Unlock()
-	if f != nil {
-		<-f.done
+	if f == nil {
+		return nil
 	}
-	return nil
+	err := shutdown.Wait(ctx, f.done, "a token refresh")
+	return err
 }
 
 // refreshHoldOff is the time after a failed refresh in which none starts.

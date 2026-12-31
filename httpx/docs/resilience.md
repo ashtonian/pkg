@@ -54,6 +54,19 @@ of its own and does not inherit it. Like a key, the declaration grants
 permission to replay; it deduplicates nothing, so a write it declares runs
 once per attempt.
 
+`retry.WithRetryIf` replaces the condition for a retry. Call `retry.IsRetryable`,
+the default one, to add to it:
+
+```go
+retry.WithRetryIf(func(resp *http.Response, err error) bool {
+	if retry.IsRetryable(resp, err) {
+		return true
+	}
+	failed := err == nil && resp.StatusCode == http.StatusInternalServerError
+	return failed
+}),
+```
+
 Requests with trailers are sent once. A body can populate trailers as it
 streams, and `GetBody` cannot reproduce those updates for a retry or hedge.
 
@@ -72,7 +85,8 @@ clients a server turned away together do not return together. When it is
 shorter, zero, negative or a date in the past, the backoff applies. When the
 `Retry-After` itself exceeds the configured maximum, or the wait would outlast
 the remaining deadline, httpx returns the last response without another
-attempt. Numeric bounds saturate instead of wrapping. Tune the attempt count,
+attempt. Code that waits by itself reads the header with
+`retry.ParseRetryAfter`. Numeric bounds saturate instead of wrapping. Tune the attempt count,
 the attempt timeout and backoff together with the overall timeout, not
 independently.
 
@@ -243,6 +257,19 @@ if errors.Is(err, breaker.ErrOpen) {
 }
 ```
 
+Consecutive failures do not find an origin that fails every other request. Add a
+failure ratio to open on the share that fails, over the last ten seconds
+(`breaker.WithFailureWindow`) and once enough requests have completed to judge:
+
+```go
+transport, err := breaker.New(http.DefaultTransport, breaker.WithFailureRatio(0.5, 10))
+```
+
+The ratio is judged at each failure and adds to the consecutive rule; raise
+`breaker.WithFailureThreshold` to open on the ratio alone. A request counts when it
+completes, so a timeout longer than the window counts too. The count starts again
+whenever the circuit changes state.
+
 The bounded origin registry defaults to 1024 entries. Eviction restarts a
 returning origin with a closed circuit; it is not a durable failure history
 or a strict admission budget under adversarial origin churn. A single
@@ -257,19 +284,6 @@ another request through the same transport.
 
 At `WithMaxBreakers(n)` pending events, new requests across all origins wait
 for the queue to drain below `n` or their context to end. Requests already
-Consecutive failures do not find an origin that fails every other request. Add a
-failure ratio to open on the share that fails, over the last ten seconds
-(`breaker.WithFailureWindow`) and once enough requests have completed to judge:
-
-```go
-transport, err := breaker.New(http.DefaultTransport, breaker.WithFailureRatio(0.5, 10))
-```
-
-The ratio is judged at each failure and adds to the consecutive rule; raise
-`breaker.WithFailureThreshold` to open on the ratio alone. A request counts when it
-completes, so a timeout longer than the window counts too. The count starts again
-whenever the circuit changes state.
-
 admitted can finish. Their outcomes, timeouts observed by `State` and
 `Reset` can add events for the retained breakers while admission is paused.
 The queue therefore scales with the origin cap. If requests stall, check

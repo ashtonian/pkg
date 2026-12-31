@@ -778,6 +778,62 @@ func ExampleWithAcceptedStatus() {
 	// item service is down: httpx: GET: HTTP 500 Internal Server Error
 }
 
+// Check the status of a response the caller streams, which the typed helpers
+// would read whole.
+func ExampleCheckStatus() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "export expired", http.StatusGone)
+	}))
+	defer srv.Close()
+	client := &http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+
+	download := func(ctx context.Context, w io.Writer) (err error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, resp.Body.Close()) }()
+		err = httpx.CheckStatus(resp)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(w, resp.Body)
+		return err
+	}
+	err := download(context.Background(), io.Discard)
+	statusErr, isStatus := errors.AsType[*httpx.StatusError](err)
+	if isStatus && statusErr.StatusCode == http.StatusGone {
+		fmt.Println(statusErr)
+	}
+	// Output: httpx: GET: HTTP 410 Gone
+}
+
+// Bound the shutdown: a store or a transport that ignores cancellation must not
+// hold the process.
+func ExampleLifecycle_Shutdown() {
+	var background httpx.Lifecycle
+	client, err := httpx.NewStandard(
+		httpx.WithCache(nil, cache.WithStaleWhileRevalidate(time.Minute)),
+		httpx.WithLifecycle(&background),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = background.Shutdown(ctx)
+	fmt.Println("stopped:", err == nil)
+	// Output: stopped: true
+}
+
 // WithProblemErrors decodes an RFC 9457 problem response into the *Problem
 // its *StatusError wraps, whose extension members decode on request.
 func ExampleWithProblemErrors() {

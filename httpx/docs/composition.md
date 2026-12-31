@@ -190,13 +190,27 @@ given the closed `Lifecycle` fails with `ErrInvalidConfig`. Close it after the
 clients' callers stop: the clients still answer requests, but their caches no
 longer refresh in the background.
 
+`Close` waits for as long as a store or a transport of yours takes to notice that
+its work was cancelled. `Shutdown` waits no longer than its context:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err = background.Shutdown(ctx)
+```
+
+An error that wraps the context's says that work is still running. It has been
+cancelled in every build, and what is left is released once it stops; a later
+`Close` or `Shutdown` waits for that. `cache.Transport` and
+`auth.RefreshingTokenSource` have the same pair of methods.
+
 Token transports borrow sources: their owner calls
 `auth.RefreshingTokenSource.Close()` once after stopping callers, including when
 several clients share the source. Custom decorators should forward idle close
 too, respect context cancellation, close request bodies on rejection, and
 preserve response body interfaces when supporting protocol upgrades. A
 transport that ignores cancellation can prevent background cleanup from
-finishing.
+finishing, which only `Shutdown` bounds.
 
 `TransportStack(client)` inspects layers outermost first. `NewClient`
 hands a configured metrics hook to every layer it builds; a stack built from

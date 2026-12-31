@@ -131,6 +131,7 @@ decoded and which responses stay encoded.
 |--------|------|---------|-------------|
 | `cache.WithQuery(maxRequestBytes)` | `int64` | 0 (off) | Nonnegative [QUERY body limit](caching.md#query-responses) in bytes. Enabling requires `cache.QueryStore`. |
 | `cache.WithIdentityHeaders(names...)` | `...string` | none ([credential headers](caching.md#identity-and-authority) always partition) | Extra headers included in the cache key: those that identify the caller without a credential word in their name, such as `X-Tenant` |
+| `cache.WithSensitiveQueryParams(names...)` | `...string` | none ([credential parameters](caching.md#identity-and-authority) always) | Extra query parameters whose values the cache key holds only as part of its hash |
 | `cache.WithSetCookieReplay()` | none | off | Store a response's `Set-Cookie` and [replay it on every hit](caching.md#cookies-a-response-sets) |
 | `cache.WithStaleIfError(d)` | `time.Duration` | 0 (off) | Serve stale after an inner transport error (including local refusal) or 5xx, within the request's `max-age` / `min-fresh`; caller cancellation/deadlines remain errors |
 | `cache.WithStaleWhileRevalidate(d)` | `time.Duration` | 0 (off) | Serve stale for up to `d` while revalidating in the background, within the request's `max-age` / `min-fresh` |
@@ -159,7 +160,7 @@ the [HTTP policy](caching.md#supported-http-policy),
 | `retry.WithJitter(j)` | `float64` | 0.1 | Fractional variation above/below exponential backoff, within [0, 1], capped by max wait; only added on top of a `Retry-After` that sets the wait, where the cap does not apply |
 | `retry.WithAttemptTimeout(d)` | `time.Duration` | 0 (no bound but the base transport's); `NewStandard`: 9 s, or 0 with a `WithTimeout` over 30 s | Most time an attempt may take to return response headers, the request body's upload and waits in the layers inside the retry included; the response body is not bounded. Applies to requests sent only once too. [Attempt timeouts](resilience.md#attempt-timeouts) |
 | `retry.WithRetryOn(codes...)` | `...int` | 429, 502, 503, 504 | Statuses that retry, replacing the default set; transient network errors still retry. An alternative to `retry.WithRetryIf`: the last of the two applies |
-| `retry.WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and timeouts (dial, TLS handshake, response header, attempt) | Full retry predicate. An alternative to `retry.WithRetryOn`: the last of the two applies |
+| `retry.WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and timeouts (dial, TLS handshake, response header, attempt) | Full retry predicate; call `retry.IsRetryable`, the default, to add to it. An alternative to `retry.WithRetryOn`: the last of the two applies |
 | `retry.WithNonIdempotent()` | — | off | Also replay POST / PATCH without `Idempotency-Key` |
 | `retry.WithMaxReplayBytes(n)` | `int64` | `retry.DefaultMaxReplayBytes` (1 MiB) | Most of a body without `GetBody` recorded, as the first attempt sends it, for replay; a larger body is sent once |
 | `retry.WithHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnRetry`, with the retry's cause, and `OnRetryBudgetExhausted` |
@@ -175,9 +176,9 @@ limiter's refusal inside a retry.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `breaker.WithFailureThreshold(n)` | `int` | `breaker.DefaultFailureThreshold` (5) | Consecutive failures that open an origin's circuit; 1 through `math.MaxUint32` |
-| `breaker.WithSuccessThreshold(n)` | `int` | `breaker.DefaultSuccessThreshold` (2) | Probes a half-open circuit admits, and consecutive successes that close it; 1 through `math.MaxUint32` |
 | `breaker.WithFailureRatio(ratio, minRequests)` | `float64`, `int` | off | Also opens the circuit when this share of the requests completed within the window failed, judged at each failure once `minRequests` have completed; `ratio` within (0, 1], `minRequests` >= 1 |
 | `breaker.WithFailureWindow(d)` | `time.Duration` | `breaker.DefaultFailureWindow` (10 s) | How far back `WithFailureRatio` counts, >= 1 s |
+| `breaker.WithSuccessThreshold(n)` | `int` | `breaker.DefaultSuccessThreshold` (2) | Probes a half-open circuit admits, and consecutive successes that close it; 1 through `math.MaxUint32` |
 | `breaker.WithOpenTimeout(d)` | `time.Duration` | `breaker.DefaultOpenTimeout` (30 s) | Time open before admitting probes |
 | `breaker.WithIsFailure(fn)` | `func(*http.Response, error) bool` | any inner Go error, nil response or 5xx | Classifies an outcome; caller cancellation and egress refusal are excluded first; deadline errors count |
 | `breaker.WithMaxBreakers(n)` | `int` | `breaker.DefaultMaxBreakers` (1024) | Origins that keep a breaker; the least recently used is dropped and restarts closed. A request the dropped breaker admitted still completes but reports no transitions, and new requests [wait for hook delivery](resilience.md#circuit-breakers) at n pending events |
@@ -338,7 +339,7 @@ recovers; that is separate from retrying the current call.
 
 - `NewClient(opts...) (*http.Client, error)` — the fixed decorator stack, with a caller's transports at the `Position`s `WithLayer` names
 - `NewStandard(opts...) (*http.Client, error)` / `MustNewStandard(opts...)` — defaults plus overrides
-- `WithLifecycle(l)` — registers what `NewClient` or `NewStandard` constructs with a `Lifecycle`; `(*Lifecycle).Close() error` releases it (see [lifecycle](composition.md#optional-builders-and-lifecycle))
+- `WithLifecycle(l)` — registers what `NewClient` or `NewStandard` constructs with a `Lifecycle`; `(*Lifecycle).Close() error` releases it, and `(*Lifecycle).Shutdown(ctx) error` waits no longer than its context (see [lifecycle](composition.md#optional-builders-and-lifecycle))
 - `transport.New(opts...) (*http.Transport, error)`
 - `compress.New`, `cache.New`, `breaker.New`, `retry.New`, `retry.NewHedging`, `retry.NewAdaptiveHedging`, `limit.NewConcurrency`, `limit.NewRate`, `auth.New`, `auth.NewTokenTransport`, `metrics.New`, `logging.New` — one decorator each, `(base, ...) (*T, error)`; nest them for an order of your own
 - `auth.NewTokenSource(token, expiry, refresh, opts...) (*auth.RefreshingTokenSource, error)` — shared context-aware refresh
@@ -354,11 +355,16 @@ recovers; that is separate from retrying the current call.
 - `ParseAcceptQuery(h) ([]QueryMediaRange, error)` — supported query formats or `ErrInvalidAcceptQuery`
 - `Get[T]`, `Post[T]`, `Put[T]`, `Patch[T]`, `Do[T]` — request and decode; `Delete` — request only
 - `StatusError` — the error those return for a status outside 2xx: `Method`, `StatusCode`, `Status` and `Header`; `Unwrap` returns the `*Problem` or the body error behind it
+- `CheckStatus(resp, accepted...) error` — a `*StatusError` for a [response the caller reads itself](typed-calls.md#statuses), whose body it leaves alone
 - `NewBody(contentType, reader) Body` — a `Post` / `Put` / `Patch` body sent unencoded with its `Content-Type`; `NewFormBody(values) Body` — a URL-encoded form
 - `DecodeResponse(resp, codec, v, opts...) error`, `EncodeRequest(req, codec, v) error` — sets `Body`, `GetBody` and `ContentLength` together and closes the body it replaces
 - `DecodeProblem(resp, opts...) (*Problem, error)` — bounded problem-details decoding with raw extensions; `(*Problem).Extension(name, v) error` — typed extension access
 - `DrainAndClose(ctx, body, maxDrainBytes) CleanupResult` — [bounded cleanup](requests.md#bounded-response-cleanup) of a remaining body, with separate drain and close observations
 - `retry.WithReplaySafe(ctx) context.Context` — declares the requests made with the context safe for `retry.Transport` to replay whatever their method (see [retry](#retry))
+- `retry.IsRetryable(resp, err) bool` — the default retry condition, for a `retry.WithRetryIf` that adds to it
+- `retry.ParseRetryAfter(h) (time.Duration, bool)` — the wait a response's `Retry-After` asks for
+- `compress.WithoutDecoding(ctx) context.Context` — hands over the responses to requests made with the context [as they were sent](compression.md#negotiate-and-decode-compressed-responses)
+- `auth.APIKeyHeaders(provider)`, `auth.QueryParamNames(provider)` — the headers and query parameters a provider sends credentials in, for a cache you construct yourself
 - `retry.ResendCount(ctx) int` — which resend of its request a context belongs to: 0 for the first send, then the next number for each retry and hedge. For a transport below those layers; see [tracing](observability.md#tracing)
 - `origin.Parse(url) (origin.Origin, error)`, `origin.Of(*url.URL) origin.Origin`
 - `TransportStack(client) []http.RoundTripper` — the layers, outer to inner
@@ -366,6 +372,7 @@ recovers; that is separate from retrying the current call.
 
 ### Runtime state
 
+- `cache.Transport.Close()`, `auth.RefreshingTokenSource.Close()` — cancel background work and wait for it; `Shutdown(ctx)` on each waits no longer than its context
 - `breaker.Transport.State(origin) breaker.State` — `breaker.StateClosed`, `breaker.StateOpen` or `breaker.StateHalfOpen`, printed by `breaker.State.String`; `breaker.Transport.Reset(origin)` closes one origin's circuit
 - `limit.ConcurrencyTransport.Available()`, `InFlight()`, `Capacity()` — its slots, for a gauge
 - `cache.Memory.Len()`, `Bytes()` — entries and bytes held
@@ -393,5 +400,5 @@ recovers; that is separate from retrying the current call.
 | `compress.Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |
 | `auth.Provider` | `AddAuth(*http.Request) error` | Add a credential scheme |
-| `metrics.Hook` | `OnRequest`, `OnResponse`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnRateWait(req, wait)`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)`, `OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted` | Export metrics. Methods may be added: embed `metrics.BaseHook`, whose methods do nothing, and define the events wanted |
+| `metrics.Hook` | `OnRequest`, `OnResponse`, `OnAttempt(req, attempt, resp, duration, err)`, `OnRetry(req, attempt, cause, err)`, `OnCacheHit`, `OnCacheMiss`, `OnCircuitStateChange(origin, from, to)`, `OnLimiterBlocked`, `OnRateLimited`, `OnRateWait(req, wait)`, `OnHedge(req, attempt)`, `OnHedgeWon(req, attempt)`, `OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted` | Export metrics. Methods may be added: embed `metrics.BaseHook`, whose methods do nothing, and define the events wanted |
 | `logging.Hook` | `LogRequest(req)`, `LogResponse(req, resp, duration, err)` | Log redacted snapshots; `logging.NewSlogHook(logger)` writes them to a `*slog.Logger`, and `logging.StructuredHook` adapts to a `func(logging.Entry)` |

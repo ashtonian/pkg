@@ -54,6 +54,9 @@ func (BaseHook) OnRequest(*http.Request) {}
 // OnResponse does nothing.
 func (BaseHook) OnResponse(*http.Request, *http.Response, time.Duration, error) {}
 
+// OnAttempt does nothing.
+func (BaseHook) OnAttempt(*http.Request, int, *http.Response, time.Duration, error) {}
+
 // OnRetry does nothing.
 func (BaseHook) OnRetry(*http.Request, int, retry.Cause, error) {}
 

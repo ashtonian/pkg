@@ -117,9 +117,23 @@ func TestScrapeAfterRetryCacheHitAndBreakerTrip(t *testing.T) {
 		`httpx_request_duration_seconds{client="billing",method="GET",status_class="error"}`: 1,
 		`httpx_requests_in_flight{client="billing"}`:                                         0,
 	})
+	metricCount := 13
+	// These tests also run on the httpx release go.mod requires, and httpx
+	// reports attempts from v0.15.0.
+	_, reportsAttempts := any(metrics.BaseHook{}).(interface {
+		OnAttempt(req *http.Request, attempt int, resp *http.Response, duration time.Duration, err error)
+	})
+	if reportsAttempts {
+		metricCount++
+		requireSeries(t, reg, map[string]float64{
+			`httpx_attempt_duration_seconds{client="billing",method="GET",status_class="2xx"}`:   2,
+			`httpx_attempt_duration_seconds{client="billing",method="GET",status_class="5xx"}`:   3,
+			`httpx_attempt_duration_seconds{client="billing",method="GET",status_class="error"}`: 1,
+		})
+	}
 	scraped := requireBoundedLabels(t, reg, srv.URL)
-	if scraped != 13 {
-		t.Errorf("scraped %d metrics, want all 13", scraped)
+	if scraped != metricCount {
+		t.Errorf("scraped %d metrics, want all %d", scraped, metricCount)
 	}
 }
 
@@ -282,6 +296,7 @@ func requireBoundedLabels(t *testing.T, reg *prom.Registry, target string) int {
 	labelNames := map[string][]string{
 		"httpx_requests_in_flight":        {"client"},
 		"httpx_request_duration_seconds":  {"client", "method", "status_class"},
+		"httpx_attempt_duration_seconds":  {"client", "method", "status_class"},
 		"httpx_request_errors_total":      {"client", "method", "reason"},
 		"httpx_retries_total":             {"cause", "client", "method"},
 		"httpx_cache_requests_total":      {"client", "result"},

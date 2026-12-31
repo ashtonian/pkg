@@ -10,7 +10,8 @@ import (
 // StatusError is the error [Get], [Query], [Post], [Put], [Patch], [Do] and
 // [Delete] return for a response whose status is neither 2xx nor named by
 // [WithAcceptedStatus]. The response is returned beside it, and its body
-// replays what the server sent.
+// replays what the server sent. [CheckStatus] returns one for a response the
+// caller reads itself.
 //
 // Unwrap returns what else the body had to say: the [*Problem] it held, with
 // [WithProblemErrors], or the error that kept it from being read or decoded.
@@ -59,6 +60,21 @@ func WithAcceptedStatus(codes ...int) DecodeOption {
 }
 
 // isSuccess reports whether code is a 2xx.
+// CheckStatus returns nil for a response whose status is 2xx or one of
+// accepted, and a [*StatusError] for any other. It is the check [Get] and its
+// siblings make, for a response the caller got from an http.Client and reads
+// itself: a stream, a download, a body in a format no codec has.
+//
+// It neither reads nor closes resp.Body, so the error holds no [*Problem]. Pass
+// the response to [DecodeProblem] for that.
+func CheckStatus(resp *http.Response, accepted ...int) error {
+	if isSuccess(resp.StatusCode) || slices.Contains(accepted, resp.StatusCode) {
+		return nil
+	}
+	err := newStatusError(resp.Request, resp)
+	return err
+}
+
 func isSuccess(code int) bool {
 	success := code >= 200 && code < 300
 	return success
@@ -71,24 +87,31 @@ func (c *decodeConfig) accepts(code int) bool {
 	return accepted
 }
 
-// statusError describes the response to req, whose status the call does not
-// accept and whose body is received.
-func (c *decodeConfig) statusError(req *http.Request, resp *http.Response, body receivedBody) *StatusError {
-	if resp.Request != nil {
-		req = resp.Request
-	}
-	method := req.Method
-	if method == "" {
-		method = http.MethodGet
+// newStatusError describes resp, the response to req. A response built by hand
+// can have no request, and counts as a GET's.
+func newStatusError(req *http.Request, resp *http.Response) *StatusError {
+	method := http.MethodGet
+	if req != nil && req.Method != "" {
+		method = req.Method
 	}
 	statusErr := &StatusError{
 		Method:     method,
 		StatusCode: resp.StatusCode,
 		Status:     resp.Status,
 		Header:     resp.Header.Clone(),
-		cause:      body.err,
 	}
-	if body.err != nil || !c.problemErrors || method == http.MethodHead {
+	return statusErr
+}
+
+// statusError describes the response to req, whose status the call does not
+// accept and whose body is received.
+func (c *decodeConfig) statusError(req *http.Request, resp *http.Response, body receivedBody) *StatusError {
+	if resp.Request != nil {
+		req = resp.Request
+	}
+	statusErr := newStatusError(req, resp)
+	statusErr.cause = body.err
+	if body.err != nil || !c.problemErrors || statusErr.Method == http.MethodHead {
 		return statusErr
 	}
 	mediaType, err := c.problemMediaType(resp.Header)

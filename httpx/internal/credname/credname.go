@@ -88,39 +88,56 @@ var QueryParams = [...]string{ //nolint:gochecknoglobals // immutable table
 	"x-goog-credential",
 }
 
-// Bounds of a HeaderMemo. Names beyond either are judged each time.
+// HeaderMemo remembers IsCredentialHeader's answers. The zero value is ready
+// to use.
+type HeaderMemo struct{ memo memo }
+
+func (m *HeaderMemo) IsCredentialHeader(canonicalName string) bool {
+	credential := m.memo.judge(canonicalName, IsCredentialHeader)
+	return credential
+}
+
+// ParamMemo remembers IsCredentialParam's answers. The zero value is ready to
+// use.
+type ParamMemo struct{ memo memo }
+
+func (m *ParamMemo) IsCredentialParam(name string) bool {
+	credential := m.memo.judge(name, IsCredentialParam)
+	return credential
+}
+
+// Bounds of a memo. Names beyond either are judged each time.
 const (
-	maxRememberedHeaders   = 256
-	maxRememberedHeaderLen = 64
+	maxRememberedNames   = 256
+	maxRememberedNameLen = 64
 )
 
-// HeaderMemo remembers IsCredentialHeader's answers. A client sends
-// and receives the same few header names on every request, and the word rule
-// costs far more than a map lookup. The zero value is ready to use.
-type HeaderMemo struct {
+// memo remembers a rule's answers. A client sends and receives the same few
+// names on every request, and the word rule costs far more than a map lookup.
+type memo struct {
 	known atomic.Pointer[map[string]bool] // replaced, never changed
 	mu    sync.Mutex                      // serializes the replacements
 }
 
-func (m *HeaderMemo) IsCredentialHeader(canonicalName string) bool {
+func (m *memo) judge(name string, rule func(string) bool) bool {
 	known := m.known.Load()
 	if known != nil {
-		credential, ok := (*known)[canonicalName]
+		credential, ok := (*known)[name]
 		if ok {
 			return credential
 		}
 	}
-	credential := IsCredentialHeader(canonicalName)
-	m.remember(canonicalName, credential)
+	credential := rule(name)
+	m.remember(name, credential)
 	return credential
 }
 
-func (m *HeaderMemo) remember(canonicalName string, credential bool) {
-	if len(canonicalName) > maxRememberedHeaderLen {
+func (m *memo) remember(name string, credential bool) {
+	if len(name) > maxRememberedNameLen {
 		return
 	}
 	known := m.known.Load()
-	if known != nil && len(*known) >= maxRememberedHeaders {
+	if known != nil && len(*known) >= maxRememberedNames {
 		return
 	}
 	m.mu.Lock()
@@ -128,12 +145,12 @@ func (m *HeaderMemo) remember(canonicalName string, credential bool) {
 	next := map[string]bool{}
 	known = m.known.Load()
 	if known != nil {
-		if len(*known) >= maxRememberedHeaders {
+		if len(*known) >= maxRememberedNames {
 			return
 		}
 		next = maps.Clone(*known)
 	}
-	next[strings.Clone(canonicalName)] = credential
+	next[strings.Clone(name)] = credential
 	m.known.Store(&next)
 }
 
@@ -145,6 +162,17 @@ func IsCredentialHeader(canonicalName string) bool {
 		return false
 	}
 	ok := IsCredential(canonicalName)
+	return ok
+}
+
+// IsCredentialParam reports whether the query parameter name, in any case, holds
+// a credential by its name.
+func IsCredentialParam(name string) bool {
+	lower := strings.ToLower(name)
+	if slices.Contains(QueryParams[:], lower) {
+		return true
+	}
+	ok := IsCredential(name) // the name's case tells its words apart
 	return ok
 }
 

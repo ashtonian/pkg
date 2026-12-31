@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"github.com/ashtonian/pkg/httpx/cache"
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
 	"github.com/ashtonian/pkg/httpx/internal/httpbody"
+	"github.com/ashtonian/pkg/httpx/internal/shutdown"
 )
 
 // Lifecycle releases what [NewClient], [NewStandard] and [MustNewStandard]
@@ -25,12 +27,10 @@ import (
 // Close it once their callers have stopped; the clients still answer later
 // requests, but their caches no longer refresh in the background.
 type Lifecycle struct {
-	mu     sync.Mutex
-	closed bool
-	builds []*buildOwner
-
-	once sync.Once
-	err  error
+	mu      sync.Mutex
+	builds  []*buildOwner
+	stopped chan struct{} // nil until the first Close; closed once every build has stopped
+	err     error         // set before stopped is closed
 }
 
 // WithLifecycle registers what NewClient or NewStandard constructs with l; see
@@ -44,33 +44,71 @@ func WithLifecycle(l *Lifecycle) Option {
 	return option
 }
 
-// Close stops every registered build, newest first: it closes the build's
-// cache, which cancels its background revalidations and waits for them, then
-// closes the idle connections of the base transport it constructed.
+// Close stops every registered build. It cancels the background revalidations
+// of every build's cache, then takes the builds newest first: it waits for the
+// build's revalidations and closes the idle connections of the base transport
+// it constructed.
 // Close is idempotent and safe for concurrent use: every call returns once
 // the work has stopped. Builds given l afterwards fail.
+//
+// It waits for as long as a store or a transport of the caller's takes to
+// notice that it was cancelled; [Lifecycle.Shutdown] bounds that.
 func (l *Lifecycle) Close() error {
-	l.once.Do(func() {
-		l.mu.Lock()
-		l.closed = true
-		builds := l.builds
-		l.builds = nil
-		l.mu.Unlock()
+	err := l.Shutdown(context.Background())
+	return err
+}
 
+// Shutdown is Close that waits no longer than ctx: when ctx ends first it
+// returns an error wrapping ctx's. The work is cancelled all the same, and what
+// is left to release is released once it stops. A later Close or Shutdown waits
+// for that again.
+func (l *Lifecycle) Shutdown(ctx context.Context) error {
+	stopped := l.stop(ctx)
+	err := shutdown.Wait(ctx, stopped, "the clients")
+	if err != nil {
+		return err
+	}
+	return l.err
+}
+
+// stop starts stopping the builds, once, and returns the channel that is closed
+// when they have.
+func (l *Lifecycle) stop(ctx context.Context) <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopped != nil {
+		return l.stopped
+	}
+	stopped := make(chan struct{})
+	l.stopped = stopped
+	builds := l.builds
+	l.builds = nil
+	// Cancel every build before waiting for any: one that does not stop must
+	// not keep the others refreshing. An ended context cancels without waiting.
+	ended, end := context.WithCancel(ctx)
+	end()
+	for _, build := range slices.Backward(builds) {
+		if build.cache != nil {
+			_ = build.cache.Shutdown(ended) // build.stop waits for it and reports
+		}
+	}
+	unbounded := context.WithoutCancel(ctx)
+	go func() {
+		defer close(stopped)
 		var errs []error
 		for _, build := range slices.Backward(builds) {
-			errs = append(errs, build.stop())
+			errs = append(errs, build.stop(unbounded))
 		}
 		l.err = errors.Join(errs...)
-	})
-	return l.err
+	}()
+	return stopped
 }
 
 // register hands a completed build to l.
 func (l *Lifecycle) register(b *buildOwner) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed {
+	if l.stopped != nil {
 		err := cfgerr.Invalid("lifecycle is closed")
 		return err
 	}
@@ -103,10 +141,10 @@ func (o *buildOwner) finish(l *Lifecycle) error {
 
 // stop closes the cache, then the idle connections of the owned base: the
 // base does not stop while the cache above it may still use it.
-func (o *buildOwner) stop() error {
+func (o *buildOwner) stop(ctx context.Context) error {
 	var err error
 	if o.cache != nil {
-		err = o.cache.Close()
+		err = o.cache.Shutdown(ctx)
 	}
 	if o.base != nil {
 		o.base.CloseIdleConnections()
@@ -117,6 +155,6 @@ func (o *buildOwner) stop() error {
 // stopOnError releases what a failed build constructed.
 func (o *buildOwner) stopOnError(err *error) {
 	if *err != nil {
-		_ = o.stop() // the build's own error is the one to report
+		_ = o.stop(context.Background()) // the build's own error is the one to report
 	}
 }

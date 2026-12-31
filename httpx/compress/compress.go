@@ -17,6 +17,7 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -268,6 +269,21 @@ func WithPool(pool *BufferPool) Option {
 	return compressionOption
 }
 
+// WithoutDecoding returns a copy of ctx declaring that the response to a
+// request made with it is handed over as it was sent: encoded, with its
+// Content-Encoding and Content-Length. The layer still asks for the encodings
+// it knows unless the request has an Accept-Encoding of its own. Use it to
+// store or forward the encoded bytes.
+//
+// A cache above the layer neither answers such a request nor stores its
+// response: it would hand the encoded body to a caller that expects a decoded
+// one. The declaration holds for every request made with ctx or a context
+// derived from it, so derive it for the one request.
+func WithoutDecoding(ctx context.Context) context.Context {
+	declared := semantics.DeclareEncoded(ctx)
+	return declared
+}
+
 // RoundTrip implements http.RoundTripper.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := httpbody.CloneRequest(req)
@@ -294,7 +310,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
-	if bodiless(clone, resp) {
+	encoded := semantics.DeclaredEncoded(req.Context())
+	if encoded || bodiless(clone, resp) {
 		return resp, nil
 	}
 	matched = resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != ""

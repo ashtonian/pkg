@@ -163,6 +163,34 @@ func TestCompressionDecodesOnFirstRead(t *testing.T) {
 	}
 }
 
+func TestWithoutDecodingHandsOverTheEncodedBody(t *testing.T) {
+	var accept string
+	ct := httpxtest.Must(New(encodedOrigin(t, EncodingGzip, "plain", &accept)))
+	ctx := WithoutDecoding(t.Context())
+	req := httpxtest.Must(http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.com/x", nil))
+	resp, err := ct.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	coding := resp.Header.Get("Content-Encoding")
+	if accept != "gzip, deflate" || coding != EncodingGzip || resp.Uncompressed {
+		t.Fatalf("Accept-Encoding %q, Content-Encoding %q, Uncompressed %v", accept, coding, resp.Uncompressed)
+	}
+	encoded, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatalf("the body is not the gzip the origin sent: %v", err)
+	}
+	plain, err := io.ReadAll(reader)
+	if err != nil || string(plain) != "plain" {
+		t.Errorf("the body holds %q, %v", plain, err)
+	}
+}
+
 // encodedOrigin answers every request with body encoded as coding, and
 // records the Accept-Encoding it received.
 func encodedOrigin(t *testing.T, coding, body string, acceptEncoding *string) http.RoundTripper {

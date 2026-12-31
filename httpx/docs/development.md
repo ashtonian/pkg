@@ -102,7 +102,7 @@ package under it, and each optional dependency is a module of its own.
 | `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]`, `Body`, `NewBody`, `NewFormBody` |
 | `query.go` | `MethodQuery`, `Query[T]`, `CheckQueryRedirect`, `ParseAcceptQuery` |
 | `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, `WithResponseCodecs`, the bounded read, `DecodeError` |
-| `status.go` | `StatusError`, `WithAcceptedStatus` |
+| `status.go` | `StatusError`, `CheckStatus`, `WithAcceptedStatus` |
 | `problem.go` | `Problem`, `DecodeProblem`, `WithProblemErrors` |
 | `codec.go` | `Codec`, the JSON and XML codecs, `EncodeRequest`, `DecodeResponse`, media type matching |
 | `body.go` | `DrainAndClose`, `ReadAtMost` |
@@ -115,7 +115,7 @@ package under it, and each optional dependency is a module of its own.
 | `retry/resend.go` | `retry.ResendCount`: the number each retry and hedge of a request carries |
 | `cache/cache.go` | `cache.Transport`: lookup, storage, revalidation, invalidation, `Cache-Status` |
 | `cache/policy.go` | `Cache-Control` parsing, corrected age, freshness |
-| `cache/key.go` | The cache's partition: which request headers are in the key, what an unsafe request invalidates, and `cache.WithQuery`'s keys |
+| `cache/key.go` | The cache's partition: which request headers are in the key, how the URL's credentials are hidden in it, what an unsafe request invalidates, and `cache.WithQuery`'s keys |
 | `cache/variants.go` | `Vary` variants: the index under a key, the choice of a variant, and its bound |
 | `cache/flight.go` | Coalescing: the one origin request per key that others wait for |
 | `cache/store.go` | `cache.Store`, `cache.Response`, `cache.Error`, and `cache.Memory`, the bounded LRU store |
@@ -142,4 +142,5 @@ package under it, and each optional dependency is a module of its own.
 | `internal/originstate/originstate.go` | The bounded per-origin LRU registry behind the breaker, the rate limiter and the retry budget |
 | `internal/replay/replay.go` | A request body replayed per attempt (GetBody, or recorded as the first attempt sends it) and the replay-safe declaration |
 | `internal/semantics/semantics.go` | Safe methods, a header's values under any spelling of its name, media type keys, and the QUERY content headers |
+| `internal/shutdown/shutdown.go` | The wait for background work that ends with a context |
 | `internal/httpxtest/` | Fixtures the packages' tests share |

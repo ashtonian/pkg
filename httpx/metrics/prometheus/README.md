@@ -129,6 +129,10 @@ sum by (client) (rate(httpx_cache_requests_total{result!="miss"}[5m]))
 sum by (client) (rate(httpx_retries_total[5m]))
   / sum by (client) (rate(httpx_request_duration_seconds_count[5m]))
 
+# 99th percentile duration of one attempt: an origin that is slow, where the
+# request duration also grows with every retry.
+histogram_quantile(0.99, sum by (client, le) (rate(httpx_attempt_duration_seconds_bucket[5m])))
+
 # Seconds of waiting for a rate limiter token, per second of running.
 sum by (client) (rate(httpx_rate_wait_seconds_sum[5m]))
 ```
@@ -144,6 +148,7 @@ returns.
 |---|---|---|---|---|
 | `httpx_requests_in_flight` | gauge | — | 1 | Round trips in progress |
 | `httpx_request_duration_seconds` | histogram | `method`, `status_class` | 77 histograms | Time until the wrapped RoundTrip returns a response or an error |
+| `httpx_attempt_duration_seconds` | histogram | `method`, `status_class` | 77 histograms | Time until each attempt the retry layer sent returned a response or an error; needs `httpx` v0.15.0 |
 | `httpx_request_errors_total` | counter | `method`, `reason` | 110 | Round trips that returned an error and no response |
 | `httpx_retries_total` | counter | `method`, `cause` | 44 | Retries scheduled before backoff, even if the wait is canceled |
 | `httpx_cache_requests_total` | counter | `result` | 3 | Requests the cache answered from storage, or could not |
@@ -220,7 +225,7 @@ appears at its first event.
 |---|---|---|---|
 | `New(reg, client, opts...)` | the Prometheus client's `Registerer`, `string` | — | Registers the metrics on `reg` under the client name `client`; both are required |
 | `WithOriginLabel(fn)` | `func(origin.Origin) string` | no `origin` label | Adds an `origin` label with the value `fn` returns; `fn` must return values from a bounded set |
-| `WithDurationBuckets(bounds...)` | `...float64` | the Prometheus client's `DefBuckets`: 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 | Upper bounds, in seconds, of the duration histogram's buckets: at least one, each larger than the one before |
+| `WithDurationBuckets(bounds...)` | `...float64` | the Prometheus client's `DefBuckets`: 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 | Upper bounds, in seconds, of the buckets of the request and attempt duration histograms: at least one, each larger than the one before |
 | `WithRateWaitBuckets(bounds...)` | `...float64` | `DefBuckets`, then 30 and 60 | Upper bounds, in seconds, of the rate wait histogram's buckets: at least one, each larger than the one before |
 
 The metric names and the `httpx_` prefix are fixed.
