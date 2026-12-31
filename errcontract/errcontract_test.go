@@ -130,3 +130,41 @@ func TestErrorOfHasAStatusAResponseCanCarry(t *testing.T) {
 		}
 	}
 }
+
+func TestSentinelsMatchOnlyThemselves(t *testing.T) {
+	sentinels := []error{
+		ErrNotFoundSentinel, ErrUnauthorizedSentinel, ErrForbiddenSentinel, ErrConflictSentinel,
+		ErrRateLimitedSentinel, ErrValidationSentinel, ErrTimeoutSentinel, ErrUnavailableSentinel,
+		ErrDependencySentinel, ErrImmutableSentinel, ErrInvalidTransitionSentinel,
+	}
+	for i, sentinel := range sentinels {
+		err := ErrorOf(CodeDef{Code: "E9001", Sentinel: sentinel})
+		for j, target := range sentinels {
+			got := errors.Is(err, target)
+			want := i == j
+			if got != want {
+				t.Errorf("an error of %v: errors.Is(err, %v) = %t, want %t", sentinel, target, got, want)
+			}
+		}
+	}
+}
+
+func TestCodeDefIsZeroWithoutACode(t *testing.T) {
+	tests := []struct {
+		name string
+		def  CodeDef
+		want bool
+	}{
+		{"zero value", CodeDef{}, true},
+		{"message alone", CodeDef{Message: "gone"}, true},
+		{"code", CodeDef{Code: "E9001"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.def.IsZero()
+			if got != tt.want {
+				t.Errorf("IsZero() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
