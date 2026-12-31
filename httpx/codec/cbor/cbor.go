@@ -23,8 +23,6 @@ import (
 // ContentType is the media type of CBOR.
 const ContentType = "application/cbor"
 
-const uuidTag = 37
-
 var _ httpx.Codec = (*Codec)(nil)
 
 // Codec encodes and decodes CBOR. It is immutable and safe for concurrent use.
@@ -33,7 +31,8 @@ type Codec struct {
 	// document reads any CBOR value without a Go type to guide it.
 	document wire.DecMode
 	decoder  wire.DecMode
-	shapes   sync.Map // reflect.Type to *shape
+	written  sync.Map // reflect.Type to the *shape for writing it
+	read     sync.Map // reflect.Type to the *shape for reading it
 	encoders sync.Map // form to wire.EncMode
 }
 
@@ -50,24 +49,28 @@ type Option func(*settings)
 // WithMaxDepth sets how deeply arrays, maps and tags may nest in a document
 // that is decoded. The default is 32.
 func WithMaxDepth(levels int) Option {
-	return func(s *settings) { s.maxDepth = levels }
+	option := func(s *settings) { s.maxDepth = levels }
+	return option
 }
 
 // WithMaxItems sets how many elements one array, and how many pairs one map,
 // may have in a document that is decoded. The default is 131072.
 func WithMaxItems(items int) Option {
-	return func(s *settings) { s.maxItems = items }
+	option := func(s *settings) { s.maxItems = items }
+	return option
 }
 
 // WithDisallowUnknownFields makes Decode refuse a member that matches no field.
 func WithDisallowUnknownFields() Option {
-	return func(s *settings) { s.unknownFields = true }
+	option := func(s *settings) { s.unknownFields = true }
+	return option
 }
 
 // WithTextForms writes times as RFC 3339 text and UUIDs as their text. Times
 // then keep their nanoseconds on the wire. Decode reads both forms either way.
 func WithTextForms() Option {
-	return func(s *settings) { s.textForms = true }
+	option := func(s *settings) { s.textForms = true }
+	return option
 }
 
 // New returns a codec, or an error when a limit is out of range.
@@ -98,9 +101,10 @@ func (*Codec) ContentType() string { return ContentType }
 // document, so its times, UUIDs and bytes have their JSON forms.
 func (c *Codec) Encode(v any) ([]byte, error) {
 	if v == nil {
-		return []byte{0xf6}, nil
+		data := []byte{0xf6}
+		return data, nil
 	}
-	sh := c.shapeOf(reflect.TypeOf(v))
+	sh := c.shapeOf(reflect.TypeOf(v), false)
 	found := survey{codec: c, needs: sh.needs}
 	if sh.walk {
 		found.visitAny(v, 0)
@@ -126,26 +130,25 @@ func (c *Codec) Encode(v any) ([]byte, error) {
 	return data, nil
 }
 
-// Decode reads one CBOR document into v, a non-nil pointer. Times are read to
-// the microsecond. An interface receives what encoding/json would put there,
-// so a number is a float64 and a time is its RFC 3339 text.
+// Decode reads one CBOR document into v, a non-nil pointer. Times under tag 1
+// are read to the microsecond. An interface receives what encoding/json would
+// put there, so a number is a float64 and a time is its RFC 3339 text.
 func (c *Codec) Decode(data []byte, v any) error {
 	target := reflect.ValueOf(v)
-	if target.Kind() != reflect.Pointer || target.IsNil() {
+	isPointer := target.Kind() == reflect.Pointer
+	if !isPointer || target.IsNil() {
 		err := &json.InvalidUnmarshalError{Type: reflect.TypeOf(v)}
 		return err
 	}
 	target = target.Elem()
-	sh := c.shapeOf(target.Type())
-	found := survey{codec: c}
-	found.visit(target, sh, 0)
-	if sh.document || found.pointer || found.tooDeep || found.needs.document {
+	sh := c.shapeOf(target.Type(), true)
+	if sh.needs.document || c.isFilled(target, sh, 0) {
 		err := c.decodeDocument(data, v)
 		return err
 	}
 	err := c.decoder.Unmarshal(data, v)
-	var mismatch *wire.UnmarshalTypeError
-	if errors.As(err, &mismatch) {
+	_, isMismatch := errors.AsType[*wire.UnmarshalTypeError](err)
+	if isMismatch {
 		// The writer may have used a JSON form, such as base64 for bytes.
 		err = c.decodeDocument(data, v)
 		return err
@@ -157,6 +160,7 @@ func (c *Codec) Decode(data []byte, v any) error {
 		err = c.decodeDocument(data, v)
 		return err
 	}
-	err = c.settle(target, sh)
+	epochs := sh.walk && hasEpoch(data)
+	err = c.settle(target, sh, epochs)
 	return err
 }

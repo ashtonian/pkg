@@ -455,22 +455,25 @@ func (w *jsonWriter) tagged(h head, item []byte) error {
 	content := w.in
 	contentHead := content.head()
 	switch {
-	case h.argument == 0 || h.argument == 1:
+	case h.argument == tagTimeText || h.argument == tagEpoch:
 		var t time.Time
 		err := w.read(h, item, &t)
 		if err != nil {
 			return err
 		}
+		if h.argument == tagEpoch {
+			t = roundTime(t)
+		}
 		w.out = append(w.out, '"')
-		w.out, err = roundTime(t).AppendText(w.out)
+		w.out, err = t.AppendText(w.out)
 		w.out = append(w.out, '"')
 		return err
-	case h.argument == 2 || h.argument == 3:
+	case h.argument == tagUnsignedBignum || h.argument == tagNegativeBignum:
 		var integer big.Int
 		err := w.read(h, item, &integer)
 		w.out = integer.Append(w.out, 10)
 		return err
-	case h.argument == uuidTag && contentHead.major == majorBytes:
+	case h.argument == tagUUID && contentHead.major == majorBytes:
 		text, err := uuidForm(content.content(contentHead))
 		if err != nil {
 			return err
@@ -522,8 +525,7 @@ func (w *jsonWriter) read(h head, item []byte, v any) error {
 
 // decodedForm returns what encoding/json would put in an interface for a
 // value the library has decoded.
-func decodedForm(value any) (any, error) {
-	var err error
+func decodedForm(value any, epochs bool) (any, error) {
 	switch v := value.(type) {
 	case uint64:
 		number := float64(v)
@@ -534,7 +536,7 @@ func decodedForm(value any) (any, error) {
 	case *big.Int:
 		number, _ := new(big.Float).SetInt(v).Float64()
 		if math.IsInf(number, 0) {
-			err = errors.New("an integer is beyond the range of float64")
+			err := errors.New("an integer is beyond the range of float64")
 			return nil, err
 		}
 		return number, nil
@@ -542,32 +544,38 @@ func decodedForm(value any) (any, error) {
 		text := base64.StdEncoding.EncodeToString(v)
 		return text, nil
 	case time.Time:
-		text, err := roundTime(v).MarshalText()
-		return string(text), err
+		if epochs {
+			v = roundTime(v)
+		}
+		text, err := v.MarshalText()
+		form := string(text)
+		return form, err
 	case wire.Tag:
 		id, isBytes := v.Content.([]byte)
-		if v.Number == uuidTag && isBytes {
+		if v.Number == tagUUID && isBytes {
 			text, err := uuidForm(id)
 			return text, err
 		}
-		form, err := decodedForm(v.Content)
+		form, err := decodedForm(v.Content, epochs)
 		return form, err
 	case wire.SimpleValue:
-		err = fmt.Errorf("simple value %d has no JSON form", v)
+		err := fmt.Errorf("simple value %d has no JSON form", v)
 		return nil, err
 	case []any:
-		for i := range v {
-			v[i], err = decodedForm(v[i])
+		for i, element := range v {
+			form, err := decodedForm(element, epochs)
 			if err != nil {
 				return nil, err
 			}
+			v[i] = form
 		}
 	case map[string]any:
-		for key := range v {
-			v[key], err = decodedForm(v[key])
+		for key, element := range v {
+			form, err := decodedForm(element, epochs)
 			if err != nil {
 				return nil, err
 			}
+			v[key] = form
 		}
 	}
 	return value, nil
@@ -592,5 +600,6 @@ func uuidText(id [16]byte) string {
 		}
 		text = hex.AppendEncode(text, id[start:end])
 	}
-	return string(text)
+	written := string(text)
+	return written
 }

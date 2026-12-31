@@ -14,6 +14,7 @@ import (
 	wire "github.com/fxamacker/cbor/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The server knows only the CBOR library, so both directions are checked
@@ -56,13 +57,13 @@ func TestCBORHTTPInteroperability(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	codec, err := cbor.New()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	err = httpx.EncodeRequest(req, codec, want)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	got, resp, err := httpx.Do[message](srv.Client(), req, httpx.WithResponseCodecs(codec))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, want, got)
 }

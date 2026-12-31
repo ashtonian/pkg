@@ -10,6 +10,7 @@ import (
 
 	wire "github.com/fxamacker/cbor/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestJSONText takes JSON text to CBOR and back, and has the library read the
@@ -42,13 +43,13 @@ func TestJSONText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data, err := fromJSON([]byte(tt.text))
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			back, err := toJSON(document, data)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.JSONEq(t, tt.text, string(back))
 			var value any
 			err = wire.Unmarshal(data, &value)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 		})
 	}
 }
@@ -56,9 +57,9 @@ func TestJSONText(t *testing.T) {
 func TestJSONTextKeepsDigits(t *testing.T) {
 	const text = `[18446744073709551615,-9223372036854775809,123456789012345678901234567890,0.1,-0,100000]`
 	data, err := fromJSON([]byte(text))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	back, err := toJSON(newCodec(t).document, data)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, text, string(back))
 }
 
@@ -70,21 +71,24 @@ func TestEncodeKeepsLastOfRepeatedNames(t *testing.T) {
 		struct{ V json.RawMessage }{json.RawMessage(`{"a":1,"a":2}`)},
 	} {
 		text, err := json.Marshal(value)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		var want, got any
 		err = json.Unmarshal(text, &want)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		data, err := codec.Encode(value)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		err = codec.Decode(data, &got)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
 }
 
 type badJSON struct{ text string }
 
-func (b badJSON) MarshalJSON() ([]byte, error) { return []byte(b.text), nil }
+func (b badJSON) MarshalJSON() ([]byte, error) {
+	text := []byte(b.text)
+	return text, nil
+}
 
 func TestEncodeRefusesInvalidJSON(t *testing.T) {
 	for _, text := range []string{"", "{", `{"a"}`, "[1,]", "tru", "1 2", `"a`} {

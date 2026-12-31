@@ -1,6 +1,7 @@
 package cbor
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"unicode/utf8"
@@ -26,6 +27,12 @@ const (
 	infoIndefinite = 31
 
 	breakCode = 0xff
+
+	tagTimeText       = 0
+	tagEpoch          = 1
+	tagUnsignedBignum = 2
+	tagNegativeBignum = 3
+	tagUUID           = 37
 )
 
 // cursor steps through CBOR that the library has written, or has found to be
@@ -156,4 +163,25 @@ func hasValidText(data []byte) bool {
 		c.data = c.data[h.argument:]
 	}
 	return true
+}
+
+// hasEpoch reports whether data has a time under tag 1.
+func hasEpoch(data []byte) bool {
+	tagHead := []byte{majorTag<<5 | tagEpoch}
+	if !bytes.Contains(data, tagHead) {
+		return false
+	}
+	// The byte can also be inside a string or a number.
+	c := cursor{data: data}
+	for len(c.data) > 0 {
+		h := c.head()
+		if h.major == majorTag && h.argument == tagEpoch {
+			return true
+		}
+		isString := h.major == majorBytes || h.major == majorText
+		if isString && h.info != infoIndefinite {
+			c.data = c.data[h.argument:]
+		}
+	}
+	return false
 }

@@ -13,31 +13,57 @@ import (
 	wire "github.com/fxamacker/cbor/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const secret = "the real value"
 
 type jsonRedacted struct{}
 
-func (jsonRedacted) MarshalJSON() ([]byte, error)   { return []byte(`"[redacted]"`), nil }
-func (jsonRedacted) MarshalText() ([]byte, error)   { return []byte(secret), nil }
-func (jsonRedacted) MarshalBinary() ([]byte, error) { return []byte(secret), nil }
+func (jsonRedacted) MarshalJSON() ([]byte, error) {
+	text := []byte(`"[redacted]"`)
+	return text, nil
+}
+
+func (jsonRedacted) MarshalText() ([]byte, error) {
+	text := []byte(secret)
+	return text, nil
+}
+
+func (jsonRedacted) MarshalBinary() ([]byte, error) {
+	data := []byte(secret)
+	return data, nil
+}
 
 type textRedacted struct{}
 
-func (textRedacted) MarshalText() ([]byte, error)   { return []byte("[redacted]"), nil }
-func (textRedacted) MarshalBinary() ([]byte, error) { return []byte(secret), nil }
+func (textRedacted) MarshalText() ([]byte, error) {
+	text := []byte("[redacted]")
+	return text, nil
+}
+
+func (textRedacted) MarshalBinary() ([]byte, error) {
+	data := []byte(secret)
+	return data, nil
+}
 
 type fieldHidden struct {
 	Name string `json:"name"`
 	Key  string `json:"-"`
 }
 
-func (f fieldHidden) MarshalBinary() ([]byte, error) { return []byte(f.Key), nil }
+func (f fieldHidden) MarshalBinary() ([]byte, error) {
+	data := []byte(f.Key)
+	return data, nil
+}
 
 type status int
 
-func (status) MarshalText() ([]byte, error)    { return []byte("active"), nil }
+func (status) MarshalText() ([]byte, error) {
+	text := []byte("active")
+	return text, nil
+}
+
 func (s *status) UnmarshalText(b []byte) error { *s = 1; return nil }
 
 type row struct {
@@ -62,7 +88,7 @@ type looseRow struct {
 func newCodec(t *testing.T, opts ...Option) *Codec {
 	t.Helper()
 	codec, err := New(opts...)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	return codec
 }
 
@@ -93,15 +119,15 @@ func TestEncodeKeepsRedaction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data, err := newCodec(t).Encode(tt.value)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.NotContains(t, string(data), secret)
 			want, err := json.Marshal(tt.value)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			var document any
 			err = newCodec(t).Decode(data, &document)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			got, err := json.Marshal(document)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.JSONEq(t, string(want), string(got))
 		})
 	}
@@ -113,29 +139,29 @@ func TestRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			codec := newCodec(t, opts...)
 			data, err := codec.Encode(newRow())
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			var got row
 			err = codec.Decode(data, &got)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, newRow(), got)
 
 			// A type that takes the JSON route reads a native document.
 			var fromNative looseRow
 			err = codec.Decode(data, &fromNative)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, newRow(), fromNative.row)
 
 			data, err = codec.Encode(loose)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			var gotLoose looseRow
 			err = codec.Decode(data, &gotLoose)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, loose, gotLoose)
 
 			// And a native type reads a document of JSON forms.
 			var fromJSONForms row
 			err = codec.Decode(data, &fromJSONForms)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, newRow(), fromJSONForms)
 		})
 	}
@@ -151,19 +177,36 @@ func TestTimesAreExactToTheMicrosecond(t *testing.T) {
 		time.Date(2241, 12, 31, 23, 59, 59, 999999000, time.UTC),
 	} {
 		data, err := codec.Encode(want)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		var got time.Time
 		err = codec.Decode(data, &got)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
 }
 
+func TestTextFormsKeepNanoseconds(t *testing.T) {
+	type event struct {
+		At   time.Time
+		Held any
+		Raw  []byte
+	}
+	at := time.Date(2026, 12, 31, 7, 0, 0, 123456789, time.UTC)
+	codec := newCodec(t, WithTextForms())
+	data, err := codec.Encode(event{At: at, Held: at, Raw: []byte{majorTag<<5 | tagEpoch, 0xfb}})
+	require.NoError(t, err)
+	var got event
+	err = codec.Decode(data, &got)
+	require.NoError(t, err)
+	assert.Equal(t, at, got.At)
+	assert.Equal(t, "2026-12-31T07:00:00.123456789Z", got.Held)
+}
+
 func TestEncodeUsesNativeForms(t *testing.T) {
 	data, err := newCodec(t).Encode(newRow())
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	text, err := wire.Diagnose(data)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Contains(t, text, `"id": 37(h'0198a3c27a1e7c008000000000000001')`)
 	assert.Contains(t, text, `"at": 1(`)
 	assert.Contains(t, text, `"raw": h'010203'`)
@@ -174,16 +217,38 @@ func TestEncodeUsesNativeForms(t *testing.T) {
 // decimal has the methods decimal types commonly have.
 type decimal struct{ digits string }
 
-func (d decimal) MarshalJSON() ([]byte, error)   { return []byte(`"` + d.digits + `"`), nil }
-func (d decimal) MarshalText() ([]byte, error)   { return []byte(d.digits), nil }
-func (d decimal) MarshalBinary() ([]byte, error) { return []byte{1}, nil }
-func (d *decimal) UnmarshalJSON(b []byte) error  { return json.Unmarshal(b, &d.digits) }
+func (d decimal) MarshalJSON() ([]byte, error) {
+	text := []byte(`"` + d.digits + `"`)
+	return text, nil
+}
+
+func (d decimal) MarshalText() ([]byte, error) {
+	text := []byte(d.digits)
+	return text, nil
+}
+
+func (d decimal) MarshalBinary() ([]byte, error) {
+	data := []byte{1}
+	return data, nil
+}
+
+func (d *decimal) UnmarshalJSON(b []byte) error {
+	err := json.Unmarshal(b, &d.digits)
+	return err
+}
 
 // ulid is an identifier of 16 bytes that is not a UUID.
 type ulid [16]byte
 
-func (u ulid) MarshalText() ([]byte, error)   { return fmt.Appendf(nil, "%026d", u[15]), nil }
-func (u ulid) MarshalBinary() ([]byte, error) { return u[:], nil }
+func (u ulid) MarshalText() ([]byte, error) {
+	text := fmt.Appendf(nil, "%026d", u[15])
+	return text, nil
+}
+
+func (u ulid) MarshalBinary() ([]byte, error) {
+	data := u[:]
+	return data, nil
+}
 
 // The form of a value depends on what is beside it, and behind its interfaces.
 func TestEncodeForms(t *testing.T) {
@@ -207,9 +272,9 @@ func TestEncodeForms(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data, err := newCodec(t).Encode(tt.value)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			text, err := wire.Diagnose(data)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, tt.want, text)
 		})
 	}
@@ -241,9 +306,9 @@ func TestDecodeIntoCycle(t *testing.T) {
 	target.Next = target
 	codec := newCodec(t)
 	data, err := codec.Encode(map[string]string{"Name": "a"})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	err = codec.Decode(data, target)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, "a", target.Name)
 }
 
@@ -284,7 +349,7 @@ func TestDecodeRefusesHostileInput(t *testing.T) {
 			codec := newCodec(t)
 			var document any
 			err := codec.Decode(tt.data, &document)
-			assert.Error(t, err)
+			require.Error(t, err)
 			_, err = toJSON(codec.document, tt.data)
 			assert.Error(t, err)
 		})

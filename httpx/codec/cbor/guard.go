@@ -2,7 +2,6 @@ package cbor
 
 import (
 	"encoding"
-	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -33,14 +32,6 @@ type guardField struct {
 	guard *guard
 }
 
-func isGuarded(t reflect.Type) bool {
-	pointer := reflect.PointerTo(t)
-	guarded := t.Kind() != reflect.String &&
-		pointer.Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) &&
-		!pointer.Implements(reflect.TypeFor[json.Unmarshaler]())
-	return guarded
-}
-
 type guards map[reflect.Type]*guard
 
 func (gs guards) of(t reflect.Type) *guard {
@@ -51,16 +42,17 @@ func (gs guards) of(t reflect.Type) *guard {
 	if ok {
 		return made
 	}
-	in := inspect(t)
+	in := inspect(t, true)
 	if !in.guarded {
 		return nil
 	}
 	g := &guard{}
 	gs[t] = g
+	hasText := reflect.PointerTo(t).Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
 	switch {
-	case isUUID(t):
+	case hasText && isUUID(t):
 		g.kind = guardUUID
-	case isGuarded(t):
+	case hasText:
 		g.kind = guardText
 	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
 		g.kind = guardList
@@ -86,11 +78,9 @@ func (gs guards) addFields(g *guard, t reflect.Type, embedded map[reflect.Type]b
 			continue
 		}
 		name, _, _ := strings.Cut(tag, ",")
-		target := field.Type
-		if target.Kind() == reflect.Pointer {
-			target = target.Elem()
-		}
-		if field.Anonymous && name == "" && target.Kind() == reflect.Struct {
+		target := dereference(field.Type)
+		isEmbedded := field.Anonymous && name == "" && target.Kind() == reflect.Struct
+		if isEmbedded {
 			gs.addFields(g, target, embedded)
 			continue
 		}
@@ -101,7 +91,10 @@ func (gs guards) addFields(g *guard, t reflect.Type, embedded map[reflect.Type]b
 			name = field.Name
 		}
 		own := gs.of(field.Type)
-		taken := slices.IndexFunc(g.fields, func(f guardField) bool { return f.name == name })
+		taken := slices.IndexFunc(g.fields, func(f guardField) bool {
+			isSame := f.name == name
+			return isSame
+		})
 		if taken < 0 {
 			g.fields = append(g.fields, guardField{name: name, guard: own})
 			continue
@@ -132,15 +125,19 @@ func (g *guard) admits(c *cursor) bool {
 	switch g.kind {
 	case guardText:
 		c.skipContent(item)
-		return item.major == majorText
+		isText := item.major == majorText
+		return isText
 	case guardUUID:
 		c.skipContent(item)
-		isNative := item.major == majorBytes && item.info != infoIndefinite && item.argument == 16 && tag == uuidTag
-		return isNative || item.major == majorText
+		isNative := item.major == majorBytes && item.info != infoIndefinite && item.argument == 16 && tag == tagUUID
+		isAdmitted := isNative || item.major == majorText
+		return isAdmitted
 	case guardList:
-		return item.major == majorArray && g.admitsList(c, item)
+		isAdmitted := item.major == majorArray && g.admitsList(c, item)
+		return isAdmitted
 	case guardMap, guardStruct:
-		return item.major == majorMap && g.admitsMap(c, item)
+		isAdmitted := item.major == majorMap && g.admitsMap(c, item)
+		return isAdmitted
 	}
 	return false
 }
@@ -179,8 +176,10 @@ func (g *guard) admitsMap(c *cursor, m head) bool {
 func (g *guard) field(name []byte, expected int) (*guard, int) {
 	for i := range g.fields {
 		at := (expected + i) % len(g.fields)
-		if g.fields[at].name == string(name) {
-			return g.fields[at].guard, at + 1
+		field := g.fields[at]
+		following := at + 1
+		if field.name == string(name) {
+			return field.guard, following
 		}
 	}
 	// Both decoders fall back to a name that differs only in case.

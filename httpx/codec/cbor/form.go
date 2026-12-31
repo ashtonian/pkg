@@ -28,22 +28,25 @@ func (s settings) formFor(n needs) (form, bool) {
 		}
 	}
 	f.text = f.text || n.uuid != nil && f.uuid == nil
-	ok := !n.document && !(f.text && n.noText)
+	conflicts := f.text && n.noText
+	ok := !n.document && !conflicts
 	return f, ok
 }
 
 func (c *Codec) encoderFor(f form) (wire.EncMode, error) {
 	cached, ok := c.encoders.Load(f)
 	if ok {
-		return cached.(wire.EncMode), nil
+		encoder := cached.(wire.EncMode)
+		return encoder, nil
 	}
-	encoder, err := c.settings.newEncoder(f)
+	made, err := c.settings.newEncoder(f)
 	if err != nil {
 		err = fmt.Errorf("configuring the CBOR encoder: %w", err)
 		return nil, err
 	}
-	kept, _ := c.encoders.LoadOrStore(f, encoder)
-	return kept.(wire.EncMode), nil
+	kept, _ := c.encoders.LoadOrStore(f, made)
+	encoder := kept.(wire.EncMode)
+	return encoder, nil
 }
 
 func (s settings) newEncoder(f form) (wire.EncMode, error) {
@@ -72,7 +75,7 @@ func (s settings) newEncoder(f form) (wire.EncMode, error) {
 		if !f.binary {
 			options.ByteArray = wire.ByteArrayToByteSlice
 		}
-		err := tags.Add(wire.TagOptions{EncTag: wire.EncTagRequired, DecTag: wire.DecTagOptional}, f.uuid, uuidTag)
+		err := tags.Add(wire.TagOptions{EncTag: wire.EncTagRequired, DecTag: wire.DecTagOptional}, f.uuid, tagUUID)
 		if err != nil {
 			return nil, err
 		}

@@ -11,27 +11,22 @@ import (
 	wire "github.com/fxamacker/cbor/v2"
 )
 
-// shape is what one Go type asks of the codec. It covers every type the type
-// can reach except those behind an interface.
+// shape is what one Go type asks of the codec when it is written, or when it is
+// read. It covers every type the type can reach except those behind an
+// interface.
 type shape struct {
 	needs needs
-	// walk is set when a value must be walked before it is encoded: it can
-	// hold interfaces, or can contain itself.
-	walk bool
-	// settle is set when a decoded value must be walked: it can hold times or
-	// interfaces.
-	settle bool
-	// document is set when the type is read through its JSON document.
-	document bool
-	guard    *guard
-	// walked and settled list the struct fields each walk has to enter.
-	walked, settled []int
+	guard *guard // reading only
+	// walk is set when a value has to be walked. Writing, it can hold
+	// interfaces or contain itself. Reading, it can hold interfaces or times.
+	walk   bool
+	fields []int // the struct fields the walk has to enter
 }
 
 // needs says which of the library's settings write a value the way
 // encoding/json would.
 type needs struct {
-	document   bool // no setting does
+	document   bool // no setting does: the value goes through its JSON document
 	text       bool // a type is written by its MarshalText
 	noText     bool // a type's MarshalJSON must win over its MarshalText
 	noBinary   bool // a type's MarshalBinary must not be called
@@ -56,30 +51,34 @@ func (n *needs) merge(other needs) {
 	n.binaryUUID = other.binaryUUID
 }
 
-func (c *Codec) shapeOf(t reflect.Type) *shape {
-	cached, ok := c.shapes.Load(t)
-	if ok {
-		return cached.(*shape)
+func (c *Codec) shapeOf(t reflect.Type, reading bool) *shape {
+	shapes := &c.written
+	if reading {
+		shapes = &c.read
 	}
-	in := inspect(t)
-	s := &shape{needs: in.needs, walk: in.walks(), settle: in.settles(), document: in.document}
-	if in.guarded && !in.document {
+	cached, ok := shapes.Load(t)
+	if ok {
+		known := cached.(*shape)
+		return known
+	}
+	in := inspect(t, reading)
+	s := &shape{needs: in.needs, walk: in.walks()}
+	if in.guarded && !in.needs.document {
 		s.guard = guards{}.of(t)
 	}
-	if t.Kind() == reflect.Struct {
+	kind := t.Kind()
+	if kind == reflect.Struct {
 		for i := range t.NumField() {
-			field := inspection{states: map[reflect.Type]state{}}
+			field := newInspection(reading)
 			field.visitField(t.Field(i))
 			if field.walks() {
-				s.walked = append(s.walked, i)
-			}
-			if field.settles() {
-				s.settled = append(s.settled, i)
+				s.fields = append(s.fields, i)
 			}
 		}
 	}
-	kept, _ := c.shapes.LoadOrStore(t, s)
-	return kept.(*shape)
+	kept, _ := shapes.LoadOrStore(t, s)
+	known := kept.(*shape)
+	return known
 }
 
 type state int
@@ -90,28 +89,29 @@ const (
 )
 
 type inspection struct {
+	reading    bool
 	states     map[reflect.Type]state
 	needs      needs
-	document   bool // the type is read through its JSON document
 	interfaces bool
 	recursive  bool
 	times      bool
 	guarded    bool
 }
 
-func inspect(t reflect.Type) inspection {
-	in := inspection{states: map[reflect.Type]state{}}
+func newInspection(reading bool) inspection {
+	in := inspection{reading: reading, states: map[reflect.Type]state{}}
+	return in
+}
+
+func inspect(t reflect.Type, reading bool) inspection {
+	in := newInspection(reading)
 	in.visit(t)
 	return in
 }
 
-func (in *inspection) walks() bool   { return in.interfaces || in.recursive }
-func (in *inspection) settles() bool { return in.interfaces || in.times }
-
-// useDocument sends both directions through the JSON document.
-func (in *inspection) useDocument() {
-	in.needs.document = true
-	in.document = true
+func (in *inspection) walks() bool {
+	walks := in.interfaces || in.reading && in.times || !in.reading && in.recursive
+	return walks
 }
 
 func (in *inspection) visit(t reflect.Type) {
@@ -125,33 +125,38 @@ func (in *inspection) visit(t reflect.Type) {
 }
 
 func (in *inspection) visitType(t reflect.Type) {
+	kind := t.Kind()
 	switch {
 	case t == reflect.TypeFor[*big.Int]():
 	case t == reflect.TypeFor[json.Number]():
-		in.useDocument()
+		in.needs.document = true
 	case isTime(t):
 		in.times = true
-	case t.Kind() == reflect.Interface:
+	case kind == reflect.Interface:
 		in.interfaces = true
-	case t.Kind() == reflect.Pointer && hasPointerMarshaler(t.Elem()):
-		in.visitMethods(t, t.Elem())
-	case t.Kind() == reflect.Pointer:
+	case in.reading && kind == reflect.Pointer:
+		in.visit(t.Elem())
+	case in.reading:
+		in.visitUnmarshalers(t)
+	case kind == reflect.Pointer && hasPointerMarshaler(t.Elem()):
+		in.visitMarshalers(t, t.Elem())
+	case kind == reflect.Pointer:
 		in.visit(t.Elem())
 	default:
 		// encoding/json calls such a method only on an addressable value; the
 		// library always does.
 		in.needs.document = in.needs.document || hasPointerMarshaler(t)
-		in.visitMethods(t, t)
+		in.visitMarshalers(t, t)
 	}
 }
 
-// visitMethods inspects t, which is target or a pointer to it.
-func (in *inspection) visitMethods(t, target reflect.Type) {
+// visitMarshalers inspects t, which is target or a pointer to it.
+func (in *inspection) visitMarshalers(t, target reflect.Type) {
 	pointer := reflect.PointerTo(target)
-	if pointer.Implements(reflect.TypeFor[wire.Marshaler]()) {
+	hasCBOR := pointer.Implements(reflect.TypeFor[wire.Marshaler]())
+	if hasCBOR {
 		return
 	}
-	in.guarded = in.guarded || isGuarded(target)
 	hasText := t.Implements(reflect.TypeFor[encoding.TextMarshaler]())
 	hasBinary := pointer.Implements(reflect.TypeFor[encoding.BinaryMarshaler]())
 	switch {
@@ -159,7 +164,8 @@ func (in *inspection) visitMethods(t, target reflect.Type) {
 		in.needs.noText = in.needs.noText || hasText
 		in.needs.noBinary = in.needs.noBinary || hasBinary
 	case isUUID(t):
-		in.needs.merge(needs{uuid: t, binaryUUID: hasBinary})
+		own := needs{uuid: t, binaryUUID: hasBinary}
+		in.needs.merge(own)
 	default:
 		in.needs.noBinary = in.needs.noBinary || hasBinary
 		in.needs.text = in.needs.text || hasText
@@ -169,8 +175,24 @@ func (in *inspection) visitMethods(t, target reflect.Type) {
 	}
 }
 
+func (in *inspection) visitUnmarshalers(t reflect.Type) {
+	pointer := reflect.PointerTo(t)
+	readsItself := pointer.Implements(reflect.TypeFor[wire.Unmarshaler]()) || pointer.Implements(reflect.TypeFor[json.Unmarshaler]())
+	if readsItself {
+		return
+	}
+	hasText := pointer.Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
+	if hasText {
+		// The library stores nothing but text in a string.
+		in.guarded = in.guarded || t.Kind() != reflect.String
+		return
+	}
+	in.visitKind(t)
+}
+
 func (in *inspection) visitKind(t reflect.Type) {
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Slice:
 		in.visit(t.Elem())
 	case reflect.Array:
@@ -178,8 +200,8 @@ func (in *inspection) visitKind(t reflect.Type) {
 		in.visit(t.Elem())
 	case reflect.Map:
 		key := t.Key()
-		if key.Kind() != reflect.String || implements(key, reflect.TypeFor[encoding.TextMarshaler](), reflect.TypeFor[encoding.TextUnmarshaler]()) {
-			in.useDocument()
+		if !isPlainKey(key) {
+			in.needs.document = true
 			return
 		}
 		in.visit(t.Elem())
@@ -193,7 +215,7 @@ func (in *inspection) visitKind(t reflect.Type) {
 func (in *inspection) visitField(field reflect.StructField) {
 	_, tagged := field.Tag.Lookup("cbor")
 	if tagged {
-		in.useDocument()
+		in.needs.document = true
 		return
 	}
 	tag := field.Tag.Get("json")
@@ -202,7 +224,7 @@ func (in *inspection) visitField(field reflect.StructField) {
 	}
 	name, options, _ := strings.Cut(tag, ",")
 	if !isPlainName(name) || !areKnownOptions(options) {
-		in.useDocument()
+		in.needs.document = true
 		return
 	}
 	in.visit(field.Type)
@@ -214,11 +236,18 @@ func isWritten(field reflect.StructField) bool {
 	if field.IsExported() {
 		return true
 	}
-	t := field.Type
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	embedded := dereference(field.Type)
+	isStruct := field.Anonymous && embedded.Kind() == reflect.Struct
+	return isStruct
+}
+
+func dereference(t reflect.Type) reflect.Type {
+	kind := t.Kind()
+	if kind != reflect.Pointer {
+		return t
 	}
-	return field.Anonymous && t.Kind() == reflect.Struct
+	target := t.Elem()
+	return target
 }
 
 func isPlainName(name string) bool {
@@ -241,35 +270,35 @@ func areKnownOptions(options string) bool {
 	return true
 }
 
-func implements(t reflect.Type, methods ...reflect.Type) bool {
+func isPlainKey(t reflect.Type) bool {
 	pointer := reflect.PointerTo(t)
-	for _, method := range methods {
-		if pointer.Implements(method) {
-			return true
-		}
-	}
-	return false
+	hasText := pointer.Implements(reflect.TypeFor[encoding.TextMarshaler]()) || pointer.Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
+	isPlain := t.Kind() == reflect.String && !hasText
+	return isPlain
 }
 
 func hasPointerMarshaler(t reflect.Type) bool {
 	pointer := reflect.PointerTo(t)
 	for _, method := range []reflect.Type{reflect.TypeFor[json.Marshaler](), reflect.TypeFor[encoding.TextMarshaler]()} {
-		if pointer.Implements(method) && !t.Implements(method) {
+		needsPointer := pointer.Implements(method) && !t.Implements(method)
+		if needsPointer {
 			return true
 		}
 	}
 	return false
 }
 
-func isTime(t reflect.Type) bool { return t == reflect.TypeFor[time.Time]() }
+func isTime(t reflect.Type) bool {
+	isTime := t == reflect.TypeFor[time.Time]()
+	return isTime
+}
 
 // isUUID reports whether t is a 16-byte array whose text is a UUID's. Another
 // identifier of 16 bytes, such as a ULID, has a text of its own.
 func isUUID(t reflect.Type) bool {
-	if t.Kind() != reflect.Array || t.Len() != 16 || t.Elem().Kind() != reflect.Uint8 {
-		return false
-	}
-	if !t.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+	isArray := t.Kind() == reflect.Array && t.Len() == 16 && t.Elem().Kind() == reflect.Uint8
+	isText := t.Implements(reflect.TypeFor[encoding.TextMarshaler]())
+	if !isArray || !isText {
 		return false
 	}
 	sample := reflect.New(t).Elem()

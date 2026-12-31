@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type pageRow struct {
@@ -85,7 +85,8 @@ func newDocument() map[string]any {
 	for _, row := range newPage() {
 		rows = append(rows, map[string]any{"id": row.ID, "created_at": row.Created, "name": row.Name, "count": row.Count, "score": row.Score, "active": row.Active, "tags": []any{"alpha", "beta"}})
 	}
-	return map[string]any{"rows": rows}
+	document := map[string]any{"rows": rows}
+	return document
 }
 
 type pageCodec interface {
@@ -95,51 +96,56 @@ type pageCodec interface {
 
 type jsonCodec struct{}
 
-func (jsonCodec) Encode(v any) ([]byte, error)    { return json.Marshal(v) }
-func (jsonCodec) Decode(data []byte, v any) error { return json.Unmarshal(data, v) }
+func (jsonCodec) Encode(v any) ([]byte, error) {
+	data, err := json.Marshal(v)
+	return data, err
+}
+
+func (jsonCodec) Decode(data []byte, v any) error {
+	err := json.Unmarshal(data, v)
+	return err
+}
 
 // BenchmarkPage encodes and decodes a page of 100 rows, and reports its size.
 func BenchmarkPage(b *testing.B) {
 	native, err := New()
-	assert.NoError(b, err)
+	require.NoError(b, err)
 	text, err := New(WithTextForms())
-	assert.NoError(b, err)
+	require.NoError(b, err)
 	page := newPage()
 	priced, mixed := newMixedPage()
-	newRows := func() any { return new([]pageRow) }
-	newLoose := func() any { return new(loosePage) }
-	newPriced := func() any { return new([]pricedRow) }
-	newMixed := func() any { return new([]mixedRow) }
-	newMap := func() any { return new(map[string]any) }
-	newHeld := func() any { return &loosePage{Next: new([]pageRow)} }
+	newHeld := func() any {
+		target := &loosePage{Next: new([]pageRow)}
+		return target
+	}
 	for _, bm := range []struct {
 		name   string
 		codec  pageCodec
 		value  any
 		target func() any
 	}{
-		{"rows/json", jsonCodec{}, page, newRows},
-		{"rows/cbor", native, page, newRows},
-		{"rows/cbor-text", text, page, newRows},
-		{"any/json", jsonCodec{}, loosePage{Rows: page, Next: "cursor"}, newLoose},
-		{"any/cbor", native, loosePage{Rows: page, Next: "cursor"}, newLoose},
-		{"decimal/json", jsonCodec{}, priced, newPriced},
-		{"decimal/cbor", native, priced, newPriced},
-		{"mixed/json", jsonCodec{}, mixed, newMixed},
-		{"mixed/cbor", native, mixed, newMixed},
-		{"map/json", jsonCodec{}, newDocument(), newMap},
-		{"map/cbor", native, newDocument(), newMap},
+		{"rows/json", jsonCodec{}, page, newTarget[[]pageRow]},
+		{"rows/cbor", native, page, newTarget[[]pageRow]},
+		{"rows/cbor-text", text, page, newTarget[[]pageRow]},
+		{"any/json", jsonCodec{}, loosePage{Rows: page, Next: "cursor"}, newTarget[loosePage]},
+		{"any/cbor", native, loosePage{Rows: page, Next: "cursor"}, newTarget[loosePage]},
+		{"decimal/json", jsonCodec{}, priced, newTarget[[]pricedRow]},
+		{"decimal/cbor", native, priced, newTarget[[]pricedRow]},
+		{"mixed/json", jsonCodec{}, mixed, newTarget[[]mixedRow]},
+		{"mixed/cbor", native, mixed, newTarget[[]mixedRow]},
+		{"map/json", jsonCodec{}, newDocument(), newTarget[map[string]any]},
+		{"map/cbor", native, newDocument(), newTarget[map[string]any]},
 		{"held/json", jsonCodec{}, loosePage{Next: &page}, newHeld},
 		{"held/cbor", native, loosePage{Next: &page}, newHeld},
 	} {
 		data, err := bm.codec.Encode(bm.value)
-		assert.NoError(b, err)
+		require.NoError(b, err)
 		var compressed bytes.Buffer
 		zip := gzip.NewWriter(&compressed)
 		_, err = zip.Write(data)
-		assert.NoError(b, err)
+		require.NoError(b, err)
 		err = zip.Close()
-		assert.NoError(b, err)
+		require.NoError(b, err)
 		b.Run("encode/"+bm.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {

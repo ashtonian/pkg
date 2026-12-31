@@ -75,9 +75,10 @@ if err != nil {
 A UUID is any 16-byte array type whose `MarshalText` writes a UUID's text. That
 covers `github.com/google/uuid` and Go 1.27's `uuid`.
 
-Times are exact to the microsecond from 1698 to 2241. `WithTextForms` writes
-times and UUIDs as text instead, which keeps nanoseconds and suits a reader
-that does not know the tags.
+Times under tag 1 are exact to the microsecond from 1698 to 2241.
+`WithTextForms` writes times and UUIDs as text instead, which keeps nanoseconds
+and suits a reader that does not know the tags. A document that mixes the two
+forms is read to the microsecond.
 
 ### Forms that depend on the rest of the value
 
