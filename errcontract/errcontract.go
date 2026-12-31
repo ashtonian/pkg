@@ -4,7 +4,7 @@
 //
 // A package declares its codes as [CodeDef] values and makes its errors from
 // them with [ErrorOf]. A program that needs more than that, such as details on
-// an error or a catalog of every code it can return, implements [Builder] and
+// an error or a catalog of every code it can return, implements [APIError] and
 // [Store] in one place. The packages that declare codes never import that
 // implementation.
 //
@@ -28,8 +28,8 @@ const (
 // defaultHTTPStatus is the status of an error whose definition has none.
 const defaultHTTPStatus = 500
 
-// CodeDef describes an error code. It is plain data: [ErrorOf] or a [Builder]
-// makes an error from it.
+// CodeDef describes an error code. It is plain data: [ErrorOf], or the program's
+// own implementation of [APIError], makes an error from it.
 type CodeDef struct {
 	// Code identifies the error, such as "E3001". A program gives each code one
 	// meaning, and clients may match on it.
@@ -117,16 +117,6 @@ type APIError interface {
 
 	// Unwrap returns the errors that errors.Is and errors.As look through.
 	Unwrap() []error
-}
-
-// Builder makes an [APIError] from a definition. A package that needs one takes
-// it as a constructor argument, usually as an interface of its own with the one
-// or two methods it calls.
-type Builder interface {
-	NewFromCode(def CodeDef, message string) APIError
-	NewFromCodef(def CodeDef, format string, args ...any) APIError
-	WrapWithCode(err error, def CodeDef, message string) APIError
-	WrapWithCodef(err error, def CodeDef, format string, args ...any) APIError
 }
 
 // Store is the catalog of every code a program can return. The program fills it
