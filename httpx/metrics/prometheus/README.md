@@ -148,7 +148,7 @@ returns.
 |---|---|---|---|---|
 | `httpx_requests_in_flight` | gauge | — | 1 | Round trips in progress |
 | `httpx_request_duration_seconds` | histogram | `method`, `status_class` | 77 histograms | Time until the wrapped RoundTrip returns a response or an error |
-| `httpx_attempt_duration_seconds` | histogram | `method`, `status_class` | 77 histograms | Time until each attempt the retry layer sent returned a response or an error; needs `httpx` v0.15.0 |
+| `httpx_attempt_duration_seconds` | histogram | `method`, `status_class` | 77 histograms | Time until each attempt the retry layer sent returned a response or an error; needs `httpx` v0.16.0 |
 | `httpx_request_errors_total` | counter | `method`, `reason` | 110 | Round trips that returned an error and no response |
 | `httpx_retries_total` | counter | `method`, `cause` | 44 | Retries scheduled before backoff, even if the wait is canceled |
 | `httpx_cache_requests_total` | counter | `result` | 3 | Requests the cache answered from storage, or could not |
