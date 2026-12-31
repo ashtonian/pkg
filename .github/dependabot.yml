@@ -9,6 +9,7 @@ updates:
       - /config
       - /config/examples/cookbook
       - /config/kongprovider
+      - /errcontract
       - /gowalker
       - /httpx
       - /httpx/codec/msgpack

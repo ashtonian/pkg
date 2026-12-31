@@ -263,6 +263,8 @@ jobs:
         run: make test-native-integration
       - name: Config tests
         run: make test-config
+      - name: Error contract tests
+        run: make test-errcontract
       - name: Gowalker tests
         run: make test-gowalker
       - name: HTTPx unit tests with race detection

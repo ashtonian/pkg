@@ -28,6 +28,7 @@ LINT_CONFIG = (".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-to
 CHECKS = {
     "config-release-check": ("config/",),
     "kongprovider-release-check": ("config/kongprovider/",),
+    "errcontract-release-check": ("errcontract/",),
     "native-release-check": ("process/", "state/", "onepassword/", "tools/check-native-release.sh"),
     "gowalker-release-check": ("gowalker/", "tools/check-gowalker-release.sh"),
     "httpx-release-check": ("httpx/", "tools/check-httpx-release.sh"),
@@ -38,7 +39,7 @@ CHECKS = {
     "release-config-check": ("release-please-config.json", ".release-please-manifest.json"),
     # Module references and the paths to them from the repository index.
     "docs-check": (
-        "config/", "gowalker/", "httpx/", "onepassword/", "process/", "state/", ".doccheck.json",
+        "config/", "errcontract/", "gowalker/", "httpx/", "onepassword/", "process/", "state/", ".doccheck.json",
         "CONTRIBUTING.md", "MAINTAINING.md", "README.md", "SECURITY.md",
     ),
 }

@@ -57,6 +57,10 @@
       "component": "httpx/metrics/prometheus",
       "initial-version": "0.1.0"
     },
+    "errcontract": {
+      "component": "errcontract",
+      "initial-version": "0.1.0"
+    },
     "gowalker": {
       "component": "gowalker",
       "initial-version": "0.1.0"

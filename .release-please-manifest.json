@@ -6,6 +6,7 @@
   "httpx/codec/proto": "0.3.2",
   "httpx/compress/brotli": "0.4.2",
   "httpx/metrics/prometheus": "0.4.0",
+  "errcontract": "0.0.0",
   "gowalker": "0.12.0",
   "httpx/oauth2": "0.4.2",
   "process": "0.3.0",
