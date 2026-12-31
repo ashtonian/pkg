@@ -98,7 +98,8 @@ leave the first call out or set each option again.
 | `transport.WithResponseHeaderTimeout(d)` | `time.Duration` | 30 s, or a longer `WithTimeout` | Wait for response headers after the request is written |
 | `transport.WithExpectContinueTimeout(d)` | `time.Duration` | 1 s | Wait for `100 Continue` |
 | `transport.WithDialer(d)` | `*net.Dialer` | 30 s dial timeout, 30 s keep-alive | Connection dialer; nil is rejected |
-| `transport.WithEgressPolicy(policy)` | `*transport.EgressPolicy` | off | Checks every resolved address before connecting and disables all proxies; nil is rejected |
+| `transport.WithEgressPolicy(policy)` | `*transport.EgressPolicy` | off | Checks every resolved address before connecting and disables every proxy but `WithEgressProxy`'s; nil is rejected |
+| `transport.WithEgressProxy(proxy)` | `*url.URL` | none | Tunnels each connection to a permitted address through this HTTP proxy; requires `WithEgressPolicy` ([behind an egress proxy](egress.md#behind-an-egress-proxy)) |
 | `transport.WithTransportSettings(fn)` | `func(*http.Transport)` | none | Configures standard fields; guarded bases reject alternate dial functions |
 | `transport.WithTLSConfig(cfg)` | `*tls.Config` | nil (Go defaults) | Client TLS settings |
 | `transport.WithHTTP2()` / `transport.WithDisableHTTP2()` | — | HTTP/2 attempted | Enable or disable HTTP/2 |
@@ -106,7 +107,7 @@ leave the first call out or set each option again.
 | `transport.WithWriteBufferSize(n)` / `transport.WithReadBufferSize(n)` | `int` | 0 (4 KiB) | Connection buffer sizes |
 
 The base transport honors `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` unless
-`transport.WithEgressPolicy` disables proxies. `transport.Option` is opaque: use
+`transport.WithEgressPolicy` is set. `transport.Option` is opaque: use
 named options or `transport.WithTransportSettings`, including for arbitrary
 standard-library fields. [Compression](compression.md) covers the gzip the base
 negotiates by itself, and [egress policy](egress.md) the policy and how a custom
@@ -344,7 +345,7 @@ recovers; that is separate from retrying the current call.
 - `transport.New(opts...) (*http.Transport, error)`
 - `compress.New`, `cache.New`, `breaker.New`, `retry.New`, `retry.NewHedging`, `retry.NewAdaptiveHedging`, `limit.NewConcurrency`, `limit.NewRate`, `auth.New`, `auth.NewTokenTransport`, `metrics.New`, `logging.New` — one decorator each, `(base, ...) (*T, error)`; nest them for an order of your own
 - `auth.NewTokenSource(token, expiry, refresh, opts...) (*auth.RefreshingTokenSource, error)` — shared context-aware refresh
-- `transport.NewEgressPolicy(allow ...netip.Prefix) *transport.EgressPolicy` — immutable address policy; `Permits` and `CheckURL` inspect inputs
+- `transport.NewEgressPolicy(allow ...netip.Prefix) *transport.EgressPolicy` — immutable address policy; `Permits` and `CheckURL` inspect inputs, `Refuse` returns a stricter one
 - `cache.NewMemory(opts...) (*cache.Memory, error)` — bounded `cache.Store`
 - `metrics.NewLatencyHook(window) (*metrics.LatencyHook, error)`, `metrics.NewMultiHook(hooks...)`
 - `retry.NewBudget(ratio, minPerSecond, opts...) (*retry.Budget, error)` — per-origin cap on retries and hedges

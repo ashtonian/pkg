@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
 )
 
 // ErrDestinationRefused identifies a local egress-policy refusal. It is never
@@ -21,25 +23,53 @@ var ErrDestinationRefused = errors.New("httpx: destination refused by egress pol
 // explicitly trusted networks. Construct it once and share it; policies are
 // immutable.
 type EgressPolicy struct {
-	allow []netip.Prefix
+	allow  []netip.Prefix
+	refuse []netip.Prefix
 }
 
 // NewEgressPolicy trusts allow in addition to public addresses. Trust entries
 // belong to operator configuration, never to untrusted request input. Invalid
 // prefixes grant nothing. IPv4-mapped IPv6 prefixes are normalized to IPv4.
 func NewEgressPolicy(allow ...netip.Prefix) *EgressPolicy {
-	p := &EgressPolicy{allow: slices.Clone(allow)}
-	for i, prefix := range p.allow {
-		matched := prefix.Addr().Is4In6() && prefix.Bits() >= 96
-		if matched {
-			p.allow[i] = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).Masked()
-		}
-	}
+	p := &EgressPolicy{allow: unmapPrefixes(allow)}
 	return p
 }
 
-// Permits reports whether addr may be dialed. A trusted prefix permits every
-// address it contains. Any other address must be globally reachable: outside
+// Refuse returns a policy that also refuses prefixes, whatever p trusts: the
+// operator's own public networks, say, or a reachable block that only leads to
+// a relay. An IPv6 address that carries an IPv4 address in one of them, as
+// Permits reads it, is refused too. New reports an invalid prefix, which
+// refuses nothing. IPv4-mapped IPv6 prefixes are normalized to IPv4.
+func (p *EgressPolicy) Refuse(prefixes ...netip.Prefix) *EgressPolicy {
+	stricter := &EgressPolicy{allow: p.allow, refuse: slices.Concat(p.refuse, unmapPrefixes(prefixes))}
+	return stricter
+}
+
+// unmapPrefixes copies prefixes with each IPv4-mapped IPv6 one as IPv4.
+func unmapPrefixes(prefixes []netip.Prefix) []netip.Prefix {
+	unmapped := slices.Clone(prefixes)
+	for i, prefix := range unmapped {
+		mapped := prefix.Addr().Is4In6() && prefix.Bits() >= 96
+		if mapped {
+			unmapped[i] = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).Masked()
+		}
+	}
+	return unmapped
+}
+
+func (p *EgressPolicy) validate() error {
+	for i, prefix := range p.refuse {
+		if !prefix.IsValid() {
+			err := cfgerr.Invalid("base transport: prefix %d the egress policy refuses is invalid", i)
+			return err
+		}
+	}
+	return nil
+}
+
+// Permits reports whether addr may be dialed. A prefix given to Refuse refuses
+// every address it contains, and a trusted one permits the rest of its own. Any
+// other address must be globally reachable: outside
 // every block the IANA IPv4 and IPv6 Special-Purpose Address Registries mark
 // as not globally reachable (loopback, private use, shared address space,
 // link local, documentation, benchmarking, reserved and others), not
@@ -59,33 +89,29 @@ func (p *EgressPolicy) Permits(addr netip.Addr) bool {
 		return false
 	}
 	addr = addr.Unmap().WithZone("")
-	if p.trusts(addr) {
-		return true
-	}
 	rule := addressRuleFor(addr)
-	switch rule.verdict {
-	case permitAddress:
+	embedded := rule.embeddedIPv4(addr)
+	if containedIn(p.refuse, addr) || containedIn(p.refuse, embedded) {
+		return false
+	}
+	if containedIn(p.allow, addr) {
 		return true
-	case judgeNAT64:
-		embedded := nat64IPv4(addr)
-		permits := p.Permits(embedded)
-		return permits
-	case judge6to4:
-		embedded := sixToFourIPv4(addr)
+	}
+	if embedded.IsValid() {
 		permits := p.Permits(embedded)
 		return permits
 	}
-	return false
+	permits := rule.verdict == permitAddress
+	return permits
 }
 
-// trusts reports whether a trusted prefix contains addr.
-func (p *EgressPolicy) trusts(addr netip.Addr) bool {
-	for _, prefix := range p.allow {
-		if prefix.Contains(addr) {
-			return true
-		}
-	}
-	return false
+// containedIn reports whether one of prefixes contains addr.
+func containedIn(prefixes []netip.Prefix, addr netip.Addr) bool {
+	contained := slices.ContainsFunc(prefixes, func(prefix netip.Prefix) bool {
+		contains := prefix.Contains(addr)
+		return contains
+	})
+	return contained
 }
 
 // addressVerdict is what an addressRule decides for the addresses it covers.
@@ -191,6 +217,20 @@ func addressRuleFor(addr netip.Addr) addressRule {
 	return unmatched
 }
 
+// embeddedIPv4 returns the IPv4 address addr is judged as, or the zero Addr for
+// one judged as itself.
+func (r addressRule) embeddedIPv4(addr netip.Addr) netip.Addr {
+	switch r.verdict {
+	case judgeNAT64:
+		embedded := nat64IPv4(addr)
+		return embedded
+	case judge6to4:
+		embedded := sixToFourIPv4(addr)
+		return embedded
+	}
+	return netip.Addr{}
+}
+
 // nat64IPv4 returns the IPv4 address a 64:ff9b::/96 address carries.
 func nat64IPv4(addr netip.Addr) netip.Addr {
 	octets := addr.As16()
@@ -229,7 +269,8 @@ func (p *EgressPolicy) CheckURL(raw string) error {
 }
 
 // WithEgressPolicy checks resolved addresses immediately before connecting and
-// disables proxies. WithDialer retains its resolver, limits and control hook;
+// disables proxies, the environment's among them, but the one WithEgressProxy
+// names. WithDialer retains its resolver, limits and control hook;
 // option order cannot replace the policy. The returned transport must not have
 // its dial or proxy fields changed after construction.
 func WithEgressPolicy(p *EgressPolicy) Option {
