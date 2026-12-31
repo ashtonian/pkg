@@ -74,7 +74,9 @@ func (p *EgressPolicy) validate() error {
 // as not globally reachable (loopback, private use, shared address space,
 // link local, documentation, benchmarking, reserved and others), not
 // multicast or broadcast, and for IPv6 inside 2000::/3, the block global
-// unicast addresses are assigned from.
+// unicast addresses are assigned from. It must not be 168.63.129.16 either: the
+// registries call it reachable, but on an Azure virtual machine it is Azure's
+// own platform services.
 //
 // An IPv6 address that carries an IPv4 address where it can be recovered is
 // judged as that IPv4 address, trusted prefixes included: IPv4-mapped
@@ -97,6 +99,9 @@ func (p *EgressPolicy) Permits(addr netip.Addr) bool {
 	if containedIn(p.allow, addr) {
 		return true
 	}
+	if slices.Contains(platformAddresses, addr) {
+		return false
+	}
 	if embedded.IsValid() {
 		permits := p.Permits(embedded)
 		return permits
@@ -112,6 +117,14 @@ func containedIn(prefixes []netip.Prefix, addr netip.Addr) bool {
 		return contains
 	})
 	return contained
+}
+
+// platformAddresses are the addresses in public blocks that a cloud answers on
+// inside its own network. No registry lists them, so addressRules cannot.
+var platformAddresses = []netip.Addr{ //nolint:gochecknoglobals // immutable table
+	// Azure's DNS, DHCP, health probes and VM agent endpoint:
+	// https://learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16
+	netip.MustParseAddr("168.63.129.16"),
 }
 
 // addressVerdict is what an addressRule decides for the addresses it covers.
@@ -270,8 +283,9 @@ func (p *EgressPolicy) CheckURL(raw string) error {
 
 // WithEgressPolicy checks resolved addresses immediately before connecting and
 // disables proxies, the environment's among them, but the one WithEgressProxy
-// names. WithDialer retains its resolver, limits and control hook;
-// option order cannot replace the policy. The returned transport must not have
+// names. Permits says which addresses pass; Azure's platform address,
+// 168.63.129.16, does not. WithDialer retains its resolver, limits and control
+// hook; option order cannot replace the policy. The returned transport must not have
 // its dial or proxy fields changed after construction.
 func WithEgressPolicy(p *EgressPolicy) Option {
 	baseOption := func(cfg *config) {
