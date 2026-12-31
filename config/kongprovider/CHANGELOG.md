@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.12.0...config/kongprovider/v0.12.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **kongprovider:** copy configs with config.Clone, not config's internal package ([#871](https://github.com/ashtonian/pkg/issues/871)) ([3652fce](https://github.com/ashtonian/pkg/commit/3652fcefd0036f6188a16e9952d47e5e5ad40793)), refs [#851](https://github.com/ashtonian/pkg/issues/851)
+
 ## [0.12.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.11.2...config/kongprovider/v0.12.0) (2026-12-31)
 
 
