@@ -2,6 +2,7 @@ package msgpackjson
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,6 +119,8 @@ func TestDecodeDoesNotTrustLengths(t *testing.T) {
 		{"nested", []byte{0x91, codeArray32, 0x7f, 0xff, 0xff, 0xff, 1}},
 		{"element count", append([]byte{codeArray16, 0, 9}, bytes.Repeat([]byte{codeNil}, 8)...)},
 		{"member count", append([]byte{codeMap16, 0, 5}, bytes.Repeat([]byte{0xa0, codeNil}, 4)...)},
+		{"claims that add up, arrays", nestedClaims(1000, codeArray32)},
+		{"claims that add up, maps", nestedClaims(1000, codeMap32)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, target := range decodeTargets() {
@@ -133,6 +136,32 @@ func TestDecodeDoesNotTrustLengths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// nestedClaims nests depth array32 or map32 headers, a map's followed by an
+// empty string key. Each header claims as many values as the bytes after it
+// hold, so no claim is false by itself, but together they are far more than
+// the document.
+func nestedClaims(depth int, code byte) []byte {
+	isMap := code == codeMap32
+	level := 5
+	if isMap {
+		level = 6 // the header and its key
+	}
+	var data []byte
+	for i := range depth {
+		after := (depth-i)*level - 5
+		claim := after
+		if isMap {
+			claim = after / 2 // a member is two values
+		}
+		data = append(data, code)
+		data = binary.BigEndian.AppendUint32(data, uint32(claim))
+		if isMap {
+			data = append(data, 0xa0)
+		}
+	}
+	return data
 }
 
 // A peer can repeat a key. The last value wins, over what the ones before it

@@ -57,6 +57,8 @@ func TestNumbersMatchJSON(t *testing.T) {
 		{"-100000000000000000000", false}, // -1e20 as encoding/json writes it
 		{"18446744073709551616", true},    // 2^64 spelled exactly: a json.Number would keep it
 		{"100000000000000000001", true},
+		{"-9223372036854775808", false}, // int64 min
+		{"-9223372036854775809", true},
 		{"1.8446744073709551617e19", false}, // outside the range: a float over both
 		{"6.02e23", false},
 		{"0.1", false},
