@@ -68,6 +68,8 @@ const (
 	DefaultFailureThreshold = 5
 	DefaultSuccessThreshold = 2
 	DefaultOpenTimeout      = 30 * time.Second
+	// DefaultFailureWindow is how far back WithFailureRatio counts.
+	DefaultFailureWindow = 10 * time.Second
 	// DefaultMaxBreakers is how many origins keep a breaker.
 	DefaultMaxBreakers = 1024
 )
@@ -83,10 +85,30 @@ type breaker struct {
 	// State() can advance the circuit. Retire it from the state the
 	// hook saw, without probing a breaker that has left the registry.
 	recorded State
+	// window counts the outcomes since the last state change, nil without
+	// WithFailureRatio. epoch numbers the state changes, so that an outcome
+	// of a request admitted before the last one is not counted.
+	window *outcomeWindow
+	epoch  uint64
+}
+
+// counting returns done, a request's completion, with the outcome counted
+// first: done decides from the count whether the circuit opens.
+func (b *breaker) counting(done func(error)) func(error) {
+	admitted := b.epoch
+	complete := func(outcome error) {
+		excluded := errors.Is(outcome, errBreakerExcluded)
+		if admitted == b.epoch && !excluded {
+			b.window.add(outcome != nil)
+		}
+		done(outcome)
+	}
+	return complete
 }
 
 // Transport fails fast when an origin (scheme, host and port) is
 // unhealthy. Each origin has its own breaker: consecutive failures open it,
+// and with WithFailureRatio so does the share of requests that fail;
 // after the open timeout it admits up to the success threshold of probe
 // requests, and that many consecutive successes close it again; any probe
 // failure reopens it. A request cancelled by its caller counts as neither
@@ -99,6 +121,10 @@ type breaker struct {
 type Transport struct {
 	base             http.RoundTripper
 	failureThreshold int
+	failureRatio     float64
+	ratioRequests    int
+	ratioSet         bool // WithFailureRatio was applied
+	failureWindow    time.Duration
 	successThreshold int
 	openTimeout      time.Duration
 	maxBreakers      int
@@ -131,7 +157,7 @@ type Option func(*Transport)
 
 // New creates a per-origin circuit breaker transport.
 // Defaults: DefaultFailureThreshold, DefaultSuccessThreshold,
-// DefaultOpenTimeout, DefaultMaxBreakers breakers; any error, nil response or
+// DefaultOpenTimeout, DefaultMaxBreakers breakers and no failure ratio; any error, nil response or
 // 5xx from the wrapped transport is a failure, except caller cancellation.
 // Deadline errors and retry.WithAttemptTimeout's count as failures. Put local
 // admission layers outside the breaker to keep their refusals out of these
@@ -144,6 +170,7 @@ func New(base http.RoundTripper, opts ...Option) (*Transport, error) {
 	t := &Transport{
 		base:             base,
 		failureThreshold: DefaultFailureThreshold,
+		failureWindow:    DefaultFailureWindow,
 		successThreshold: DefaultSuccessThreshold,
 		openTimeout:      DefaultOpenTimeout,
 		maxBreakers:      DefaultMaxBreakers,
@@ -171,6 +198,15 @@ func (t *Transport) validate() error {
 	if t.successThreshold < 1 || uint64(t.successThreshold) > math.MaxUint32 {
 		errs = append(errs, cfgerr.Invalid("circuit breaker: WithSuccessThreshold must be within [1, %d], got %d", uint64(math.MaxUint32), t.successThreshold))
 	}
+	if t.ratioSet && !(t.failureRatio > 0 && t.failureRatio <= 1) {
+		errs = append(errs, cfgerr.Invalid("circuit breaker: WithFailureRatio ratio must be within (0, 1], got %v", t.failureRatio))
+	}
+	if t.ratioSet && t.ratioRequests < 1 {
+		errs = append(errs, cfgerr.Invalid("circuit breaker: WithFailureRatio minimum requests must be >= 1, got %d", t.ratioRequests))
+	}
+	if t.failureWindow < time.Second {
+		errs = append(errs, cfgerr.Invalid("circuit breaker: WithFailureWindow must be >= 1s, got %s", t.failureWindow))
+	}
 	if t.openTimeout <= 0 {
 		errs = append(errs, cfgerr.Invalid("circuit breaker: WithOpenTimeout must be > 0, got %s", t.openTimeout))
 	}
@@ -193,6 +229,31 @@ func serverFailure(resp *http.Response, err error) bool {
 // circuit. n must be within [1, math.MaxUint32].
 func WithFailureThreshold(n int) Option {
 	circuitOption := func(t *Transport) { t.failureThreshold = n }
+	return circuitOption
+}
+
+// WithFailureRatio also opens an origin's circuit when at least ratio of the
+// requests that completed within the failure window failed, once minRequests of
+// them have. It finds the origin that fails some requests and never enough in a
+// row for WithFailureThreshold, which still applies: raise that to open on the
+// ratio alone. The ratio is judged at each failure. ratio must be within (0, 1]
+// and minRequests at least 1.
+//
+// A caller's cancellation counts as neither a request nor a failure. The count
+// starts again whenever the circuit changes state.
+func WithFailureRatio(ratio float64, minRequests int) Option {
+	circuitOption := func(t *Transport) {
+		t.failureRatio = ratio
+		t.ratioRequests = minRequests
+		t.ratioSet = true
+	}
+	return circuitOption
+}
+
+// WithFailureWindow sets how far back WithFailureRatio counts, at least a
+// second. A request counts when it completes, however long it took.
+func WithFailureWindow(d time.Duration) Option {
+	circuitOption := func(t *Transport) { t.failureWindow = d }
 	return circuitOption
 }
 
@@ -252,12 +313,15 @@ func WithHook(hook Hook) Option {
 
 func (t *Transport) newBreaker(o origin.Origin) *breaker {
 	self := &breaker{}
+	if t.ratioSet {
+		self.window = newOutcomeWindow(t.failureWindow)
+	}
 	st := gobreaker.Settings{
 		Name:        o.String(),
 		MaxRequests: uint32(t.successThreshold),
 		Timeout:     t.openTimeout,
 		ReadyToTrip: func(c gobreaker.Counts) bool {
-			readyToTrip := c.ConsecutiveFailures >= uint32(t.failureThreshold)
+			readyToTrip := c.ConsecutiveFailures >= uint32(t.failureThreshold) || t.failsTooOften(self)
 			return readyToTrip
 		},
 		IsSuccessful: func(err error) bool {
@@ -270,6 +334,10 @@ func (t *Transport) newBreaker(o origin.Origin) *breaker {
 		},
 	}
 	st.OnStateChange = func(_ string, from, to gobreaker.State) {
+		self.epoch++
+		if self.window != nil {
+			self.window.clear()
+		}
 		// A request admitted before its breaker was evicted or Reset
 		// completes against the old breaker; its transitions describe
 		// a state the origin no longer has, so they are not reported.
@@ -281,6 +349,20 @@ func (t *Transport) newBreaker(o origin.Origin) *breaker {
 	}
 	self.TwoStepCircuitBreaker = gobreaker.NewTwoStepCircuitBreaker[struct{}](st)
 	return self
+}
+
+// failsTooOften reports whether b's window has reached the failure ratio.
+func (t *Transport) failsTooOften(b *breaker) bool {
+	if b.window == nil {
+		return false
+	}
+	total := b.window.total()
+	if total.requests < t.ratioRequests {
+		return false
+	}
+	failing := float64(total.failures) / float64(total.requests)
+	reached := failing >= t.failureRatio
+	return reached
 }
 
 // evicted records a dropped breaker's implicit return to closed.
@@ -359,7 +441,11 @@ func (t *Transport) admit(ctx context.Context, o origin.Origin) (func(error), er
 	for {
 		t.stateMu.Lock()
 		if len(t.changes) < t.maxBreakers {
-			done, err := t.breakers.Get(o).Allow()
+			b := t.breakers.Get(o)
+			done, err := b.Allow()
+			if err == nil && b.window != nil {
+				done = b.counting(done)
+			}
 			t.stateMu.Unlock()
 			t.report()
 			if err != nil {

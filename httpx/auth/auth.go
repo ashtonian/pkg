@@ -201,6 +201,22 @@ func APIKeyHeaders(provider Provider) []string {
 	return names
 }
 
+// QueryParamNames returns the query parameters in which provider sends
+// credentials, those of a chain's providers included. A ProviderFunc or an
+// application's own provider does not say which parameters it sets.
+func QueryParamNames(provider Provider) []string {
+	var names []string
+	switch p := provider.(type) {
+	case *QueryParam:
+		names = append(names, p.key)
+	case *Chain:
+		for _, inner := range p.providers {
+			names = append(names, QueryParamNames(inner)...)
+		}
+	}
+	return names
+}
+
 // QueryParam adds a fixed credential as a query parameter, at the end of the
 // request's query. It replaces any parameter of the same name and leaves the
 // others as the caller wrote them, in order and escaping.

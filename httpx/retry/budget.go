@@ -56,9 +56,9 @@ const (
 // counted as a request.
 //
 // A circuit breaker protects differently. It stops every request to an
-// origin after consecutive failures; a budget lets requests through and caps
-// what failures add, which also covers an origin that fails some requests
-// and never enough in a row to open the breaker.
+// origin that keeps failing; a budget lets requests through and caps what
+// failures add, which also covers an origin that fails too few of them to open
+// the breaker.
 type Budget struct {
 	window     time.Duration
 	maxOrigins int

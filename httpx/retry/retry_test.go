@@ -327,6 +327,8 @@ type retryEvents struct {
 
 func (e *retryEvents) OnRetry(*http.Request, int, Cause, error) { e.Retries.Add(1) }
 
+func (e *retryEvents) OnAttempt(*http.Request, int, *http.Response, time.Duration, error) {}
+
 func (e *retryEvents) OnRetryBudgetExhausted(*http.Request) { e.RetryBudgetExhausted.Add(1) }
 
 func (e *retryEvents) OnHedge(*http.Request, int) { e.Hedges.Add(1) }

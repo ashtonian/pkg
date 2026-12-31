@@ -43,7 +43,20 @@ case-insensitively, as content codings do (RFC 9110 §8.4.1). `NewClient` and `N
 through `WithCompression`.
 
 The layer supplies `Accept-Encoding` when it is absent and decodes supported
-response `Content-Encoding` values. An explicit request header is preserved.
+response `Content-Encoding` values. An explicit request header is preserved,
+and the response is decoded all the same. That differs from `net/http`, which
+leaves the body encoded once the caller has set the header. To receive the
+encoded bytes, to store or forward them, make the request with
+`compress.WithoutDecoding`:
+
+```go
+encoded := compress.WithoutDecoding(ctx)
+req, err := http.NewRequestWithContext(encoded, http.MethodGet, endpoint, nil)
+```
+
+The response keeps its `Content-Encoding` and `Content-Length`. Such a request
+passes the cache by in both directions, since the cache holds decoded bodies.
+
 `compress.WithEncodings()` with no names sends `Accept-Encoding: identity`, so the
 origin sends no coding. The layer alone decides what the origin sees, whatever
 base it wraps: a base with its own gzip negotiation, such as

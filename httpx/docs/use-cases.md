@@ -48,7 +48,7 @@ cookie jar, redirect policy, timeout and custom transport.
 | Read-heavy, latency-sensitive service | `retry.NewHedging` with measured delay and strict budgets | Hedging adds load and accepts the first response, including an error status |
 | Credentials for a particular API origin | `auth.New` | Bind the provider to the scheme/host/port; the application owns authorization and token refresh |
 | Cached responses that depend on a tenant or other custom header | `cache.WithIdentityHeaders("X-Tenant")` | Auth must run before cache lookup. Credential headers partition by default; configure every other identity header, and use separate stores for identities hidden in a transport, such as mTLS |
-| SSE or long polling | Raw `client.Do`; per-request context; possibly `WithTimeout(0)` | Also tune the response-header timeout; leave cache/hedging off for streams and manage reconnection explicitly |
+| SSE or long polling | Raw `client.Do`; per-request context; possibly `WithTimeout(0)` | Also tune the response-header timeout, which `WithTimeout(0)` leaves at 30 s; leave cache/hedging off for streams and manage reconnection explicitly |
 | Large upload | Reader body with a deadline | A non-replayable stream is sent once unless retry records the entire first attempt within its bound |
 | Ranged download | Raw `client.Do` with `Range` | Partial encoded representations stay encoded; the caller interprets `Content-Range` and coding |
 | Bounded JSON/XML response | Optional typed helpers on the same client | Set a response-size limit, and name the statuses you handle yourself with `WithAcceptedStatus`; any other non-2xx is a `*StatusError` |
@@ -62,7 +62,9 @@ origin has failed enough times. Combining them is useful only when the
 extra attempts fit your latency budget and the upstream's capacity.
 
 With retry inside hedging, their configured attempt budget can reach
-`MaxHedgedRequests × MaxAttempts` per transport call. Rate and concurrency
+`MaxHedgedRequests × MaxAttempts` per transport call. A client the builders make
+with both has a [retry budget](resilience.md#retry-budgets) that caps what they
+add across calls; a stack built by hand needs its own. Rate and concurrency
 admission apply to each attempt when placed inside both layers. Redirects
 and any retries performed by the base transport can add network requests.
 See [resilience](resilience.md) before changing the defaults.

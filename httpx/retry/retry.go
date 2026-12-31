@@ -124,7 +124,7 @@ func New(base http.RoundTripper, opts ...Option) (*Transport, error) {
 		jitter:         0.1,
 		maxReplayBytes: DefaultMaxReplayBytes,
 	}
-	t.retryIf = t.defaultRetryIf
+	t.retryIf = IsRetryable
 
 	for _, opt := range opts {
 		opt(t)
@@ -224,8 +224,8 @@ func WithRetryOn(codes ...int) Option {
 		}
 		t.retryIf = func(resp *http.Response, err error) bool {
 			if err != nil {
-				isRetryableError := t.isRetryableError(err)
-				return isRetryableError
+				retryable := isRetryableError(err)
+				return retryable
 			}
 			ok := codeSet[resp.StatusCode]
 			return ok
@@ -237,7 +237,7 @@ func WithRetryOn(codes ...int) Option {
 // WithRetryIf sets a custom retry condition, replacing the default statuses
 // and network-error rule. It sets the same predicate as WithRetryOn, so the
 // last of the two applies. Safe replay and body availability still decide
-// whether a retry can be sent.
+// whether a retry can be sent. Call [IsRetryable] from fn to extend the default.
 func WithRetryIf(fn func(*http.Response, error) bool) Option {
 	retryOption := func(t *Transport) { t.retryIf = fn }
 	return retryOption
@@ -269,6 +269,11 @@ type Hook interface {
 	// OnRetryBudgetExhausted reports a retry of req that its Budget
 	// did not allow: the caller gets the failed attempt's response or error.
 	OnRetryBudgetExhausted(req *http.Request)
+	// OnAttempt reports attempt number attempt of req ending, the first being
+	// 1, with how long it took to return response headers or fail. Every request
+	// has at least one, those never retried included, and it is reported before
+	// the OnRetry it causes. A hook must not read or close resp.Body.
+	OnAttempt(req *http.Request, attempt int, resp *http.Response, duration time.Duration, err error)
 }
 
 // noopHook is the hook of a transport given none.
@@ -277,6 +282,8 @@ type noopHook struct{}
 func (noopHook) OnRetry(*http.Request, int, Cause, error) {}
 
 func (noopHook) OnRetryBudgetExhausted(*http.Request) {}
+
+func (noopHook) OnAttempt(*http.Request, int, *http.Response, time.Duration, error) {}
 
 // WithHook sets the hook that receives retry events.
 func WithHook(hook Hook) Option {
@@ -380,11 +387,19 @@ func (t *Transport) retry(req *http.Request) (*http.Response, error) {
 	}
 }
 
-// sendAttempt sends req as the attempt-th attempt, within the attempt timeout
-// when there is one. The timeout ends with the response headers, but the
-// attempt's context lives until the caller is done with the body, which could
-// not be read once it is cancelled.
+// sendAttempt sends req as the attempt-th attempt and reports how it ended.
 func (t *Transport) sendAttempt(req *http.Request, attempt int) (*http.Response, error) {
+	start := time.Now()
+	resp, err := t.sendWithin(req, attempt)
+	t.hook.OnAttempt(req, attempt, resp, time.Since(start), err)
+	return resp, err
+}
+
+// sendWithin sends req, within the attempt timeout when there is one. The
+// timeout ends with the response headers, but the attempt's context lives until
+// the caller is done with the body, which could not be read once it is
+// cancelled.
+func (t *Transport) sendWithin(req *http.Request, attempt int) (*http.Response, error) {
 	if t.attemptTimeout == 0 {
 		resp, err := t.base.RoundTrip(req)
 		return resp, err
@@ -447,10 +462,22 @@ func (t *Transport) replaySafe(req *http.Request) bool {
 	return replaySafe
 }
 
-func (t *Transport) defaultRetryIf(resp *http.Response, err error) bool {
+// IsRetryable is the condition a Transport retries on unless [WithRetryIf] or
+// [WithRetryOn] sets another: a 429, 502, 503 or 504, or a transient network
+// failure. That is a connection reset, refused or aborted, a broken pipe, an EOF
+// or a timeout; a cancellation is none. resp is not read, and is nil when err is
+// not.
+//
+// It cannot tell the end of the request's own context, which matches
+// context.DeadlineExceeded as the transport's timeouts do. A Transport checks
+// that itself.
+func IsRetryable(resp *http.Response, err error) bool {
 	if err != nil {
-		defaultRetryIf := t.isRetryableError(err)
-		return defaultRetryIf
+		retryable := isRetryableError(err)
+		return retryable
+	}
+	if resp == nil {
+		return false
 	}
 	switch resp.StatusCode {
 	case http.StatusBadGateway, http.StatusServiceUnavailable,
@@ -460,13 +487,8 @@ func (t *Transport) defaultRetryIf(resp *http.Response, err error) bool {
 	return false
 }
 
-// isRetryableError reports whether err is a transient network failure. It
-// cannot tell the caller's deadline from the transport's timeouts, which match
-// context.DeadlineExceeded too; RoundTrip does, by the request's context.
-func (t *Transport) isRetryableError(err error) bool {
-	if err == nil {
-		return false
-	}
+// isRetryableError reports whether err is a transient network failure.
+func isRetryableError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
@@ -547,13 +569,23 @@ func addJitter(d time.Duration, jitter float64) time.Duration {
 	return jittered
 }
 
+// ParseRetryAfter returns how long the Retry-After header of a response asks its
+// caller to wait, given as seconds or as an HTTP-date. It reports false when
+// there is none or it is neither. A date in the past is no wait, and a delay too
+// long for a time.Duration is the longest one, so bound what you wait for: the
+// server chose it.
+func ParseRetryAfter(h http.Header) (time.Duration, bool) {
+	wait, ok := semantics.RetryAfter(h)
+	return wait, ok
+}
+
 // retryAfter returns the wait resp's Retry-After header asks for, if any. An
 // attempt that failed without a response asks for none.
 func retryAfter(resp *http.Response) (time.Duration, bool) {
 	if resp == nil {
 		return 0, false
 	}
-	wait, ok := semantics.RetryAfter(resp.Header)
+	wait, ok := ParseRetryAfter(resp.Header)
 	return wait, ok
 }
 

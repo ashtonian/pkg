@@ -399,6 +399,103 @@ func ExampleLifecycle() {
 	// Output: cached for a second, then refreshed in the background
 }
 
+// signing is a transport of the application's own. It signs what is sent, so it
+// belongs beneath everything that changes or repeats a request.
+type signing struct {
+	next http.RoundTripper
+}
+
+func (s *signing) RoundTrip(req *http.Request) (*http.Response, error) {
+	signed := req.Clone(req.Context())
+	signed.Header.Set("Signature", "signed "+req.Header.Get("Accept-Encoding"))
+	resp, err := s.next.RoundTrip(signed)
+	return resp, err
+}
+
+func (s *signing) Unwrap() http.RoundTripper { return s.next }
+
+func (s *signing) CloseIdleConnections() {
+	client := http.Client{Transport: s.next}
+	client.CloseIdleConnections()
+}
+
+// WithLayer puts the application's transport between two that NewClient
+// builds: here each attempt is signed, after the compression layer has set
+// Accept-Encoding.
+func ExampleWithLayer() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, r.Header.Get("Signature"))
+	}))
+	defer server.Close()
+
+	client, err := httpx.NewClient(
+		httpx.WithRetry(),
+		httpx.WithCompression(),
+		httpx.WithLayer(httpx.InsideCompression, func(next http.RoundTripper) (http.RoundTripper, error) {
+			layer := &signing{next: next}
+			return layer, nil
+		}),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
+	err = errors.Join(readErr, resp.Body.Close())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("%s\n", body)
+
+	// Output: signed gzip, deflate
+}
+
+// A policy that returns http.ErrUseLastResponse follows no redirect: the
+// caller gets the 3xx response itself.
+func ExampleWithCheckRedirect() {
+	server := httptest.NewServer(http.RedirectHandler("/login", http.StatusFound))
+	defer server.Close()
+
+	client, err := httpx.NewStandard(
+		httpx.WithCheckRedirect(func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	fmt.Println(resp.StatusCode, resp.Header.Get("Location"))
+
+	// Output: 302 /login
+}
+
 // Each constructor wraps the transport before it, so the order is the
 // caller's: the cache is outermost here, and a hit skips retry and
 // compression. NewClient puts the stack on a client.
@@ -679,6 +776,62 @@ func ExampleWithAcceptedStatus() {
 	// Output:
 	// no such item
 	// item service is down: httpx: GET: HTTP 500 Internal Server Error
+}
+
+// Check the status of a response the caller streams, which the typed helpers
+// would read whole.
+func ExampleCheckStatus() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "export expired", http.StatusGone)
+	}))
+	defer srv.Close()
+	client := &http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+
+	download := func(ctx context.Context, w io.Writer) (err error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, resp.Body.Close()) }()
+		err = httpx.CheckStatus(resp)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(w, resp.Body)
+		return err
+	}
+	err := download(context.Background(), io.Discard)
+	statusErr, isStatus := errors.AsType[*httpx.StatusError](err)
+	if isStatus && statusErr.StatusCode == http.StatusGone {
+		fmt.Println(statusErr)
+	}
+	// Output: httpx: GET: HTTP 410 Gone
+}
+
+// Bound the shutdown: a store or a transport that ignores cancellation must not
+// hold the process.
+func ExampleLifecycle_Shutdown() {
+	var background httpx.Lifecycle
+	client, err := httpx.NewStandard(
+		httpx.WithCache(nil, cache.WithStaleWhileRevalidate(time.Minute)),
+		httpx.WithLifecycle(&background),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = background.Shutdown(ctx)
+	fmt.Println("stopped:", err == nil)
+	// Output: stopped: true
 }
 
 // WithProblemErrors decodes an RFC 9457 problem response into the *Problem

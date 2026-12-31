@@ -66,6 +66,26 @@ from being read. The transport layers return a response whatever its status:
 [retry](resilience.md#failure-handling-and-failover) returns the last response,
 and the helper turns it into the error.
 
+The helpers read the whole body. For a response you stream, call `client.Do` and
+give the response to `CheckStatus`, which returns the same `*StatusError` and
+leaves the body to you:
+
+```go
+resp, err := client.Do(req)
+if err != nil {
+	return err
+}
+defer func() { err = errors.Join(err, resp.Body.Close()) }()
+err = httpx.CheckStatus(resp)
+if err != nil {
+	return err
+}
+_, err = io.Copy(w, resp.Body)
+return err
+```
+
+Name the statuses you handle after the response: `httpx.CheckStatus(resp, http.StatusNotFound)`.
+
 ## Bodies
 
 A typed helper has read the body, up to `WithMaxResponseBytes(n)` (10 MiB by

@@ -18,7 +18,8 @@
 //
 // So a fresh cache hit skips the network, a revalidation is retried, the
 // limits and the breaker see every attempt, and the cache stores decoded
-// bodies. [TransportStack] lists the layers of a client.
+// bodies. [WithLayer] puts a transport of the caller's own between two of them,
+// and [TransportStack] lists the layers of a client.
 //
 // A client owns the cache and the base transport it builds. Hand the build a
 // [Lifecycle] with [WithLifecycle] and close it at shutdown.

@@ -129,7 +129,7 @@ func TestCredentialHeaderMemo(t *testing.T) {
 	memo := &HeaderMemo{}
 	long := "X-" + strings.Repeat("Long", 40) + "-Token"
 	names := []string{"X-Api-Key", "Accept", retry.IdempotencyKeyHeader, long}
-	for i := range 2 * maxRememberedHeaders {
+	for i := range 2 * maxRememberedNames {
 		names = append(names, fmt.Sprintf("X-Token-%d", i), fmt.Sprintf("X-Trace-%d", i))
 	}
 	var wg sync.WaitGroup
@@ -145,9 +145,9 @@ func TestCredentialHeaderMemo(t *testing.T) {
 	}
 	wg.Wait()
 
-	known := *memo.known.Load()
-	if len(known) != maxRememberedHeaders {
-		t.Errorf("remembers %d names, want %d", len(known), maxRememberedHeaders)
+	known := *memo.memo.known.Load()
+	if len(known) != maxRememberedNames {
+		t.Errorf("remembers %d names, want %d", len(known), maxRememberedNames)
 	}
 	_, remembered := known[long]
 	if remembered {

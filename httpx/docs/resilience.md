@@ -54,6 +54,19 @@ of its own and does not inherit it. Like a key, the declaration grants
 permission to replay; it deduplicates nothing, so a write it declares runs
 once per attempt.
 
+`retry.WithRetryIf` replaces the condition for a retry. Call `retry.IsRetryable`,
+the default one, to add to it:
+
+```go
+retry.WithRetryIf(func(resp *http.Response, err error) bool {
+	if retry.IsRetryable(resp, err) {
+		return true
+	}
+	failed := err == nil && resp.StatusCode == http.StatusInternalServerError
+	return failed
+}),
+```
+
 Requests with trailers are sent once. A body can populate trailers as it
 streams, and `GetBody` cannot reproduce those updates for a retry or hedge.
 
@@ -72,7 +85,8 @@ clients a server turned away together do not return together. When it is
 shorter, zero, negative or a date in the past, the backoff applies. When the
 `Retry-After` itself exceeds the configured maximum, or the wait would outlast
 the remaining deadline, httpx returns the last response without another
-attempt. Numeric bounds saturate instead of wrapping. Tune the attempt count,
+attempt. Code that waits by itself reads the header with
+`retry.ParseRetryAfter`. Numeric bounds saturate instead of wrapping. Tune the attempt count,
 the attempt timeout and backoff together with the overall timeout, not
 independently.
 
@@ -89,8 +103,10 @@ server uses the whole budget on the first attempt, and only failures that come
 back quickly are retried. Set `retry.WithAttemptTimeout` to give each attempt a share.
 
 An attempt that needs longer than the bound fails, so choose it from the slowest
-answer you accept. For a slow endpoint or a large upload raise both timeouts,
-since a longer `WithTimeout` alone does not lengthen the attempts:
+answer you accept. A `WithTimeout` over 30 seconds says that answers may take that
+long, so `NewStandard` then sets no bound and the base's header timeout becomes as
+long as the client's. A slow endpoint or a large upload needs nothing else, and a
+stalled server is not retried. To retry it, give each attempt a share again:
 
 ```go
 client, err := httpx.NewStandard(
@@ -99,8 +115,8 @@ client, err := httpx.NewStandard(
 )
 ```
 
-`WithRetry(retry.WithAttemptTimeout(0))` removes `NewStandard`'s bound, for a long poll
-for instance.
+`WithRetry(retry.WithAttemptTimeout(0))` removes `NewStandard`'s bound and keeps its
+retries. `WithoutRetry()` removes both: each request is sent once.
 
 - **What it covers.** Everything from sending the attempt until its response
   headers arrive: the connection, uploading the request body, and waits in the
@@ -156,7 +172,10 @@ client, err := httpx.NewClient(
   layers. `retry.WithBudget` and `retry.WithHedgingBudget` set it per layer, for
   separate budgets or a transport built by hand. Several clients may share
   one budget; then they share each origin's count.
-- **Default.** Off, in `NewClient` and `NewStandard`.
+- **Default.** Off with retries alone, in `NewClient` and `NewStandard`. A client
+  they build with both `WithRetry` and `WithHedging` shares a budget of `0.2, 10`
+  between the two, since each hedge [runs a retry sequence of its own](#hedging).
+  `WithBudget(budget)` replaces it and `WithBudget(nil)` removes it.
 
 Turn it on for a client whose traffic to an origin is large enough for its
 retries to matter to that origin: a service calling another service. Leave it
@@ -165,9 +184,9 @@ off for a tool that makes a handful of requests.
 A budget and a [circuit breaker](#circuit-breakers) protect differently. The
 breaker opens after consecutive failures and then stops every request to the
 origin. A budget never stops a request; it caps the extra ones. An origin
-that fails one request in three never fails five in a row, so the breaker
-stays closed while every third request is retried twice. The budget is what
-bounds that.
+that fails one request in three rarely fails five in a row, so without a
+[failure ratio](#circuit-breakers) the breaker stays closed while every third
+request is retried. The budget is what bounds that.
 
 ## Failure handling and failover
 
@@ -237,6 +256,19 @@ if errors.Is(err, breaker.ErrOpen) {
 	continue
 }
 ```
+
+Consecutive failures do not find an origin that fails every other request. Add a
+failure ratio to open on the share that fails, over the last ten seconds
+(`breaker.WithFailureWindow`) and once enough requests have completed to judge:
+
+```go
+transport, err := breaker.New(http.DefaultTransport, breaker.WithFailureRatio(0.5, 10))
+```
+
+The ratio is judged at each failure and adds to the consecutive rule; raise
+`breaker.WithFailureThreshold` to open on the ratio alone. A request counts when it
+completes, so a timeout longer than the window counts too. The count starts again
+whenever the circuit changes state.
 
 The bounded origin registry defaults to 1024 entries. Eviction restarts a
 returning origin with a closed circuit; it is not a durable failure history
@@ -348,8 +380,9 @@ are cancelled, and a response one still returns is drained and closed. The winne
 its body is finished. With retry enabled inside hedging, each hedge runs its
 own retry sequence; capacity may be consumed faster than a logical-call
 count suggests. A hedge is extra load of the same kind as a retry, and an
-origin that slows down is hedged the most: give the hedging layer a
-[retry budget](#retry-budgets) to cap it.
+origin that slows down is hedged the most. A client built with both has a
+default [retry budget](#retry-budgets); give hedging alone, or a stack built by
+hand, one to cap it.
 
 Changing `retry.WithHedgeIf` makes the application responsible for replay safety.
 Hedging does not apply retry's idempotent-method/idempotency-key gate to a

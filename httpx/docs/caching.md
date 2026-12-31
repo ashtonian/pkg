@@ -126,15 +126,22 @@ such as an `X-Signature` over a timestamp, therefore never gets a hit, and each
 response it fetches takes store capacity: leave the cache off for such requests.
 
 The key also holds the effective target authority (including `Request.Host`),
-the path as escaped and the query string. It excludes the URL fragment, which
+the path as escaped and the query string. A store sees no credential of the URL
+in it: the value of a query parameter that logging redacts by its name, such as
+`access_token` or `X-Amz-Signature`, reads `[REDACTED]`, a userinfo is left out,
+and both are in the hash with the headers, so two values never share a response.
+Name other parameters with `cache.WithSensitiveQueryParams`; `NewClient` names
+the one an `auth.NewQueryParam` provider sends. A credential in the path stays in
+the key. It excludes the URL fragment, which
 never reaches the origin: `/doc#summary` and `/doc` share one stored response,
 and a write through either invalidates it. `Vary` also checks the fields named
 by the response; `Vary: Host` reads the effective authority.
 
 Partitioning separates stored responses by those inputs. The application
-still owns authentication, authorization and tenant boundaries. Query-string
-credentials remain part of the URL in the cache key; they are not hashed by
-the header-partition mechanism. Protect a custom store accordingly.
+still owns authentication, authorization and tenant boundaries. The hash is an
+unkeyed SHA-256, so whoever reads the keys can test guesses at a short or
+guessable credential, and the entries hold the responses themselves: protect a
+custom store accordingly.
 
 ### Cookies a response sets
 
@@ -279,8 +286,9 @@ and timeout (defaults: 8, 30 seconds). A refresh that fails or returns a 5xx
 leaves the stale entry in place, a 304 updates it, and any other response
 replaces it, or removes it when that response cannot be stored (a 401, for
 instance). Closing idle connections does not stop
-them. `cache.Transport.Close()` cancels them and waits; the direct constructor
-returns that handle. A cache that `WithCache` constructs belongs to the
+them. `cache.Transport.Close()` cancels them and waits, and
+`cache.Transport.Shutdown(ctx)` waits no longer than its context; the direct
+constructor returns that handle. A cache that `WithCache` constructs belongs to the
 build: give the builder a `Lifecycle` and close it at shutdown, once the
 client's callers have stopped:
 

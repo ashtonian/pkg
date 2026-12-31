@@ -114,8 +114,8 @@ func WithOriginLabel(label func(origin.Origin) string) Option {
 	return option
 }
 
-// WithDurationBuckets sets the upper bounds, in seconds, of the request
-// duration histogram's buckets. They must increase. The default is the
+// WithDurationBuckets sets the upper bounds, in seconds, of the buckets of the
+// request and the attempt duration histograms. They must increase. The default is the
 // Prometheus client's DefBuckets, 5 ms to 10 s.
 func WithDurationBuckets(bounds ...float64) Option {
 	option := func(cfg *config) { cfg.buckets = slices.Clone(bounds) }
@@ -182,6 +182,7 @@ type Hook struct {
 
 	inFlight        *prom.GaugeVec
 	duration        *prom.HistogramVec
+	attempts        *prom.HistogramVec
 	failures        *prom.CounterVec
 	retries         *prom.CounterVec
 	cache           *prom.CounterVec
@@ -273,6 +274,9 @@ func newHook(client string, cfg config) *Hook {
 	h.duration = v.histogram("request_duration_seconds",
 		"Duration of the wrapped round trip, including errors, waits and any cache buffering.",
 		cfg.buckets, labelMethod, labelStatusClass)
+	h.attempts = v.histogram("attempt_duration_seconds",
+		"Duration of each attempt the retry layer sent, including errors and waits below it.",
+		cfg.buckets, labelMethod, labelStatusClass)
 	h.failures = v.counter("request_errors_total",
 		"Round trips that returned an error and no response.",
 		labelMethod, labelReason)
@@ -303,7 +307,7 @@ func newHook(client string, cfg config) *Hook {
 		"Retries and hedges the retry budget did not allow.",
 		labelKind)
 	h.collectors = []prom.Collector{
-		h.inFlight, h.duration, h.failures, h.retries, h.cache, h.transitions, h.tripped,
+		h.inFlight, h.duration, h.attempts, h.failures, h.retries, h.cache, h.transitions, h.tripped,
 		h.limiterBlocked, h.rateLimited, h.rateWait, h.hedges, h.hedgesWon, h.budgetExhausted,
 	}
 	return h
@@ -396,6 +400,17 @@ func (h *Hook) OnResponse(req *http.Request, resp *http.Response, duration time.
 	reason := errorReason(req, err)
 	failureLabels := h.labels(o, method, reason)
 	h.failures.WithLabelValues(failureLabels...).Inc()
+}
+
+// OnAttempt records an attempt's duration under its method and status class.
+// The retry layer reports it from httpx v0.15.0.
+func (h *Hook) OnAttempt(req *http.Request, _ int, resp *http.Response, duration time.Duration, err error) {
+	o := requestOrigin(req)
+	method := methodLabel(req)
+	class := statusClass(resp, err)
+	labels := h.labels(o, method, class)
+	seconds := duration.Seconds()
+	h.attempts.WithLabelValues(labels...).Observe(seconds)
 }
 
 // OnRetry counts a scheduled retry under its cause before the wait.

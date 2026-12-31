@@ -327,3 +327,62 @@ func ExampleWithReplaySafe() {
 	// plain POST: HTTP 503
 	// attempts: 3
 }
+
+// The default condition, and a 500 from this origin too.
+func ExampleIsRetryable() {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := requests.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	transport, err := retry.New(http.DefaultTransport,
+		retry.WithBackoff(time.Millisecond, time.Millisecond, 1),
+		retry.WithRetryIf(func(resp *http.Response, err error) bool {
+			if retry.IsRetryable(resp, err) {
+				return true
+			}
+			failed := err == nil && resp.StatusCode == http.StatusInternalServerError
+			return failed
+		}),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	err = resp.Body.Close()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("HTTP %d after %d requests\n", resp.StatusCode, requests.Load())
+	// Output: HTTP 200 after 2 requests
+}
+
+// The server chooses the wait, so bound it before waiting.
+func ExampleParseRetryAfter() {
+	header := http.Header{"Retry-After": {"120"}}
+	wait, ok := retry.ParseRetryAfter(header)
+	if !ok {
+		wait = time.Second
+	}
+	fmt.Println(min(wait, time.Minute))
+	// Output: 1m0s
+}

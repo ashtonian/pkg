@@ -165,13 +165,13 @@ defaults are:
 | Client timeout | 30 s (`DefaultTimeout`) |
 | Retry attempts | 3 in all |
 | Retry backoff | 100 ms to 10 s, ×2, jitter 0.1 |
-| Attempt timeout | none; `NewStandard`: 9 s |
+| Attempt timeout | none; `NewStandard`: 9 s, none with a `WithTimeout` over 30 s |
 | Replayable body | 1 MiB (`retry.DefaultMaxReplayBytes`) |
-| Breaker opens after | 5 consecutive failures |
+| Breaker opens after | 5 consecutive failures; a failure ratio is off |
 | Breaker stays open | 30 s |
 | Breaker closes after | 2 successful probes |
 | Hedged attempts | 2 per call |
-| Retry budget | off; counts over 10 s (`retry.DefaultBudgetWindow`) |
+| Retry budget | off; with both retry and hedging, a fifth of the requests plus 10 a second; counts over 10 s (`retry.DefaultBudgetWindow`) |
 | Cached body | 1 MiB (`cache.DefaultMaxBodyBytes`) |
 | Cache retention | 24 h |
 | Background revalidation | 8 at once, 30 s each |

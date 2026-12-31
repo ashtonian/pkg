@@ -98,6 +98,59 @@ func TestLifecycleStopsBuilderCacheRefresh(t *testing.T) {
 	}
 }
 
+// Shutdown gives up on work that does not stop and leaves it cancelled; the same
+// call later waits for it again.
+func TestLifecycleShutdownEndsWithItsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var cancelled, finished atomic.Int32
+		stubborn := &httpxtest.Upstream{Respond: func(n int, r *http.Request) *http.Response {
+			if n > 1 {
+				<-r.Context().Done()
+				cancelled.Add(1)
+				<-release // a transport that is slow to notice
+				finished.Add(1)
+			}
+			resp := httpxtest.Reply(200, "v1", "Cache-Control", "max-age=0, stale-while-revalidate=60")
+			return resp
+		}}
+		var life Lifecycle
+		stuck := httpxtest.Must(NewClient(WithTransport(stubborn), WithCache(nil), WithLifecycle(&life)))
+		var stopped atomic.Int32
+		other := httpxtest.Must(NewClient(WithTransport(refreshOrigin(&stopped)), WithCache(nil), WithLifecycle(&life)))
+		for _, client := range []*http.Client{other, stuck} {
+			httpxtest.Get(t, client.Transport, httpxtest.ItemsURL)
+			httpxtest.Get(t, client.Transport, httpxtest.ItemsURL)
+		}
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := life.Shutdown(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Shutdown = %v, want the end of its context", err)
+		}
+		stuckCancelled, otherStopped, stuckFinished := cancelled.Load(), stopped.Load(), finished.Load()
+		if stuckCancelled != 1 || otherStopped != 1 || stuckFinished != 0 {
+			t.Fatalf("cancelled %d, other client stopped %d, finished %d; want 1, 1 and 0", stuckCancelled, otherStopped, stuckFinished)
+		}
+
+		close(release)
+		err = life.Shutdown(t.Context())
+		if err != nil {
+			t.Fatalf("Shutdown once the work stopped: %v", err)
+		}
+		stuckFinished = finished.Load()
+		if stuckFinished != 1 {
+			t.Fatal("Shutdown returned before the refresh finished")
+		}
+		err = life.Shutdown(ctx)
+		if err != nil {
+			t.Errorf("Shutdown of stopped work with an ended context: %v", err)
+		}
+	})
+}
+
 // Every concurrent Close returns only after the work has stopped.
 func TestLifecycleConcurrentClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

@@ -67,12 +67,14 @@ handle makes `caching.Close()` explicit at shutdown.
 
 `NewClient` with `WithTransport` and no layer options puts the stack on a new
 client as it is: it sets the timeout, 30 seconds unless `WithTimeout` says
-otherwise, and installs `CheckQueryRedirect`. To keep an existing client's
+otherwise, and installs `CheckQueryRedirect` unless `WithCheckRedirect` sets
+another policy. To keep an existing client's
 settings, assign the stack to a copy of that client as the first section
 shows. A client you make yourself needs
 `CheckRedirect: httpx.CheckQueryRedirect` for [QUERY redirects](requests.md#query-redirects).
 
-Your own decorator goes between two constructors: any `http.RoundTripper`
+Your own decorator goes between two constructors, or [at a position](#a-layer-of-your-own)
+of the stack `NewClient` builds: any `http.RoundTripper`
 that wraps the one before it. A constructor refuses a base that is nil, or
 an interface holding a nil pointer, with `ErrInvalidConfig` naming the
 layer, before any request. A wrapper that returns a nil `*T` is caught there
@@ -115,6 +117,45 @@ source.
 | Cache outside auth | Identity can be captured before credentials are applied |
 | Hedging outside cache | On a miss the hedge [waits for the request](caching.md#concurrent-requests) it should race |
 
+## A layer of your own
+
+`WithLayer` puts a transport of yours into the stack `NewClient` or `NewStandard`
+builds, so the builder still orders its own layers, hands them the metrics hook,
+keys the cache by the API key header and registers what it makes with your
+`Lifecycle`:
+
+```go
+client, err := httpx.NewClient(
+	httpx.WithRetry(),
+	httpx.WithCompression(),
+	httpx.WithLayer(httpx.InsideCompression, func(next http.RoundTripper) (http.RoundTripper, error) {
+		layer := &signing{next: next}
+		return layer, nil
+	}),
+)
+```
+
+A position names the built-in layer directly outside it, and is the same place
+whether the client enables that layer or not. From the caller to the network:
+
+| Position | What a layer there sees |
+|---|---|
+| `Outermost` | Every call, before logging |
+| `InsideMetrics` | Every call, before it has credentials |
+| `InsideAuth` | Every call with its credentials, cache hits included; what it changes reaches the cache |
+| `InsideCache` | One request for each miss or revalidation |
+| `InsideRetry` | Every attempt, before the limits and the breaker count it by its origin |
+| `InsideBreaker` | Every admitted attempt with its decoded body; the breaker and the retry judge what it returns |
+| `InsideCompression` | Every attempt as it is sent, and its encoded body |
+
+- **Order.** Of several layers at one position, the first given is the innermost.
+- **Another host.** Inside `InsideAuth` the request already has the credentials of
+  the origin it was made for. A layer that sends it elsewhere removes them first.
+- **Errors.** An error from the function fails the build, and `errors.Is` finds it.
+- **Ownership.** What the layer holds is yours to release. Give it `Unwrap` and
+  `CloseIdleConnections` methods that forward, so that `TransportStack` and
+  `client.CloseIdleConnections()` reach what is beneath it.
+
 ## Optional builders and lifecycle
 
 With `NewClient` or `NewStandard`, `WithTransport(rt)` replaces the base while
@@ -139,7 +180,7 @@ at shutdown:
 | Base passed to `WithTransport` | Caller | Caller; `client.CloseIdleConnections()` still reaches it |
 | `cache.Store` passed to `WithCache` | Caller | Caller |
 | `auth.TokenSource` or `auth.Provider` | Caller (borrowed) | Its owner, for example `auth.RefreshingTokenSource.Close()` |
-| A transport from a layer's constructor, `cache.New` included | Caller | Its own `Close`, if it has one |
+| A transport from a layer's constructor, `cache.New` included, or from `WithLayer` | Caller | Its own `Close`, if it has one |
 
 Ownership follows construction, not reachability: a `Lifecycle` never closes a
 layer it can only reach through `Unwrap`. One `Lifecycle` can own several
@@ -149,13 +190,27 @@ given the closed `Lifecycle` fails with `ErrInvalidConfig`. Close it after the
 clients' callers stop: the clients still answer requests, but their caches no
 longer refresh in the background.
 
+`Close` waits for as long as a store or a transport of yours takes to notice that
+its work was cancelled. `Shutdown` waits no longer than its context:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err = background.Shutdown(ctx)
+```
+
+An error that wraps the context's says that work is still running. It has been
+cancelled in every build, and what is left is released once it stops; a later
+`Close` or `Shutdown` waits for that. `cache.Transport` and
+`auth.RefreshingTokenSource` have the same pair of methods.
+
 Token transports borrow sources: their owner calls
 `auth.RefreshingTokenSource.Close()` once after stopping callers, including when
 several clients share the source. Custom decorators should forward idle close
 too, respect context cancellation, close request bodies on rejection, and
 preserve response body interfaces when supporting protocol upgrades. A
 transport that ignores cancellation can prevent background cleanup from
-finishing.
+finishing, which only `Shutdown` bounds.
 
 `TransportStack(client)` inspects layers outermost first. `NewClient`
 hands a configured metrics hook to every layer it builds; a stack built from

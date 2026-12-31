@@ -66,6 +66,7 @@ type CountingHook struct {
 	Requests            atomic.Int64
 	Responses           atomic.Int64
 	Errors              atomic.Int64
+	Attempts            atomic.Int64
 	Retries             atomic.Int64
 	CacheHits           atomic.Int64
 	CacheMisses         atomic.Int64
@@ -92,6 +93,11 @@ func (h *CountingHook) OnResponse(_ *http.Request, _ *http.Response, _ time.Dura
 	if err != nil {
 		h.Errors.Add(1)
 	}
+}
+
+// OnAttempt counts an attempt, the first of each request included.
+func (h *CountingHook) OnAttempt(*http.Request, int, *http.Response, time.Duration, error) {
+	h.Attempts.Add(1)
 }
 
 // OnRetry counts a retry, whatever its cause.
@@ -289,6 +295,13 @@ func (h *MultiHook) OnRequest(req *http.Request) {
 func (h *MultiHook) OnResponse(req *http.Request, resp *http.Response, duration time.Duration, err error) {
 	for _, hook := range h.hooks {
 		hook.OnResponse(req, resp, duration, err)
+	}
+}
+
+// OnAttempt forwards to every hook, in order.
+func (h *MultiHook) OnAttempt(req *http.Request, attempt int, resp *http.Response, duration time.Duration, err error) {
+	for _, hook := range h.hooks {
+		hook.OnAttempt(req, attempt, resp, duration, err)
 	}
 }
 

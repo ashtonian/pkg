@@ -360,6 +360,85 @@ func TestClientCacheSeparatesAPIKeyProviders(t *testing.T) {
 	}
 }
 
+// The key a store holds hides what a query parameter provider sends, whatever
+// the parameter's name.
+func TestClientCacheKeyHidesAQueryParamProvidersValue(t *testing.T) {
+	srv := echoOrigin(t, "X-Unused")
+	store := &keyLog{Store: httpxtest.Must(cache.NewMemory())}
+	client := cachingClient(t, store, WithAuth(srv.URL, auth.NewChain(auth.NewQueryParam("caller", "s3cret"))))
+	fetch(t, client, srv.URL, nil)
+	_, hit := fetch(t, client, srv.URL, nil)
+	if !hit || len(store.keys) == 0 {
+		t.Fatalf("hit %v with %d keys stored", hit, len(store.keys))
+	}
+	for _, key := range store.keys {
+		if strings.Contains(key, "s3cret") || !strings.Contains(key, "caller=[REDACTED]") {
+			t.Errorf("key %q shows the provider's credential", key)
+		}
+	}
+}
+
+// keyLog keeps the keys given to Set.
+type keyLog struct {
+	cache.Store
+	keys []string
+}
+
+func (s *keyLog) Set(ctx context.Context, key string, value *cache.Response, ttl time.Duration) error {
+	s.keys = append(s.keys, key)
+	err := s.Store.Set(ctx, key, value, ttl)
+	return err
+}
+
+// A request for the encoded body neither takes a decoded one from the cache nor
+// leaves an encoded one there.
+func TestWithoutDecodingPassesTheCacheBy(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Cache-Control", "max-age=60")
+		w.Header().Set("Content-Encoding", "gzip")
+		compressed := gzip.NewWriter(w)
+		_, _ = io.WriteString(compressed, "plain")
+		_ = compressed.Close()
+	}))
+	defer srv.Close()
+	client := cachingClient(t, httpxtest.Must(cache.NewMemory()), WithCompression())
+	get := func(ctx context.Context) (string, string) {
+		t.Helper()
+		req := httpxtest.Must(http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(body)
+		coding := resp.Header.Get("Content-Encoding")
+		return text, coding
+	}
+	encoded := compress.WithoutDecoding(t.Context())
+	for i, ctx := range []context.Context{encoded, t.Context(), encoded, t.Context()} {
+		body, coding := get(ctx)
+		if ctx == encoded {
+			if coding != "gzip" || body == "plain" {
+				t.Errorf("request %d: %q with Content-Encoding %q, want the gzip bytes", i+1, body, coding)
+			}
+			continue
+		}
+		if coding != "" || body != "plain" {
+			t.Errorf("request %d: %q with Content-Encoding %q, want the decoded body", i+1, body, coding)
+		}
+	}
+	n := requests.Load()
+	if n != 3 {
+		t.Errorf("%d origin requests, want 3: the last is served from the cache", n)
+	}
+}
+
 // Two users of one store: the second is served the first's stored response,
 // and its jar stays empty.
 func TestCacheKeepsSetCookieFromOtherJars(t *testing.T) {

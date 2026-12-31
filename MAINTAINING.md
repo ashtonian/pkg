@@ -160,8 +160,11 @@ rather than replayed from the [test cache](CONTRIBUTING.md#test-cache). Its `gov
 job runs `make vulncheck` every night whether main moved or not: the change scope does not gate
 it, since a vulnerability is published against code that has not changed. A failure names the
 advisory and the call path to it, and the fix is the module bump its "Fixed in" line gives; a
-standard-library advisory clears once the Go release that fixes it is out. It is the test
-cache's backstop: a result a replay hid fails there, and it records no results of its own for
+standard-library advisory clears once the Go release that fixes it is out. The workflow's own
+`egress-registries` job runs `make egress-registry-check` every night for the same reason: when
+IANA changes a registry behind httpx's egress policy, run `make egress-registry-update`, give
+`addressRules` in `httpx/transport/egress.go` the rows its tests name, and commit both. The
+nightly is the test cache's backstop: a result a replay hid fails there, and it records no results of its own for
 pull requests to replay. A scheduled run selects nothing when the last
 green scheduled run was on the same commit; a dispatched one always runs everything. Its failure is a regression that scoping let through, or a
 new toolchain release breaking a floating Go version: reproduce it with the failing

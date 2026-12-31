@@ -185,6 +185,20 @@ func TestEventsReachTheirSeries(t *testing.T) {
 			},
 		},
 		{
+			name: "attempts by how each ended",
+			fire: func(t *testing.T, hook *Hook) {
+				req := newRequest(t, http.MethodGet, "https://api.example.com/invoices")
+				hook.OnAttempt(req, 1, nil, time.Millisecond, errors.New("reset"))
+				hook.OnAttempt(req, 2, &http.Response{StatusCode: http.StatusServiceUnavailable}, time.Millisecond, nil)
+				hook.OnAttempt(req, 3, &http.Response{StatusCode: http.StatusOK}, time.Millisecond, nil)
+			},
+			want: map[string]float64{
+				`httpx_attempt_duration_seconds{client="billing",method="GET",status_class="error"}`: 1,
+				`httpx_attempt_duration_seconds{client="billing",method="GET",status_class="5xx"}`:   1,
+				`httpx_attempt_duration_seconds{client="billing",method="GET",status_class="2xx"}`:   1,
+			},
+		},
+		{
 			name: "cache results",
 			fire: func(t *testing.T, hook *Hook) {
 				req := newRequest(t, http.MethodGet, "https://api.example.com/invoices")
@@ -370,6 +384,7 @@ func TestOriginLabel(t *testing.T) {
 		hook.OnResponse(req, &http.Response{StatusCode: http.StatusOK}, time.Millisecond, nil)
 		hook.OnRequest(stray)
 		hook.OnResponse(stray, nil, time.Millisecond, transport.ErrDestinationRefused)
+		hook.OnAttempt(req, 1, &http.Response{StatusCode: http.StatusOK}, time.Millisecond, nil)
 		hook.OnRetry(req, 1, retry.CauseStatus, nil)
 		hook.OnCacheMiss(req)
 		hook.OnCircuitStateChange(known, breaker.StateClosed, breaker.StateOpen)
@@ -387,6 +402,7 @@ func TestOriginLabel(t *testing.T) {
 			`httpx_request_duration_seconds{client="billing",method="GET",origin="billing-api",status_class="2xx"}`: 1,
 			`httpx_request_duration_seconds{client="billing",method="GET",origin="other",status_class="error"}`:     1,
 			`httpx_request_errors_total{client="billing",method="GET",origin="other",reason="destination_refused"}`: 1,
+			`httpx_attempt_duration_seconds{client="billing",method="GET",origin="billing-api",status_class="2xx"}`: 1,
 			`httpx_retries_total{cause="status",client="billing",method="GET",origin="billing-api"}`:                1,
 			`httpx_cache_requests_total{client="billing",origin="billing-api",result="miss"}`:                       1,
 			`httpx_circuit_transitions_total{client="billing",from="closed",origin="billing-api",to="open"}`:        1,
@@ -557,6 +573,7 @@ func TestMetricNamesFollowPrometheusConventions(t *testing.T) {
 	req := newRequest(t, http.MethodGet, "https://api.example.com/invoices")
 	hook.OnRequest(req)
 	hook.OnResponse(req, nil, time.Millisecond, limit.ErrRateLimited)
+	hook.OnAttempt(req, 1, nil, time.Millisecond, limit.ErrRateLimited)
 	hook.OnRetry(req, 1, retry.CauseStatus, nil)
 	hook.OnCircuitStateChange(mustOrigin(t, "https://api.example.com"), breaker.StateClosed, breaker.StateOpen)
 
