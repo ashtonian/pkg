@@ -1,6 +1,6 @@
 # httpx/codec/cbor
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/cbor.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/cbor)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/cbor.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/cbor) · [Changelog](CHANGELOG.md)
 
 A CBOR codec for [httpx](../../README.md)'s typed helpers, over
 [`github.com/fxamacker/cbor/v2`](https://github.com/fxamacker/cbor). Use it

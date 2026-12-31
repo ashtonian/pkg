@@ -1,6 +1,6 @@
 # github.com/ashtonian/pkg/errcontract
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/errcontract.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/errcontract)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/errcontract.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/errcontract) · [Changelog](CHANGELOG.md)
 
 `errcontract` holds the types that Go packages share to give their errors
 codes. A library declares its codes with it, and a service that uses several
