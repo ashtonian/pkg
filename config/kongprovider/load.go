@@ -11,7 +11,6 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/reload"
 )
 
@@ -130,9 +129,8 @@ func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 		}
 		kctx.Bind(r)
 		// Published configs are shared and immutable; *cfg is the caller's.
-		startup := deepcopy.Value(reflect.ValueOf(r.Config()).Elem()).Interface().(T)
-		p := &startup
-		return p, nil
+		startup := config.Clone(r.Config())
+		return startup, nil
 	}
 	return load
 }
