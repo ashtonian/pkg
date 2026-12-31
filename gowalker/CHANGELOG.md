@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/ashtonian/pkg/compare/gowalker/v0.12.0...gowalker/v0.12.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **gowalker:** promote struct fields tagged with the JSON embed option ([#888](https://github.com/ashtonian/pkg/issues/888)) ([8750280](https://github.com/ashtonian/pkg/commit/8750280295c9cc4a39badf47d06220973dfb1bfc))
+
 ## [0.12.0](https://github.com/ashtonian/pkg/compare/gowalker/v0.11.2...gowalker/v0.12.0) (2026-12-31)
 
 

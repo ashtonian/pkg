@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/ashtonian/pkg/compare/httpx/v0.17.0...httpx/v0.17.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **httpx/transport:** refuse Azure's platform address in an egress policy ([#890](https://github.com/ashtonian/pkg/issues/890)) ([cc981c5](https://github.com/ashtonian/pkg/commit/cc981c5f62c19febc09e6527bd2545ca9fa8467a)), refs [#887](https://github.com/ashtonian/pkg/issues/887)
+
 ## [0.17.0](https://github.com/ashtonian/pkg/compare/httpx/v0.16.0...httpx/v0.17.0) (2026-12-31)
 
 
