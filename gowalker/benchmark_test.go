@@ -307,6 +307,42 @@ func BenchmarkWalkCollection(b *testing.B) {
 	}
 }
 
+type deepNode struct {
+	Name string
+	Next *deepNode
+}
+
+// BenchmarkWalkDepth walks the same number of values as one chain and as many
+// short ones, so what a path costs by its depth shows.
+func BenchmarkWalkDepth(b *testing.B) {
+	schema := schemaFor[[]*deepNode](b, engine(b))
+	for _, depth := range []int{1, 4, 16} {
+		roots := make([]*deepNode, 16/depth)
+		for i := range roots {
+			for range depth {
+				roots[i] = &deepNode{Name: "node", Next: roots[i]}
+			}
+		}
+		for _, reads := range []bool{false, true} {
+			b.Run(fmt.Sprintf("%d/reads=%t", depth, reads), func(b *testing.B) {
+				visitor := func(visit gowalker.ValueVisit) (gowalker.Control, error) {
+					if reads {
+						visit.Path.Steps()
+					}
+					return gowalker.Continue, nil
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					err := schema.WalkValue(&roots, visitor)
+					if err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
 func BenchmarkFullCache(b *testing.B) {
 	types := make([]reflect.Type, 257)
 	for i := range types {

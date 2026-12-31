@@ -178,6 +178,7 @@ func TestNewNamesTheInvalidOption(t *testing.T) {
 		{"no depth", limits(func(l *gowalker.Limits) { l.MaxDepth = 0 }), "WithLimits: MaxDepth is 0; every limit must be at least 1"},
 		{"no path steps", limits(func(l *gowalker.Limits) { l.MaxPathSteps = 0 }), "WithLimits: MaxPathSteps is 0; every limit must be at least 1"},
 		{"nil untagged name", gowalker.WithTaggedFields("db", gowalker.UntaggedName(nil)), "UntaggedName: the function is nil"},
+		{"nil uncached function", gowalker.WithOnUncached(nil), "WithOnUncached: the function is nil"},
 		{"nil valid name", gowalker.WithJSONFields("json", gowalker.ValidName(nil)), "ValidName: the function is nil"},
 		{"nil tag option", gowalker.WithTaggedFields("db", nil), "WithTaggedFields: a nil TagOption"},
 		{"nil JSON tag option", gowalker.WithJSONFields("json", nil), "WithJSONFields: a nil TagOption"},

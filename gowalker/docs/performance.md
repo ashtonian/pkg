@@ -41,7 +41,9 @@ no path: it looks up the root type's cached schema and walks.
   optional pointers or maps, and checked numeric conversion, have their own
   allocation costs.
 - Walkers return retainable paths/routes, track active ancestors and order map
-  keys. These operations allocate. Prune a container when its contents are not
+  keys. These operations allocate. A path shares the steps of the path it
+  extends, so each visit of a value walk costs one small allocation for its path
+  at any depth; `Path.Steps()` copies the steps, once per call. Prune a container when its contents are not
   needed; sorted maps larger than the remaining node budget fail before key
   materialization.
 - `Field.Tag(key)` and `Field.Tags()` read the original tag string without
@@ -57,7 +59,8 @@ no path: it looks up the root type's cached schema and walks.
   for the fold index: one map per struct, its entries one per name and alias.
 - A `TypeCache` hit is a lock-free load. Its first request per type compiles
   (or reuses) the schema and runs your build function.
-- Metadata slice getters return defensive copies. Keep the returned catalog for
+- Metadata slice getters return defensive copies; `Shape.AllFields()` ranges over
+  the fields without one. Keep a returned catalog for
   your operation instead of calling the same getter in an inner loop.
 
 Returned maps, slices and pointers borrow caller storage. Avoiding a deep copy
@@ -80,7 +83,8 @@ is cached.
 `Engine.CacheStats()` and `TypeCache.CacheStats()` report `Entries`, `Capacity`,
 `Unbounded` and `Uncached`. Export `Uncached` as a counter, or assert it stays
 zero in a test that exercises every type: a rise means a type compiles, or its
-metadata builds, on every call.
+metadata builds, on every call. `WithOnUncached(fn)` names the types: it calls
+`fn` with each one a full cache did not keep, at the call that did the work.
 
 The limit counts root schemas rather than bytes. Each retained schema includes
 its raw graph and any direct-field accessors requested from it. Choose a smaller
@@ -88,8 +92,8 @@ capacity for large or dynamically constructed types.
 
 ## Current measurement baseline
 
-Measured on 2026-12-20 with Go 1.27.5, darwin/arm64, Apple M2 Max, on
-gowalker's code as of commit 0371ea4b, from the `gowalker/` directory:
+Measured on 2026-12-30 with Go 1.27.5, darwin/arm64, Apple M2 Max, on
+gowalker's code as of commit 43ba5a75, from the `gowalker/` directory:
 
 ```sh
 go test . -run '^$' -bench . -benchmem -benchtime=2000x -cpu=1
@@ -110,20 +114,20 @@ these fixtures, not every root shape.
 | Cached per-type metadata, `TypeCache.For[T]` | `TypeCacheHit/serial` | 0 | 0 |
 | Match a member name, `MatchBytes`: exact, in another case, or unknown | `ShapeMatch` | 0 | 0 |
 | Check a string or integer map key's spelling, `IsCanonicalJSONKey` | `ShapeIsCanonicalJSONKey` | 0 | 0 |
-| One-call read with the default engine, `gowalker.Get(&row, "Child.N")` | `OneCall` | 551 | 6 |
+| One-call read with the default engine, `gowalker.Get(&row, "Child.N")` | `OneCall` | 583 | 6 |
 | Read through a pointer, `Child.N` | `Get/Child.N` | 0 | 0 |
 | Read from a map of structs, `Rows["one"].N` | `Get/Rows["one"].N` | 8 | 1 |
 | Read through an interface holding a pointer, `Dynamic.N` | `Get/Dynamic.N` | 0 | 0 |
 | Typed pointer read, `GetAs[*child]` | `ReadModes/typed_pointer` | 0 | 0 |
 | Typed scalar read, `GetAs[int]` | `ReadModes/typed` | 8 | 1 |
-| Missing read with a one-step reached prefix | `ReadModes/nil_ancestor` | 48 | 1 |
+| Missing read with a one-step reached prefix | `ReadModes/nil_ancestor` | 64 | 1 |
 | Exact write through a pointer, `Child.N` | `Set/Child.N` | 0 | 0 |
 | Exact write to a map-held struct, `Rows["one"].N` | `Set/Rows["one"].N` | 144 | 3 |
 | Exact write to an interface-boxed struct, `Dynamic.N` | `Set/Dynamic.N` | 144 | 3 |
 | Location through a pointer, `Locate` on `Child.N` | `Locate/through_pointer` | 0 | 0 |
 | Location allocating a nil pointer, `Locate` on `Child.N` | `Locate/allocate_pointer` | 88 | 3 |
-| Type walk | `Walk/type` | 672 | 22 |
-| Value walk | `Walk/value` | 1089 | 17 |
+| Type walk | `Walk/type` | 720 | 23 |
+| Value walk | `Walk/value` | 897 | 18 |
 
 Reads use a shared accessor over a root passed by pointer. Write and walk
 fixtures include a pointer field, a one-entry map of structs and a boxed struct.
@@ -142,7 +146,7 @@ allocations: checked conversion compares exact rationals to preserve numeric
 correctness.
 
 A sorted walk over a 1024-entry string/int map (`WalkCollection/1024`)
-measured 109280 B in 4100 allocations. Each callback receives a retainable
+measured 125712 B in 4101 allocations. Each callback receives a retainable
 path; ordering and reflection materialize keys and values. A type or value
 walk is not a zero-allocation selection mechanism.
 

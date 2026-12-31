@@ -206,7 +206,9 @@ up to the engine's cache capacity of types, or for every type when the engine
 has `WithUnboundedCache()`; beyond the capacity, or with capacity zero, each
 call compiles and builds again. `CacheStats()` on the engine and on a
 `TypeCache` reports `Entries`, `Capacity`, `Unbounded` and `Uncached`, the
-compilations or builds whose result was not kept.
+compilations or builds whose result was not kept. `WithOnUncached(fn)` calls
+`fn` with the type of each: once for its schema and once for each `TypeCache`
+that built from it. `fn` runs on the goroutine that asked for the type.
 
 Concurrent first requests for one type can each run `build`; one result is kept,
 so `build` must be deterministic and free of side effects that matter. A kept
@@ -226,7 +228,17 @@ aliases, skip, inline or leaf behavior. An empty name falls back to the Go name.
 Private fields remain excluded; an explicitly inlined anonymous struct can expose
 its exported descendants when safe reflection permits access, and
 `WithJSONFields` names an unexported embedded struct a tag names, unless its
-type has a method `encoding/json` would call on it. Inline pointers
+type has a method `encoding/json` would call on it. A resolver has the preset's
+rules for embedded structs and member names:
+
+| `FieldRule` field | Effect |
+|---|---|
+| `PrivateEmbed` | Keeps an unexported embedded struct, or pointer to one, under its name. Reads and writes reach its exported fields, never its value whole |
+| `InlineLeaf` | With `Inline`, expands a struct the leaf rules make a leaf |
+| `CaseStrict` | `Shape.Match` matches the field only by its exact name |
+
+`PrivateEmbed` on any other field, or beside `Inline` or `Unnamed`, and
+`InlineLeaf` without `Inline` return ErrSchema. Inline pointers
 are followed for reads. Writes can allocate exported inline pointers when
 requested; safe reflection cannot allocate an unexported embedded pointer.
 
@@ -321,6 +333,8 @@ retain raw type structure and its compilation-budget cost.
 provides its declared `Type`, raw `Tags`, Go `StructField`, declared `Shape`,
 copied physical `Index`, original `DeclaringType`, and copied `InlineParents`
 for inherited consumer metadata.
+`Shape.AllFields()` ranges over the same handles with their ordinals and copies
+nothing, for code that visits a struct's fields for every value.
 `Shape.NumFields()` counts them without copying the list, and `Field.Ordinal()`
 is a handle's place in it, so a library keeps per-field state in a slice of
 `NumFields` entries instead of a map: a decoder marks the members it has met

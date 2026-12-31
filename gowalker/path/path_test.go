@@ -2,6 +2,7 @@ package path_test
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -56,5 +57,25 @@ func TestTypedPathsAreImmutableAndLossless(t *testing.T) {
 	unexpected := p.Len() != 1 || child.Len() != 2 || p.Steps()[0].Name() != "A"
 	if unexpected {
 		t.Fatal("path was mutated")
+	}
+}
+
+func TestPathsExtendingOnePathStayApart(t *testing.T) {
+	parent, err := path.Parse("A[0]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := parent.Append(path.Field("B"), path.Field("C"))
+	second := parent.Append(path.Field("D"))
+	for want, p := range map[string]path.Path{"A[0]": parent, "A[0].B.C": first, "A[0].D": second, "": {}} {
+		text, marshalErr := p.MarshalText()
+		if marshalErr != nil || string(text) != want {
+			t.Errorf("got %q, %v; want %q", text, marshalErr, want)
+		}
+		again := path.Of(p.Steps()...)
+		same := reflect.DeepEqual(again, p) && again.Len() == p.Len()
+		if !same {
+			t.Errorf("%q made from its steps differs", want)
+		}
 	}
 }

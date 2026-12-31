@@ -377,7 +377,7 @@ func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool)
 		atomic = noLeaves
 	}
 	if !explicit && n.promote && sf.Anonymous && promotable(sf.Type, atomic) {
-		inline := FieldRule{Inline: true, inlineLeaf: n.json}
+		inline := FieldRule{Inline: true, InlineLeaf: n.json}
 		return inline, nil
 	}
 	privateEmbed := n.json && explicit && !sf.IsExported() && sf.Anonymous && promotable(sf.Type, atomic)
@@ -395,13 +395,13 @@ func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool)
 	}
 	caseStrict := n.json && jsonCaseStrict(raw)
 	if privateEmbed {
-		rule := FieldRule{Name: name, Atomic: !n.nested, Explicit: true, privateEmbed: true, caseStrict: caseStrict}
+		rule := FieldRule{Name: name, Atomic: !n.nested, Explicit: true, PrivateEmbed: true, CaseStrict: caseStrict}
 		return rule, nil
 	}
 	if !explicit && n.untagged != nil && sf.IsExported() {
 		name = n.untagged(sf.Name)
 	}
-	rule := FieldRule{Name: name, Skip: name == "" || !sf.IsExported(), Atomic: !n.nested, Explicit: explicit, caseStrict: caseStrict}
+	rule := FieldRule{Name: name, Skip: name == "" || !sf.IsExported(), Atomic: !n.nested, Explicit: explicit, CaseStrict: caseStrict}
 	return rule, nil
 }
 

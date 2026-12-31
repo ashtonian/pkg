@@ -98,33 +98,69 @@ func (s Step) Key() any { return s.key }
 // Index returns the index for IndexKind, or zero otherwise.
 func (s Step) Index() int { return s.index }
 
-// Path is immutable. Its zero value selects the root.
-type Path struct{ steps []Step }
+// Path is immutable. Its zero value selects the root. Paths do not compare with
+// ==; compare their Steps.
+type Path struct {
+	_    [0]func() // == would compare which path this was made from
+	last *link
+}
+
+// link is a path's step and the path it extends. Paths share the links they
+// have in common, so extending one costs the same at any length: a walk extends
+// the path of each value by one step for each value inside it.
+type link struct {
+	parent *link
+	step   Step
+	length int
+}
 
 // Of copies the steps into a path. Map keys retain their own reference semantics.
 func Of(steps ...Step) Path {
-	path := Path{steps: append([]Step(nil), steps...)}
+	path := Path{}.Append(steps...)
 	return path
 }
 
 // Len returns the number of explicit steps; the root path has length zero.
 func (p Path) Len() int {
-	n := len(p.steps)
-	return n
+	if p.last == nil {
+		return 0
+	}
+	return p.last.length
 }
 
 // Steps returns a detached slice; modifying it does not change the path.
 func (p Path) Steps() []Step {
-	steps := append([]Step(nil), p.steps...)
+	if p.last == nil {
+		return nil
+	}
+	steps := make([]Step, p.last.length)
+	for at := p.last; at != nil; at = at.parent {
+		steps[at.length-1] = at.step
+	}
 	return steps
 }
 
-// Append returns a new path without changing p.
+// Append returns a new path without changing p. Its cost is that of the added
+// steps, whatever p's length.
 func (p Path) Append(steps ...Step) Path {
-	result := make([]Step, 0, len(p.steps)+len(steps))
-	result = append(result, p.steps...)
-	path := Path{steps: append(result, steps...)}
+	links := make([]link, len(steps))
+	for i, step := range steps {
+		links[i].step = step
+	}
+	path := p.extend(links)
 	return path
+}
+
+// extend links the steps of links after p. It takes links over.
+func (p Path) extend(links []link) Path {
+	length := p.Len()
+	for i := range links {
+		added := &links[i]
+		length++
+		added.parent, added.length = p.last, length
+		p.last = added
+	}
+	return p
 }
 
 // MarshalText returns the lossless text form, or ErrUnrepresentable for steps
@@ -135,7 +171,7 @@ func (p Path) Append(steps ...Step) Path {
 // for those.
 func (p Path) MarshalText() ([]byte, error) {
 	var out strings.Builder
-	for i, step := range p.steps {
+	for i, step := range p.Steps() {
 		switch step.kind {
 		case FieldKind:
 			if !identifier(step.name) {
@@ -185,7 +221,7 @@ func Parse(text string) (Path, error) {
 	if !utf8.ValidString(text) {
 		return Path{}, ErrSyntax
 	}
-	var steps []Step
+	var links []link
 	for i := 0; i < len(text); {
 		if text[i] == '[' {
 			i++
@@ -208,7 +244,7 @@ func Parse(text string) (Path, error) {
 				if err != nil {
 					return Path{}, ErrSyntax
 				}
-				steps = append(steps, Key(key))
+				links = append(links, link{step: Key(key)})
 				i++
 			} else {
 				start := i
@@ -219,7 +255,7 @@ func Parse(text string) (Path, error) {
 				if err != nil {
 					return Path{}, ErrSyntax
 				}
-				steps = append(steps, Index(index))
+				links = append(links, link{step: Index(index)})
 			}
 			if i >= len(text) || text[i] != ']' {
 				return Path{}, ErrSyntax
@@ -234,7 +270,7 @@ func Parse(text string) (Path, error) {
 			if !identifier(name) {
 				return Path{}, ErrSyntax
 			}
-			steps = append(steps, Field(name))
+			links = append(links, link{step: Field(name)})
 		}
 		if i == len(text) {
 			break
@@ -250,7 +286,7 @@ func Parse(text string) (Path, error) {
 			return Path{}, ErrSyntax
 		}
 	}
-	path := Path{steps: steps}
+	path := Path{}.extend(links)
 	return path, nil
 }
 
