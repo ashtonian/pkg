@@ -332,23 +332,36 @@ Do this work in a hook rather than after `Load` returns: inside the pipeline, a 
 
 ## Validation
 
-`validate` tags run on every load, and failures name config keys: `db.max_conns(min=1), port(max=65535)`. A cross-field rule's param names the fields it compares by key too — `max_wait(gtefield=min_wait)`, `store.bucket(required_if=store.type s3)`, `store.owner(required_with=store.bucket store.region)` — for the `*field` and `*csfield` comparisons, `fieldcontains`, `fieldexcludes` and the `required_*`, `excluded_*` and `skip_unless` families; a rule comparing against a sensitive field's value shows no param. `errors.As` reaches the `validator.ValidationErrors`. Rules no tag can express go in a `Validate() error` method on the config, which runs after the tags, on the config the hooks produced:
+`validate` tags run on every load, and failures name config keys: `db.max_conns(min=1), port(max=65535)`. A cross-field rule's param names the fields it compares by key too — `max_wait(gtefield=min_wait)`, `store.bucket(required_if=store.type s3)`, `store.owner(required_with=store.bucket store.region)` — for the `*field` and `*csfield` comparisons, `fieldcontains`, `fieldexcludes` and the `required_*`, `excluded_*` and `skip_unless` families; a rule comparing against a sensitive field's value shows no param. `errors.As` reaches the `validator.ValidationErrors`. Rules no tag can express go in a `Validate() error` method on the struct they are about:
 
 ```go
-type ServerConfig struct {
-	TLS TLSConfig `config:"tls"`
+// TLSConfig has a rule no tag states.
+type TLSConfig struct {
+	Enabled  bool   `config:"enabled"`
+	CertFile string `config:"cert_file"`
 }
 
-func (c *ServerConfig) Validate() error {
-	if c.TLS.Enabled && c.TLS.CertFile == "" {
-		err := errors.New("tls.cert_file is required when tls.enabled is set")
+func (c *TLSConfig) Validate() error {
+	if c.Enabled && c.CertFile == "" {
+		err := errors.New("cert_file is required when enabled is set")
 		return err
 	}
 	return nil
 }
+
+type ServerConfig struct {
+	TLS TLSConfig `config:"tls"`
+}
 ```
 
-Kong also calls a `Validate() error` method on any struct its CLI embeds, during Parse. With the config struct embedded in a Kong command, wire it with [`kongprovider.Load`](../kongprovider/README.md), which loads before Kong validates, so both calls judge the loaded config.
+A load runs it wherever the config holds a `TLSConfig`, after the tags and on the config the hooks produced, and names the key that holds it: `config validation: tls: cert_file is required when enabled is set`.
+
+- **Which values:** the config itself, its sections and pointer sections that are set, each entry of a list or map, and values of named types, such as a `type Level string`. A `config:"-"` field, what an interface holds and an entry of a map whose keys have no text are not validated.
+- **Order:** a `Validate` runs after those of everything its value holds, and only when they all passed, so a rule across sections can rely on each section's own. Sections apart from a failed one still run, and the load reports every failure, separated by `; `.
+- **Embedding:** an embedded struct without a key of its own is named by the key of the struct that embeds it, and its `Validate` runs even when that struct declares its own. Where the struct declares none, Go promotes the embedded one and it runs twice. A struct that embeds a pointer to a `Validatable` under a key, and may leave it nil, declares its own `Validate`: Go would call the promoted one on the nil pointer.
+- **Error text:** name keys from the struct down, since the load adds the key above them, and keep values out of it. A key inside a sensitive map or list is not named, only what holds it.
+
+Kong also calls a `Validate() error` method on any struct its CLI embeds, during Parse, so it runs once more there. With the config struct embedded in a Kong command, wire it with [`kongprovider.Load`](../kongprovider/README.md), which loads before Kong validates, so both calls judge the loaded config.
 
 `WithValidator` replaces the tag validator with any `Struct(any) error` (one with `StructCtx` gets the load's context); register `config.FieldName` as its tag-name function to keep errors named by key. `WithSkipValidation` turns validation off; unknown keys still fail.
 

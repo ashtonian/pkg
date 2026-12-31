@@ -5,6 +5,7 @@
 //     be checked by.
 //   - [Default] validates a value. [RefuseCycles] first refuses one the
 //     validator would walk forever.
+//   - [Methods] runs the Validate methods a config's own types have.
 //   - [RuleViolation] is a validator's failure as a load reports it, each
 //     field named by its key, and [ValidatorKey] the key a validator's
 //     namespace stands for.

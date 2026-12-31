@@ -158,7 +158,7 @@ Interfaces you implement:
 
 | Interface | Implement it to |
 |---|---|
-| `Validatable` | Add a rule no tag can state, in `Validate() error`; see [validation](schema.md#validation). |
+| `Validatable` | Add a rule no tag can state, in `Validate() error` on the config, a section or an entry; see [validation](schema.md#validation). |
 | `Defaulter` | Set defaults that depend on where a type is used, in `SetDefaults()`; see [code defaults](schema.md#defaults-in-code). |
 | `ForeignTagDeclarer` | List the tag keys another library reads on a type, in `ForeignTagKeys() []string`, so the misspelt-tag check accepts them. |
 | `ContextProvider` | Stop a remote provider's read when the load is cancelled: `ReadContext` and `ReadBytesContext` get the load's context. |
@@ -231,7 +231,7 @@ Load options (`Option`):
 | `WithSecretPopulator(fn)` | none: a `secret` tag that isn't `,optional` fails the load | Resolve secrets with a `SecretPopulator`; `SecretsFrom` makes one. |
 | `WithPostLoad(fn)` | none | Normalize after secrets, before validation. |
 | `WithValidator(v)` | go-playground, keys as field names | Replace the tag validator with a `Validator`: any type with `Struct(v any) error`, called through `StructCtx(ctx, v)` when it has that too. |
-| `WithSkipValidation()` | validation on | Skip tag validation and `Validate`. |
+| `WithSkipValidation()` | validation on | Skip tag validation and every `Validate` method. |
 | `WithLogger(l)` | none; a load logs nothing | Load diagnostics. |
 | `WithProvenance()` | off | Record each value's origin on every load of a `Loader`, a reloader's included. `LoadSnapshot` records without it; `Load` and `Decode` ignore it. |
 

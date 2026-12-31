@@ -33,8 +33,8 @@ import (
 // After Parse, every field of *cfg holds the loaded value — fields with no
 // flag (`kong:"-"`) included — and the Validate methods Kong runs on the
 // command, cfg and cfg's embedded sections see that value, never Kong's
-// defaults and typed flags alone. config.Load runs cfg's own Validate, and
-// its validate tags, as part of the load.
+// defaults and typed flags alone. config.Load runs the Validate methods of
+// cfg and its sections, and its validate tags, as part of the load.
 //
 // opts runs once, after Kong has parsed the command line and before the load,
 // so it can read the CLI's own flags and arguments, such as a config file's

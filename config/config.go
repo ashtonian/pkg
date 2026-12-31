@@ -23,8 +23,8 @@ import (
 // Load builds a configuration of type T: it merges the sources in
 // precedence order, decodes them into a new T — failing on a key no field
 // decodes, unless [WithUnknownKeys] decides otherwise — then resolves
-// secrets, runs the post-load hooks, validates with the validator and, when
-// *T is [Validatable], with its Validate method.
+// secrets, runs the post-load hooks, and validates with the validator and then
+// with the Validate method of each part of the config that is [Validatable].
 //
 // Source precedence, highest first:
 //
@@ -328,16 +328,9 @@ func (o *options) validateConfig(ctx context.Context, cfg any) error {
 			err = validate.RuleViolation(reflect.ValueOf(cfg), err)
 			return err
 		}
-		v, ok := any(cfg).(Validatable)
-		if ok {
-			err = v.Validate()
-			if err != nil {
-				err = &validate.Error{
-					Msg:   fmt.Sprintf("%s: %s", ErrValidation, err),
-					Cause: err,
-				}
-				return err
-			}
+		err = validate.Methods(cfg)
+		if err != nil {
+			return err
 		}
 	}
 	err = cfgerr.Ended(ctx)

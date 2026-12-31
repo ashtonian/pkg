@@ -124,8 +124,8 @@
 // # Pipeline
 //
 //	merge → decode, unknown keys refused → secrets (WithSecretPopulator) →
-//	post-load (WithPostLoad) → validate (the validator, then a Validatable's
-//	Validate method)
+//	post-load (WithPostLoad) → validate (the validator, then the Validate method
+//	of each Validatable in the config, innermost first)
 //
 // Decoding adds string → time.Duration, comma-separated string → slice (a
 // field's sep tag names another separator, or none; elements are trimmed and
