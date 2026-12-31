@@ -28,7 +28,7 @@ func (s settings) formFor(n needs) (form, bool) {
 		}
 	}
 	f.text = f.text || n.uuid != nil && f.uuid == nil
-	conflicts := f.text && n.noText
+	conflicts := f.text && n.noText || n.quoted && n.readsJSON
 	ok := !n.document && !conflicts
 	return f, ok
 }
