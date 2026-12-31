@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/ashtonian/pkg/compare/httpx/codec/proto/v0.3.1...httpx/codec/proto/v0.3.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* bound breaker events, preserve cache and reload state, and align the guides ([#845](https://github.com/ashtonian/pkg/issues/845)) ([c3dfdeb](https://github.com/ashtonian/pkg/commit/c3dfdeb27c3cb5cfa03bf88273f95c1fde6dbaf9))
+
 ## [0.3.1](https://github.com/ashtonian/pkg/compare/httpx/codec/proto/v0.3.0...httpx/codec/proto/v0.3.1) (2026-12-25)
 
 
