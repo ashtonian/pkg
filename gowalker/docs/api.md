@@ -178,6 +178,7 @@ as the Go release that builds your program has it where releases differ:
 | `json:"-"` | Excluded |
 | `json:"-,"` | `-` |
 | Embedded struct or pointer to one without a tag name, exported or not | Its fields, promoted, a leaf type's included: leaf rules decide where paths and walks stop, not which members `encoding/json` writes, and paths, writes and walks cross the leaf to the fields it promotes |
+| `json:",embed"` | A struct or pointer to one promotes its fields. A map or `jsontext.Value` contributes names only at run time, which the shape does not report. A tag name such as `json:"id,embed"` keeps the field under that name. With `GOEXPERIMENT=nojsonv2`, the option has no effect. |
 | Unexported embedded struct with a tag name, a leaf type included | A field under that name, as `encoding/json` writes it as a member, unless its type or a pointer to it has a method `encoding/json` would call on it (`MarshalJSON`, `UnmarshalJSON`, `AppendText`, `MarshalText`, `UnmarshalText`, `MarshalJSONTo`, `UnmarshalJSONFrom`, or `IsZero` under `omitzero`): `encoding/json` cannot call a method through an unexported field and drops it, and so does the option. Its `GoField` is unexported: reading or writing its value whole, or walking a value into it, returns ErrAccess; with `NestedFields()`, paths to its exported fields read and write |
 | A struct embedded inside itself, directly or through others | Its fields once, at the shallowest depth, as `encoding/json` explores each embedded struct once |
 | A name two fields claim | Settled as with `ResolveByDepth()`, which the option implies; a remaining tie fails, or with `DropTies()` drops every field claiming the name |
@@ -384,7 +385,8 @@ no path or walk reaches it, and `Declarations` and `AccessField` do. A column
 list reads the `db` column of a `json:"-"` field this way. It cannot be combined
 with `Name`, `Aliases` or `Inline`; `Skip` takes precedence. The `KeepHidden()`
 tag option applies it to exported fields a tag hides with `"-"`, under
-`WithTaggedFields` and `WithJSONFields` alike.
+`WithTaggedFields` and `WithJSONFields` alike, and under `WithJSONFields` to a
+map or `jsontext.Value` tagged `json:",embed"`.
 
 ### Name conflicts and raw fields
 

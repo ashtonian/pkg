@@ -216,7 +216,9 @@ func DashCommaName() TagOption {
 // leaf ([FieldRule.Unnamed]) instead of skipping it: no name, path or walk
 // reaches it, and [Shape.Declarations] and [Schema.AccessField] do, for a
 // library that reads such fields under another tag, as a column list reads
-// the columns of json:"-" fields. A private field stays excluded.
+// the columns of json:"-" fields. With [WithJSONFields] it keeps an embedded
+// map or jsontext.Value too, which has no name of its own. A private field
+// stays excluded.
 func KeepHidden() TagOption {
 	keepHidden := func(n *tagNaming) error { n.keepHidden = true; return nil }
 	return keepHidden
@@ -282,6 +284,11 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 //   - An exported field without a tag name keeps its Go name.
 //   - An embedded struct, or pointer to one, without a tag name contributes
 //     its fields, an unexported struct type included.
+//   - A struct or pointer to one tagged json:",embed" contributes its
+//     fields the same way. An embedded map or jsontext.Value contributes
+//     names only at run time, which the shape does not report. A tag name
+//     takes precedence over embed. The older encoding/json selected by
+//     GOEXPERIMENT=nojsonv2 ignores the option.
 //   - Only a tag of exactly "-" excludes a field; "-," names it "-".
 //   - A name two fields claim goes to the shallower, then to the one a tag
 //     names, as with [ResolveByDepth], which this option implies. A tie that
@@ -375,6 +382,16 @@ func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool)
 		// encoding/json names members by its own rules alone, so a leaf
 		// rule, which decides where paths stop, changes none of them.
 		atomic = noLeaves
+		if !explicit && sf.IsExported() && jsonTagOption(raw, "embed") {
+			rule, ok := jsonEmbedRule(sf.Type)
+			if ok && rule.Skip && n.keepHidden {
+				kept := FieldRule{Unnamed: true}
+				return kept, nil
+			}
+			if ok {
+				return rule, nil
+			}
+		}
 	}
 	if !explicit && n.promote && sf.Anonymous && promotable(sf.Type, atomic) {
 		inline := FieldRule{Inline: true, InlineLeaf: n.json}

@@ -156,6 +156,51 @@ type jsonUnexportedNamedPointer struct {
 	*jsonInner `json:"inner"`
 }
 
+// Empty fallbacks keep the comparison to names known from the type alone.
+func TestWithJSONFields_EmbedOption(t *testing.T) {
+	type inner struct {
+		A int `json:"a"`
+	}
+	type outer struct {
+		In   inner          `json:",embed"`
+		Rest map[string]any `json:",embed"`
+		C    int            `json:"c"`
+	}
+	type pointer struct {
+		In *inner `json:",embed"`
+	}
+	type invalid struct {
+		Count  int         `json:",embed"`
+		Extras map[int]int `json:",embed"`
+	}
+	type named struct {
+		In inner `json:"in,embed"`
+	}
+	type shadow struct {
+		In inner `json:",embed"`
+		A  int   `json:"a"`
+	}
+	type tie struct {
+		Left  inner `json:",embed"`
+		Right inner `json:",embed"`
+	}
+	for _, nested := range []bool{false, true} {
+		var options []gowalker.TagOption
+		if nested {
+			options = append(options, gowalker.NestedFields())
+		}
+		e := engine(t, gowalker.WithJSONFields("json", options...), gowalker.DropTies())
+		checkJSONMembers(t, e, fmt.Sprintf("nested=%t", nested),
+			outer{In: inner{A: 1}, Rest: map[string]any{}, C: 3},
+			pointer{In: &inner{A: 2}},
+			named{In: inner{A: 3}},
+			invalid{Count: 8, Extras: map[int]int{1: 9}},
+			shadow{In: inner{A: 4}, A: 5},
+			tie{Left: inner{A: 6}, Right: inner{A: 7}},
+		)
+	}
+}
+
 // encoding/json writes an unexported embedded struct a tag names as a
 // member, so it is a field. Reflection cannot read or write its value whole;
 // its exported fields read and write through it.
