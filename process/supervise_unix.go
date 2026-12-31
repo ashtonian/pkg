@@ -29,9 +29,11 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	}
 	deadline, cancelDeadline := context.WithTimeout(ctx, s.timeout)
 	defer cancelDeadline()
-	// work also ends when a stream overflows or the Output writer fails; only
-	// deadline's error is the caller's cancellation or the timeout.
-	work, stop := context.WithCancel(deadline)
+	// work also ends when a stream overflows or the Output writer fails, with
+	// errOutputStopped as its cause; only deadline's error is the caller's
+	// cancellation or the timeout.
+	work, endWork := context.WithCancelCause(deadline)
+	stop := func() { endWork(errOutputStopped) }
 	defer stop()
 
 	pipes, err := openPipes(command.Output)
@@ -75,9 +77,13 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	input.Go(func() { inputErr = feed(pipes.stdin, command.Input) })
 
 	outcome := s.supervise(work, cmd.Process, exited, outputClosed)
-	// Read once, here: a deadline that passes during the cleanup below did not
-	// end the command.
-	endedErr := deadline.Err()
+	// A deadline that passes once the command has finished, or while the group
+	// is stopped for its output, did not end the command.
+	var endedErr error
+	workEnded := context.Cause(work)
+	if outcome.interrupted && !errors.Is(workEnded, errOutputStopped) {
+		endedErr = deadline.Err()
+	}
 	killErr := signalGroup(result.PID, syscall.SIGKILL)
 	cutErr := pipes.cut()
 	<-outputClosed
@@ -101,7 +107,14 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	return result, nil
 }
 
+// errOutputStopped is why work ends when a stream overflows or the Output
+// writer fails.
+var errOutputStopped = errors.New("process: output stopped the command")
+
 type supervision struct {
+	// interrupted reports that work ended before the command finished: before
+	// its leader exited, or before its output closed.
+	interrupted bool
 	// lingering reports that the leader exited but the group still held its
 	// output when the grace period ended.
 	lingering bool
@@ -112,28 +125,24 @@ type supervision struct {
 // the leader exits by itself, the rest of the group has the grace period to
 // close its output. When work ends first, the group gets SIGTERM, then
 // SIGKILL once the grace period passes.
+//
+// A select picks at random among the channels that are ready, so each one here
+// that another event wins checks again whether the command had finished.
 func (s *Supervisor) supervise(work context.Context, leader *os.Process, exited <-chan error, outputClosed <-chan struct{}) supervision {
-	var outcome supervision
 	select {
 	case exitErr := <-exited:
-		if exitErr != nil {
-			// Whether the leader exited is unknown, and cmd.Wait would block on it.
-			killErr := killLeader(leader)
-			outcome.err = errors.Join(exitErr, killErr)
-			return outcome
-		}
-		grace := time.NewTimer(s.grace)
-		defer grace.Stop()
-		select {
-		case <-outputClosed:
-		case <-work.Done():
-		case <-grace.C:
-			outcome.lingering = true
-		}
+		outcome := s.awaitOutput(work, leader, exitErr, outputClosed)
 		return outcome
 	case <-work.Done():
 	}
+	select {
+	case exitErr := <-exited:
+		outcome := s.awaitOutput(work, leader, exitErr, outputClosed)
+		return outcome
+	default:
+	}
 
+	outcome := supervision{interrupted: true}
 	termErr := signalGroup(leader.Pid, syscall.SIGTERM)
 	grace := time.NewTimer(s.grace)
 	defer grace.Stop()
@@ -149,9 +158,42 @@ func (s *Supervisor) supervise(work context.Context, leader *os.Process, exited 
 	select {
 	case <-outputClosed:
 	case <-grace.C:
-		outcome.lingering = true
+		outcome.lingering = !closed(outputClosed)
 	}
 	return outcome
+}
+
+// awaitOutput is supervise once the leader has exited by itself, or exitErr
+// says that waiting for it failed: the rest of the group has the grace period
+// to close its output, unless work ends first.
+func (s *Supervisor) awaitOutput(work context.Context, leader *os.Process, exitErr error, outputClosed <-chan struct{}) supervision {
+	var outcome supervision
+	if exitErr != nil {
+		// Whether the leader exited is unknown, and cmd.Wait would block on it.
+		killErr := killLeader(leader)
+		outcome.err = errors.Join(exitErr, killErr)
+		return outcome
+	}
+	grace := time.NewTimer(s.grace)
+	defer grace.Stop()
+	select {
+	case <-outputClosed:
+	case <-work.Done():
+		outcome.interrupted = !closed(outputClosed)
+	case <-grace.C:
+		outcome.lingering = !closed(outputClosed)
+	}
+	return outcome
+}
+
+// closed reports whether done is closed.
+func closed(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
 }
 
 // killLeader kills the group and the leader itself, which may have left it.

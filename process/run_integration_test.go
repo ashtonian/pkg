@@ -135,6 +135,42 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 
 // The identities Run's godoc lists for a command that cannot start and for
 // one that exits while a process it started holds its output.
+// The group ignores SIGTERM, so stopping it for its output takes the whole
+// grace period, and the deadline passes meanwhile.
+func TestADeadlineThatPassesDuringCleanupIsNotTheCause(t *testing.T) {
+	supervisor, err := New(WithTimeout(300*time.Millisecond), WithGrace(time.Second), WithMaxOutputBytes(4))
+	require.NoError(t, err)
+	_, err = supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM PIPE; printf 123456789; sleep 300`}})
+	require.ErrorIs(t, err, ErrOutputLimit)
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// Run's select may see work end before it sees the exit that came first. Every
+// round has both ready, so 200 rounds take each order.
+func TestWorkEndingAfterTheCommandFinishedDidNotInterruptIt(t *testing.T) {
+	supervisor, err := New()
+	require.NoError(t, err)
+	command := exec.CommandContext(t.Context(), "true")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	require.NoError(t, command.Start())
+	t.Cleanup(func() { require.NoError(t, command.Wait()) })
+	require.NoError(t, awaitExit(command.Process.Pid))
+	work, end := context.WithCancel(t.Context())
+	end()
+	outputClosed, outputOpen := make(chan struct{}), make(chan struct{})
+	close(outputClosed)
+	supervise := func(output <-chan struct{}) supervision {
+		exited := make(chan error, 1)
+		exited <- nil
+		outcome := supervisor.supervise(work, command.Process, exited, output)
+		return outcome
+	}
+	for range 200 {
+		require.Equal(t, supervision{}, supervise(outputClosed))
+	}
+	require.Equal(t, supervision{interrupted: true}, supervise(outputOpen), "a descendant still held the output")
+}
+
 func TestStartAndLingeringOutputIdentities(t *testing.T) {
 	supervisor, err := New(WithTimeout(10*time.Second), WithGrace(50*time.Millisecond))
 	require.NoError(t, err)
