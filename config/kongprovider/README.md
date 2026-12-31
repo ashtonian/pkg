@@ -192,7 +192,7 @@ Kong parses in this order: `BeforeReset` hooks, `Reset` (defaults), `BeforeResol
 5. It replaces the parsed values of the config's flags on the path — typed and resolved — with the loaded values, so Kong's `Apply` writes the loaded config and its validators see it. A `WithPostLoad` hook that normalizes a typed value is therefore what Kong validates too.
 6. It binds the config (`Load`) or the reloader (`LoadReloader`) for `Run`.
 
-`Commands` runs the same steps for every config the CLI declares, from one hook. Its walk of Kong's model after build finds each type that implements `Configured`, describes its flags and checks that some flag writes into its config; a type that binds a field of a value receiver, and so of a copy, fails there.
+`Commands` runs the same steps for every config the CLI declares, from one hook. Its walk of Kong's model after build finds each type that holds a `Bound` or implements `Configured`, describes its flags and checks that some flag writes into its config; a method that binds a field of a value receiver, and so of a copy, fails there.
 
 The flags that write into a config are found once, when Kong builds the parser. Every flag of the CLI is indexed by the address it writes (`config.IndexTargets`), each config is matched against that index (`config.MatchTargets`), and a parse reads the result. A start therefore costs time and memory in proportion to the CLI's flags, and a parse runs the steps above only for the configs a node on its path writes into. `Commands` and `CommandConfigs` build one index for every config of the CLI; `Load`, `LoadReloader`, `HelpFromConfig`, `DescribeFlags`, `UsageFlags` and `WithOverridesFromStruct` build one for the config they take, so a CLI with many configs wires them with `Commands`.
 
@@ -228,8 +228,9 @@ Loading during Parse:
 
 Commands:
 
-- `Commands(ctx, opts) kong.Option` — wires the config of every type of the CLI that implements `Configured`, loads the selected command's as `Load` or `LoadReloader` would, and claims every other declared config's variables in its load (see [Commands with their own config](examples/commands/README.md)).
-- `Configured` — `ConfigBinding() Binding`, the method a command, branching argument or CLI struct declares its config with, on a pointer receiver.
+- `Commands(ctx, opts) kong.Option` — wires the config of every type of the CLI that declares one, by a `Bound` or by implementing `Configured`, loads the selected command's as `Load` or `LoadReloader` would, and claims every other declared config's variables in its load (see [Commands with their own config](examples/commands/README.md)).
+- `Bound[T]` — embedded in a command, branching argument or CLI struct, declares its config, `Config`, read under the prefixes of its `envprefixes` tag.
+- `Configured` — `ConfigBinding() Binding`, the method a type declares its config with instead when it reloads or takes options, on a pointer receiver.
 - `Binding` — a command's declared config, made by `Bind` or `BindReloader`.
 - `Bind(cfg *T, envPrefixes, opts...) Binding`, `BindReloader(cfg *T, envPrefixes, reloadOpts, opts...) Binding` — a command's config, loaded as by `Load` or `LoadReloader`.
 - `BindOption` — `WithConfigOptions` and `WithInstance`, the options of `Bind` and `BindReloader`.
@@ -258,8 +259,10 @@ A `Run` method or `kctx.Call` function takes the bound value as a parameter: `Ru
 | A file edit does not take effect after a reload | The reload's warning `config input changed beneath a higher-precedence source; the change does not take effect`, or `reload.Result.Shadowed`: `by` names the flag or variable that kept the key. | Both outrank the file; a typed flag pins the key for the life of the process. Remove it from the command line or the environment. |
 | `kongprovider: Kong's parsed value of --x cannot be replaced` | The Kong version in the build. | This module is tested with the Kong version its `go.mod` requires; a Kong release that stores parsed values differently is not supported until this module supports it. |
 | `no flag of the CLI … writes a field of the supplied config` | `cfg` points into the struct passed to `kong.New`, not a copy. | Pass `&cli.Serve.AppConfig`, the address inside the parsed CLI. |
-| `no flag of command … writes a field of the config its ConfigBinding binds` | The command's `ConfigBinding` receiver, and what it binds. | Declare it on a pointer receiver and bind a field of that receiver: `Bind(&c.Config, …)`. |
-| `no type of the CLI … implements Configured` | `Commands` was passed, but no command declares `ConfigBinding`. | Add the method to each command that loads a config, or drop `Commands`. |
+| `no flag of command … writes a field of the config it declares` | The command's `ConfigBinding` receiver, and what it binds. | Declare it on a pointer receiver and bind a field of that receiver: `Bind(&c.Config, …)`. |
+| `no type of the CLI … declares a config` | `Commands` was passed, but no command embeds a `Bound` or has a `ConfigBinding` method. | Add one to each command that loads a config, or drop `Commands`. |
+| `command … embeds the field … with no envprefixes tag` | The tag on the command's `Bound`. | List the prefixes, `envprefixes:"APP_WORKER,APP"`, or give it an empty tag to read no variable. |
+| `command … declares its config twice`, `declares two configs` | The command's `Bound` fields and `ConfigBinding` method, those of the structs it embeds included. | Keep one: a command binds one config. |
 | `instance "…" is not declared; the instances are …` | The instance the command line names, and the list `WithInstance`'s `instances` returns. | Correct the name, or add the instance to the declared list. |
 | Building this module fails with `undefined: config.ReloadOption` or another `config` name, or with `not enough arguments in call to reload.New` or another mismatch there | The versions of `config` and `config/kongprovider` in your `go.mod`. | `config` v0.18.0 takes `config/kongprovider` v0.9.0 or v0.10.0, and `config` v0.19.0 or later takes v0.10.0 or later. Upgrade both together. |
 | A sibling's variable is reported as unknown | Is the sibling wired by `Commands`, and do its prefixes match what the deployment sets? | A config wired by `Load` instead is not claimed; move it to `Commands`, or claim it with `config.WithVariablesOf` in the options. |
@@ -289,6 +292,7 @@ In this directory, `go test -race ./...` runs the tests. The README's four progr
 | File | Responsibility |
 |---|---|
 | `load.go` | `Load`, `LoadReloader` and the binding both they and `Commands` wire: the Parse hook, command selection, the load's options, the write into the CLI's struct |
+| `bound.go` | `Bound`, and which config a command declares: the walk of what Kong embeds in it |
 | `commands.go` | `Commands`, `Configured`, `Bind`, `BindReloader` and their options: the walk of Kong's model, the configs a parse selects, instances, the claims on other configs' variables, `CommandConfigs` |
 | `kongprovider.go` | The typed-flag provider (`New`, `WithOverrides`, `WithOverridesFromStruct`), `HelpFromConfig`, flag → field matching and list-flag elements. Flag values and the startup config are copied with the config module's own deep copy, so both modules follow one copy contract |
 | `usage.go` | `UsageFlags`: the Flag column of `inspect.PrintUsage` |
