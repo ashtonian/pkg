@@ -1,0 +1,190 @@
+# httpx/codec/cbor
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/cbor.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/cbor)
+
+A CBOR codec for [httpx](../../README.md)'s typed helpers, over
+[`github.com/fxamacker/cbor/v2`](https://github.com/fxamacker/cbor). Use it
+between Go programs that share `json`-tagged types and want smaller bodies
+than JSON.
+
+- **The fields of `encoding/json`.** Names, omission, `json:"-"`, embedding
+  and marshal methods come from the same `json` tags and methods, so a type
+  that hides or redacts a value in JSON hides it in CBOR.
+- **Binary values.** UUIDs, times, bytes and integers have their CBOR forms.
+  A page of 100 rows with two UUIDs and two times each is 39% smaller than its
+  JSON, and 14% smaller after gzip.
+- **Bounded decoding.** Nesting, lengths and repeated keys are checked before
+  a document is acted on.
+
+Requires Go 1.26 or later. The module is pre-1.0; minor releases may change
+its API.
+
+## Install
+
+```bash
+go get github.com/ashtonian/pkg/httpx/codec/cbor
+```
+
+## Quick start
+
+Build one codec and share it. Encode the request with it, then decode the
+reply with the codec the call selects. This is [`Example`](example_test.go)
+without its local server.
+
+```go
+// import "github.com/ashtonian/pkg/httpx/codec/cbor"
+codec, err := cbor.New()
+if err != nil {
+	return err
+}
+req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+if err != nil {
+	return err
+}
+err = httpx.EncodeRequest(req, codec, order)
+if err != nil {
+	return err
+}
+confirmed, _, err := httpx.Do[Order](client, req, httpx.WithResponseCodecs(codec))
+if err != nil {
+	return err
+}
+```
+
+## Which codec to use
+
+- **CBOR**, when both ends are yours and share Go types. It is the smallest of
+  the codecs that follow `json` tags.
+- **[MessagePack](../msgpack/README.md)**, when the peer already speaks it.
+- **JSON**, for browsers, public APIs and anything read by hand.
+
+## Usage
+
+### Value forms
+
+| Go value | Written as | Also read from |
+|---|---|---|
+| UUID | Tag 37 over 16 bytes | Its text |
+| `time.Time` | Tag 1, seconds as a float | RFC 3339 text |
+| `[]byte` | Byte string | Base64 text |
+| Integer, `*big.Int` | Integer, or a bignum beyond 64 bits | A float with no fraction |
+| `float64`, `float32` | Float of the same size | Integer |
+| Type with `MarshalJSON` | Its JSON output, converted | The same |
+| Type with only `MarshalText` | Text | The same |
+
+A UUID is any 16-byte array type whose `MarshalText` writes a UUID's text. That
+covers `github.com/google/uuid` and Go 1.27's `uuid`.
+
+Times under tag 1 are exact to the microsecond from 1698 to 2241.
+`WithTextForms` writes times and UUIDs as text instead, which keeps nanoseconds
+and suits a reader that does not know the tags. A document that mixes the two
+forms is read to the microsecond.
+
+### Forms that depend on the rest of the value
+
+The library's settings cover every type in a value at once, so the codec picks
+the ones that suit all of them, including what its interfaces hold. When no
+setting gives every type its native form, some use their JSON form. `Decode`
+reads each form, so this changes only the size and the speed.
+
+**UUIDs become text** beside:
+
+- a second UUID type
+- a type with only `MarshalText`, when the UUID type has no `MarshalBinary`
+  (Go 1.27's has none) or some other type has one (`netip.Addr` does)
+- another byte array, when the UUID type has no `MarshalBinary`
+
+**Every UUID, time and byte slice takes its JSON form** when the value holds:
+
+- a type with both `MarshalJSON` and `MarshalText`, beside a type with only
+  `MarshalText` or a UUID that becomes text
+- a type whose marshal method has a pointer receiver, held by value
+- a map whose keys are not plain strings, or a `json.Number`
+- a field with a `cbor` tag, which is ignored as `encoding/json` ignores it, or
+  with a `json` option other than `omitempty` and `omitzero`
+
+Encoding such a value takes about twice as long as its JSON.
+
+### Untyped targets
+
+An `any` receives what `encoding/json` would put there: a number is a
+`float64`, a UUID is its text, a time is RFC 3339 text and bytes are base64
+text. A program that turns a body into a generic document handles CBOR and JSON
+alike. A pointer already in an `any` is decoded into, as in JSON.
+
+### Differences from encoding/json
+
+- A zero `time.Time` is written as null, and null leaves a time as it was.
+- A `float32` carries its exact value, so `float32(1.1)` is
+  `1.100000023841858` in an untyped target.
+- A `time.Time` can also be read from a number without a tag, in seconds since
+  1970, and can lie beyond the year 9999.
+- A type with a `MarshalCBOR` method is written by it.
+
+### What is refused
+
+- **Encoding:** NaN and infinity, a value that contains itself, and whatever
+  `encoding/json` refuses.
+- **Decoding:** NaN and infinity, repeated keys, keys that are not text, text
+  that is not UTF-8, data after the document, a UUID that does not have 16
+  bytes, and a document beyond the [limits](#configuration). A type with
+  `UnmarshalText` accepts only text, so a number cannot get past its checks.
+
+A decoding error can leave the target partly filled, as in `encoding/json`.
+
+## Configuration
+
+`New` takes the options and returns an error when a limit is out of range.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `WithMaxDepth(levels)` | `int` | 32 | Nesting of arrays, maps and tags in a decoded document, 4 to 65535 |
+| `WithMaxItems(items)` | `int` | 131072 | Elements of one array and pairs of one map in a decoded document, 16 to 2147483647 |
+| `WithDisallowUnknownFields()` | flag | off | `Decode` refuses a member that matches no field |
+| `WithTextForms()` | flag | off | Times and UUIDs are written as text |
+
+`httpx.WithMaxResponseBytes` bounds the body a typed helper reads.
+
+## Operations
+
+A codec holds no connections or goroutines, and is safe for concurrent use. It
+keeps what it learns about each Go type for the life of the codec, so build one
+and share it. Failures return to the caller. For a document that is refused for
+its size, raise the limit it names. For a body that is larger than expected,
+check the [forms its types take](#forms-that-depend-on-the-rest-of-the-value).
+
+## Security
+
+Treat a body as untrusted: the limits bound depth and lengths, not bytes, so
+bound the body too. The codec logs nothing. Its errors can name fields and
+types, and an error from a type's own method can carry its input.
+
+## Dependencies
+
+- `github.com/fxamacker/cbor/v2` v2.10.0: the CBOR encoder and decoder. It
+  brings `github.com/x448/float16`.
+- `github.com/google/uuid` and `github.com/stretchr/testify`: tests only.
+
+## Build and test
+
+```bash
+make test-httpx-unit test-httpx-integration
+go test -tags=unit -run '^$' -bench . ./httpx/codec/cbor
+```
+
+`TestEncodeMatchesJSON` and `TestDecodeMatchesJSON` compare the codec with
+`encoding/json` case by case.
+
+## Code map
+
+- `cbor.go`: the codec and its options.
+- `shape.go`: what a Go type needs from the library.
+- `form.go`: the library configurations, and which one a value gets.
+- `walk.go`: what interfaces hold, before encoding and after decoding.
+- `guard.go`: items a type's `UnmarshalText` would not see.
+- `transcode.go`: conversion between JSON text and CBOR.
+- `cursor.go`: reading CBOR item by item.
+
+## License
+
+[MIT](LICENSE)

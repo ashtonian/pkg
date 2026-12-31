@@ -6,6 +6,7 @@ module depends on none of them. JSON and XML are built into the core.
 
 | Module | Media type | Upstream library |
 |---|---|---|
+| [`github.com/ashtonian/pkg/httpx/codec/cbor`](cbor/README.md) | `application/cbor` | `github.com/fxamacker/cbor/v2` |
 | [`github.com/ashtonian/pkg/httpx/codec/msgpack`](msgpack/README.md) | `application/msgpack` | `github.com/vmihailenco/msgpack/v5` |
 | [`github.com/ashtonian/pkg/httpx/codec/proto`](proto/README.md) | `application/protobuf` | `google.golang.org/protobuf` |
 

@@ -29,6 +29,7 @@
   "config/examples/cookbook": {"go_blocks": true},
   "httpx": {"go_blocks": true},
   "httpx/oauth2": {"go_blocks": true},
+  "httpx/codec/cbor": {"go_blocks": true},
   "httpx/codec/msgpack": {"go_blocks": true},
   "httpx/codec/proto": {"go_blocks": true},
   "httpx/compress/brotli": {"go_blocks": true},

@@ -95,6 +95,7 @@ class ReleaseChecks(unittest.TestCase):
     def test_release_checks_follow_the_changed_modules(self):
         cases = {
             ("httpx/codec/proto/codec.go",): ["httpx-release-check", "docs-check"],
+            ("httpx/codec/cbor/cbor.go",): ["httpx-release-check", "docs-check"],
             ("tools/check-httpx-release.sh",): ["httpx-release-check"],
             ("state/store.go", "onepassword/client.go"): ["native-release-check", "docs-check"],
             ("config/watch.go",): ["config-release-check", "cookbook-check", "docs-check"],

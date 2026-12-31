@@ -28,6 +28,7 @@
       "initial-version": "0.1.0",
       "exclude-paths": [
         "httpx/oauth2",
+        "httpx/codec/cbor",
         "httpx/codec/msgpack",
         "httpx/codec/proto",
         "httpx/compress/brotli",
@@ -39,6 +40,10 @@
     },
     "httpx/oauth2": {
       "component": "httpx/oauth2",
+      "initial-version": "0.1.0"
+    },
+    "httpx/codec/cbor": {
+      "component": "httpx/codec/cbor",
       "initial-version": "0.1.0"
     },
     "httpx/codec/msgpack": {

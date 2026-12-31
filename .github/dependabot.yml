@@ -11,6 +11,7 @@ updates:
       - /config/kongprovider
       - /gowalker
       - /httpx
+      - /httpx/codec/cbor
       - /httpx/codec/msgpack
       - /httpx/codec/proto
       - /httpx/compress/brotli

@@ -13,6 +13,7 @@ A module's import path is `github.com/ashtonian/pkg/` followed by its directory.
 | [`config/kongprovider`](config/kongprovider/README.md) | CLI flags as config overrides, with help derived from the config struct. | [Complete programs](config/kongprovider/README.md#complete-programs) |
 | [`httpx`](httpx/README.md) | HTTP standards and resilience for `net/http`: retries, circuit breaking, caching, compression, and rate and concurrency limits as `http.RoundTripper` layers. | [Guides](httpx/README.md#guides), [Gin example](httpx/examples/gin/README.md), [tracing example](httpx/examples/tracing/README.md) |
 | [`httpx/oauth2`](httpx/oauth2/README.md) | `golang.org/x/oauth2` grants as httpx bearer authentication, refreshing after a 401 and keeping rotated credentials. | |
+| [`httpx/codec/cbor`](httpx/codec/cbor/README.md) | A CBOR codec for httpx: the fields `encoding/json` writes, with binary UUIDs, times and bytes. | |
 | [`httpx/codec/msgpack`](httpx/codec/msgpack/README.md) | MessagePack codecs for httpx: the API's JSON data model, or native MessagePack. | |
 | [`httpx/codec/proto`](httpx/codec/proto/README.md) | A Protocol Buffers codec for httpx, for `application/protobuf`. | |
 | [`httpx/compress/brotli`](httpx/compress/brotli/README.md) | Brotli for httpx's compression layer. | |
