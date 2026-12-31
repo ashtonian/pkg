@@ -222,7 +222,9 @@ func TestADeadlineThatPassesDuringCleanupIsNotTheCause(t *testing.T) {
 func TestWorkEndingAfterTheCommandFinishedDidNotInterruptIt(t *testing.T) {
 	supervisor, err := New()
 	require.NoError(t, err)
-	command := exec.CommandContext(t.Context(), "true")
+	// t.Context() ends before the cleanup below runs, and Wait could report that.
+	uncanceled := context.WithoutCancel(t.Context())
+	command := exec.CommandContext(uncanceled, "true")
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	require.NoError(t, command.Start())
 	t.Cleanup(func() { require.NoError(t, command.Wait()) })
