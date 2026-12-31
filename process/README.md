@@ -141,8 +141,8 @@ if isExit {
 | The error matches | When |
 |---|---|
 | `*exec.ExitError` | The command exited nonzero or by a signal |
-| `context.Canceled` | The caller's context was cancelled |
-| `context.DeadlineExceeded` | The caller's deadline or the supervisor's timeout passed |
+| `context.Canceled` | The caller's context was cancelled before the command had exited and its output closed |
+| `context.DeadlineExceeded` | The caller's deadline or the supervisor's timeout passed before the command had exited and its output closed |
 | `ErrOutputLimit` | A stream exceeded the cap |
 | The writer's own error | A write to `Output` failed |
 | `exec.ErrWaitDelay` | The command exited, but a process it started still held its output after the grace period; never when `Output` is an `*os.File` |

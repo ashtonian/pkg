@@ -384,7 +384,7 @@ func testStopCancelsAutomaticReload(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithPollInterval(20*time.Millisecond), WithOnError(func(string, error) { failures.Add(1) }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithPollInterval(20*time.Millisecond), WithOnError(func(context.Context, string, error) { failures.Add(1) }))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -432,7 +432,7 @@ func testAbandonedByContextIsNotAFailure(t *testing.T) {
 			return nil
 		}),
 	)
-	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(string, error) { failures.Add(1) }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(context.Context, string, error) { failures.Add(1) }))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

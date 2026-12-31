@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -37,6 +38,17 @@ func NewSlogHook(logger *slog.Logger) Hook {
 	}
 	hook := &slogHook{logger: logger}
 	return hook
+}
+
+func (h *slogHook) recordsRequest(ctx context.Context) bool {
+	enabled := h.logger.Enabled(ctx, slog.LevelDebug)
+	return enabled
+}
+
+func (h *slogHook) recordsResponse(ctx context.Context, resp *http.Response, err error) bool {
+	level := slogResponseLevel(resp, err)
+	enabled := h.logger.Enabled(ctx, level)
+	return enabled
 }
 
 // LogRequest implements Hook.

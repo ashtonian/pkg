@@ -135,6 +135,31 @@ func TestACommandDoesNotInheritTheLock(t *testing.T) {
 	require.NoError(t, next.Close())
 }
 
+// A waiter tries again and again for a lock it does not hold, so an attempt
+// changes the file only when its mode is wrong.
+func TestALockAttemptSetsTheModeOnlyWhenItDiffers(t *testing.T) {
+	root := openRoot(t)
+	holder, err := LockFile(t.Context(), root, "run.lock")
+	require.NoError(t, err)
+	created, err := root.Stat("run.lock")
+	require.NoError(t, err)
+	time.Sleep(20 * time.Millisecond) // more than the change time's resolution
+	_, err = LockFile(t.Context(), root, "run.lock")
+	require.ErrorIs(t, err, ErrLocked)
+	attempted, err := root.Stat("run.lock")
+	require.NoError(t, err)
+	require.Equal(t, changeTime(t, created), changeTime(t, attempted))
+	require.NoError(t, holder.Close())
+
+	require.NoError(t, root.Chmod("run.lock", 0o644))
+	lock, err := LockFile(t.Context(), root, "run.lock")
+	require.NoError(t, err)
+	require.NoError(t, lock.Close())
+	locked, err := root.Stat("run.lock")
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), locked.Mode())
+}
+
 func TestLockFileWaitTakesALockSoonAfterItsRelease(t *testing.T) {
 	root := openRoot(t)
 	for _, held := range []time.Duration{0, time.Millisecond, 100 * time.Millisecond, time.Minute} {

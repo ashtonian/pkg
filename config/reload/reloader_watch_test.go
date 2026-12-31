@@ -83,7 +83,7 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 	clk := clocktest.New()
 	failed := make(chan error, 16)
 	loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(50*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(50*time.Millisecond), withClock(clk), WithOnError(func(_ context.Context, _ string, err error) { failed <- err }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestReloader_LostDirectoryLinkIsReported(t *testing.T) {
 	clk := clocktest.New()
 	failed := make(chan error, 16)
 	loader := config.NewLoader[configtest.PortConfig](config.WithRequiredFile(filepath.Join(link, "config.yaml")), config.WithSkipValidation())
-	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(5*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithFileWatch(5*time.Millisecond), withClock(clk), WithOnError(func(_ context.Context, _ string, err error) { failed <- err }))
 	require.NoError(t, err)
 	armReloader(t, r)
 	runReloader(t, r)

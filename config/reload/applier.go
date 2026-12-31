@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
@@ -1167,7 +1166,7 @@ func (r *Reloader[T]) applyAll(ctx context.Context, trigger string, gen uint64, 
 		if err == nil {
 			restart, err = restartKeys(res.RestartKeys, events)
 		}
-		now := time.Now().UTC()
+		now := r.clock.Now().UTC()
 		if err != nil {
 			for _, e := range events {
 				st.unsure[e.change.Key] = e.KeyRef
@@ -1284,7 +1283,7 @@ func (r *Reloader[T]) applyInitial(ctx context.Context, cfg *T, p *applyPlan) ([
 			continue
 		}
 		st.acknowledge(p.events[i], nil)
-		st.status.LastApplied = time.Now().UTC()
+		st.status.LastApplied = r.clock.Now().UTC()
 		applied = append(applied, st.hook.name)
 	}
 	err := initialApplyError(applied, failures, cfgerr.Ended(ctx))

@@ -38,7 +38,7 @@ func (l *merger) judgeEntries(ctx context.Context, o *options, layers []*layer) 
 			verdicts[i].kept = y.entries
 		}
 	}
-	j := newJudge(ctx, layers)
+	j := newJudge(layers)
 	if len(j.candidates) == 0 {
 		return verdicts, nil
 	}
@@ -49,7 +49,7 @@ func (l *merger) judgeEntries(ctx context.Context, o *options, layers []*layer) 
 	}
 	j.base, j.unkeyed = beneath.merged, beneath.unkeyed
 
-	keep, withheld, err := j.run()
+	keep, withheld, err := j.run(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -68,8 +68,8 @@ func (l *merger) judgeEntries(ctx context.Context, o *options, layers []*layer) 
 // newJudge is the judge of layers' candidates: every entry of a layer
 // WithInvalidEntries judges. from is the first such layer, or len(layers).
 // base, unkeyed and checker are the caller's to set.
-func newJudge(ctx context.Context, layers []*layer) *judge {
-	j := &judge{ctx: ctx, layers: layers, from: len(layers), first: make([]int, len(layers)), entryAt: make([]map[string]int, len(layers))}
+func newJudge(layers []*layer) *judge {
+	j := &judge{layers: layers, from: len(layers), first: make([]int, len(layers)), entryAt: make([]map[string]int, len(layers))}
 	for i, y := range layers {
 		j.first[i] = len(j.candidates)
 		if y.byEntry {
@@ -116,7 +116,6 @@ func fatal(ctx context.Context, failed error) error {
 // them is a sorted slice of those numbers. A set is judged over the final
 // merge: every layer, a judged source's entries narrowed to the set's.
 type judge struct {
-	ctx        context.Context
 	checker    *keyChecker
 	layers     []*layer
 	candidates []entryRef
@@ -186,7 +185,7 @@ type failure struct {
 // final configuration's to fail. A round that withholds nothing ends it.
 // Each candidate is tested at most once, so for k candidates ever blamed
 // there are at most k tests and k+1 rounds: 2k+1 judgements.
-func (j *judge) run() (keep []int, withheld map[int]error, err error) {
+func (j *judge) run(ctx context.Context) (keep []int, withheld map[int]error, err error) {
 	keep = make([]int, len(j.candidates))
 	for c := range keep {
 		keep[c] = c
@@ -194,7 +193,7 @@ func (j *judge) run() (keep []int, withheld map[int]error, err error) {
 	withheld = map[int]error{}
 	tested := make([]bool, len(j.candidates))
 	for {
-		v, err := j.try(keep)
+		v, err := j.try(ctx, keep)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -210,7 +209,7 @@ func (j *judge) run() (keep []int, withheld map[int]error, err error) {
 			}
 			tested[c] = true
 			set := union(unblamed, []int{c})
-			beside, err := j.try(set)
+			beside, err := j.try(ctx, set)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -242,8 +241,8 @@ func joinFailures(errs []error) error {
 // field rules over it: not the Validate method, the secret populator or the
 // post-load hooks, which run once, in the load. err is why judging fails
 // the load (see fatal).
-func (j *judge) try(set []int) (verdict, error) {
-	err := abandoned(j.ctx)
+func (j *judge) try(ctx context.Context, set []int) (verdict, error) {
+	err := abandoned(ctx)
 	if err != nil {
 		return verdict{}, err
 	}
@@ -271,9 +270,9 @@ func (j *judge) try(set []int) (verdict, error) {
 	}
 	cfg, _, err := j.checker.decodeTree(s.merged, s.unkeyed)
 	if err == nil {
-		err = j.checker.options.fieldRules(j.ctx, cfg.Interface())
+		err = j.checker.options.fieldRules(ctx, cfg.Interface())
 	}
-	fatalErr := fatal(j.ctx, err)
+	fatalErr := fatal(ctx, err)
 	if fatalErr != nil {
 		return verdict{}, fatalErr
 	}

@@ -25,7 +25,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `reload.ErrInProgress` | A manual reload found another running. Not a failure. |
 | `reload.ErrStopped` | A reload was requested after `Stop`. |
 | `reload.ErrRunning` | `Run` was called while another `Run` of the same reloader runs. |
-| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; a negative `reload.WithReloadTimeout`; `reload.WithRetry` with a wait below zero, one wait of zero, or a longest below the first; `reload.New` without a `Loader`; `reload.NewFrom` without a `Loaded`, or with one no `Loader` returned; `reload.New`, `reload.NewFrom` or `reload.NewFunc` with a nil logger. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned, and a load given `WithMaxFileBytes` below one. |
+| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; a negative `reload.WithReloadTimeout` or `reload.WithPollInterval`; `reload.WithRetry` with a wait below zero, one wait of zero, or a longest below the first; `reload.New` without a `Loader`; `reload.NewFrom` without a `Loaded`, or with one no `Loader` returned; `reload.New`, `reload.NewFrom` or `reload.NewFunc` with a nil logger. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned, and a load given `WithMaxFileBytes` below one. |
 | `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. `*main.AppConfig is a pointer; use the struct type main.AppConfig`: pass the struct as the type parameter. `field Port of main.AppConfig is tagged koanf:"port", which config does not read; rename the tag to config:"port"`: a struct may carry both tags. `field port of main.AppConfig is tagged config, but decoding cannot set an unexported field; export it or drop the tag`: a tag there would be ignored ([struct tags](schema.md)). A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
 
 `Diagnose(err)` turns an error into a `Problem{Kind, Message}`, a bounded category for a metric label or a status endpoint. `Kind` is one of these:
@@ -253,7 +253,7 @@ Reload options (`reload.Option`):
 |---|---|---|
 | `reload.WithFileWatch(debounce)` | off; `0` means 500ms | Reload when a config file changes. |
 | `reload.WithWatchedFiles(paths...)` | none | More files to watch; for `reload.NewFunc`, the only ones. A directory stands for the files directly in it. A reloader `reload.NewFrom` built reloads once for them as its watch starts. |
-| `reload.WithPollInterval(d)` | off | Reload every `d`. |
+| `reload.WithPollInterval(d)` | off | Reload every `d`; zero is off. |
 | `reload.WithSignal(sigs...)` | off | Reload on a signal, such as `SIGHUP`. |
 | `reload.WithReloadTimeout(d)` | 30s; `0` for none | End an automatic reload that has run for `d`, as a failure. |
 | `reload.WithRetry(initial, longest)` | 1s doubling to 1m; `(0, 0)` for none | Try again an automatic reload that failed in a source, in the secret populator or at its deadline. |
@@ -261,7 +261,7 @@ Reload options (`reload.Option`):
 | `reload.WithTags()` | off | Route by inherited reload classes; restart changes wait even beneath a broad applier. Untagged schemas retain prefix routing. |
 | `reload.WithTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
 | `reload.WithOnSuccess(fn)` | none | Called with a `reload.Event` after each successful reload: the trigger, the config replaced, the one published and the result. |
-| `reload.WithOnError(fn)` | none | Called after each failed reload. |
+| `reload.WithOnError(fn)` | none | Called after each failed reload, with the reload's context. |
 
 The reload timeout ends only what honours a context: code that ignores its context still holds the reload, and a provider whose `Read` takes none is left behind. See [timeouts and retries](reloading.md#timeouts-and-retries).
 

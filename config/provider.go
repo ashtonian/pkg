@@ -52,30 +52,26 @@ type ContextProvider interface {
 	ReadBytesContext(ctx context.Context) ([]byte, error)
 }
 
-// boundProvider reads a ContextProvider with one load's context.
-type boundProvider struct {
-	ContextProvider
-	ctx context.Context
-}
-
-func (b boundProvider) Read() (map[string]any, error) {
-	bContext, err := b.ReadContext(b.ctx)
-	return bContext, err
-}
-
-func (b boundProvider) ReadBytes() ([]byte, error) {
-	bytesContext, err := b.ReadBytesContext(b.ctx)
-	return bytesContext, err
-}
-
-// bind gives a ContextProvider the load's context.
-func bind(ctx context.Context, p Provider) Provider {
-	cp, ok := p.(ContextProvider)
-	if ok {
-		provider := boundProvider{ContextProvider: cp, ctx: ctx}
-		return provider
+// readTree reads p's tree, with the load's context when p's reads take one.
+func readTree(ctx context.Context, p Provider) (map[string]any, error) {
+	cp, takesContext := p.(ContextProvider)
+	if takesContext {
+		tree, err := cp.ReadContext(ctx)
+		return tree, err
 	}
-	return p
+	tree, err := p.Read()
+	return tree, err
+}
+
+// readBytes is readTree for the bytes a parser reads.
+func readBytes(ctx context.Context, p Provider) ([]byte, error) {
+	cp, takesContext := p.(ContextProvider)
+	if takesContext {
+		data, err := cp.ReadBytesContext(ctx)
+		return data, err
+	}
+	data, err := p.ReadBytes()
+	return data, err
 }
 
 // plainReads keeps a provider whose reads take no context to one read at a
@@ -98,9 +94,8 @@ type readResult[V any] struct {
 	err   error
 }
 
-// callRead calls read, the Read or ReadBytes of the provider called name,
-// which bind has given the load's context when it takes one. A read that
-// fails or panics is ErrSource with its error.
+// callRead calls read, readTree or readBytes, on p's provider, the one called
+// name. A read that fails or panics is ErrSource with its error.
 //
 // A read that takes no context runs on a goroutine, and the load stops
 // waiting for it when ctx ends: nothing else can end the call. The read goes
@@ -108,10 +103,10 @@ type readResult[V any] struct {
 // dropped. Until it returns, a load fails here at once as a timeout and does
 // not call the provider, so a provider is in one read at a time and leaves
 // at most one goroutine behind.
-func callRead[V any](ctx context.Context, logger *slog.Logger, name string, p providerSource, read func() (V, error)) (V, error) {
+func callRead[V any](ctx context.Context, logger *slog.Logger, name string, p providerSource, read func(context.Context, Provider) (V, error)) (V, error) {
 	_, takesContext := p.provider.(ContextProvider)
 	if takesContext {
-		value, err := recoverRead(ctx, logger, name, read)
+		value, err := recoverRead(ctx, logger, name, p.provider, read)
 		return value, err
 	}
 	var none V
@@ -130,7 +125,7 @@ func callRead[V any](ctx context.Context, logger *slog.Logger, name string, p pr
 			<-p.reads.out
 			done <- result
 		}()
-		value, err := recoverRead(ctx, logger, name, read)
+		value, err := recoverRead(ctx, logger, name, p.provider, read)
 		result = readResult[V]{value: value, err: err}
 	}()
 	select {
@@ -142,13 +137,13 @@ func callRead[V any](ctx context.Context, logger *slog.Logger, name string, p pr
 	}
 }
 
-// recoverRead calls read and returns what it read, or its error or panic as
-// ErrSource.
-func recoverRead[V any](ctx context.Context, logger *slog.Logger, name string, read func() (V, error)) (V, error) {
+// recoverRead calls read on p and returns what it read, or its error or panic
+// as ErrSource.
+func recoverRead[V any](ctx context.Context, logger *slog.Logger, name string, p Provider, read func(context.Context, Provider) (V, error)) (V, error) {
 	var value V
 	err := cfgerr.Recover(ctx, logger, name, func() error {
 		var readErr error
-		value, readErr = read()
+		value, readErr = read(ctx, p)
 		return readErr
 	})
 	if err != nil {

@@ -310,11 +310,14 @@ func encodeBody(method string, body any) (Body, error) {
 		content := NewBody(readerType, v)
 		return content, nil
 	default:
-		data, err := JSON.Encode(v)
+		// The codec's own value, as builtinCodec returns it: assigning to JSON
+		// changes no call.
+		codec := jsonCodec{}
+		data, err := codec.Encode(v)
 		if err != nil {
 			return Body{}, err
 		}
-		contentType := JSON.ContentType()
+		contentType := codec.ContentType()
 		content := Body{contentType: contentType, encoded: data}
 		return content, nil
 	}

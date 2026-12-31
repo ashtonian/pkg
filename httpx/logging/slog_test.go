@@ -192,6 +192,57 @@ func TestSlogLoggingHookWritesNothingBelowTheLoggersLevel(t *testing.T) {
 	}
 }
 
+// The redactor sees every URL a snapshot holds, so its calls show whether the
+// transport built one.
+func TestARecordNobodyWritesBuildsNoSnapshot(t *testing.T) {
+	at := func(level slog.Level) Hook {
+		var out bytes.Buffer
+		handler := slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: level})
+		hook := NewSlogHook(slog.New(handler))
+		return hook
+	}
+	tests := []struct {
+		name  string
+		hook  Hook
+		base  httpxtest.RoundTripFunc
+		built bool
+	}{
+		{name: "a success at Warn", hook: at(slog.LevelWarn), base: slogResponder(http.StatusOK)},
+		{name: "a server error at Warn", hook: at(slog.LevelWarn), base: slogResponder(http.StatusBadGateway), built: true},
+		{name: "a failure at Warn", hook: at(slog.LevelWarn), base: slogFailer, built: true},
+		{name: "a failure above Warn", hook: at(slog.LevelError), base: slogFailer},
+		{name: "a success at Info", hook: at(slog.LevelInfo), base: slogResponder(http.StatusOK), built: true},
+		{name: "no hook", base: slogResponder(http.StatusOK)},
+		{name: "a hook of the caller's", hook: &StructuredHook{}, base: slogResponder(http.StatusOK), built: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			built := false
+			transport, err := New(tt.base, tt.hook, WithURLRedactor(func(u url.URL) (url.URL, error) {
+				built = true
+				return u, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/items", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := transport.RoundTrip(req)
+			if err == nil {
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Error(closeErr)
+				}
+			}
+			if built != tt.built {
+				t.Errorf("built a snapshot: %t, want %t", built, tt.built)
+			}
+		})
+	}
+}
+
 func TestSlogLoggingHookWithoutLogger(t *testing.T) {
 	lt := httpxtest.Must(New(slogResponder(http.StatusOK), NewSlogHook(nil)))
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/", nil)

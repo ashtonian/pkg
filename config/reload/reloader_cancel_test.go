@@ -334,6 +334,8 @@ type reloadFailure struct {
 	trigger string
 	err     error
 	at      time.Time
+	// ctxErr is the error of the context the callback was given.
+	ctxErr error
 }
 
 // reloadFailures records every failure a reloader reports.
@@ -343,10 +345,10 @@ type reloadFailures struct {
 }
 
 func (f *reloadFailures) option() Option {
-	option := WithOnError(func(trigger string, err error) {
+	option := WithOnError(func(ctx context.Context, trigger string, err error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.seen = append(f.seen, reloadFailure{trigger: trigger, err: err, at: time.Now()})
+		f.seen = append(f.seen, reloadFailure{trigger: trigger, err: err, at: time.Now(), ctxErr: ctx.Err()})
 	})
 	return option
 }
@@ -395,6 +397,7 @@ func testAutomaticReloadEndsAtItsDeadline(t *testing.T) {
 	require.Len(t, seen, 1)
 	assert.Equal(t, TriggerSourceChanged, seen[0].trigger)
 	assert.Equal(t, DefaultReloadTimeout, seen[0].at.Sub(began))
+	require.ErrorIs(t, seen[0].ctxErr, context.Canceled, "the callback gets the context the deadline ended")
 	require.ErrorIs(t, seen[0].err, ErrFailed)
 	require.ErrorIs(t, seen[0].err, ErrTimeout)
 	require.ErrorIs(t, seen[0].err, context.DeadlineExceeded)
@@ -462,11 +465,13 @@ func TestNew_RefusesTimesItCannotKeep(t *testing.T) {
 		ok     bool
 	}{
 		{name: "a negative reload timeout", option: WithReloadTimeout(-time.Second)},
+		{name: "a negative poll interval", option: WithPollInterval(-time.Second)},
 		{name: "a negative retry wait", option: WithRetry(-time.Second, time.Minute)},
 		{name: "a first retry wait of zero with a longest", option: WithRetry(0, time.Minute)},
 		{name: "a longest retry wait of zero", option: WithRetry(time.Second, 0)},
 		{name: "a longest retry wait below the first", option: WithRetry(time.Minute, time.Second)},
 		{name: "no reload timeout", option: WithReloadTimeout(0), ok: true},
+		{name: "no polling", option: WithPollInterval(0), ok: true},
 		{name: "no retries", option: WithRetry(0, 0), ok: true},
 		{name: "one retry wait", option: WithRetry(time.Second, time.Second), ok: true},
 	}
@@ -650,7 +655,7 @@ func TestReloader_DeadlineAndRetryKeepTheReloadersClock(t *testing.T) {
 	failed := make(chan error, 4)
 	onReload, reloads := reloadEvents[configtest.PortConfig]()
 	r, err := New(t.Context(), store.loader(t), configtest.DiscardLogger(), withClock(clk), onReload,
-		WithOnError(func(_ string, err error) { failed <- err }))
+		WithOnError(func(_ context.Context, _ string, err error) { failed <- err }))
 	require.NoError(t, err)
 	runReloader(t, r)
 

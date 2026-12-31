@@ -101,9 +101,14 @@ func LockFile(ctx context.Context, root *os.Root, name string) (lock *Lock, err 
 		err = fmt.Errorf("state lock %s changed while it was opened", name)
 		return nil, err
 	}
-	err = file.Chmod(0o600)
-	if err != nil {
-		return nil, err
+	// Only when it differs: a waiter tries again and again, and each chmod
+	// would rewrite the change time of a file another holder has locked.
+	mode := opened.Mode()
+	if mode != 0o600 {
+		err = file.Chmod(0o600)
+		if err != nil {
+			return nil, err
+		}
 	}
 	descriptor, err := lockDescriptor(file)
 	if err != nil {

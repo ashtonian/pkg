@@ -463,7 +463,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 			}
 			layers, _, err := l.readLayers(t.Context(), o)
 			require.NoError(t, err)
-			j := newJudge(t.Context(), layers)
+			j := newJudge(layers)
 			j.from, j.base = 0, input.SettledMap(l.merged)
 			all := make([]bool, len(j.candidates))
 			for c := range all {

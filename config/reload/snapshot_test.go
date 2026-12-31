@@ -9,11 +9,13 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -205,6 +207,38 @@ func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 	changed := poll()
 	assert.Contains(t, changed, "level=INFO")
 	assert.Contains(t, changed, "generation=3 changed_keys=[port]")
+}
+
+// Every time in a Snapshot is read from the reloader's clock, the appliers'
+// included.
+func TestSnapshot_TimesComeFromTheReloadersClock(t *testing.T) {
+	clk := clocktest.New()
+	source := newAppSource()
+	applied := &recorder{}
+	r, err := NewFunc(t.Context(), source.load, configtest.DiscardLogger(), withClock(clk), WithApplier(Applier[appCfg]{
+		Name: "log", Prefixes: []string{"log"}, ApplyInitial: true, Apply: applied.apply,
+	}))
+	require.NoError(t, err)
+	started := clk.Now()
+	require.Len(t, r.Snapshot().Appliers, 1)
+	assert.Equal(t, started, r.Snapshot().Appliers[0].LastApplied, "the initial apply")
+
+	clk.Advance(time.Hour)
+	source.edit(func(cfg *appCfg) { cfg.Log.Level = "debug" })
+	_, err = r.Reload(t.Context())
+	require.NoError(t, err)
+	reloaded := started.Add(time.Hour)
+	assert.Equal(t, reloaded, r.Snapshot().Stats.LastSuccess)
+	assert.Equal(t, reloaded, r.Snapshot().Appliers[0].LastApplied)
+
+	clk.Advance(time.Hour)
+	source.edit(func(cfg *appCfg) { cfg.Log.Level = "warn" })
+	applied.answer(func(ApplyEvent[appCfg]) (ApplyResult, error) { return ApplyResult{}, errUnavailable })
+	_, err = r.Reload(t.Context())
+	require.ErrorIs(t, err, ErrApply)
+	failed := reloaded.Add(time.Hour)
+	assert.Equal(t, failed, r.Snapshot().Appliers[0].LastFailure)
+	assert.Equal(t, reloaded, r.Snapshot().Appliers[0].LastApplied, "a failed call applied nothing")
 }
 
 // The reloader converts and copies these two structs itself, so a field

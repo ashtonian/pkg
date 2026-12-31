@@ -191,7 +191,7 @@ func ExampleReloader_Run() {
 		reloader, err := reload.New(ctx, loader, logger,
 			reload.WithFileWatch(0), // 0: the default 500ms debounce
 			reload.WithSignal(syscall.SIGHUP),
-			reload.WithOnError(func(trigger string, _ error) {
+			reload.WithOnError(func(_ context.Context, trigger string, _ error) {
 				reloadFailures.Inc(trigger)
 			}),
 		)
