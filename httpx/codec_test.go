@@ -72,6 +72,57 @@ func TestXMLCodec(t *testing.T) {
 	}
 }
 
+// brokenCodec fails every call.
+type brokenCodec struct{ jsonCodec }
+
+func (brokenCodec) Encode(any) ([]byte, error) {
+	err := errors.New("the reassigned codec encoded a body")
+	return nil, err
+}
+
+func (brokenCodec) Decode([]byte, any) error {
+	err := errors.New("the reassigned codec decoded a body")
+	return err
+}
+
+// The helpers encode and decode with the built-in codecs themselves, whatever
+// the exported variables hold.
+func TestAssigningToTheCodecVariablesChangesNoCall(t *testing.T) {
+	builtinJSON, builtinXML := JSON, XML
+	t.Cleanup(func() { JSON, XML = builtinJSON, builtinXML })
+	JSON, XML = brokenCodec{}, brokenCodec{}
+	user := testUser{ID: 1, Name: "John"}
+
+	for contentType, answer := range map[string]string{
+		ContentTypeJSON: `{"id":1,"name":"John"}`,
+		ContentTypeXML:  `<testUser><id>1</id><name>John</name></testUser>`,
+	} {
+		client := &http.Client{Transport: httpxtest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			sent, err := io.ReadAll(r.Body)
+			if err != nil {
+				return nil, err
+			}
+			if string(sent) != `{"id":1,"name":"John"}` {
+				t.Errorf("sent the body %s", sent)
+			}
+			sentType := r.Header.Get("Content-Type")
+			if sentType != "application/json" {
+				t.Errorf("sent the content type %q", sentType)
+			}
+			header := http.Header{"Content-Type": {contentType}}
+			response := &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(answer)), Request: r}
+			return response, nil
+		})}
+		got, _, err := Post[testUser](t.Context(), client, itemEndpoint, user)
+		if err != nil {
+			t.Fatalf("%s: %v", contentType, err)
+		}
+		if got != user {
+			t.Errorf("%s: decoded %+v, want %+v", contentType, got, user)
+		}
+	}
+}
+
 func TestEncodeRequest(t *testing.T) {
 	user := testUser{ID: 1, Name: "John"}
 
