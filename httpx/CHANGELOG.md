@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/ashtonian/pkg/compare/httpx/v0.16.0...httpx/v0.17.0) (2026-12-31)
+
+
+### Features
+
+* **httpx:** keep an egress policy behind a proxy, and let it refuse more ([#877](https://github.com/ashtonian/pkg/issues/877)) ([5564030](https://github.com/ashtonian/pkg/commit/5564030fef80c1fa3a5d72382d21e92c18b0e6ab)), refs [#876](https://github.com/ashtonian/pkg/issues/876)
+
 ## [0.16.0](https://github.com/ashtonian/pkg/compare/httpx/v0.15.0...httpx/v0.16.0) (2026-12-31)
 
 
