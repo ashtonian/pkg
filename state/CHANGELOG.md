@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/ashtonian/pkg/compare/state/v0.4.1...state/v0.5.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **state:** the functions that took a path or an os.Root are methods of Dir. Open one with OpenDir(filepath.Dir(file)) or NewDir(root), set its bound with WithMaxBytes, and drop the At suffix, the root and the bound: WriteJSONAt becomes Dir.WriteJSON, ReadFileAt becomes Dir.ReadBytes, SyncRoot becomes Dir.Sync, and LockFile and LockFileWait become Dir.Lock and Dir.LockWait. ReadFile keeps its path and bound. A JSON read by path that must follow a symlink decodes ReadFile's bytes itself.
+
+### Features
+
+* **state:** put the reads, writes and locks on a Dir ([#857](https://github.com/ashtonian/pkg/issues/857)) ([3a2019b](https://github.com/ashtonian/pkg/commit/3a2019b2d7b26b4bdc4449dc115be344a9e57750)), refs [#853](https://github.com/ashtonian/pkg/issues/853)
+
+
+### Bug Fixes
+
+* give WithOnError the reload's context, and correct deadlines, lock files and dropped logs ([#856](https://github.com/ashtonian/pkg/issues/856)) ([0650db5](https://github.com/ashtonian/pkg/commit/0650db539de59f83b1086073983f8993b7426483)), refs [#853](https://github.com/ashtonian/pkg/issues/853)
+
 ## [0.4.1](https://github.com/ashtonian/pkg/compare/state/v0.4.0...state/v0.4.1) (2026-12-27)
 
 

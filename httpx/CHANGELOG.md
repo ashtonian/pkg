@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.16.0](https://github.com/ashtonian/pkg/compare/httpx/v0.15.0...httpx/v0.16.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx:** retry.Hook, and metrics.Hook with it, has a new method OnAttempt; embed metrics.BaseHook to go without it. Cache keys of URLs with a userinfo or a credential in the query change, so what a persistent store holds for them is fetched again.
+* **httpx:** with a WithTimeout over 30 seconds the response header timeout is as long as the client's, and NewStandard bounds no attempt at 9 seconds, so it no longer retries a server that never answers; set retry.WithAttemptTimeout to keep that. A client with both WithRetry and WithHedging sends at most one retry or hedge for every five requests to an origin plus ten a second; pass WithBudget to change that, nil for none.
+
+### Features
+
+* **httpx:** bring a cache stripe back after a failed store write ([#868](https://github.com/ashtonian/pkg/issues/868)) ([d49a04a](https://github.com/ashtonian/pkg/commit/d49a04a90b55bc36e2376e60ebdb6b7a58e948bc)), refs [#850](https://github.com/ashtonian/pkg/issues/850)
+* **httpx:** place a caller's layer, bound a shutdown and follow the caller's timeout ([#863](https://github.com/ashtonian/pkg/issues/863)) ([b669b4a](https://github.com/ashtonian/pkg/commit/b669b4a21116931fc2db8207a157176076547397)), refs [#850](https://github.com/ashtonian/pkg/issues/850)
+
+
+### Bug Fixes
+
+* give WithOnError the reload's context, and correct deadlines, lock files and dropped logs ([#856](https://github.com/ashtonian/pkg/issues/856)) ([0650db5](https://github.com/ashtonian/pkg/commit/0650db539de59f83b1086073983f8993b7426483)), refs [#850](https://github.com/ashtonian/pkg/issues/850)
+
 ## [0.15.0](https://github.com/ashtonian/pkg/compare/httpx/v0.14.0...httpx/v0.15.0) (2026-12-31)
 
 
