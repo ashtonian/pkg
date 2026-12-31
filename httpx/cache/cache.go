@@ -9,7 +9,8 @@
 // [Memory] is the built-in [Store], bounded by entries and bytes. A custom
 // Store takes a context and returns an error on every operation. A store's
 // error never replaces a response that was received: it reaches [WithOnError],
-// and a mutation whose outcome is unknown disables its coordination stripe.
+// and a write or delete that may or may not have happened takes 1/256 of the
+// keys out of use for a while ([WithFailurePause]).
 //
 // Stored responses are kept apart by the effective authority, every request
 // header that holds a credential by its name (Authorization, Cookie,
@@ -36,7 +37,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
@@ -115,6 +115,8 @@ type Transport struct {
 	maxRevalidations     int
 	coalesceTimeout      time.Duration
 	maxVariants          int
+	failurePause         time.Duration
+	maxFailurePause      time.Duration
 
 	// Background revalidation: one per key, at most maxRevalidations at a
 	// time, all stopped by Close.
@@ -132,11 +134,12 @@ type Transport struct {
 const invalidationStripes = 256
 
 type cacheStripe struct {
-	gate     chan struct{}
-	disabled atomic.Bool
+	gate  chan struct{}
+	fence time.Time // under the gate: entries requested before it count as missing
 
 	// Keep release independent of blocking store I/O.
 	mu     sync.Mutex
+	outage stripePause
 	active map[string]map[versionKey]*cacheVersion // by target
 	solo   soloKeys
 }
@@ -283,6 +286,8 @@ func New(base http.RoundTripper, store Store, opts ...Option) (*Transport, error
 		maxRevalidations:  DefaultMaxConcurrentRevalidates,
 		coalesceTimeout:   DefaultCoalesceTimeout,
 		maxVariants:       DefaultMaxVaryVariants,
+		failurePause:      DefaultFailurePause,
+		maxFailurePause:   DefaultMaxFailurePause,
 	}
 	for _, opt := range opts {
 		opt(t)
@@ -344,6 +349,9 @@ func (t *Transport) validate() error {
 	}
 	if t.maxVariants < 1 {
 		errs = append(errs, cfgerr.Invalid("cache: WithMaxVaryVariants must be >= 1, got %d", t.maxVariants))
+	}
+	if t.failurePause <= 0 || t.maxFailurePause < t.failurePause {
+		errs = append(errs, cfgerr.Invalid("cache: WithFailurePause must be > 0 and no longer than its maximum, got %s and %s", t.failurePause, t.maxFailurePause))
 	}
 	for _, h := range t.identityHeaders {
 		if h == "" {
@@ -734,7 +742,8 @@ func (t *Transport) applyNotModified(req *http.Request, read cacheRead, entry *R
 	}
 	if !storableHeader(updated.StatusCode, updated.Header) {
 		t.retire(ctx, &read)
-		if read.stripe.disabled.Load() {
+		paused := read.stripe.paused()
+		if paused {
 			return updated, ErrDisabled
 		}
 		return updated, nil
@@ -744,7 +753,7 @@ func (t *Transport) applyNotModified(req *http.Request, read cacheRead, entry *R
 		// A stricter 304 policy must retire the older metadata even when
 		// cancellation prevents entering the store.
 		if !storedNothing(err) {
-			read.stripe.disabled.Store(true)
+			t.pause(read.stripe)
 		}
 		t.observeError(ctx, OpWrite, err)
 	}
@@ -793,7 +802,8 @@ func (t *Transport) fetch(req *http.Request, read cacheRead, status string) (*ht
 
 // Restore buffered bytes even on overflow or read failure.
 func (t *Transport) storeResponse(req *http.Request, read cacheRead, resp *http.Response, requestTime time.Time, status string) {
-	if read.stripe.disabled.Load() {
+	paused := read.stripe.paused()
+	if paused {
 		if resp.Header == nil {
 			resp.Header = make(http.Header)
 		}
@@ -844,7 +854,8 @@ func (t *Transport) storeResponse(req *http.Request, read cacheRead, resp *http.
 func (t *Transport) lookup(req *http.Request, read *cacheRead) (*Response, bool, error) {
 	ctx := req.Context()
 	s := read.stripe
-	if s.disabled.Load() {
+	resting := s.resting()
+	if resting {
 		return nil, false, ErrDisabled
 	}
 	err := s.lock(ctx)
@@ -852,10 +863,11 @@ func (t *Transport) lookup(req *http.Request, read *cacheRead) (*Response, bool,
 		return nil, false, err
 	}
 	defer s.unlock()
-	if s.disabled.Load() {
+	usable := s.resume()
+	if !usable {
 		return nil, false, ErrDisabled
 	}
-	entry, ok, err := t.store.Get(ctx, read.entry)
+	entry, ok, err := t.get(ctx, s, read.entry)
 	if err != nil {
 		return nil, false, err
 	}
@@ -877,12 +889,13 @@ func (t *Transport) lookup(req *http.Request, read *cacheRead) (*Response, bool,
 		if read.stored == "" {
 			return nil, false, nil
 		}
-		entry, ok, err = t.store.Get(ctx, read.stored)
+		entry, ok, err = t.get(ctx, s, read.stored)
 		if err != nil {
 			return nil, false, err
 		}
 	}
-	if s.disabled.Load() {
+	paused := s.paused()
+	if paused {
 		return nil, false, nil
 	}
 	return entry, ok, nil
@@ -893,7 +906,7 @@ func (t *Transport) retire(ctx context.Context, read *cacheRead) {
 	s := read.stripe
 	err := s.lock(ctx)
 	if err != nil {
-		s.disabled.Store(true)
+		t.pause(s)
 		t.observeError(ctx, OpDelete, err)
 		return
 	}
@@ -908,9 +921,11 @@ func (t *Transport) retire(ctx context.Context, read *cacheRead) {
 	read.generation = read.version.generation
 	err = t.deleteEntry(ctx, read.stored)
 	if err != nil {
-		s.disabled.Store(true)
+		t.pause(s)
 		t.observeError(ctx, OpDelete, err)
+		return
 	}
+	s.changed()
 }
 
 func stripeOf(key string) int {
@@ -946,8 +961,8 @@ func (t *Transport) put(ctx context.Context, read cacheRead, entry *Response) (b
 		return false, err
 	}
 	defer s.unlock()
-	matched := s.disabled.Load() || read.version.generation != read.generation
-	if matched {
+	superseded := s.paused() || s.predates(entry) || read.version.generation != read.generation
+	if superseded {
 		return false, nil
 	}
 	plan, err := t.planStore(ctx, read, entry, ttl)
@@ -959,11 +974,12 @@ func (t *Transport) put(ctx context.Context, read cacheRead, entry *Response) (b
 		if storedNothing(err) {
 			s.markSolo(read.entry, true)
 		} else {
-			s.disabled.Store(true)
+			t.pause(s)
 		}
 		return false, err
 	}
-	ok := !s.disabled.Load()
+	s.changed()
+	ok := !s.paused()
 	return ok, nil
 }
 
@@ -1099,7 +1115,7 @@ func (t *Transport) invalidate(req *http.Request, resp *http.Response) {
 		s := &t.stripes[stripeOf(target)]
 		err := s.lock(req.Context())
 		if err != nil {
-			s.disabled.Store(true)
+			t.pause(s)
 			t.observeError(req.Context(), OpDelete, err)
 			resp.Header.Set("Cache-Status", cacheStatusName+"; fwd=bypass; detail=invalidation-error")
 			continue
@@ -1110,8 +1126,9 @@ func (t *Transport) invalidate(req *http.Request, resp *http.Response) {
 		current, _, getErr := t.store.Get(req.Context(), target)
 		err = t.store.Delete(req.Context(), target)
 		if err != nil {
-			s.disabled.Store(true)
+			t.pause(s)
 		} else {
+			s.changed()
 			t.discard(req.Context(), decodeIndex(current).keys())
 		}
 		s.unlock()

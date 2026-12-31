@@ -49,6 +49,7 @@ func fullResponse() *cache.Response {
 func varyIndex() *cache.Response {
 	index := &cache.Response{
 		Body:        []byte(`{"fields":["Accept-Language"],"variants":[]}`),
+		RequestTime: time.Date(2026, time.January, 2, 3, 4, 5, 678901000, time.UTC),
 		VaryHeaders: http.Header{"*": {"index v1"}},
 	}
 	return index
@@ -115,7 +116,7 @@ func checkResponse(ctx context.Context, store cache.Store) error {
 }
 
 func checkIndex(ctx context.Context, store cache.Store) error {
-	const what = "a Vary index, which has StatusCode 0, no Header and no times"
+	const what = "a Vary index, which has StatusCode 0, no Header and no ResponseTime"
 	key := storeKey("index")
 	err := set(ctx, store, key, what, varyIndex(), time.Hour)
 	if err != nil {

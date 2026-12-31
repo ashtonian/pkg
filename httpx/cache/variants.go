@@ -39,12 +39,14 @@ type storedVariant struct {
 // know indexes treats one as a miss.
 const indexMark = "*"
 
+// encode dates the index with the time it is written, so that one the store
+// takes in only after a pause counts as missing, as a response would.
 func (x *variantIndex) encode() (*Response, error) {
 	body, err := json.Marshal(x)
 	if err != nil {
 		return nil, err
 	}
-	entry := &Response{Body: body, VaryHeaders: map[string][]string{indexMark: {"index v1"}}}
+	entry := &Response{Body: body, RequestTime: time.Now(), VaryHeaders: map[string][]string{indexMark: {"index v1"}}}
 	return entry, nil
 }
 
@@ -150,7 +152,7 @@ func (t *Transport) planStore(ctx context.Context, read cacheRead, entry *Respon
 		plan := storePlan{key: read.entry, obsolete: read.index.keys()}
 		return plan, nil
 	}
-	current, _, err := t.store.Get(ctx, read.entry)
+	current, _, err := t.get(ctx, read.stripe, read.entry)
 	if err != nil {
 		return storePlan{}, err
 	}
