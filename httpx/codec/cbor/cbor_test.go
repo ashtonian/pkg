@@ -4,6 +4,7 @@ package cbor
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/big"
 	"net/netip"
 	"testing"
@@ -85,6 +86,9 @@ func TestEncodeKeepsRedaction(t *testing.T) {
 		}{}},
 		{"behind an any", map[string]any{"s": jsonRedacted{}}},
 		{"pointer in a slice", []*textRedacted{{}}},
+		{"behind an interface with a method", struct{ S json.Marshaler }{jsonRedacted{}}},
+		{"behind an any in a struct in a slice", []struct{ S any }{{1}, {textRedacted{}}}},
+		{"behind a pointer in an any", struct{ S any }{&fieldHidden{Name: "a", Key: secret}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -149,6 +153,90 @@ func TestEncodeUsesNativeForms(t *testing.T) {
 	assert.Contains(t, text, `"status": "active"`)
 }
 
+// decimal has the methods decimal types commonly have.
+type decimal struct{ digits string }
+
+func (d decimal) MarshalJSON() ([]byte, error)   { return []byte(`"` + d.digits + `"`), nil }
+func (d decimal) MarshalText() ([]byte, error)   { return []byte(d.digits), nil }
+func (d decimal) MarshalBinary() ([]byte, error) { return []byte{1}, nil }
+func (d *decimal) UnmarshalJSON(b []byte) error  { return json.Unmarshal(b, &d.digits) }
+
+// ulid is an identifier of 16 bytes that is not a UUID.
+type ulid [16]byte
+
+func (u ulid) MarshalText() ([]byte, error)   { return fmt.Appendf(nil, "%026d", u[15]), nil }
+func (u ulid) MarshalBinary() ([]byte, error) { return u[:], nil }
+
+// The form of a value depends on what is beside it, and behind its interfaces.
+func TestEncodeForms(t *testing.T) {
+	at := time.Unix(1, 0).UTC()
+	id := uuid.MustParse("0198a3c2-7a1e-7c00-8000-000000000001")
+	const nativeID = "37(h'0198a3c27a1e7c008000000000000001')"
+	const textID = `"0198a3c2-7a1e-7c00-8000-000000000001"`
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"any", []any{id, at, []byte{1}}, "[" + nativeID + ", 1(1.0), h'01']"},
+		{"beside a decimal", []any{id, decimal{"1.50"}}, "[" + nativeID + `, "1.50"]`},
+		{"beside a text type", []any{id, status(1)}, "[" + nativeID + `, "active"]`},
+		{"beside an address", []any{id, at, netip.MustParseAddr("192.0.2.1")}, "[" + textID + `, 1(1.0), "192.0.2.1"]`},
+		{"beside a byte array", []any{id, [1]byte{2}}, "[" + nativeID + ", [2]]"},
+		{"decimal and text type", []any{id, at, decimal{"1.50"}, status(1)}, "[" + textID + `, "1970-01-01T00:00:01Z", "1.50", "active"]`},
+		{"16 bytes that are no UUID", ulid{15: 7}, `"00000000000000000000000007"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := newCodec(t).Encode(tt.value)
+			assert.NoError(t, err)
+			text, err := wire.Diagnose(data)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, text)
+		})
+	}
+}
+
+type loop struct {
+	Name string
+	Next *loop
+	Any  any
+}
+
+func TestEncodeRefusesCycles(t *testing.T) {
+	typed := &loop{}
+	typed.Next = typed
+	held := &loop{}
+	held.Any = []any{held}
+	keyed := map[string]any{}
+	keyed["self"] = keyed
+	for name, value := range map[string]any{"through a type": typed, "through an any": held, "through a map": keyed} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newCodec(t).Encode(value)
+			assert.ErrorContains(t, err, "cycle")
+		})
+	}
+}
+
+func TestDecodeIntoCycle(t *testing.T) {
+	target := &loop{}
+	target.Next = target
+	codec := newCodec(t)
+	data, err := codec.Encode(map[string]string{"Name": "a"})
+	assert.NoError(t, err)
+	err = codec.Decode(data, target)
+	assert.NoError(t, err)
+	assert.Equal(t, "a", target.Name)
+}
+
+func longMapWithDuplicate() []byte {
+	data := []byte{0xb8, 40}
+	for i := range 40 {
+		data = append(data, 0x61, byte('A'+i%39), 0x00)
+	}
+	return data
+}
+
 func TestDecodeRefusesHostileInput(t *testing.T) {
 	deep := make([]byte, 40)
 	for i := range deep {
@@ -163,12 +251,23 @@ func TestDecodeRefusesHostileInput(t *testing.T) {
 		{"nesting", append(deep, 0x00)},
 		{"duplicate key", []byte{0xa2, 0x61, 'a', 0x01, 0x61, 'a', 0x02}},
 		{"short UUID", []byte{0xd8, 0x25, 0x43, 1, 2, 3}},
+		{"duplicate key in a long map", longMapWithDuplicate()},
+		{"duplicate key in another map's value", []byte{0xa1, 0x61, 'a', 0xa2, 0x61, 'b', 0x01, 0x61, 'b', 0x02}},
+		{"key that is not text", []byte{0xa1, 0x01, 0x02}},
+		{"text that is not UTF-8", []byte{0x62, 0xc3, 0x28}},
+		{"big integer that is not bytes", []byte{0xc2, 0x01}},
+		{"time that is not a number", []byte{0xc1, 0x61, 'a'}},
 		{"trailing data", []byte{0x01, 0x01}},
+		{"NaN", []byte{0xf9, 0x7e, 0x00}},
+		{"infinity", []byte{0xf9, 0x7c, 0x00}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			codec := newCodec(t)
 			var document any
-			err := newCodec(t).Decode(tt.data, &document)
+			err := codec.Decode(tt.data, &document)
+			assert.Error(t, err)
+			_, err = toJSON(codec.document, tt.data)
 			assert.Error(t, err)
 		})
 	}

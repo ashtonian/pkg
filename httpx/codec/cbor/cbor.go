@@ -32,7 +32,9 @@ type Codec struct {
 	settings settings
 	// document reads any CBOR value without a Go type to guide it.
 	document wire.DecMode
-	plans    sync.Map // reflect.Type to *plan
+	decoder  wire.DecMode
+	shapes   sync.Map // reflect.Type to *shape
+	encoders sync.Map // form to wire.EncMode
 }
 
 type settings struct {
@@ -74,65 +76,74 @@ func New(opts ...Option) (*Codec, error) {
 	for _, opt := range opts {
 		opt(&s)
 	}
-	document, err := s.decOptions().DecMode()
+	document, err := s.documentOptions().DecMode()
 	if err != nil {
 		err = fmt.Errorf("configuring the CBOR decoder: %w", err)
 		return nil, err
 	}
-	codec := &Codec{settings: s, document: document}
+	decoder, err := s.decoderOptions(document).DecMode()
+	if err != nil {
+		err = fmt.Errorf("configuring the CBOR decoder: %w", err)
+		return nil, err
+	}
+	codec := &Codec{settings: s, document: document, decoder: decoder}
 	return codec, nil
 }
 
 // ContentType returns [ContentType].
 func (*Codec) ContentType() string { return ContentType }
 
-// Encode returns v as CBOR. A type for which the library would choose other
-// fields or methods than encoding/json is written from its JSON document, so
-// its values have their JSON forms. That includes a type that holds an
-// interface.
+// Encode returns v as CBOR. A value for which no setting of the library
+// chooses the fields and methods encoding/json would is written from its JSON
+// document, so its times, UUIDs and bytes have their JSON forms.
 func (c *Codec) Encode(v any) ([]byte, error) {
 	if v == nil {
 		return []byte{0xf6}, nil
 	}
-	p, err := c.planFor(reflect.TypeOf(v))
+	sh := c.shapeOf(reflect.TypeOf(v))
+	found := survey{codec: c, needs: sh.needs}
+	if sh.walk {
+		found.visitAny(v, 0)
+	}
+	f, ok := c.settings.formFor(found.needs)
+	if !ok || found.tooDeep {
+		data, err := encodeDocument(v)
+		return data, err
+	}
+	encoder, err := c.encoderFor(f)
 	if err != nil {
 		return nil, err
 	}
-	if p.direct {
-		data, err := p.enc.Marshal(v)
-		if err != nil {
-			return nil, err
-		}
-		if hasValidText(data) {
-			return data, nil
-		}
+	data, err := encoder.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if !hasValidText(data) {
 		// encoding/json replaces invalid UTF-8; a decoder refuses it in CBOR.
+		data, err = encodeDocument(v)
+		return data, err
 	}
-	text, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	data, err := fromJSON(text)
-	return data, err
+	return data, nil
 }
 
 // Decode reads one CBOR document into v, a non-nil pointer. Times are read to
-// the microsecond.
+// the microsecond. An interface receives what encoding/json would put there,
+// so a number is a float64 and a time is its RFC 3339 text.
 func (c *Codec) Decode(data []byte, v any) error {
 	target := reflect.ValueOf(v)
 	if target.Kind() != reflect.Pointer || target.IsNil() {
 		err := &json.InvalidUnmarshalError{Type: reflect.TypeOf(v)}
 		return err
 	}
-	p, err := c.planFor(target.Type().Elem())
-	if err != nil {
+	target = target.Elem()
+	sh := c.shapeOf(target.Type())
+	found := survey{codec: c}
+	found.visit(target, sh, 0)
+	if sh.document || found.pointer || found.tooDeep || found.needs.document {
+		err := c.decodeDocument(data, v)
 		return err
 	}
-	if !p.direct || p.viaDocument {
-		err = c.decodeDocument(data, v)
-		return err
-	}
-	err = p.dec.Unmarshal(data, v)
+	err := c.decoder.Unmarshal(data, v)
 	var mismatch *wire.UnmarshalTypeError
 	if errors.As(err, &mismatch) {
 		// The writer may have used a JSON form, such as base64 for bytes.
@@ -142,8 +153,10 @@ func (c *Codec) Decode(data []byte, v any) error {
 	if err != nil {
 		return err
 	}
-	if p.times {
-		roundTimes(target.Elem())
+	if !sh.guard.admits(&cursor{data: data}) {
+		err = c.decodeDocument(data, v)
+		return err
 	}
-	return nil
+	err = c.settle(target, sh)
+	return err
 }

@@ -13,17 +13,17 @@ import (
 
 func TestStandardLibraryUUID(t *testing.T) {
 	type ids struct {
-		Std    uuid.UUID   `json:"std"`
-		Google google.UUID `json:"google"`
+		Std uuid.UUID `json:"std"`
+		Raw []byte    `json:"raw"`
 	}
 	id := google.MustParse("0198a3c2-7a1e-7c00-8000-000000000001")
-	want := ids{Std: uuid.UUID(id), Google: id}
+	want := ids{Std: uuid.UUID(id), Raw: []byte{1}}
 	codec := newCodec(t)
 	data, err := codec.Encode(want)
 	assert.NoError(t, err)
 	text, err := wire.Diagnose(data)
 	assert.NoError(t, err)
-	assert.Contains(t, text, `"std": "0198a3c2-7a1e-7c00-8000-000000000001"`)
+	assert.Contains(t, text, `"std": 37(h'0198a3c27a1e7c008000000000000001')`)
 	var got ids
 	err = codec.Decode(data, &got)
 	assert.NoError(t, err)
@@ -55,6 +55,41 @@ func TestStandardLibraryUUIDDecode(t *testing.T) {
 			}
 			assert.NoError(t, err)
 			assert.Equal(t, uuid.UUID(id), got)
+		})
+	}
+}
+
+// BenchmarkStandardUUID is a list of 100 rows with the standard library's UUID.
+func BenchmarkStandardUUID(b *testing.B) {
+	type row struct {
+		ID    uuid.UUID `json:"id"`
+		Owner uuid.UUID `json:"owner"`
+		Name  string    `json:"name"`
+	}
+	rows := make([]row, 100)
+	for i, source := range newPage() {
+		rows[i] = row{ID: uuid.UUID(source.ID), Owner: uuid.UUID(source.Owner), Name: source.Name}
+	}
+	codec, err := New()
+	assert.NoError(b, err)
+	for name, c := range map[string]pageCodec{"json": jsonCodec{}, "cbor": codec} {
+		data, err := c.Encode(rows)
+		assert.NoError(b, err)
+		b.Run("encode/"+name, func(b *testing.B) {
+			for b.Loop() {
+				_, err := c.Encode(rows)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run("decode/"+name, func(b *testing.B) {
+			for b.Loop() {
+				err := c.Decode(data, new([]row))
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
 		})
 	}
 }

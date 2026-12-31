@@ -4,13 +4,17 @@ package cbor
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"math/big"
+	"net"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	wire "github.com/fxamacker/cbor/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 )
@@ -47,8 +51,17 @@ type (
 		time.Time
 		Label string
 	}
-	zeroable struct{ N int }
+	zeroable  struct{ N int }
+	plainTime time.Time
+	blob      []byte
+	readsJSON int
+	hidden    int
 )
+
+func (blob) MarshalBinary() ([]byte, error)     { return []byte("binary form"), nil }
+func (readsJSON) MarshalText() ([]byte, error)  { return []byte("text form"), nil }
+func (*readsJSON) UnmarshalJSON(b []byte) error { return nil }
+func (hidden) MarshalText() ([]byte, error)     { return []byte("embedded, not exported"), nil }
 
 func (z zeroable) IsZero() bool { return z.N == 42 }
 
@@ -177,6 +190,23 @@ func TestEncodeMatchesJSON(t *testing.T) {
 		{"any", map[string]any{"a": []any{1, "b", nil, at, id, []byte{1}, &text}}},
 		{"invalid UTF-8", struct{ S string }{"a\xffb"}},
 		{"invalid UTF-8 in a long string", []string{strings.Repeat("é", 200), strings.Repeat("a", 70000) + "\xff"}},
+		{"named time", struct{ T plainTime }{plainTime(at)}},
+		{"binary method only", struct{ B blob }{blob{1}}},
+		{"text method with UnmarshalJSON", readsJSON(1)},
+		{"address of a URL", struct{ U url.URL }{url.URL{Scheme: "https", Host: "example.com"}}},
+		{"unexported embedded number", struct {
+			hidden
+			N int
+		}{1, 2}},
+		{"decimals", []decimal{{"1.50"}, {"-2"}}},
+		{"a decimal beside a text type", struct {
+			D decimal
+			S status
+			U uuid.UUID
+			T time.Time
+		}{decimal{"1.50"}, 1, id, at}},
+		{"structs behind an any", []struct{ V any }{{node{Name: "a"}}, {stamped{at, "l"}}, {&pointerJSON{1}}, {pointerText{1}}, {json.Number("5")}}},
+		{"typed containers of any", map[string][]any{"a": {id, map[int]any{1: at}}}},
 		{"a big integer by value", struct{ V big.Int }{*big.NewInt(5)}},
 	}
 	for _, tt := range tests {
@@ -191,6 +221,113 @@ func TestEncodeMatchesJSON(t *testing.T) {
 			assert.JSONEq(t, string(want), string(got))
 		})
 	}
+}
+
+type level int
+
+func (l *level) UnmarshalText(b []byte) error {
+	if string(b) != "low" {
+		return errors.New("unknown level")
+	}
+	*l = 1
+	return nil
+}
+
+type decodeCase struct {
+	name string
+	// value is what the document holds, in the library's own forms.
+	value any
+	// target makes the value to decode into.
+	target func() any
+}
+
+// TestDecodeMatchesJSON holds the codec to what encoding/json reads from the
+// same document in its JSON forms, errors included.
+func TestDecodeMatchesJSON(t *testing.T) {
+	id := uuid.MustParse("0198a3c2-7a1e-7c00-8000-000000000001")
+	nativeID := wire.Tag{Number: uuidTag, Content: id[:]}
+	nativeTime := wire.Tag{Number: 1, Content: 1798700400.000001}
+	huge := new(big.Int).Lsh(big.NewInt(1), 2000)
+	type levels struct {
+		Level level            `json:"level"`
+		List  []*level         `json:"list"`
+		By    map[string]level `json:"by"`
+		Other string           `json:"other"`
+		left
+	}
+	type envelope struct {
+		Data any `json:"data"`
+	}
+	type ids struct {
+		ID  uuid.UUID
+		Raw []byte
+	}
+	anything := func() any { return new(any) }
+	tests := []decodeCase{
+		{"forms in an any", map[string]any{"i": -5, "u": uint64(math.MaxUint64), "f": 1.5, "b": []byte{1}, "id": nativeID, "t": nativeTime, "n": nil, "l": []any{1, nativeID}, "big": big.NewInt(7)}, anything},
+		{"forms in typed containers of any", map[string]any{"a": []any{1, nativeID}}, func() any { return new(map[string][]any) }},
+		{"an unknown tag in an any", []any{wire.Tag{Number: 9999, Content: []byte{1}}, wire.Tag{Number: 9999}}, anything},
+		{"an integer beyond float64 in an any", huge, anything},
+		{"a simple value in an any", wire.SimpleValue(99), anything},
+		{"a year JSON has no form for", wire.Tag{Number: 1, Content: int64(300000000000)}, anything},
+		{"a pointer in an any", map[string]any{"data": map[string]any{"name": "a"}}, func() any { return &envelope{Data: new(node)} }},
+		{"a value in an any", map[string]any{"data": 5}, func() any { return &envelope{Data: "old"} }},
+		{"null over a value in an any", map[string]any{"data": nil}, func() any { return &envelope{Data: "old"} }},
+		{"an interface with a method", []any{5}, func() any { return new([]error) }},
+		{"text for a text type", map[string]any{"level": "low", "list": []string{"low"}, "by": map[string]string{"a": "low"}}, func() any { return new(levels) }},
+		{"null for a text type", map[string]any{"level": nil, "list": []any{nil}}, func() any { return new(levels) }},
+		{"a number for a text type", map[string]any{"level": 99}, func() any { return new(levels) }},
+		{"a number for a text type under another case", map[string]any{"LEVEL": 99}, func() any { return new(levels) }},
+		{"a number for a text type in a list", map[string]any{"list": []int{99}}, func() any { return new(levels) }},
+		{"a number for a text type in a map", map[string]any{"other": "x", "by": map[string]int{"a": 99}}, func() any { return new(levels) }},
+		{"a tagged number for a text type", map[string]any{"level": wire.Tag{Number: 9999, Content: 99}}, func() any { return new(levels) }},
+		{"a map for an address", map[string]int{"a": 1}, func() any { return new(netip.Addr) }},
+		{"bytes for a slice with a text method", []byte{192, 0, 2, 1}, func() any { return new(net.IP) }},
+		{"a UUID beside bytes", map[string]any{"ID": nativeID, "Raw": []byte{1, 2}}, func() any { return new(ids) }},
+		{"a UUID as text", map[string]any{"ID": id.String()}, func() any { return new(ids) }},
+		{"a UUID as numbers", map[string]any{"ID": []int{1, 2}}, func() any { return new(ids) }},
+		{"a short UUID", map[string]any{"ID": wire.Tag{Number: uuidTag, Content: []byte{1, 2}}}, func() any { return new(ids) }},
+		{"a UUID without its tag", map[string]any{"ID": id[:]}, func() any { return new(ids) }},
+		{"a recursive type", map[string]any{"name": "a", "next": []any{map[string]any{"name": "b"}}}, func() any { return new(node) }},
+		{"text for bytes", map[string]any{"Raw": "AQI="}, func() any { return new(ids) }},
+		{"a decimal", []string{"1.50"}, func() any { return new([]decimal) }},
+		{"a whole float for an integer", 5.0, func() any { return new(int) }},
+		{"a fraction for an integer", 5.5, func() any { return new(int) }},
+		{"a number that overflows", 300, func() any { return new(int8) }},
+		{"a list for a struct", []int{1}, func() any { return new(node) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			codec := newCodec(t)
+			data, err := wire.Marshal(tt.value)
+			assert.NoError(t, err)
+			text, err := toJSON(codec.document, data)
+			want := tt.target()
+			if err == nil {
+				err = json.Unmarshal(text, want)
+			}
+			got := tt.target()
+			gotErr := codec.Decode(data, got)
+			if err != nil {
+				assert.Error(t, gotErr)
+				return
+			}
+			assert.NoError(t, gotErr)
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+// A type may write CBOR of its own, with lengths the library does not use.
+func TestEncodeAcceptsIndefiniteLengths(t *testing.T) {
+	value := []any{wire.RawMessage{0x7f, 0x61, 'a', 0x61, 'b', 0xff}, wire.RawMessage{0x9f, 0x01, 0xff}}
+	codec := newCodec(t)
+	data, err := codec.Encode(value)
+	assert.NoError(t, err)
+	var got any
+	err = codec.Decode(data, &got)
+	assert.NoError(t, err)
+	assert.Equal(t, []any{"ab", []any{1.0}}, got)
 }
 
 func TestEncodeRefusesWhatJSONRefuses(t *testing.T) {

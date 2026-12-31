@@ -51,10 +51,46 @@ func newPage() []pageRow {
 	return page
 }
 
-// loosePage is the same page through the JSON route.
+// loosePage is the same page beside an interface.
 type loosePage struct {
 	Rows []pageRow `json:"rows"`
 	Next any       `json:"next"`
+}
+
+// pricedRow adds a type with JSON and text methods, and mixedRow a type with
+// a text method only beside it, which no setting of the library suits.
+type pricedRow struct {
+	pageRow
+	Price decimal `json:"price"`
+}
+
+type mixedRow struct {
+	pricedRow
+	State status `json:"state"`
+}
+
+func newMixedPage() ([]pricedRow, []mixedRow) {
+	page := newPage()
+	priced := make([]pricedRow, len(page))
+	mixed := make([]mixedRow, len(page))
+	for i := range page {
+		priced[i] = pricedRow{pageRow: page[i], Price: decimal{fmt.Sprintf("%d.%02d", i, i)}}
+		mixed[i] = mixedRow{pricedRow: priced[i], State: 1}
+	}
+	return priced, mixed
+}
+
+func newDocument() map[string]any {
+	rows := []any{}
+	for _, row := range newPage() {
+		rows = append(rows, map[string]any{"id": row.ID, "created_at": row.Created, "name": row.Name, "count": row.Count, "score": row.Score, "active": row.Active, "tags": []any{"alpha", "beta"}})
+	}
+	return map[string]any{"rows": rows}
+}
+
+type pageCodec interface {
+	Encode(v any) ([]byte, error)
+	Decode(data []byte, v any) error
 }
 
 type jsonCodec struct{}
@@ -69,19 +105,32 @@ func BenchmarkPage(b *testing.B) {
 	text, err := New(WithTextForms())
 	assert.NoError(b, err)
 	page := newPage()
+	priced, mixed := newMixedPage()
+	newRows := func() any { return new([]pageRow) }
+	newLoose := func() any { return new(loosePage) }
+	newPriced := func() any { return new([]pricedRow) }
+	newMixed := func() any { return new([]mixedRow) }
+	newMap := func() any { return new(map[string]any) }
+	newHeld := func() any { return &loosePage{Next: new([]pageRow)} }
 	for _, bm := range []struct {
-		name  string
-		codec interface {
-			Encode(v any) ([]byte, error)
-			Decode(data []byte, v any) error
-		}
+		name   string
+		codec  pageCodec
 		value  any
 		target func() any
 	}{
-		{"json", jsonCodec{}, page, func() any { return new([]pageRow) }},
-		{"native", native, page, func() any { return new([]pageRow) }},
-		{"text", text, page, func() any { return new([]pageRow) }},
-		{"json-route", native, loosePage{Rows: page}, func() any { return new(loosePage) }},
+		{"rows/json", jsonCodec{}, page, newRows},
+		{"rows/cbor", native, page, newRows},
+		{"rows/cbor-text", text, page, newRows},
+		{"any/json", jsonCodec{}, loosePage{Rows: page, Next: "cursor"}, newLoose},
+		{"any/cbor", native, loosePage{Rows: page, Next: "cursor"}, newLoose},
+		{"decimal/json", jsonCodec{}, priced, newPriced},
+		{"decimal/cbor", native, priced, newPriced},
+		{"mixed/json", jsonCodec{}, mixed, newMixed},
+		{"mixed/cbor", native, mixed, newMixed},
+		{"map/json", jsonCodec{}, newDocument(), newMap},
+		{"map/cbor", native, newDocument(), newMap},
+		{"held/json", jsonCodec{}, loosePage{Next: &page}, newHeld},
+		{"held/cbor", native, loosePage{Next: &page}, newHeld},
 	} {
 		data, err := bm.codec.Encode(bm.value)
 		assert.NoError(b, err)

@@ -1,0 +1,159 @@
+package cbor
+
+import (
+	"encoding/binary"
+	"math"
+	"unicode/utf8"
+)
+
+const (
+	majorUnsigned = 0
+	majorNegative = 1
+	majorBytes    = 2
+	majorText     = 3
+	majorArray    = 4
+	majorMap      = 5
+	majorTag      = 6
+	majorSimple   = 7
+
+	infoFalse      = 20
+	infoTrue       = 21
+	infoNull       = 22
+	infoUndefined  = 23
+	infoFloat16    = 25
+	infoFloat32    = 26
+	infoFloat64    = 27
+	infoIndefinite = 31
+
+	breakCode = 0xff
+)
+
+// cursor steps through CBOR that the library has written, or has found to be
+// well formed. It does not check bounds.
+type cursor struct{ data []byte }
+
+type head struct {
+	major    byte
+	info     byte
+	argument uint64
+}
+
+func (c *cursor) head() head {
+	data := c.data
+	h := head{major: data[0] >> 5, info: data[0] & 0x1f}
+	h.argument = uint64(h.info)
+	size := 1
+	switch h.info {
+	case 24:
+		h.argument = uint64(data[1])
+		size = 2
+	case 25:
+		h.argument = uint64(binary.BigEndian.Uint16(data[1:]))
+		size = 3
+	case 26:
+		h.argument = uint64(binary.BigEndian.Uint32(data[1:]))
+		size = 5
+	case 27:
+		h.argument = binary.BigEndian.Uint64(data[1:])
+		size = 9
+	}
+	c.data = data[size:]
+	return h
+}
+
+func appendHead(dst []byte, major byte, argument uint64) []byte {
+	major <<= 5
+	switch {
+	case argument < 24:
+		dst = append(dst, major|byte(argument))
+	case argument <= math.MaxUint8:
+		dst = append(dst, major|24, byte(argument))
+	case argument <= math.MaxUint16:
+		dst = append(dst, major|25)
+		dst = binary.BigEndian.AppendUint16(dst, uint16(argument))
+	case argument <= math.MaxUint32:
+		dst = append(dst, major|26)
+		dst = binary.BigEndian.AppendUint32(dst, uint32(argument))
+	default:
+		dst = append(dst, major|27)
+		dst = binary.BigEndian.AppendUint64(dst, argument)
+	}
+	return dst
+}
+
+// next reports whether the container h, whose contents the cursor is in, has
+// another element.
+func (c *cursor) next(h *head) bool {
+	if h.info == infoIndefinite {
+		if c.data[0] != breakCode {
+			return true
+		}
+		c.data = c.data[1:]
+		return false
+	}
+	if h.argument == 0 {
+		return false
+	}
+	h.argument--
+	return true
+}
+
+// content returns the bytes of the byte or text string h.
+func (c *cursor) content(h head) []byte {
+	if h.info != infoIndefinite {
+		content := c.data[:h.argument]
+		c.data = c.data[h.argument:]
+		return content
+	}
+	var joined []byte
+	for c.next(&h) {
+		chunk := c.head()
+		joined = append(joined, c.content(chunk)...)
+	}
+	return joined
+}
+
+func (c *cursor) skip() {
+	h := c.head()
+	c.skipContent(h)
+}
+
+func (c *cursor) skipContent(h head) {
+	switch h.major {
+	case majorBytes, majorText:
+		if h.info != infoIndefinite {
+			c.data = c.data[h.argument:]
+			return
+		}
+		for c.next(&h) {
+			c.skip()
+		}
+	case majorArray:
+		for c.next(&h) {
+			c.skip()
+		}
+	case majorMap:
+		for c.next(&h) {
+			c.skip()
+			c.skip()
+		}
+	case majorTag:
+		c.skip()
+	}
+}
+
+// hasValidText reports whether every text string in data is valid UTF-8.
+func hasValidText(data []byte) bool {
+	c := cursor{data: data}
+	for len(c.data) > 0 {
+		h := c.head()
+		if h.major != majorBytes && h.major != majorText || h.info == infoIndefinite {
+			continue
+		}
+		if h.major == majorText && !utf8.Valid(c.data[:h.argument]) {
+			return false
+		}
+		c.data = c.data[h.argument:]
+	}
+	return true
+}
