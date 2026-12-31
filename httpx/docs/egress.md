@@ -24,6 +24,12 @@ IPv4-mapped IPv6 is checked as IPv4. Explicit trusted prefixes may allow those
 addresses; treat the prefixes as operator configuration, never request input.
 Invalid prefixes grant no access.
 
+`policy.Refuse(prefixes ...netip.Prefix)` returns a policy that refuses those too,
+whatever the first one trusts: the operator's own public networks, or a block the
+registries call reachable that only leads to a relay or a service of the local
+network, such as `192.0.0.9/32` and `192.88.99.0/24`. `transport.New` returns
+`ErrInvalidConfig` for an invalid one.
+
 `Permits(netip.Addr)` checks an address. `CheckURL(string)` validates an absolute
 HTTP(S) URL without userinfo and checks literal IPs; it does not resolve a
 hostname. Use it for early input feedback while retaining the guarded transport
@@ -44,11 +50,44 @@ bases reject custom `DialContext`, `DialTLSContext` and `DialTLS` functions:
 those alternate paths would bypass the check. Configure dial behavior through
 `transport.WithDialer`. Do not mutate a constructed transport's dial/proxy fields.
 
-All proxies are disabled with this policy, including environment proxies.
-Checking a proxy socket does not verify the proxy's destination. A custom proxy
-or tunnel needs its own destination enforcement. A `NewClient` configuration
+The environment's proxies are ignored with this policy, and so is one set through
+`transport.WithTransportSettings`: such a proxy resolves the destination itself, and
+nothing here would check what it reaches. A `NewClient` configuration
 combining `WithTransport` and a base egress policy returns `ErrInvalidConfig`;
 construct the guarded base explicitly and inject that transport instead.
+
+### Behind an egress proxy
+
+Where the only way out is an HTTP proxy, name it with `transport.WithEgressProxy`:
+
+```go
+policy := transport.NewEgressPolicy()
+proxy, err := url.Parse("http://agent:secret@proxy.example.com:3128")
+if err != nil {
+	return err
+}
+base, err := transport.New(transport.WithEgressPolicy(policy), transport.WithEgressProxy(proxy))
+if err != nil {
+	return err
+}
+```
+
+- **The policy still decides.** The transport resolves the destination, checks each
+  address, and asks the proxy for a tunnel (`CONNECT`) to one that passed, never to the
+  name. A refused destination fails with `ErrDestinationRefused` before the proxy hears
+  of it. When the proxy cannot reach an address, the next permitted one is tried.
+- **The proxy must allow `CONNECT`** to every port the destinations use, port 80
+  included: an `http` request goes through a tunnel too. It sees addresses and ports. A
+  proxy that allows destinations by name refuses these tunnels.
+- **This host must resolve the destinations.** A network where only the proxy has DNS
+  cannot use this option.
+- **The proxy's address is not checked.** Its URL is operator configuration, `http` or
+  `https`. User information in it is sent to the proxy as Basic credentials and appears
+  in no error. `ProxyConnectHeader`, set through `transport.WithTransportSettings`, adds
+  headers to each `CONNECT`.
+- **The dialer** set through `transport.WithDialer` connects to the proxy, and its control
+  hook sees the proxy's address. Its timeout, 30 seconds when it has none, bounds a
+  connection from the lookup to the open tunnel.
 
 ## Failures and limits
 

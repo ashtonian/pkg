@@ -5,8 +5,9 @@
 // which its options change.
 //
 // [WithEgressPolicy] installs an [EgressPolicy] on the dialer, which checks
-// every resolved IP before connecting, and disables proxies. The prefixes a
-// policy trusts are operator configuration. A refused destination fails with
+// every resolved IP before connecting, and disables proxies but the one
+// [WithEgressProxy] names. The prefixes a policy trusts are operator
+// configuration. A refused destination fails with
 // [ErrDestinationRefused], which no httpx layer retries or counts as a circuit
 // failure, whatever classifier it is given.
 package transport
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
@@ -29,7 +31,10 @@ type config struct {
 	dialer    *net.Dialer
 	egress    *EgressPolicy
 	egressSet bool
-	configErr error
+	// egressProxy is where the policy's connections go when it is set.
+	egressProxy    *url.URL
+	egressProxySet bool
+	configErr      error
 }
 
 // New creates a tuned *http.Transport with production defaults.
@@ -69,12 +74,18 @@ func New(opts ...Option) (*http.Transport, error) {
 		err := cfgerr.Invalid("base transport: egress policy requires WithDialer, not custom transport dial functions")
 		return nil, err
 	}
-	dialer := *cfg.dialer
+	if cfg.egressProxySet && cfg.egress == nil {
+		err := cfgerr.Invalid("base transport: WithEgressProxy requires WithEgressPolicy")
+		return nil, err
+	}
 	if cfg.egress != nil {
-		cfg.egress.guard(&dialer)
-		cfg.Proxy = nil
+		err := cfg.guard()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cfg.DialContext == nil {
+		dialer := *cfg.dialer
 		cfg.DialContext = dialer.DialContext
 	}
 	err := validate(cfg.Transport)
@@ -82,6 +93,27 @@ func New(opts ...Option) (*http.Transport, error) {
 		return nil, err
 	}
 	return cfg.Transport, nil
+}
+
+// guard makes the egress policy decide every connection.
+func (cfg *config) guard() error {
+	err := cfg.egress.validate()
+	if err != nil {
+		return err
+	}
+	cfg.Proxy = nil
+	if cfg.egressProxySet {
+		tunnels, err := newTunnelDialer(cfg)
+		if err != nil {
+			return err
+		}
+		cfg.DialContext = tunnels.DialContext
+		return nil
+	}
+	dialer := *cfg.dialer
+	cfg.egress.guard(&dialer)
+	cfg.DialContext = dialer.DialContext
+	return nil
 }
 
 // HasEgressPolicy reports whether opts install an egress policy. A builder
@@ -95,7 +127,7 @@ func HasEgressPolicy(opts ...Option) bool {
 }
 
 func defaultConfig() *config {
-	config := &config{dialer: &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, Transport: &http.Transport{
+	config := &config{dialer: &net.Dialer{Timeout: defaultDialTimeout, KeepAlive: 30 * time.Second}, Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   10,
@@ -262,8 +294,8 @@ func WithReadBufferSize(size int) Option {
 }
 
 // WithTransportSettings configures standard transport fields not covered by a
-// named option. fn runs during construction. WithEgressPolicy disables proxies
-// and rejects custom DialContext/DialTLS/DialTLSContext functions; use WithDialer
+// named option. fn runs during construction. WithEgressPolicy disables the
+// proxy it sets and rejects custom DialContext/DialTLS/DialTLSContext functions; use WithDialer
 // to compose a resolver or control hook with policy enforcement.
 func WithTransportSettings(fn func(*http.Transport)) Option {
 	baseOption := func(cfg *config) {
