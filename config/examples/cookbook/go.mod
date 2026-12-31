@@ -8,7 +8,7 @@ go 1.27.0
 
 require (
 	github.com/alecthomas/kong v1.17.0
-	github.com/ashtonian/pkg/config v0.23.0
+	github.com/ashtonian/pkg/config v0.24.0
 	github.com/ashtonian/pkg/config/kongprovider v0.9.0
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/config v1.34.3

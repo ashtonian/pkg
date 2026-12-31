@@ -89,7 +89,6 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
 // New returns a provider over the flags the user typed. mapping maps a Kong
@@ -453,7 +452,8 @@ func typedValues(path []*kong.Path, fields map[*kong.Flag]config.Field) (map[str
 		}
 		f, ok := fields[el.Flag]
 		if ok {
-			values[f.Path] = listElements(el.Flag, deepcopy.Value(el.Flag.Target)).Interface()
+			typed := listElements(el.Flag, el.Flag.Target).Interface()
+			values[f.Path] = config.Clone(typed)
 			flags[f.Path] = el.Flag.Name
 		}
 	}
