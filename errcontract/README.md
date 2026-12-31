@@ -16,7 +16,7 @@ such libraries turns any of their errors into a response in one place.
   standard library, so a library can depend on it at no cost to its users.
 
 It has no HTTP handler and no error type with details, and it declares
-`Builder` and `Store` without implementing them: those belong to the
+`APIError` and `Store` without implementing them: those belong to the
 application.
 
 Requires Go 1.27 or later. The module is pre-1.0: a minor version may change
