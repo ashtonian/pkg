@@ -56,10 +56,15 @@ func buildOptions(opts []Option) *options {
 	return o
 }
 
-// checkTimes reports a reload deadline or a retry wait that cannot be kept.
+// checkTimes reports a reload deadline, a poll interval or a retry wait that
+// cannot be kept.
 func (o *options) checkTimes() error {
 	if o.reloadTimeout < 0 {
 		err := fmt.Errorf("%w: WithReloadTimeout(%s) is negative; zero turns the deadline off", config.ErrOption, o.reloadTimeout)
+		return err
+	}
+	if o.pollInterval < 0 {
+		err := fmt.Errorf("%w: WithPollInterval(%s) is negative; zero turns polling off", config.ErrOption, o.pollInterval)
 		return err
 	}
 	off := o.retryInitial == 0 && o.retryMax == 0
@@ -211,7 +216,8 @@ func WithWatchedFiles(paths ...string) Option {
 // WithPollInterval reloads every interval: the fallback for sources without
 // filesystem events (environment variables, providers) and for filesystems
 // whose events are unreliable (NFS, some container runtimes). Every tick runs
-// the whole pipeline, secrets included.
+// the whole pipeline, secrets included. Zero turns polling off, as without
+// this option; a negative interval fails construction with [config.ErrOption].
 func WithPollInterval(interval time.Duration) Option {
 	option := func(o *options) {
 		o.pollInterval = interval

@@ -465,11 +465,13 @@ func TestNew_RefusesTimesItCannotKeep(t *testing.T) {
 		ok     bool
 	}{
 		{name: "a negative reload timeout", option: WithReloadTimeout(-time.Second)},
+		{name: "a negative poll interval", option: WithPollInterval(-time.Second)},
 		{name: "a negative retry wait", option: WithRetry(-time.Second, time.Minute)},
 		{name: "a first retry wait of zero with a longest", option: WithRetry(0, time.Minute)},
 		{name: "a longest retry wait of zero", option: WithRetry(time.Second, 0)},
 		{name: "a longest retry wait below the first", option: WithRetry(time.Minute, time.Second)},
 		{name: "no reload timeout", option: WithReloadTimeout(0), ok: true},
+		{name: "no polling", option: WithPollInterval(0), ok: true},
 		{name: "no retries", option: WithRetry(0, 0), ok: true},
 		{name: "one retry wait", option: WithRetry(time.Second, time.Second), ok: true},
 	}
