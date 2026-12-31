@@ -70,8 +70,8 @@ if err != nil {
 | Integer, `*big.Int` | Integer, or a bignum beyond 64 bits | A float with no fraction |
 | Integer with `json:",string"` | Integer | Its text |
 | `float64`, `float32` | Float of the same size | Integer |
-| Type with `MarshalJSON` | Its JSON output, converted | The same |
-| Type with only `MarshalText` | Text | The same |
+| Type with `MarshalJSON`, or Go 1.27's `MarshalJSONTo` | Its JSON output, converted | The same |
+| Type with only `MarshalText`, or only `AppendText` on Go 1.27 | Text | The same |
 
 A UUID is any 16-byte array type whose `MarshalText` writes a UUID's text. That
 covers `github.com/google/uuid` and Go 1.27's `uuid`.
@@ -99,6 +99,8 @@ reads each form, so this changes only the size and the speed.
 
 - a type with both `MarshalJSON` and `MarshalText`, beside a type with only
   `MarshalText` or a UUID that becomes text
+- a type with `MarshalJSONTo` or `UnmarshalJSONFrom`, or with `AppendText` and
+  neither `MarshalText` nor `MarshalJSON`
 - a type whose marshal method has a pointer receiver, held by value
 - a map whose keys are not plain strings, or a `json.Number`
 - a field with a `cbor` tag, which is ignored as `encoding/json` ignores it
