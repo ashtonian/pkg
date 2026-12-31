@@ -3,7 +3,7 @@ module github.com/ashtonian/pkg/httpx/codec/cbor
 go 1.26.0
 
 require (
-	github.com/ashtonian/pkg/httpx v0.16.0
+	github.com/ashtonian/pkg/httpx v0.17.0
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/google/uuid v1.6.0
 	github.com/stretchr/testify v1.12.1

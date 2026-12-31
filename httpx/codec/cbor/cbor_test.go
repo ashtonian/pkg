@@ -141,6 +141,24 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// A tag 1 float holds a microsecond up to 2^33 seconds from 1970.
+func TestTimesAreExactToTheMicrosecond(t *testing.T) {
+	codec := newCodec(t)
+	for _, want := range []time.Time{
+		time.Date(1700, 1, 1, 0, 0, 0, 1000, time.UTC),
+		time.Date(1969, 12, 31, 23, 59, 59, 999999000, time.UTC),
+		time.Date(2026, 12, 31, 7, 0, 0, 123457000, time.UTC),
+		time.Date(2241, 12, 31, 23, 59, 59, 999999000, time.UTC),
+	} {
+		data, err := codec.Encode(want)
+		assert.NoError(t, err)
+		var got time.Time
+		err = codec.Decode(data, &got)
+		assert.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+}
+
 func TestEncodeUsesNativeForms(t *testing.T) {
 	data, err := newCodec(t).Encode(newRow())
 	assert.NoError(t, err)

@@ -84,8 +84,8 @@ package under it, and each optional dependency is a module of its own.
   attempt timeout is a circuit failure, so `breaker` imports `retry` for
   `retry.ErrAttemptTimeout`.
 - **What gets a module.** An implementation that brings a dependency: the
-  MessagePack and Protobuf codecs, the Brotli compressor, the OAuth2 token
-  source and the Prometheus hook. The circuit breaker and the rate limiter
+  CBOR, MessagePack and Protobuf codecs, the Brotli compressor, the OAuth2
+  token source and the Prometheus hook. The circuit breaker and the rate limiter
   stay in this module. `github.com/sony/gobreaker/v2` and
   `golang.org/x/time/rate` import only the standard library, and `NewClient`
   builds both layers, which it could not do for a module that imports

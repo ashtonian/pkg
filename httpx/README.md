@@ -15,7 +15,7 @@ cookie jar, redirect policy and timeout.
 - **HTTP caching:** freshness, ETag and Last-Modified revalidation,
   `stale-if-error` and `stale-while-revalidate`, partitioned by credential.
 - **Content:** gzip and deflate decoding with optional Brotli; JSON and XML
-  codecs with optional MessagePack and protobuf; RFC 9457 problem details.
+  codecs with optional CBOR, MessagePack and protobuf; RFC 9457 problem details.
 - **Credentials:** bearer, basic and API-key providers bound to one origin,
   and a shared bearer refresh on expiry or 401.
 - **Safety:** replay only when it is safe, bounded reads, and an outbound
@@ -124,7 +124,8 @@ package: `retry.WithMaxAttempts` is in `github.com/ashtonian/pkg/httpx/retry`.
 
 Optional modules bring one dependency each and change no client until you pass
 them in: [OAuth2 grants](oauth2/README.md), [Brotli](compress/brotli/README.md),
-[MessagePack](codec/msgpack/README.md), [protobuf](codec/proto/README.md) and
+[CBOR](codec/cbor/README.md), [MessagePack](codec/msgpack/README.md),
+[protobuf](codec/proto/README.md) and
 [Prometheus metrics](metrics/prometheus/README.md).
 
 ## Guides
@@ -229,6 +230,7 @@ defaults are:
 - `golang.org/x/time` v0.16.0: the rate limiter's token bucket.
 
 The optional modules carry their own: `golang.org/x/oauth2` (oauth2),
+`github.com/fxamacker/cbor/v2` (codec/cbor),
 `github.com/vmihailenco/msgpack/v5` (codec/msgpack),
 `google.golang.org/protobuf` (codec/proto), `github.com/andybalholm/brotli`
 (compress/brotli) and `github.com/prometheus/client_golang`

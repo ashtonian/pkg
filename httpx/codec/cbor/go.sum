@@ -1,5 +1,5 @@
-github.com/ashtonian/pkg/httpx v0.16.0 h1:BVdXKgF5D4G7TLPNJnuLGk7JbzFMz0Qa7OZK5a2Vkzs=
-github.com/ashtonian/pkg/httpx v0.16.0/go.mod h1:oLFQmeD4ZqDFBITukwUdu4XKLHPdERFim+IPXrNtU9M=
+github.com/ashtonian/pkg/httpx v0.17.0 h1:7fY5Ccznf6gbNlUd2rLUoA4Aks9/ePnyc19X8uBS06g=
+github.com/ashtonian/pkg/httpx v0.17.0/go.mod h1:oLFQmeD4ZqDFBITukwUdu4XKLHPdERFim+IPXrNtU9M=
 github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=
 github.com/fxamacker/cbor/v2 v2.10.0/go.mod h1:uSwlToFuT9BZAKRxxVm3qQC8DR4tlWl7D6pf20iRYH4=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=

@@ -60,10 +60,11 @@
 //
 // # Optional modules
 //
-// codec/msgpack and codec/proto export codecs for [WithResponseCodecs],
-// [EncodeRequest] and [DecodeResponse], compress/brotli a compressor for
-// [compress.WithCompressor], metrics/prometheus a [metrics.Hook] for
-// [WithMetrics], and oauth2 token sources for [WithTokenAuth]. Each is its own
-// Go module and is passed where it is used: importing one changes no client.
+// codec/cbor, codec/msgpack and codec/proto export codecs for
+// [WithResponseCodecs], [EncodeRequest] and [DecodeResponse], compress/brotli
+// a compressor for [compress.WithCompressor], metrics/prometheus a
+// [metrics.Hook] for [WithMetrics], and oauth2 token sources for
+// [WithTokenAuth]. Each is its own Go module and is passed where it is used:
+// importing one changes no client.
 // The core depends only on golang.org/x/time and github.com/sony/gobreaker/v2.
 package httpx

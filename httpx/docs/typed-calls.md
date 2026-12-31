@@ -189,6 +189,7 @@ only by `EncodeRequest`, `DecodeResponse` and the typed helpers.
 |---|---|---|
 | JSON | Core | Ordinary REST APIs and Go structs |
 | XML | Core | XML APIs that match `encoding/xml`'s model |
+| CBOR | [codec/cbor](../codec/cbor/README.md) | Smaller bodies between Go programs that share `json`-tagged types |
 | MessagePack | [codec/msgpack](../codec/msgpack/README.md) | A server that carries the API's JSON data model in MessagePack |
 | Protobuf | [codec/proto](../codec/proto/README.md) | Generated protobuf messages and an agreed schema; decode with `Do[*pb.Message]` |
 
@@ -202,6 +203,10 @@ codec, a content type that is not a concrete, well-formed `type/subtype`, or
 one media type selected twice in any spelling is `ErrInvalidConfig`.
 `DecodeResponse` decodes the body you supply; the caller decides whether that
 response and status have a representation.
+
+The CBOR codec writes the fields `encoding/json` would write, under the same
+`json` tags, and gives UUIDs, times and bytes a binary form; see its [value
+forms](../codec/cbor/README.md#value-forms).
 
 MessagePack's default `Codec` follows `encoding/json`: `json` tags, hidden
 fields, embedded-field selection, omission rules and custom JSON marshalers
