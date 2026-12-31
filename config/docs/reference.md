@@ -261,7 +261,7 @@ Reload options (`reload.Option`):
 | `reload.WithTags()` | off | Route by inherited reload classes; restart changes wait even beneath a broad applier. Untagged schemas retain prefix routing. |
 | `reload.WithTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
 | `reload.WithOnSuccess(fn)` | none | Called with a `reload.Event` after each successful reload: the trigger, the config replaced, the one published and the result. |
-| `reload.WithOnError(fn)` | none | Called after each failed reload. |
+| `reload.WithOnError(fn)` | none | Called after each failed reload, with the reload's context. |
 
 The reload timeout ends only what honours a context: code that ignores its context still holds the reload, and a provider whose `Read` takes none is left behind. See [timeouts and retries](reloading.md#timeouts-and-retries).
 

@@ -23,7 +23,7 @@ type options struct {
 	reloadTagChecks bool
 	appliers        []applierHook
 	onSuccess       []successHook
-	onError         []func(trigger string, err error)
+	onError         []func(ctx context.Context, trigger string, err error)
 	fileWatch       bool
 	debounce        time.Duration
 	watched         []string
@@ -134,9 +134,14 @@ func WithOnSuccess[T any](fn func(ctx context.Context, ev Event[T])) Option {
 // the error [Reloader.Reload] returns. trigger is one of the Trigger*
 // constants. Callbacks follow the [WithOnSuccess] rules.
 //
+// ctx is the reload's context, so what the callback logs with it carries the
+// reload's ids. It has ended when the reload failed with [ErrTimeout]: work
+// that must still run then takes context.WithoutCancel(ctx) and a deadline of
+// its own.
+//
 // Reloads that reach no verdict — [ErrInProgress], [ErrStopped],
 // or a reload abandoned because its context ended — do not invoke it.
-func WithOnError(fn func(trigger string, err error)) Option {
+func WithOnError(fn func(ctx context.Context, trigger string, err error)) Option {
 	option := func(o *options) {
 		o.onError = append(o.onError, fn)
 	}

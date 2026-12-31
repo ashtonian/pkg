@@ -62,7 +62,7 @@ type Reloader[T any] struct {
 	clock  clock.Clock
 
 	onSuccess    []successHook
-	onError      []func(trigger string, err error)
+	onError      []func(ctx context.Context, trigger string, err error)
 	fileWatch    bool
 	debounce     time.Duration
 	pollInterval time.Duration
@@ -1254,7 +1254,7 @@ func (r *Reloader[T]) notifyReloadError(ctx context.Context, trigger string, err
 					r.logger.ErrorContext(ctx, "config reload error callback panicked", slog.String("stack", string(debug.Stack())))
 				}
 			}()
-			fn(trigger, err)
+			fn(ctx, trigger, err)
 		}()
 	}
 }

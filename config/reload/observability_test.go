@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 	"github.com/ashtonian/pkg/config/internal/configtest"
@@ -164,7 +167,7 @@ func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
 	var calls []call
 
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(trigger string, err error) {
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(_ context.Context, trigger string, err error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, call{trigger, err})
@@ -207,12 +210,31 @@ func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
 	}
 }
 
+// An error callback gets the context of the reload that failed, so it can log
+// with that reload's ids.
+func TestWithOnReloadError_GetsTheReloadsContext(t *testing.T) {
+	type requestID struct{}
+	path := configtest.WriteYAML(t, "name: valid\n")
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	var got any
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(ctx context.Context, _ string, _ error) {
+		got = ctx.Value(requestID{})
+	}))
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(path, []byte("port: 1\n"), 0o600))
+	ctx := context.WithValue(t.Context(), requestID{}, "req-1")
+	_, err = r.Reload(ctx)
+	require.ErrorIs(t, err, ErrFailed)
+	assert.Equal(t, "req-1", got)
+}
+
 func TestWithOnReloadError_PanicRecovery(t *testing.T) {
 	path := configtest.WriteYAML(t, "name: valid\n")
 
 	fired := make(chan struct{}, 2)
 	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
-	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(string, error) { panic("boom") }), WithOnError(func(string, error) { fired <- struct{}{} }))
+	r, err := New(t.Context(), loader, configtest.DiscardLogger(), WithOnError(func(context.Context, string, error) { panic("boom") }), WithOnError(func(context.Context, string, error) { fired <- struct{}{} }))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

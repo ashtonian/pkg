@@ -80,7 +80,7 @@ func testLoggerRunEvents(t *testing.T) {
 				panic("hunter2")
 			}
 		}),
-		WithOnError(func(string, error) { panic("hunter2") }),
+		WithOnError(func(context.Context, string, error) { panic("hunter2") }),
 		WithApplier(Applier[configtest.ListenConfig]{Name: "listener", Prefixes: []string{"port"}, Apply: func(context.Context, ApplyEvent[configtest.ListenConfig]) (ApplyResult, error) {
 			s := now.Load()
 			return ApplyResult{}, s.applierErr
