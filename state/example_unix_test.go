@@ -13,44 +13,44 @@ import (
 )
 
 // Hold a lock for as long as the program runs, and recognise another holder.
-func ExampleLockFile() {
+func ExampleDir_Lock() {
 	directory, err := os.MkdirTemp("", "state-example-")
 	if err != nil {
 		panic(err)
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
-	root, err := os.OpenRoot(directory)
+	dir, err := state.OpenDir(directory)
 	if err != nil {
 		panic(err)
 	}
-	defer func() { _ = root.Close() }()
+	defer func() { _ = dir.Close() }()
 
 	ctx := context.Background()
-	lock, err := state.LockFile(ctx, root, "controller.lock")
+	lock, err := dir.Lock(ctx, "controller.lock")
 	if err != nil {
 		panic(err)
 	}
 	defer func() { _ = lock.Close() }()
 
-	_, err = state.LockFile(ctx, root, "controller.lock")
+	_, err = dir.Lock(ctx, "controller.lock")
 	fmt.Println(errors.Is(err, state.ErrLocked))
 	// Output: true
 }
 
 // Wait for another holder to finish, for as long as the context allows.
-func ExampleLockFileWait() {
+func ExampleDir_LockWait() {
 	directory, err := os.MkdirTemp("", "state-example-")
 	if err != nil {
 		panic(err)
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
-	root, err := os.OpenRoot(directory)
+	dir, err := state.OpenDir(directory)
 	if err != nil {
 		panic(err)
 	}
-	defer func() { _ = root.Close() }()
+	defer func() { _ = dir.Close() }()
 
-	holder, err := state.LockFile(context.Background(), root, "controller.lock")
+	holder, err := dir.Lock(context.Background(), "controller.lock")
 	if err != nil {
 		panic(err)
 	}
@@ -58,7 +58,7 @@ func ExampleLockFileWait() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	_, err = state.LockFileWait(ctx, root, "controller.lock")
+	_, err = dir.LockWait(ctx, "controller.lock")
 	fmt.Println(errors.Is(err, context.DeadlineExceeded))
 	// Output: true
 }

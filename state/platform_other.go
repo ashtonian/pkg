@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-// lockPlatform refuses LockFile before it creates anything: the lock is
+// lockPlatform refuses a lock before it creates anything: the lock is
 // flock(2), which only Linux and macOS give it here.
 func lockPlatform() error {
 	err := fmt.Errorf("state locks require Linux or macOS: %w", errors.ErrUnsupported)

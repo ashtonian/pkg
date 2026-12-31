@@ -9,7 +9,8 @@ import (
 )
 
 // ReadFile returns the exact bytes of the regular file at path, at most
-// maxBytes long, following symlinks. A larger file's error matches
+// maxBytes long, following symlinks wherever they lead, which no [Dir] does. It
+// is for a file another program manages. A larger file's error matches
 // [ErrTooLarge]. It refuses a FIFO, device or directory without blocking, with
 // [ErrNotRegular]. A missing file's error matches os.ErrNotExist. A context
 // that ends before the end of the file is reached returns its error and no data.
@@ -39,37 +40,6 @@ func ReadFile(ctx context.Context, path string, maxBytes int64) ([]byte, error) 
 		return nil, err
 	}
 	data, err := readAndCloseRegular(ctx, file, path, info, maxBytes)
-	return data, err
-}
-
-// ReadFileAt is ReadFile for the leaf name in root. It refuses a symlink, with
-// [ErrNotRegular].
-func ReadFileAt(ctx context.Context, root *os.Root, name string, maxBytes int64) ([]byte, error) {
-	err := ctx.Err()
-	if err != nil {
-		return nil, err
-	}
-	err = checkLeaf(root, name)
-	if err != nil {
-		return nil, err
-	}
-	err = checkBound(maxBytes)
-	if err != nil {
-		return nil, err
-	}
-	info, err := root.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	err = checkInput(info, name, maxBytes)
-	if err != nil {
-		return nil, err
-	}
-	file, err := root.OpenFile(name, os.O_RDONLY|nonblockingReadFlag(), 0)
-	if err != nil {
-		return nil, err
-	}
-	data, err := readAndCloseRegular(ctx, file, name, info, maxBytes)
 	return data, err
 }
 
