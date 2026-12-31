@@ -1,5 +1,5 @@
 // Package process runs one command at a time with a deadline, a size cap on
-// each captured stream, and cleanup of every process the command starts, on
+// each captured stream, and process group cleanup on
 // Linux and macOS. A [Supervisor] is immutable after [New] and safe for
 // concurrent use; each [Supervisor.Run] owns its command's process group.
 package process

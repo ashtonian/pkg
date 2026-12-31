@@ -1,6 +1,6 @@
 # config
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/config.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/config)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/config.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/config) · [Changelog](CHANGELOG.md)
 
 Typed configuration for Go services, taking any [koanf](https://github.com/knadh/koanf) provider or parser.
 Declare one tagged struct, then load defaults, files, environment variables

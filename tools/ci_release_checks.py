@@ -36,18 +36,17 @@ CHECKS = {
     # The release-please configuration, its versions and the files a release
     # moves.
     "release-config-check": ("release-please-config.json", ".release-please-manifest.json"),
-    # The documentation check reads every module's Markdown, API and comments,
-    # the workspace's and those kept out of it, and its allow list.
-    "docs-check": ("config/", "gowalker/", "httpx/", "onepassword/", "process/", "state/", ".doccheck.json"),
+    # Module references and the paths to them from the repository index.
+    "docs-check": (
+        "config/", "gowalker/", "httpx/", "onepassword/", "process/", "state/", ".doccheck.json",
+        "CONTRIBUTING.md", "MAINTAINING.md", "README.md", "SECURITY.md",
+    ),
 }
 # Modules nested in another module's directory are not part of its archive,
 # nor of a replacement by its directory.
 NESTED = {
     "config-release-check": ("config/kongprovider/", "config/examples/cookbook/"),
 }
-# What no release check reads: prose outside every module, and the lint
-# toolchain's inputs.
-UNCHECKED = {"CONTRIBUTING.md", "MAINTAINING.md", "README.md", *LINT_CONFIG}
 JOBS = ("test", "test-darwin", "cookbook-integration", "minimum-go", "modules", "lint")
 
 
@@ -63,7 +62,7 @@ def release_checks(paths):
         return list(CHECKS)
     selected = set()
     for path in paths:
-        if path in UNCHECKED:
+        if path in LINT_CONFIG:
             continue
         owners = [check for check in CHECKS if reads(check, path)]
         if not owners:

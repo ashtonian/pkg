@@ -4,12 +4,14 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
 	"github.com/ashtonian/pkg/httpx/transport"
 )
 
@@ -108,5 +110,62 @@ func TestTokenChallengeAuthentication(t *testing.T) {
 				t.Fatalf("status=%d requests=%d refreshes=%d", resp.StatusCode, requests.Load(), refreshes.Load())
 			}
 		})
+	}
+}
+
+func TestRejectedTokenStaysRejectedAfterRefreshCancellation(t *testing.T) {
+	var rejections, grants atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		credential := r.Header.Get("Authorization")
+		switch credential {
+		case "Bearer old":
+			rejections.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		case "Bearer new":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Error("unexpected credentials")
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	refresh := func(work context.Context) (string, time.Time, error) {
+		n := grants.Add(1)
+		if n == 1 {
+			cancel()
+			<-work.Done()
+			err := work.Err()
+			return "", time.Time{}, err
+		}
+		return "new", time.Time{}, nil
+	}
+	source := httpxtest.Must(NewTokenSource("old", time.Time{}, refresh))
+	defer httpxtest.Close(t, source)
+	base := httpxtest.Must(transport.New())
+	defer base.CloseIdleConnections()
+	rt := httpxtest.Must(NewTokenTransport(base, TokenBinding{URL: server.URL, Source: source}))
+	client := &http.Client{Transport: rt, Timeout: 5 * time.Second}
+	first := httpxtest.NewGet(t, server.URL).WithContext(ctx)
+	resp, err := client.Do(first)
+	if resp != nil {
+		closeErr := resp.Body.Close()
+		t.Fatalf("got a response after cancellation: status %d, close %v", resp.StatusCode, closeErr)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("first request: %v, want cancellation", err)
+	}
+	resp, err = client.Do(httpxtest.NewGet(t, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := rejections.Load()
+	if resp.StatusCode != http.StatusNoContent || rejected != 1 {
+		t.Fatalf("second status %d, old token sent %d times", resp.StatusCode, rejected)
 	}
 }

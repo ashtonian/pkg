@@ -1,6 +1,6 @@
 # github.com/ashtonian/pkg/state
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/state.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/state)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/state.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/state) · [Changelog](CHANGELOG.md)
 
 `state` keeps small local state files safe to read and write from cooperating
 processes. It is for tools and controllers that record receipts, progress or
@@ -249,8 +249,11 @@ directory.
 
 - Use private, trusted directories: the package is not a sandbox against a
   user who can rewrite them.
-- The `...At` functions refuse symlinked leaves and cannot be redirected by a
-  swapped directory path; the path functions follow symlinks when reading.
+- Rooted operations stay in the opened directory even if its path changes.
+  For a symlink named `link.json` pointing at `claim.json`, `ReadJSONStrictAt`
+  refuses the link, `CreateJSONAt` returns an error matching `os.ErrExist` and
+  `WriteJSONAt` replaces the link with a regular file. The target stays
+  unchanged. Path-based reads follow symlinks.
 - A lock coordinates processes on one host's filesystem, not across hosts.
 - Contents are never logged.
 

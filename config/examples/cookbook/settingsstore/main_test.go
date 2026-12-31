@@ -91,7 +91,7 @@ func write(t *testing.T, s *Settings, edits map[string]any) {
 
 func load(t *testing.T, s *Settings) *AppConfig {
 	t.Helper()
-	cfg, err := config.Load[AppConfig](t.Context(), s.Options()...)
+	cfg, err := s.load(t.Context())
 	require.NoError(t, err)
 	return cfg
 }
@@ -126,8 +126,7 @@ func refusal(t *testing.T, err error) *RefusedError {
 func TestSettings_WriteIsCheckedByTheLoad(t *testing.T) {
 	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
 		s, db := newReplica(t, b, 100)
-		loader := config.NewLoader[AppConfig](s.Options()...)
-		r, err := reload.New(t.Context(), loader, slog.New(slog.DiscardHandler), reload.WithPollInterval(time.Hour))
+		r, err := reload.NewFunc(t.Context(), s.load, slog.New(slog.DiscardHandler), reload.WithPollInterval(time.Hour))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = r.Stop(t.Context()) })
 		apply := func(edits map[string]any) {
@@ -284,7 +283,7 @@ func TestSettings_RowCap(t *testing.T) {
 			_, execErr := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, '1')`, key)
 			require.NoError(t, execErr)
 		}
-		_, err = config.Load[AppConfig](t.Context(), s.Options()...)
+		_, err = s.load(t.Context())
 		require.ErrorIs(t, err, config.ErrSource)
 		assert.Contains(t, err.Error(), "more than 6 rows")
 		_, err = s.Write(t.Context(), map[string]any{"routes": nil})
@@ -676,7 +675,7 @@ func TestSettings_ARowWhoseKeyDoesNotParseFailsLoadsUntilDeleted(t *testing.T) {
 		_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, $2)`, "limits[x]", "1")
 		require.NoError(t, err)
 
-		_, err = config.Load[AppConfig](t.Context(), s.Options()...)
+		_, err = s.load(t.Context())
 		require.ErrorIs(t, err, config.ErrKey)
 		require.ErrorContains(t, err, `key "limits[x]" does not parse`)
 		_, err = s.Write(t.Context(), map[string]any{"limits.max": 300})
@@ -837,7 +836,7 @@ func TestSettings_ByteCap(t *testing.T) {
 
 		_, err = db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ('routes', $1)`, `"`+long+`"`)
 		require.NoError(t, err)
-		_, err = config.Load[AppConfig](t.Context(), narrow.Options()...)
+		_, err = narrow.load(t.Context())
 		require.ErrorIs(t, err, config.ErrSource)
 		assert.Contains(t, err.Error(), "more than 60 bytes")
 		_, err = narrow.Write(t.Context(), map[string]any{"routes": nil})
@@ -958,4 +957,38 @@ func TestApply_CutsBeneathInterfacesAndRemainFields(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]any{"owner": "a", "pager": "b"}, stored["labels"].(map[string]any)["team"], "stored is not changed")
+}
+
+func TestSettingsHandler_FollowsLoadedFiles(t *testing.T) {
+	dbtest.Each(t, func(t *testing.T, b dbtest.Backend) {
+		d := fresh(t, b)
+		s, db := replica(t, d, 100)
+		logger := slog.New(slog.DiscardHandler)
+		r, err := reload.NewFunc(t.Context(), s.load, logger, reload.WithPollInterval(time.Hour))
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, r.Stop(t.Context())) }()
+		h := settingsHandler(s, r.SourceChanged, 1<<20, logger)
+		assert.Equal(t, http.StatusNoContent, put(t, h, `{"limits.max":100}`).Code)
+
+		file := filepath.Join(d.dir, "config.yaml")
+		data := []byte("limits:\n  min: 80\n")
+		require.NoError(t, os.WriteFile(file, data, 0o600))
+		_, err = r.Reload(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, 80, r.Config().Limits.Min)
+		const edit = `{"limits.max":60}`
+		assert.Equal(t, http.StatusUnprocessableEntity, put(t, h, edit).Code)
+		require.NoError(t, os.Remove(file))
+		_, err = r.Reload(t.Context())
+		require.ErrorIs(t, err, config.ErrFileRead)
+		assert.Equal(t, http.StatusServiceUnavailable, put(t, h, edit).Code)
+		assert.Equal(t, map[string]string{"limits.max": "100"}, rowsOf(t, db))
+		assert.Equal(t, 100, r.Config().Limits.Max)
+
+		require.NoError(t, os.WriteFile(file, data, 0o600))
+		_, err = r.Reload(t.Context())
+		require.NoError(t, err)
+		restarted, _ := replica(t, d, 100)
+		assert.Equal(t, r.Config(), load(t, restarted))
+	})
 }

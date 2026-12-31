@@ -269,15 +269,15 @@ func newHook(client string, cfg config) *Hook {
 	}
 	h := &Hook{originLabel: cfg.originLabel}
 	h.inFlight = v.gauge("requests_in_flight",
-		"Round trips in progress: requests sent whose response headers or error have not returned.")
+		"Calls still inside the wrapped RoundTripper.")
 	h.duration = v.histogram("request_duration_seconds",
-		"Time from a request entering the client to its response headers or error, with retries, hedges and waits.",
+		"Duration of the wrapped round trip, including errors, waits and any cache buffering.",
 		cfg.buckets, labelMethod, labelStatusClass)
 	h.failures = v.counter("request_errors_total",
 		"Round trips that returned an error and no response.",
 		labelMethod, labelReason)
 	h.retries = v.counter("retries_total",
-		"Attempts that failed and were sent again.",
+		"Retries scheduled before backoff, including waits canceled before the next attempt.",
 		labelMethod, labelCause)
 	h.cache = v.counter("cache_requests_total",
 		"Requests the cache answered from storage, fresh or stale, or could not.",
@@ -398,7 +398,7 @@ func (h *Hook) OnResponse(req *http.Request, resp *http.Response, duration time.
 	h.failures.WithLabelValues(failureLabels...).Inc()
 }
 
-// OnRetry counts a retried attempt under its cause.
+// OnRetry counts a scheduled retry under its cause before the wait.
 func (h *Hook) OnRetry(req *http.Request, _ int, cause retry.Cause, _ error) {
 	o := requestOrigin(req)
 	method := methodLabel(req)

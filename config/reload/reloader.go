@@ -1169,16 +1169,16 @@ func (r *Reloader[T]) reloadAndLog(ctx context.Context, retry *retries, trigger 
 
 // Stop stops the reloader. From the moment it is called, Reload returns
 // [ErrStopped], no new reload starts, an automatic reload in flight
-// is cancelled, and Run returns.
+// is cancelled, and Run exits once that work returns.
 //
 // Stop then waits for the reload in flight, if any, and for the release of
 // triggers Arm set up that no Run took. When it returns nil both are done:
 // no reload is running or will run, and no WithOnSuccess or WithOnError
 // callback will fire, so it is safe to tear down whatever the callbacks
 // touch. A manual Reload in flight runs to completion under its caller's
-// context; if ctx ends first, Stop returns ctx's error and that guarantee is
-// not yet given: the reloader finishes stopping in the background once the
-// reload returns, and a later Stop call waits for it again.
+// context. If ctx ends before a manual or automatic reload returns,
+// Stop returns ctx's error without that guarantee. Run may still be in a
+// loader or callback. A later Stop call waits for shutdown again.
 //
 // The one thing Stop does not wait for is the read of a [config.Provider]
 // that a reload stopped waiting for: it takes no context, and what it

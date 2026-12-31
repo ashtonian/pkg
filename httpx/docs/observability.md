@@ -119,11 +119,12 @@ which of that text is private.
 `metrics.New` reports round-trip events, and one `metrics.Hook`
 receives every other layer's events as well:
 
-- **`OnRetry`**: a retry and its cause, one of `status`, `network`, `timeout`
-  and `unknown`.
+- **`OnRetry`**: a retry scheduled before the cancellable backoff and its
+  cause, one of `status`, `network`, `timeout` and `unknown`.
 - **`OnCacheHit`, `OnCacheMiss`**: what the cache answered.
 - **`OnCircuitStateChange`**: an origin's breaker opening, probing or
-  closing.
+  closing. Delivery is serialized and can run on another caller. See
+  [circuit breakers](resilience.md#circuit-breakers) for queue limits.
 - **`OnLimiterBlocked`**: a request that waits for a concurrency slot.
 - **`OnRateLimited`**: a request refused with `limit.ErrRateLimited`.
 - **`OnRateWait`**: a request that waits for a rate limiter token under
@@ -190,8 +191,9 @@ and hand the result to `WithTransport`.
   client span for each attempt to send a request, and none around them. At
   the base, a retry and a hedge are spans of their own, and each carries its
   own trace context to the origin.
-- **No span for a request that is not sent.** A cache hit, an open circuit, a
-  refused rate limit and a spent retry budget all answer above the base.
+- **No span for a request that is not sent.** A cache hit, an open circuit and a
+  refused rate limit all answer above the base. A spent retry budget
+  suppresses the next attempt. The first attempt keeps its span.
 - **The resend count.** The conventions put `http.request.resend_count` on a
   resend, and the instrumentation cannot tell one from a first send.
   `retry.ResendCount(ctx)` can: it returns 0 for the first send of a request and

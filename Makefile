@@ -263,7 +263,9 @@ vulncheck:
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
 ## relative links and anchors, code maps, Go blocks (doccheck, with the allow list .doccheck.json).
+## Check root links and reachability of all guides and changelogs from README.md.
 docs-check:
+	python3 tools/ci_doc_links.py
 	GOWORK=off go run $(DOCCHECK) -root . -allow .doccheck.json
 
 go-ci-actions-pin:

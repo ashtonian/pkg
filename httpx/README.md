@@ -1,6 +1,6 @@
 # httpx
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx) · [Changelog](CHANGELOG.md)
 
 HTTP standards and resilience patterns as composable `http.RoundTripper`
 layers for Go's standard `http.Client`.
@@ -109,17 +109,17 @@ package: `retry.WithMaxAttempts` is in `github.com/ashtonian/pkg/httpx/retry`.
 | Package | What it adds | Guide |
 |---|---|---|
 | `httpx` | `NewClient`, `NewStandard` and their options | [Composition](docs/composition.md), [options](docs/reference.md#client) |
-| `httpx` | Typed `Get`, `Post` and the rest; codecs; problem details | [Typed calls and codecs](docs/typed-calls.md) |
+| `httpx` | Typed `Get`, `Post` and the rest; [codecs](codec/README.md); problem details | [Typed calls and codecs](docs/typed-calls.md) |
 | `httpx` | Bounded reads, cleanup, QUERY | [Requests and responses](docs/requests.md) |
 | `transport` | The base transport and the egress policy | [Options](docs/reference.md#base-transport), [Egress policy](docs/egress.md) |
 | `retry` | Retries with backoff, attempt timeouts, retry budgets, hedging | [Resilience](docs/resilience.md) |
 | `breaker` | A circuit breaker per origin | [Resilience](docs/resilience.md#circuit-breakers) |
 | `limit` | Rate and concurrency limits | [Resilience](docs/resilience.md#rate-versus-concurrency) |
 | `cache` | The HTTP cache and its stores | [Caching](docs/caching.md) |
-| `compress` | Compression negotiation and decoding | [Compression](docs/compression.md) |
+| [`compress`](compress/README.md) | Compression negotiation and decoding | [Compression](docs/compression.md) |
 | `auth` | Credentials bound to an origin, and bearer refresh | [Authentication](docs/authentication.md) |
 | `logging` | Redacted request logging | [Logging, metrics and tracing](docs/observability.md#logging-and-redaction) |
-| `metrics` | One hook for every layer's events | [Logging, metrics and tracing](docs/observability.md#metrics) |
+| [`metrics`](metrics/README.md) | One hook for every layer's events | [Logging, metrics and tracing](docs/observability.md#metrics) |
 | `origin` | The scheme, host and port the per-origin layers key on | [Authentication](docs/authentication.md#origin-bound-credentials), [API](docs/reference.md#helpers) |
 
 Optional modules bring one dependency each and change no client until you pass

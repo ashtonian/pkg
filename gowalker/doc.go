@@ -50,8 +50,8 @@
 //
 // # Per-type metadata
 //
-// [NewTypeCache] runs the library's build function once per type, from the
-// engine's schema, and keeps the result, an error included. A lookup of a
+// [NewTypeCache] shares retained results and errors per type. Concurrent
+// misses and types beyond capacity can run the builder repeatedly. A lookup of a
 // kept type takes no lock. Keep the cache in a package variable and call
 // [TypeCache.For] on the hot path.
 //

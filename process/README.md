@@ -1,19 +1,17 @@
 # github.com/ashtonian/pkg/process
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/process.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/process)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/process.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/process) · [Changelog](CHANGELOG.md)
 
 `process` runs a command with a deadline, a size cap on each output stream,
-and cleanup of every process the command starts. It is for Go programs that
-call CLIs, such as `op`, `git` or `kubectl`, and must not hang, buffer
-without bound or leave children behind.
+and process group cleanup. It is for Go programs that call CLIs such as
+`op`, `git` or `kubectl` and need bounded execution and capture.
 
 - **Deadline:** SIGTERM to the whole process group, then SIGKILL after a
   grace period.
 - **Bounded output:** stdout and stderr captured separately, each cut at a
   cap that stops the command, or passed to a writer as the command runs.
-- **No leftovers:** every process left in the command's group is killed before
-  `Run` returns, and the command is reaped only after that, so the signal
-  cannot reach a group that reused its ID.
+- **Cleanup.** `Run` signals the process group before reaping the direct
+  child. A descendant that detaches or cannot be signaled can survive.
 - **No shell:** the executable and arguments run as given.
 
 Requires Go 1.27 or later, on Linux or macOS; elsewhere `Run` fails with
@@ -185,9 +183,9 @@ or retries. Pass the caller's context to each `Run`.
   acted.** Check what it did before running it again; never retry a side
   effect blindly.
 - **`exec.ErrWaitDelay`:** the command started a background process that kept
-  its stdout or stderr open. `Run` killed it; make the command wait for its
-  children, or close their output. With an `*os.File` as `Output`, `Run` kills
-  such a process as soon as the command exits, and reports nothing.
+  its stdout or stderr open. Make the command wait for its children or
+  close their output. With an `*os.File` as `Output`, `Run` signals the group
+  on command exit without waiting for output pipes to close.
 - **A process outlives `Run`:** it left the process group, as a daemon does
   with `setsid`, or `Run` may not signal it, as with a setuid program.
   Cleanup covers only the group. Linux reports a kill the group refused with

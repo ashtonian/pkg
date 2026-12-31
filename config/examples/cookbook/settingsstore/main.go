@@ -1,10 +1,9 @@
 // Command settingsstore keeps the settings an admin API writes in a table:
 // one row per key, spelled as config.CanonicalKey spells it, holding a JSON
 // value. The service loads the table over config.yaml and the environment
-// through config.WithOverrideEntries. A write is checked by the load that
-// will read it: the table the write would leave is loaded with the
-// service's own options, and only a table that loads is committed, so a
-// reload never meets a table the writer accepted.
+// through config.WithOverrideEntries. Before commit the writer previews
+// the proposed rows with this replica's reload history. Publication is
+// asynchronous and checks the sources again.
 //
 //	PUT /admin/settings {"limits.max": 200, "upstreams[\"api.internal\"].timeout": "2s", "routes": null}
 //	Authorization: Bearer <SETTINGS_ADMIN_TOKEN>
@@ -35,6 +34,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -193,7 +193,9 @@ func (e *RefusedError) Unwrap() error { return e.Err }
 // Settings is the settings table. Its methods are safe for concurrent use.
 type Settings struct {
 	db          *sql.DB
-	sources     Sources
+	loader      *config.Loader[AppConfig]
+	last        atomic.Pointer[config.Loaded[AppConfig]]
+	beneath     string
 	timeout     time.Duration
 	limits      TableLimits
 	writeLimits WriteLimits
@@ -253,23 +255,49 @@ type tableSize struct {
 // read, and each write with its wait for its turn, takes at most timeout;
 // limits cap the table and writeLimits each write.
 func NewSettings(db *sql.DB, sources Sources, timeout time.Duration, limits TableLimits, writeLimits WriteLimits, logger *slog.Logger) *Settings {
-	settings := &Settings{db: db, sources: sources, timeout: timeout, limits: limits, writeLimits: writeLimits, logger: logger, writing: make(chan struct{}, 1)}
+	settings := &Settings{db: db, beneath: sources.Beneath, timeout: timeout, limits: limits, writeLimits: writeLimits, logger: logger, writing: make(chan struct{}, 1)}
+	options := sources.Options(settings.read, config.WithUnknownEntries(settings.reportUnknown))
+	settings.loader = config.NewLoader[AppConfig](options...)
 	return settings
 }
 
-// Options are the options the service loads AppConfig with, the table read
-// on every load. Write checks a write with the same options, the table
-// replaced by the one the write would leave.
-//
-// A release that removes a field leaves rows, and parts of rows' values, at
-// keys no field reads. The table's source claims them, so they stop no
-// load; each load that finds any logs them, with the remedy.
-func (s *Settings) Options() []config.Option {
-	options := s.sources.Options(s.read, config.WithUnknownEntries(s.reportUnknown))
-	return options
+// load is the replica's reloader callback. Only the serialized live loads
+// advance the file history. A transaction previews its table against the
+// same history without publishing the result.
+func (s *Settings) load(ctx context.Context) (*AppConfig, error) {
+	previous := s.last.Load()
+	loaded, err := s.next(ctx, previous)
+	if err != nil {
+		return nil, err
+	}
+	s.last.Store(loaded)
+	return loaded.Snapshot.Config, nil
+}
+
+func (s *Settings) next(ctx context.Context, previous *config.Loaded[AppConfig]) (*config.Loaded[AppConfig], error) {
+	if previous == nil {
+		loaded, err := s.loader.Load(ctx)
+		return loaded, err
+	}
+	loaded, err := previous.Reload(ctx)
+	return loaded, err
+}
+
+// A transaction's snapshot belongs only to that load. A concurrent reload
+// still reads committed rows through the same loader.
+type previewKey struct{}
+
+type preview struct {
+	rows   map[string]any
+	writes map[string]any
 }
 
 func (s *Settings) reportUnknown(ctx context.Context, unknown []config.UnknownKey) error {
+	candidate, checking := ctx.Value(previewKey{}).(preview)
+	if checking {
+		err := unknownInWrites(candidate.writes, unknown)
+		return err
+	}
 	keys := make([]string, len(unknown))
 	for i, u := range unknown {
 		keys[i] = u.Key
@@ -280,6 +308,10 @@ func (s *Settings) reportUnknown(ctx context.Context, unknown []config.UnknownKe
 }
 
 func (s *Settings) read(ctx context.Context) (map[string]any, error) {
+	candidate, checking := ctx.Value(previewKey{}).(preview)
+	if checking {
+		return candidate.rows, nil
+	}
 	readCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	stored, err := readRows(readCtx, s.db, s.limits.read())
@@ -460,13 +492,16 @@ func (s *Settings) retryAfter() time.Duration {
 // source beneath the table or in a row already stored, and no client can
 // fix it by retrying.
 func (s *Settings) check(ctx context.Context, before, after, writes map[string]any, keys []string) error {
-	_, err := config.Load[AppConfig](ctx, s.sources.Options(fixed(after), config.WithUnknownEntries(unknownInWrites(writes)))...)
+	previous := s.last.Load()
+	proposed := context.WithValue(ctx, previewKey{}, preview{rows: after, writes: writes})
+	_, err := s.next(proposed, previous)
 	if err == nil || !errors.Is(err, config.ErrValidation) && !errors.Is(err, config.ErrKey) {
 		return err
 	}
-	_, storedErr := config.Load[AppConfig](ctx, s.sources.Options(fixed(before), config.WithUnknownEntries(nil))...)
+	stored := context.WithValue(ctx, previewKey{}, preview{rows: before})
+	_, storedErr := s.next(stored, previous)
 	if storedErr != nil {
-		err = fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.sources.Beneath, storedErr)
+		err = fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.beneath, storedErr)
 		return err
 	}
 	reason := ReasonInvalid
@@ -496,7 +531,7 @@ func (e *writtenUnknownError) Error() string {
 // unknownInWrites is the table's report for a write's check: it fails the
 // load on a key no field reads within a key writes sets, and lets the rest,
 // what rows already stored hold, through.
-func unknownInWrites(writes map[string]any) func(context.Context, []config.UnknownKey) error {
+func unknownInWrites(writes map[string]any, unknown []config.UnknownKey) error {
 	set := &keyTree{}
 	for key, value := range writes {
 		k, err := config.ParseKey(key)
@@ -504,30 +539,22 @@ func unknownInWrites(writes map[string]any) func(context.Context, []config.Unkno
 			set.add(k, key)
 		}
 	}
-	inWrites := func(_ context.Context, unknown []config.UnknownKey) error {
-		var written []config.UnknownKey
-		for _, u := range unknown {
-			k, err := config.ParseKey(u.Key)
-			if err != nil {
-				continue // names nothing the write sets
-			}
-			within := set.within(k)
-			if len(within) > 0 {
-				written = append(written, u)
-			}
+	var written []config.UnknownKey
+	for _, u := range unknown {
+		k, err := config.ParseKey(u.Key)
+		if err != nil {
+			continue // names nothing the write sets
 		}
-		if len(written) > 0 {
-			err := &writtenUnknownError{keys: written}
-			return err
+		within := set.within(k)
+		if len(within) > 0 {
+			written = append(written, u)
 		}
-		return nil
 	}
-	return inWrites
-}
-
-func fixed(table map[string]any) Entries {
-	entries := func(context.Context) (map[string]any, error) { return table, nil }
-	return entries
+	if len(written) > 0 {
+		err := &writtenUnknownError{keys: written}
+		return err
+	}
+	return nil
 }
 
 // schemaKey is key parsed as CanonicalKey spells it, or false when the
@@ -1245,8 +1272,7 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 	settings := NewSettings(db, appSources(boot.ConfigFile, logger), boot.QueryTimeout,
 		TableLimits{Rows: boot.MaxRows, Bytes: boot.MaxTableBytes},
 		WriteLimits{Keys: boot.MaxWriteKeys, KeyBytes: boot.MaxKeyBytes}, logger)
-	loader := config.NewLoader[AppConfig](settings.Options()...)
-	reloader, err := reload.New(ctx, loader, logger, reload.WithPollInterval(boot.PollInterval))
+	reloader, err := reload.NewFunc(ctx, settings.load, logger, reload.WithPollInterval(boot.PollInterval))
 	if err != nil {
 		return err
 	}
@@ -1277,9 +1303,16 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 	defer cancel()
 	shutdownErr := server.Shutdown(shutdownCtx)
 	stopErr := reloader.Stop(shutdownCtx)
-	runErr := <-reloaderDone // Stop ends Run at once
-	if errors.Is(runErr, context.Canceled) {
-		runErr = nil // the shutdown ctx asked for
+	var runErr error
+	select {
+	case runErr = <-reloaderDone:
+		if errors.Is(runErr, context.Canceled) {
+			runErr = nil
+		}
+	case <-shutdownCtx.Done():
+		if stopErr == nil {
+			runErr = shutdownCtx.Err()
+		}
 	}
 	err = errors.Join(err, shutdownErr, stopErr, runErr)
 	return err

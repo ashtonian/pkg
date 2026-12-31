@@ -8,7 +8,7 @@ Detailed rules live in the [API reference](api.md).
 
 | Your library needs to… | Recipe |
 |---|---|
-| Work out its metadata once per type and reuse it | [Build per-type metadata once](#build-per-type-metadata-once) |
+| Reuse metadata for a type | [Cache per-type metadata](#cache-per-type-metadata) |
 | Follow `json`-style naming with embedded structs | [Follow a naming convention](#follow-a-naming-convention) |
 | Address nested sections by tag names | [Nested sections and paths](#nested-sections-and-paths) |
 | Read a map entry or slice element it already holds | [Fields of an element in hand](#fields-of-an-element-in-hand) |
@@ -23,12 +23,13 @@ Detailed rules live in the [API reference](api.md).
 | Report a bad declaration clearly | [Schema errors name the fields](#schema-errors-name-the-fields) |
 | Visit every value, such as to redact secrets | [Walk a whole value](#walk-a-whole-value) |
 
-## Build per-type metadata once
+## Cache per-type metadata
 
 A database helper derives the same things for every row type: its columns, and
-how to read the primary key. `NewTypeCache` runs your function once per type,
-from the engine's compiled schema, and shares the result across calls and
-goroutines. Errors are cached too, so a misconfigured type fails fast every time.
+how to read the primary key. `NewTypeCache` shares retained results and
+errors across calls and goroutines. Concurrent misses can each run the
+builder, and types beyond capacity are rebuilt on each call. Keep the
+builder deterministic. See [per-type metadata](api.md#per-type-metadata).
 
 ```go
 package main

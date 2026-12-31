@@ -189,13 +189,15 @@ func run(logger *slog.Logger, level *slog.LevelVar, cfg clientConfig) error {
 	return err
 }
 
-func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string) error {
+func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string) (err error) {
 	hook := &metricsHook{logger: logger}
 
 	// Compose the features exercised by this example. Choose limits for your API.
 	// All transports compose at the HTTP level; the typed helpers (Get[T],
 	// Post[T], etc.) handle encoding/decoding on top.
+	var life httpx.Lifecycle
 	client, err := httpx.NewClient(
+		httpx.WithLifecycle(&life),
 		httpx.WithCompression(),
 		httpx.WithCache(nil,
 			cache.WithStaleIfError(5*time.Minute),
@@ -225,7 +227,7 @@ func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string
 		return err
 	}
 
-	defer client.CloseIdleConnections()
+	defer func() { err = errors.Join(err, life.Close()) }()
 
 	fmt.Println("=== httpx Example Client ===")
 	fmt.Println("Make sure the server is running: GOWORK=off go run ./server")

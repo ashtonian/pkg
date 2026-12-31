@@ -1,6 +1,6 @@
 # gowalker
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/gowalker.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/gowalker)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/gowalker.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/gowalker) · [Changelog](CHANGELOG.md)
 
 Struct-tag plumbing for Go libraries that their users configure by annotating
 their own structs: configuration loaders, database row mappers, CLI flag
@@ -126,8 +126,8 @@ with an error naming both.
 | `schema.Root().Match(name)` | The field `encoding/json` decodes a member named `name` into, and whether it matched exactly or only by case (`ExactMatch`, `FoldedMatch`, `NoMatch`); `MatchBytes` for a decoder's bytes | Telling a member spelled in another case from an unknown one | [Matching member names](docs/api.md#matching-member-names) |
 | `shape.JSONKey(name)`, `IsCanonicalJSONKey(name)`, `CheckJSONKey()` | The key `encoding/json` reads a member name into for a map keyed by the shape's type, the name it writes back, and whether it refuses the type as a key | Checking that a document spells each map key as `encoding/json` writes it | [JSON map keys](docs/usage.md#check-json-map-keys) |
 | `schema.Root().Declarations()`, `MisspeltTagKeys(known)` | Every declared field with what the view made of it: named, unnamed, shadowed, tied, skipped; each tag key that misspells one of yours | Checking your tags on every field; reading fields the view hides, with `KeepHidden`; refusing a field behind an unexported embedded pointer, which no write can allocate (`UnallocatableParent`) | [Misspelt keys](docs/usage.md#refuse-misspelt-tag-keys) |
-| `gowalker.NewTypeCache(engine, build)` | Your per-type metadata, built once | Your library's hot path | [Per-type metadata](docs/usage.md#build-per-type-metadata-once) |
-| `schema.AccessName(name)` | `*Accessor`, cached by the schema | Reading or writing one field across many values | [Per-type metadata](docs/usage.md#build-per-type-metadata-once) |
+| `gowalker.NewTypeCache(engine, build)` | Your per-type metadata, shared while retained | Your library's hot path | [Per-type metadata](docs/usage.md#cache-per-type-metadata) |
+| `schema.AccessName(name)` | `*Accessor`, cached by the schema | Reading or writing one field across many values | [Per-type metadata](docs/usage.md#cache-per-type-metadata) |
 | `schema.ResolveText("server.port")` | `*Accessor`, not cached | Nested locations; keep it yourself | [Nested sections](docs/usage.md#nested-sections-and-paths) |
 | `schema.WalkType(visit)` | Every field and nested type, with `Inherited(tag)`; with `WithDeclaredView()`, every named declaration, inline owners and fields that lost their name included | Catalogs, section-wide annotations, checking your tags along every route | [Section tags](docs/usage.md#tags-a-section-passes-down) |
 | `schema.WalkValue(root, visit)` | Every value, with a path to resolve again | Redacting, collecting or rewriting values | [Walk a value](docs/usage.md#walk-a-whole-value) |

@@ -175,7 +175,7 @@ limiter's refusal inside a retry.
 | `breaker.WithSuccessThreshold(n)` | `int` | `breaker.DefaultSuccessThreshold` (2) | Probes a half-open circuit admits, and consecutive successes that close it; 1 through `math.MaxUint32` |
 | `breaker.WithOpenTimeout(d)` | `time.Duration` | `breaker.DefaultOpenTimeout` (30 s) | Time open before admitting probes |
 | `breaker.WithIsFailure(fn)` | `func(*http.Response, error) bool` | any inner Go error, nil response or 5xx | Classifies an outcome; caller cancellation and egress refusal are excluded first; deadline errors count |
-| `breaker.WithMaxBreakers(n)` | `int` | `breaker.DefaultMaxBreakers` (1024) | Origins that keep a breaker; the least recently used is dropped and restarts closed. A request the dropped breaker admitted still completes but reports no transitions, so the cap bounds origins retained, not requests in flight |
+| `breaker.WithMaxBreakers(n)` | `int` | `breaker.DefaultMaxBreakers` (1024) | Origins that keep a breaker; the least recently used is dropped and restarts closed. A request the dropped breaker admitted still completes but reports no transitions, and new requests [wait for hook delivery](resilience.md#circuit-breakers) at n pending events |
 | `breaker.WithHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnCircuitStateChange` for each transition, also for `Reset` and dropping a non-closed breaker. Changes arrive in order, after the change and outside the breaker's lock, so the hook may call `breaker.State` and `Reset` |
 
 [Circuit breakers](resilience.md#circuit-breakers) covers what counts as a

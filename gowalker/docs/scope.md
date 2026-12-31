@@ -17,7 +17,7 @@ provide typed entry points; paths and assignments are still checked at runtime.
 |---|---|
 | Read annotations | Parsed `name,options` tags or raw struct tags, absent and empty kept distinct; no value instance required |
 | Name fields by tag | `db`-, `json`- and `koanf`-style conventions: untagged fallback names, embedded promotion, nested sections |
-| Cache your metadata | One build per type, shared across goroutines, errors included |
+| Cache your metadata | Share retained results and errors across goroutines [within the cache bounds](api.md#per-type-metadata) |
 | Inherit annotations | The nearest tag on a field's route, for section-wide settings |
 | Inspect types | Exact declared types, raw struct fields, pointer/element/key relationships, and recursive type graphs |
 | Define visible fields | Names, aliases, skip/inline rules, field-specific or type-wide leaves, exact/case-fold matching, and collision errors |

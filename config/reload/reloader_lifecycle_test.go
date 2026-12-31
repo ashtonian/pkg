@@ -323,6 +323,46 @@ func testStopWaitsForManualReload(t *testing.T) {
 
 // Stop cancels an automatic reload in flight; the abandoned reload is neither
 // a success nor a failure.
+func TestReloader_StopDeadlineDuringAutomaticLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{})
+		unblock := make(chan struct{})
+		initial := true
+		load := func(context.Context) (*configtest.PortConfig, error) {
+			if !initial {
+				close(entered)
+				<-unblock
+			}
+			initial = false
+			cfg := &configtest.PortConfig{}
+			return cfg, nil
+		}
+		r, err := NewFunc(t.Context(), load, configtest.DiscardLogger(), WithPollInterval(time.Hour))
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() { done <- r.Run(t.Context()) }()
+		r.SourceChanged()
+		<-entered
+
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		stopErr := r.Stop(ctx)
+		synctest.Wait()
+		select {
+		case runErr := <-done:
+			close(unblock)
+			t.Fatalf("Run returned while its loader was still blocked: %v", runErr)
+		default:
+		}
+		close(unblock)
+		err = <-done
+		require.ErrorIs(t, stopErr, context.DeadlineExceeded)
+		require.NoError(t, err)
+		err = r.Stop(t.Context())
+		require.NoError(t, err)
+	})
+}
+
 func TestReloader_StopCancelsAutomaticReload(t *testing.T) {
 	synctest.Test(t, testStopCancelsAutomaticReload)
 }

@@ -1,6 +1,6 @@
 # github.com/ashtonian/pkg/onepassword
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/onepassword.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/onepassword)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/onepassword.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/onepassword) · [Changelog](CHANGELOG.md)
 
 `onepassword` reads 1Password vaults through the `op` CLI, read-only and within
 time and size bounds. It is for Go programs and tools that need vault metadata,
@@ -82,7 +82,8 @@ shows on the first call.
 
 `List` returns a vault's item metadata. `Get` fetches the items you select, in
 batches of `BatchSize`, and fails unless every item comes back with the ID,
-title, vault and version you listed. `Read` resolves one secret reference.
+title and vault you listed. A listed version must also match. If the listing
+omits it, `Get` cannot check version equality. `Read` resolves one secret reference.
 
 ```go
 metadata, err := client.List(ctx, "Engineering")
@@ -193,10 +194,11 @@ It must:
 
 - return soon after its context is done, with an error matching the
   context's error;
-- stop and reap every process the command started before it returns;
+- signal the command's process group and reap the direct child before returning. A detached descendant can survive. See [process cleanup](../process/README.md#operations).
 - cap each captured stream at no less than `MaxNativeBytes`, and report an
   overflow with an error matching `process.ErrOutputLimit`;
-- return an error, never output, for a command that failed. The failure is
+- return an error for a failed command. The runner can return captured
+  streams with that error. The client discards them. The failure is
   classed only when that error matches `*exec.ExitError` for a command that ran,
   or `exec.ErrNotFound`, `fs.ErrNotExist` or `fs.ErrPermission`, with a zero
   `Result.PID`, for one that could not be started.
@@ -216,8 +218,9 @@ When a call fails:
 - **`ErrExit`:** `op` ran and refused. Run `op whoami` and `op vault list` as the
   same user and environment. The library never signs in, retries or reads an
   access failure as an empty vault.
-- **`process.ErrOutputLimit`:** the vault or item is larger than
-  `MaxNativeBytes`; raise it, or split the selection.
+- **`process.ErrOutputLimit`.** Check the runner's stdout and stderr caps,
+  then the policy's input and aggregate response bounds. Select fewer
+  items if the total is too large. Never log captured streams.
 - **`context.DeadlineExceeded`:** `op` waited for an unlock longer than
   `ListTimeout` or `ItemTimeout`, or the vault is slow to list; raise the
   bound.

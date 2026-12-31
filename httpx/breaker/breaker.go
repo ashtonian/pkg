@@ -78,7 +78,12 @@ var (
 	errBreakerExcluded = errors.New("httpx: circuit breaker excluded")
 )
 
-type breaker = gobreaker.TwoStepCircuitBreaker[struct{}]
+type breaker struct {
+	*gobreaker.TwoStepCircuitBreaker[struct{}]
+	// State() can advance the circuit. Retire it from the state the
+	// hook saw, without probing a breaker that has left the registry.
+	recorded State
+}
 
 // Transport fails fast when an origin (scheme, host and port) is
 // unhealthy. Each origin has its own breaker: consecutive failures open it,
@@ -111,6 +116,7 @@ type Transport struct {
 	// sees them in the order they were recorded.
 	changes   []stateChange
 	reporting bool
+	room      chan struct{}
 }
 
 // stateChange is one breaker transition, as OnCircuitStateChange receives
@@ -208,6 +214,8 @@ func WithOpenTimeout(d time.Duration) Option {
 // used origin beyond the cap loses its breaker and starts again closed; a
 // request already admitted by the dropped breaker still completes, so the
 // cap bounds the origins retained, not the requests in flight.
+// At n pending hook notifications, new requests wait for space or their
+// context to end. In-flight outcomes, State and Reset can still progress.
 func WithMaxBreakers(n int) Option {
 	circuitOption := func(t *Transport) { t.maxBreakers = n }
 	return circuitOption
@@ -224,7 +232,9 @@ func WithIsFailure(fn func(*http.Response, error) bool) Option {
 type Hook interface {
 	// OnCircuitStateChange reports an origin's breaker changing state. A
 	// Reset, and dropping a breaker that was not closed, report a change to
-	// closed. Changes arrive one at a time, in the order they happened.
+	// closed. Changes arrive one at a time, in order, on whichever caller
+	// is delivering. The hook may call State and Reset but must not wait
+	// on a request through this transport (see WithMaxBreakers).
 	OnCircuitStateChange(o origin.Origin, from, to State)
 }
 
@@ -241,7 +251,7 @@ func WithHook(hook Hook) Option {
 }
 
 func (t *Transport) newBreaker(o origin.Origin) *breaker {
-	var self *breaker
+	self := &breaker{}
 	st := gobreaker.Settings{
 		Name:        o.String(),
 		MaxRequests: uint32(t.successThreshold),
@@ -265,18 +275,18 @@ func (t *Transport) newBreaker(o origin.Origin) *breaker {
 		// a state the origin no longer has, so they are not reported.
 		current, ok := t.breakers.Peek(o)
 		if ok && current == self {
-			t.record(o, stateOf(from), stateOf(to))
+			self.recorded = stateOf(to)
+			t.record(o, stateOf(from), self.recorded)
 		}
 	}
-	self = gobreaker.NewTwoStepCircuitBreaker[struct{}](st)
+	self.TwoStepCircuitBreaker = gobreaker.NewTwoStepCircuitBreaker[struct{}](st)
 	return self
 }
 
 // evicted records a dropped breaker's implicit return to closed.
 func (t *Transport) evicted(o origin.Origin, b *breaker) {
-	s := stateOf(b.State())
-	if s != StateClosed {
-		t.record(o, s, StateClosed)
+	if b.recorded != StateClosed {
+		t.record(o, b.recorded, StateClosed)
 	}
 }
 
@@ -286,54 +296,43 @@ func (t *Transport) record(o origin.Origin, from, to State) {
 	t.changes = append(t.changes, stateChange{origin: o, from: from, to: to})
 }
 
-// report hands the recorded changes to the hook, outside stateMu, so a slow
-// hook holds only the request that reports. A caller that finds another
-// goroutine reporting leaves its changes to it: that goroutine takes them
-// on its next pass, and the order they were recorded in is kept.
+// A single caller drains the queue outside stateMu. Claim one change at
+// a time so that a panicking hook cannot discard the rest of the queue.
 func (t *Transport) report() {
 	for {
-		changes := t.takeChanges()
-		if len(changes) == 0 {
+		t.stateMu.Lock()
+		if t.reporting || len(t.changes) == 0 {
+			t.stateMu.Unlock()
 			return
 		}
-		t.deliver(changes)
+		t.reporting = true
+		change := t.changes[0]
+		t.changes[0] = stateChange{}
+		t.changes = t.changes[1:]
+		t.stateMu.Unlock()
+		t.deliver(change)
 	}
 }
 
-// takeChanges claims the recorded changes for the caller to deliver, or
-// returns none while another goroutine is delivering.
-func (t *Transport) takeChanges() []stateChange {
-	t.stateMu.Lock()
-	defer t.stateMu.Unlock()
-	if t.reporting || len(t.changes) == 0 {
-		return nil
-	}
-	t.reporting = true
-	changes := t.changes
-	t.changes = nil
-	return changes
-}
-
-func (t *Transport) deliver(changes []stateChange) {
-	// Deferred, so a hook that panics does not leave every later change
-	// unreported.
+func (t *Transport) deliver(change stateChange) {
 	defer func() {
 		t.stateMu.Lock()
 		t.reporting = false
+		if t.room != nil {
+			close(t.room)
+			t.room = nil
+		}
 		t.stateMu.Unlock()
 	}()
-	for _, c := range changes {
-		t.hook.OnCircuitStateChange(c.origin, c.from, c.to)
-	}
+	t.hook.OnCircuitStateChange(change.origin, change.from, change.to)
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	o := origin.Of(req.URL)
-	done, err := t.admit(o)
+	done, err := t.admit(req.Context(), o)
 	if err != nil {
 		httpbody.CloseRequestBody(req)
-		err = fmt.Errorf("%w: %s", ErrOpen, o)
 		return nil, err
 	}
 	// Deferred first, so it runs last and past the recovery below: a hook
@@ -352,16 +351,41 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// admit, State and Reset report the changes they recorded once they have
-// released stateMu: the deferred report runs after the deferred unlock.
-// RoundTrip reports for complete.
-
-func (t *Transport) admit(o origin.Origin) (func(error), error) {
-	defer t.report()
-	t.stateMu.Lock()
-	defer t.stateMu.Unlock()
-	admit, err := t.breakers.Get(o).Allow()
-	return admit, err
+// Stop admitting before the backlog can grow with request count. With
+// admissions paused, each retained breaker can finish only its current
+// generation, time out to half-open and be reset. Later completions from
+// that generation are ignored. State and Reset never wait on the hook.
+func (t *Transport) admit(ctx context.Context, o origin.Origin) (func(error), error) {
+	for {
+		t.stateMu.Lock()
+		if len(t.changes) < t.maxBreakers {
+			done, err := t.breakers.Get(o).Allow()
+			t.stateMu.Unlock()
+			t.report()
+			if err != nil {
+				err = fmt.Errorf("%w: %s", ErrOpen, o)
+			}
+			return done, err
+		}
+		if !t.reporting {
+			t.stateMu.Unlock()
+			t.report()
+			continue
+		}
+		if t.room == nil {
+			t.room = make(chan struct{})
+		}
+		room := t.room
+		t.stateMu.Unlock()
+		select {
+		case <-room:
+		case <-ctx.Done():
+		}
+		err := ctx.Err()
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 func (t *Transport) complete(done func(error), outcome error) {

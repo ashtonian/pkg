@@ -1,6 +1,6 @@
 # kongprovider
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/config/kongprovider.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/config/kongprovider)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/config/kongprovider.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/config/kongprovider) · [Changelog](CHANGELOG.md)
 
 Wires a [Kong](https://github.com/alecthomas/kong) CLI to [`config`](../README.md), so one config struct is the schema for files, the environment, secrets and flags. Embed the struct in the command that uses it and Kong makes a flag of every field. `Load` loads the config while Kong parses, before Kong validates, so the command, a `Run` method's parameter and every `Validate` method Kong calls see the loaded config, never Kong's defaults alone.
 

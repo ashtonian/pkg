@@ -1,6 +1,6 @@
 # httpx/oauth2
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/oauth2.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/oauth2)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/oauth2.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/oauth2) · [Changelog](CHANGELOG.md)
 
 Adapt [`golang.org/x/oauth2`](https://pkg.go.dev/golang.org/x/oauth2) grants
 to [httpx bearer authentication](../docs/authentication.md). Use it when a
@@ -157,8 +157,15 @@ the option, rotated grants stay in memory only.
 ### Handle a revoked grant
 
 An issuer rejects a revoked, expired or reused refresh token with
-`invalid_grant`. `client.Do` then returns an error that matches
-`auth.ErrRefresh` and wraps x/oauth2's `*oauth2.RetrieveError`. From
+`invalid_grant`. During early refresh the API request can still succeed with
+the unexpired access token. Observe that failure in `auth.WithOnRefresh`
+through `WithTokenOptions` as in the [quick start](#quick-start). Check
+the callback error for the same code below and arrange reauthorization
+without logging the issuer's response.
+
+Once the access token expires or the API rejects it, a failed refresh
+makes `client.Do` return an error matching `auth.ErrRefresh` that wraps
+x/oauth2's `*oauth2.RetrieveError`. From
 [`ExampleSource_revokedGrant`](example_test.go):
 
 ```go

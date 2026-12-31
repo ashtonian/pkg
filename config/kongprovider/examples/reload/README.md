@@ -2,7 +2,7 @@
 
 [kongprovider](../../README.md) · [config](../../../README.md) · [Guides](../../../README.md#guides)
 
-`LoadReloader` builds a `reload.Reloader[T]` from the same sources and binds it for `Run`. The command owns its lifecycle — `Arm`, `go r.Run(ctx)` joined before it returns, and `Stop` under a shutdown deadline — and reads `r.Config()` wherever it needs a value that can change. The struct the command embeds holds a copy of the reloader's first snapshot: the startup config, which is what a key that waits for a restart holds for the life of the process, and what this listener's address is read from. The copy shares no storage with the published config — every map, slice and pointer it reaches, the fields an unexported embedded section promotes included, is its own — so changing it never changes `r.Config()`.
+`LoadReloader` builds a `reload.Reloader[T]` from the same sources and binds it for `Run`. The command owns its lifecycle — `Arm`, `go r.Run(ctx)` and a single shutdown deadline for both `Stop` and joining `Run` — and reads `r.Config()` wherever it needs a value that can change. The struct the command embeds holds a copy of the reloader's first snapshot: the startup config, which is what a key that waits for a restart holds for the life of the process, and what this listener's address is read from. The copy shares no storage with the published config — every map, slice and pointer it reaches, the fields an unexported embedded section promotes included, is its own — so changing it never changes `r.Config()`.
 
 ```go
 package main
@@ -69,9 +69,16 @@ func (c *ServeCmd) Run(r *reload.Reloader[AppConfig], logger *slog.Logger) error
 	defer cancel()
 	shutdownErr := server.Shutdown(shutdownCtx)
 	stopErr := r.Stop(shutdownCtx)
-	runErr := <-reloaderDone // Stop ends Run at once
-	if errors.Is(runErr, context.Canceled) {
-		runErr = nil // the signal asked for it
+	var runErr error
+	select {
+	case runErr = <-reloaderDone:
+		if errors.Is(runErr, context.Canceled) {
+			runErr = nil
+		}
+	case <-shutdownCtx.Done():
+		if stopErr == nil {
+			runErr = shutdownCtx.Err()
+		}
 	}
 	err = errors.Join(err, shutdownErr, stopErr, runErr)
 	return err

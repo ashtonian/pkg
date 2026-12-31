@@ -1,6 +1,6 @@
 # httpx/metrics/prometheus
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/metrics/prometheus.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/metrics/prometheus)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/metrics/prometheus.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/metrics/prometheus) · [Changelog](CHANGELOG.md)
 
 Prometheus metrics for an [httpx](../../README.md) client, over
 [`github.com/prometheus/client_golang`](https://github.com/prometheus/client_golang).
@@ -115,7 +115,7 @@ must make the same choice, with or without the label.
 sum by (client) (rate(httpx_request_errors_total[5m]))
   / sum by (client) (rate(httpx_request_duration_seconds_count[5m]))
 
-# 99th percentile time to response headers.
+# 99th percentile duration of the wrapped round trip, including errors.
 histogram_quantile(0.99, sum by (client, le) (rate(httpx_request_duration_seconds_bucket[5m])))
 
 # Origins whose breaker is not closed right now.
@@ -143,9 +143,9 @@ returns.
 | Metric | Type | Labels | Series | Meaning |
 |---|---|---|---|---|
 | `httpx_requests_in_flight` | gauge | — | 1 | Round trips in progress |
-| `httpx_request_duration_seconds` | histogram | `method`, `status_class` | 77 histograms | Time from a request entering the client to its response headers or error |
+| `httpx_request_duration_seconds` | histogram | `method`, `status_class` | 77 histograms | Time until the wrapped RoundTrip returns a response or an error |
 | `httpx_request_errors_total` | counter | `method`, `reason` | 110 | Round trips that returned an error and no response |
-| `httpx_retries_total` | counter | `method`, `cause` | 44 | Attempts that failed and were sent again |
+| `httpx_retries_total` | counter | `method`, `cause` | 44 | Retries scheduled before backoff, even if the wait is canceled |
 | `httpx_cache_requests_total` | counter | `result` | 3 | Requests the cache answered from storage, or could not |
 | `httpx_circuit_transitions_total` | counter | `from`, `to` | 5 | Circuit breaker state changes |
 | `httpx_circuit_breakers_tripped` | gauge | `state` | 2 | Origins whose breaker is open or half-open |
@@ -174,10 +174,12 @@ duration's default buckets, 16 with the rate wait's.
 
 What the request metrics measure:
 
-- **A request is one call to the client**, not one attempt. Its duration
-  includes retries and their backoff, hedges, waits for a concurrency slot
-  or a rate limiter token and a cache lookup, and ends when the response
-  headers or the error return. Reading the body is not measured.
+- **A request is one call to the wrapped `RoundTrip`.** With `WithMetrics`
+  the timer includes retries, backoff, hedges, limiter waits and cache work,
+  including any body buffering before return. It excludes body reads by
+  the caller after return.
+- **A retry is counted when scheduled.** Canceling during backoff can leave
+  one retry on the counter with just the initial attempt sent.
 - **A cache hit is a request**, under the stored response's status class
   and with a short duration.
 - **`status_class="error"`** counts a round trip with no response; its

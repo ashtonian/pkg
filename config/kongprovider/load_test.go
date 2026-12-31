@@ -607,3 +607,18 @@ func TestLoadReloader_ReportsAFlagShadowingAFileKey(t *testing.T) {
 	assert.Equal(t, "debug", r.Config().Level)
 	assert.Equal(t, 9100, r.Config().Port)
 }
+
+func TestLoadKeepsSourceDiagnosticsPrivate(t *testing.T) {
+	var cli loadCLI
+	opts := func(*kong.Context) ([]config.Option, error) {
+		env := config.WithEnviron(func() []string { panic("private source value") })
+		options := []config.Option{env, discardLogs()}
+		return options, nil
+	}
+	parser, err := kong.New(&cli, Load(t.Context(), &cli.Serve.ServeConfig, []string{"APP"}, opts))
+	require.NoError(t, err)
+	_, err = parser.Parse([]string{"serve"})
+	require.ErrorIs(t, err, config.ErrSource)
+	require.ErrorContains(t, err, "panicked")
+	assert.NotContains(t, err.Error(), "private source value")
+}

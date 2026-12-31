@@ -245,11 +245,20 @@ client calling one unstable origin will not open another origin's circuit.
 
 Use `TransportStack` to locate `*breaker.Transport` for `breaker.State(origin)` or
 `Reset(origin)`. A metrics hook receives each state change through
-`OnCircuitStateChange`, in the order the changes happened. It runs on the
-request that caused the change, after the change and outside the breaker's
-lock: it may call `breaker.State` and `Reset`, and a slow hook holds that one request
-and no other. Thresholds must fit an unsigned 32-bit counter, from 1 through
-`math.MaxUint32`.
+`OnCircuitStateChange` in transition order. One caller at a time delivers
+events outside the breaker lock, including changes made by other callers.
+The hook can call `State` and `Reset`. Keep it short and never wait for
+another request through the same transport.
+
+At `WithMaxBreakers(n)` pending events, new requests across all origins wait
+for the queue to drain below `n` or their context to end. Requests already
+admitted can finish. Their outcomes, timeouts observed by `State` and
+`Reset` can add events for the retained breakers while admission is paused.
+The queue therefore scales with the origin cap. If requests stall, check
+that the hook returns and that each request has a deadline.
+
+Failure and success thresholds must fit an unsigned 32-bit counter, from
+1 through `math.MaxUint32`.
 
 ## Rate versus concurrency
 
@@ -316,10 +325,10 @@ sample window. It is available as an individual transport; choose it only
 when its observed latency distribution is appropriate for your workload.
 The window holds the latencies of the requests the delay controls: those
 the predicate selects and that have a replayable body, timed from the first
-attempt until a response arrives, whatever its status. Requests sent
-unhedged, and calls ending in an error, a local rejection or cancellation,
-are not counted, so cheap writes or fast failures cannot pull the delay
-down and hedge reads they never competed with. A hedged request's latency
+attempt until a response arrives, whatever its status. An eligible request
+that finishes before a hedge launches still contributes its latency.
+Ineligible calls and calls ending in an error, local rejection or
+cancellation contribute no sample. A hedged request's latency
 is its winning response's, which is at least the delay at which the hedge
 launched, so hedging does not bias the percentile it is steered by. The
 delay starts at 100 ms. From the tenth sample it is the sample at 0-based

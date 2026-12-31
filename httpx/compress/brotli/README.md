@@ -1,6 +1,6 @@
 # httpx/compress/brotli
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/compress/brotli.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/compress/brotli)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/compress/brotli.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/compress/brotli) · [Changelog](CHANGELOG.md)
 
 Brotli for the [httpx](../../README.md) compression layer, over
 [`github.com/andybalholm/brotli`](https://github.com/andybalholm/brotli).
