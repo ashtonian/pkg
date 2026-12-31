@@ -30,7 +30,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -548,36 +547,14 @@ func addJitter(d time.Duration, jitter float64) time.Duration {
 	return jittered
 }
 
-// retryAfter parses a Retry-After header (delay-seconds or HTTP-date). A
-// date in the past asks for no wait; a delay too large for a time.Duration
-// saturates rather than overflowing.
+// retryAfter returns the wait resp's Retry-After header asks for, if any. An
+// attempt that failed without a response asks for none.
 func retryAfter(resp *http.Response) (time.Duration, bool) {
 	if resp == nil {
 		return 0, false
 	}
-	v := resp.Header.Get("Retry-After")
-	if v == "" {
-		return 0, false
-	}
-	seconds, err := strconv.ParseInt(v, 10, 64)
-	switch {
-	case err == nil && seconds <= 0:
-		return 0, true
-	case err == nil && seconds > int64(math.MaxInt64/time.Second),
-		errors.Is(err, strconv.ErrRange) && v[0] >= '0' && v[0] <= '9':
-		// Valid delay-seconds too large for a Duration: wait as long as
-		// a Duration can, which no retry budget allows.
-		return time.Duration(math.MaxInt64), true
-	case err == nil:
-		duration := time.Duration(seconds) * time.Second
-		return duration, true
-	}
-	at, err := http.ParseTime(v)
-	if err == nil {
-		duration := max(time.Until(at), 0)
-		return duration, true
-	}
-	return 0, false
+	wait, ok := semantics.RetryAfter(resp.Header)
+	return wait, ok
 }
 
 // classifyRetryCause buckets the (resp, err) pair into one of the

@@ -295,6 +295,41 @@ failure. A hit in the cache spends neither; a background refresh goes
 through the same protected network path. The optional client builders use
 this order; explicit chains choose their own. See [composition](composition.md).
 
+### Waiting out a 429
+
+`retry.New` holds back only the request a 429 answered. The client's other
+requests still go out, and some providers restart the penalty for each one. Add
+`limit.WithServerPause` when several requests share a server's limit:
+
+```go
+client, err := httpx.NewClient(
+	httpx.WithRetry(),
+	httpx.WithRateLimit(5, 5, limit.WithWait(), limit.WithServerPause(30*time.Second)),
+)
+```
+
+- **What it does.** A 429 closes its origin's bucket for as long as
+  `Retry-After` asks, or for the fallback, here 30 seconds, when the header is
+  missing or unreadable. Other origins are not held back. A later 429 can
+  only lengthen the pause.
+- **What a request does meanwhile.** With `limit.WithWait` it waits for a token
+  after the pause, and one whose deadline comes first fails at once with
+  `limit.ErrRateLimited`. Without `limit.WithWait` every request inside the
+  pause fails that way, a retry included.
+- **A request already waiting for a token** learns of the pause when that token
+  comes. It then waits on, or fails if its deadline is too near.
+- **After the pause** requests leave at the bucket's rate and burst.
+- **Attempt timeouts.** A wait in the limiter counts against
+  `retry.WithAttemptTimeout`, 9 seconds in `NewStandard`. An attempt that would
+  wait longer than that fails with `limit.ErrRateLimited`, which is not retried.
+- **The server sets the length.** Nothing caps the `Retry-After` of a 429, so
+  give requests a deadline.
+- **What can still get through.** Requests already sent when the 429 arrives,
+  other clients and processes, and an origin dropped at the
+  `limit.WithMaxBuckets` bound, which loses its pause.
+
+A 503 sets no pause: the retry layer and the breaker handle it.
+
 ## Hedging
 
 `retry.NewHedging` can improve tail latency when reads sometimes stall while spare

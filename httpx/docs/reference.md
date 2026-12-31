@@ -226,6 +226,7 @@ slot is released and what the cap spans.
 |--------|------|---------|-------------|
 | `rps`, `burst` (arguments) | `float64`, `int` | — (required, `rps > 0`, `burst >= 1`) | Token bucket per origin |
 | `limit.WithWait()` | — | off (fail with `limit.ErrRateLimited`) | Wait for a token under the request context; a wait past the deadline fails at once |
+| `limit.WithServerPause(fallback)` | `time.Duration` | off | A 429 closes its origin's bucket for its `Retry-After`, or for `fallback` (`>= 0`) without a readable one ([waiting out a 429](resilience.md#waiting-out-a-429)) |
 | `limit.WithMaxBuckets(n)` | `int` | `limit.DefaultMaxBuckets` (1024) | Origins that keep a bucket; the least recently used is dropped and restarts full |
 | `limit.WithRateHook(h)` | `metrics.Hook` | the `WithMetrics` hook, else none | Receives `OnRateLimited` for each request refused with `limit.ErrRateLimited`, and `OnRateWait` with the length of the wait for each request `limit.WithWait` holds for a token |
 
@@ -306,7 +307,7 @@ httpx defines sentinels, not E-codes; match them with `errors.Is`.
 |----------|-------------|---------------|
 | `ErrInvalidConfig` | constructors and helpers that validate options | Fix the configuration |
 | `breaker.ErrOpen` | `breaker.Transport` | Allow recovery time; later requests may be admitted as probes |
-| `limit.ErrRateLimited` | `limit.RateTransport` | Respect the rate budget; consider `limit.WithWait` |
+| `limit.ErrRateLimited` | `limit.RateTransport` | Respect the rate budget, or the server's pause under `limit.WithServerPause`; consider `limit.WithWait` |
 | `retry.ErrAttemptTimeout` | `retry.Transport` with `retry.WithAttemptTimeout` | Check the origin's latency; raise the bound for an endpoint that legitimately takes longer to send its headers |
 | `limit.ErrAcquireTimeout` | `limit.ConcurrencyTransport` | Release open bodies, reduce concurrency or revise the acquisition budget |
 | `ErrResponseTooLarge` | `Get`, `Query`, `Post`, `Put`, `Patch`, `Do`, `Delete`, `DecodeResponse`, `DecodeProblem`, `ReadAtMost` | Use a deliberate larger bound or stream the body |

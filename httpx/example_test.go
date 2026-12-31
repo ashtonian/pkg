@@ -17,6 +17,7 @@ import (
 	"github.com/ashtonian/pkg/httpx/breaker"
 	"github.com/ashtonian/pkg/httpx/cache"
 	"github.com/ashtonian/pkg/httpx/compress"
+	"github.com/ashtonian/pkg/httpx/limit"
 	"github.com/ashtonian/pkg/httpx/metrics"
 	"github.com/ashtonian/pkg/httpx/retry"
 )
@@ -717,4 +718,47 @@ func ExampleWithProblemErrors() {
 	err := run(context.Background())
 	fmt.Println(err)
 	// Output: getting item: Item is locked (code locked): httpx: GET: HTTP 409 Conflict
+}
+
+// With a server pause, a 429 holds back every request to its origin. One whose
+// deadline comes before the pause ends fails at once.
+func ExampleWithRateLimit() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	client, err := httpx.NewClient(
+		httpx.WithRetry(),
+		httpx.WithRateLimit(5, 5, limit.WithWait(), limit.WithServerPause(30*time.Second)),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for range 2 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			fmt.Println("refused:", errors.Is(err, limit.ErrRateLimited))
+			continue
+		}
+		fmt.Println("HTTP", resp.StatusCode)
+		err = resp.Body.Close()
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+	}
+	// Output:
+	// HTTP 429
+	// refused: true
 }

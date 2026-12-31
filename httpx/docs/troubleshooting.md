@@ -15,7 +15,9 @@ each layer does with a failure.
   [circuit breakers](resilience.md#circuit-breakers).
 - **`limit.ErrRateLimited`.** Check the attempt rate, retries and hedges
   included, against the burst, and whether `limit.WithWait` should queue
-  instead of refuse.
+  instead of refuse. Under `limit.WithServerPause` the error can also come
+  from a [429's pause](resilience.md#waiting-out-a-429): its text says how long
+  the pause or the wait still runs.
 - **`limit.ErrAcquireTimeout`.** Check that callers close response bodies:
   an open body holds its slot. Then check the slot acquisition deadline.
 - **`transport.ErrDestinationRefused`.** The egress policy refused the

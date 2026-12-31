@@ -833,6 +833,46 @@ func TestClientRetryHonoursRetryAfter(t *testing.T) {
 	})
 }
 
+// With the retry layer above the limiter, as the client builds them, a retried
+// attempt and every later call wait out the pause a 429 set.
+func TestClientRetriesWaitOutTheServerPause(t *testing.T) {
+	const fallback = 30 * time.Second
+	tests := []struct {
+		name  string
+		reply httpxtest.TimedReply
+		want  []time.Duration
+	}{
+		// The pause is longer than a retry may wait, so the first call returns
+		// its 429 and the next one is held.
+		{name: "Retry-After past the retry's limit", reply: httpxtest.RetryAfterReply(429, "60"),
+			want: []time.Duration{0, time.Minute}},
+		// The retry comes back after its own backoff, and the limiter holds it.
+		{name: "no Retry-After", reply: httpxtest.StatusReply(429),
+			want: []time.Duration{0, fallback, fallback}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				up := httpxtest.NewTimedUpstream(tt.reply, httpxtest.StatusReply(200))
+				c := httpxtest.Must(NewClient(WithTransport(up), WithTimeout(0),
+					WithRateLimit(5, 5, limit.WithWait(), limit.WithServerPause(fallback)),
+					WithRetry(retry.WithMaxAttempts(3), retry.WithBackoff(100*time.Millisecond, 10*time.Second, 2))))
+				for range 2 {
+					resp, err := c.Do(httpxtest.NewGet(t, "https://api.example.com/x"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = resp.Body.Close()
+				}
+				got := up.AttemptTimes()
+				if !slices.Equal(got, tt.want) {
+					t.Fatalf("attempts arrived at %v, want %v", got, tt.want)
+				}
+			})
+		})
+	}
+}
+
 func TestTokenConcurrent401RefreshAndReplay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var rejected, refreshed atomic.Int32

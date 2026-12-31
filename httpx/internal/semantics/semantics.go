@@ -1,13 +1,17 @@
 // Package semantics holds the HTTP rules more than one layer applies: safe
-// methods, header folding and media type keys.
+// methods, header folding, media type keys and Retry-After.
 package semantics
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // MethodQuery is the QUERY method's name.
@@ -67,4 +71,33 @@ func MediaTypeKey(value string) (string, error) {
 func QueryContentHeaders() [4]string {
 	names := [4]string{"Content-Type", "Content-Encoding", "Content-Language", "Content-Location"}
 	return names
+}
+
+// RetryAfter returns how long a response's Retry-After header asks the client
+// to wait, given as delay-seconds or an HTTP-date (RFC 9110 section 10.2.3).
+// A date in the past asks for no wait, and a delay too long for a
+// time.Duration is the longest one. It reports false when the header is
+// missing or is neither form.
+func RetryAfter(h http.Header) (time.Duration, bool) {
+	v := h.Get("Retry-After")
+	if v == "" {
+		return 0, false
+	}
+	seconds, err := strconv.ParseInt(v, 10, 64)
+	switch {
+	case err == nil && seconds < 0:
+		return 0, false
+	case err == nil && seconds > int64(math.MaxInt64/time.Second),
+		errors.Is(err, strconv.ErrRange) && v[0] >= '0' && v[0] <= '9':
+		return time.Duration(math.MaxInt64), true
+	case err == nil:
+		delay := time.Duration(seconds) * time.Second
+		return delay, true
+	}
+	at, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	delay := max(time.Until(at), 0)
+	return delay, true
 }
