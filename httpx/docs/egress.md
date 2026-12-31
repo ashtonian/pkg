@@ -61,11 +61,15 @@ construct the guarded base explicitly and inject that transport instead.
 Where the only way out is an HTTP proxy, name it with `transport.WithEgressProxy`:
 
 ```go
+policy := transport.NewEgressPolicy()
 proxy, err := url.Parse("http://agent:secret@proxy.example.com:3128")
 if err != nil {
 	return err
 }
 base, err := transport.New(transport.WithEgressPolicy(policy), transport.WithEgressProxy(proxy))
+if err != nil {
+	return err
+}
 ```
 
 - **The policy still decides.** The transport resolves the destination, checks each
