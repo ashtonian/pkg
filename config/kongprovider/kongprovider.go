@@ -42,11 +42,11 @@
 // reload.Reloader[T] for Run instead.
 //
 // A binary that runs several services as subcommands declares each
-// command's config on its type, by implementing [Configured], and wires them
-// all with [Commands]. Each command reads its own prefixes above a shared
-// one, a deployment's instance above those ([WithInstance]), and its
-// unknown-variable report leaves out what the other commands and instances
-// read:
+// command's config on its type, by embedding a [Bound] or implementing
+// [Configured], and wires them all with [Commands]. Each command reads its
+// own prefixes above a shared one, a deployment's instance above those
+// ([WithInstance]), and its unknown-variable report leaves out what the other
+// commands and instances read:
 //
 //	type WorkerCmd struct {
 //	    Instance string       `help:"Deployment."`

@@ -2,7 +2,7 @@
 
 [kongprovider](../../README.md) · [config](../../../README.md) · [Guides](../../../README.md#guides)
 
-A binary that runs several services as subcommands gives each its own config type and its own prefixes above a shared one. Each command declares its config on its type, by implementing `Configured`, and `Commands` wires every one it finds in the CLI, so adding a command adds its `ConfigBinding` method and no entry at the root:
+A binary that runs several services as subcommands gives each its own config type and its own prefixes above a shared one. Each command declares its config on its type, and `Commands` wires every one it finds in the CLI, so adding a command adds no entry at the root. A command that needs only its prefixes embeds a `Bound`, as the publisher does; one with an instance, options of its own or a reloader has a `ConfigBinding` method, as the worker does:
 
 ```go
 package main
@@ -52,13 +52,9 @@ type PublisherConfig struct {
 	QueueURL string `config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
 }
 
+// PublisherCmd needs only its prefixes, so it embeds a Bound and has no method.
 type PublisherCmd struct {
-	Config PublisherConfig `embed:""`
-}
-
-func (c *PublisherCmd) ConfigBinding() kongprovider.Binding {
-	binding := kongprovider.Bind(&c.Config, []string{"APP_PUBLISHER", "APP"})
-	return binding
+	kongprovider.Bound[PublisherConfig] `envprefixes:"APP_PUBLISHER,APP"`
 }
 
 func (c *PublisherCmd) Run(cfg *PublisherConfig) error {
@@ -153,7 +149,7 @@ queue_url  APP_PUBLISHER_QUEUE_URL, APP_QUEUE_URL  --queue-url  string  nats://l
 
 The program is [`examples/commands`](main.go); run it with `cd examples/commands && APP_WORKER_BLUE_DB_HOST=db-blue go run . worker --instance blue`. `ExampleCommands` in `example_test.go` runs the same wiring with its output checked.
 
-- **Each command loads its own config.** `Bind` declares the struct the command's flags write and the prefixes it reads; `BindReloader` does the same for a command that reloads, whose `Run` takes the `*reload.Reloader[T]` (`ExampleBindReloader`). `Commands` loads the selected command's config as `Load` or `LoadReloader` would: during Parse, before Kong validates, into the struct the binding names, which `Run` then receives. Its options function runs for every command that loads, and `WithConfigOptions` adds a command's own options after it (`ExampleWithConfigOptions`); a binding takes one, the last given. A command with no `ConfigBinding`, such as `settings`, loads nothing.
+- **Each command loads its own config.** `Bound[T]` holds the struct the command's flags write, as `Config`, and its `envprefixes` tag lists the prefixes it reads, most specific first; the tag is required, and `envprefixes:""` reads no variable. In a `ConfigBinding` method, `Bind` declares the same two and takes options; `BindReloader` does the same for a command that reloads, whose `Run` takes the `*reload.Reloader[T]` (`ExampleBindReloader`). `Commands` loads the selected command's config as `Load` or `LoadReloader` would: during Parse, before Kong validates, into the struct the binding names, which `Run` then receives. Its options function runs for every command that loads, and `WithConfigOptions` adds a command's own options after it (`ExampleWithConfigOptions`); a binding takes one, the last given. A command that declares no config, such as `settings`, loads nothing.
 - **Instances.** `WithInstance` makes a command one of several deployments that share an environment. The instance a parse names is read above the binding's prefixes, under the first prefix and its name upper-cased with `-` written `_`: `--instance blue` reads `APP_WORKER_BLUE_*` above `APP_WORKER_*` and `APP_*`, and the command's struct and its `Validate` methods hold what that reads. Instances are declared: a name that is not one of them fails the load. The declared list is read for every command's load, so it comes from code or a flag of the application, never one of the command's own flags.
 - **A sibling's variables are not unknown.** Every load claims, with `config.WithVariablesOf`, what each other declared config reads under its prefixes and its declared instances' prefixes. The config module fails a load on a variable no key reads from v0.19.0 on, and before that with a strict `config.WithUnknownKeys` handler. A load then fails only on a variable no command reads: the blue worker's load accepts `APP_PUBLISHER_QUEUE_URL` and `APP_WORKER_GREEN_WORKERS` and refuses `APP_DB_HSOT`, and it would refuse `APP_WORKER_BLEU_DB_HOST`, a misspelled instance, too. The report names the variable as it was set.
 - **A sibling's file keys are.** `Commands` claims variables, not keys, and config fails a load on a key no field of the command's config reads. A file every command loads therefore fails each command on the keys only its siblings read. Give each command a file of its own through `WithConfigOptions`, named by a flag of that command, as `ExampleWithConfigOptions` does. Or claim the siblings' keys among the shared options with `config.WithKeysOf[PublisherConfig]()`, from the first config release that has it, which keeps the file strict for every key no command reads. `config.WithAllowUnknownKeys` accepts the file too, but gives up typo detection for it.

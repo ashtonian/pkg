@@ -45,13 +45,9 @@ type PublisherConfig struct {
 	QueueURL string `config:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
 }
 
+// PublisherCmd needs only its prefixes, so it embeds a Bound and has no method.
 type PublisherCmd struct {
-	Config PublisherConfig `embed:""`
-}
-
-func (c *PublisherCmd) ConfigBinding() kongprovider.Binding {
-	binding := kongprovider.Bind(&c.Config, []string{"APP_PUBLISHER", "APP"})
-	return binding
+	kongprovider.Bound[PublisherConfig] `envprefixes:"APP_PUBLISHER,APP"`
 }
 
 func (c *PublisherCmd) Run(cfg *PublisherConfig) error {

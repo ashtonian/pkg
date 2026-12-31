@@ -17,7 +17,7 @@ Upgrade `config` and `config/kongprovider` together: the provider's [operations 
 
 `kongprovider.LoadReloader` builds a `reload.Reloader` the same way and binds it for `Run`. Loading after `kong.Parse` with `HelpFromConfig` and `WithOverridesFromStruct` leaves the struct inside the CLI holding Kong's defaults and typed flags — and Kong calls its `Validate` method on those during Parse — so prefer `Load`; see the [kongprovider README](../kongprovider/README.md#wiring-by-hand).
 
-A binary that runs several services as subcommands gives each command its own config type and prefixes: each command implements `kongprovider.Configured`, and `kongprovider.Commands` wires every one it finds in the CLI. It claims each sibling's variables; a file the commands share needs each sibling's keys claimed too, with [`WithKeysOf`](schema.md#a-file-shared-with-another-program), or a file per command. See [commands with their own config](../kongprovider/examples/commands/README.md).
+A binary that runs several services as subcommands gives each command its own config type and prefixes: each command embeds a `kongprovider.Bound` or implements `kongprovider.Configured`, and `kongprovider.Commands` wires every one it finds in the CLI. It claims each sibling's variables; a file the commands share needs each sibling's keys claimed too, with [`WithKeysOf`](schema.md#a-file-shared-with-another-program), or a file per command. See [commands with their own config](../kongprovider/examples/commands/README.md).
 
 ## Decoding a map
 

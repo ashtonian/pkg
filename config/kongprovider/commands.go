@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -17,7 +16,9 @@ import (
 
 // Configured is a command whose config [Commands] wires: a type of the CLI
 // struct — a command, a branching argument, or the CLI struct itself — that
-// declares the config struct its flags write. Declare the method on a pointer
+// declares the config struct its flags write, how it is loaded and with which
+// options. A command that needs only its environment prefixes embeds a [Bound]
+// and has no method. Declare the method on a pointer
 // receiver and bind a field of that receiver, so the binding points into the
 // parsed CLI:
 //
@@ -260,13 +261,12 @@ func (b *binding[T]) printUsage(index *flagIndex, opts []inspect.PrintOption) er
 }
 
 // Commands returns a Kong option that wires the config of every command the
-// CLI declares one for, by implementing [Configured]: the application
-// itself, commands and branching arguments, at any depth. Each is wired as
-// [Load] or [LoadReloader] wires one config, from its [Bind] or
-// [BindReloader] binding: its flags are described in help under its
-// prefixes, and when the parsed path holds one of its flags, it loads
-// during Parse, before Kong validates, into the struct it binds, which Run
-// methods then receive.
+// CLI declares one for, by a [Bound] field or by implementing [Configured]:
+// the application itself, commands and branching arguments, at any depth.
+// Each is wired as [Load] or [LoadReloader] wires one config: its flags are
+// described in help under its prefixes, and when the parsed path holds one of
+// its flags, it loads during Parse, before Kong validates, into the struct it
+// binds, which Run methods then receive.
 //
 //	kctx := kong.Parse(&cli, kongprovider.Commands(ctx,
 //	    func(*kong.Context) ([]config.Option, error) {
@@ -298,12 +298,13 @@ func (b *binding[T]) printUsage(index *flagIndex, opts []inspect.PrintOption) er
 // the siblings' keys in opts with config.WithKeysOf where the config
 // release in the build provides it.
 //
-// Adding a command adds its type's ConfigBinding method and nothing else;
-// [CommandConfigs] lists the same declarations for a config reference.
+// Adding a command adds its Bound field or its ConfigBinding method and
+// nothing else; [CommandConfigs] lists the same declarations for a config
+// reference.
 //
 // opts runs once per command that loads, after the command line is applied;
 // it may be nil. ctx bounds each load: a reloader's initial load. A CLI
-// with no Configured type fails when Kong builds the parser, as does a
+// that declares no config fails when Kong builds the parser, as does a
 // binding no flag of its command writes into. Do not also pass Load,
 // LoadReloader, HelpFromConfig or WithOverridesFromStruct for a config
 // Commands wires.
@@ -317,7 +318,7 @@ func Commands(ctx context.Context, opts func(*kong.Context) ([]config.Option, er
 				return err
 			}
 			if len(commands) == 0 {
-				err = fmt.Errorf("kongprovider: no type of the CLI %s implements Configured", k.Model.Name)
+				err = fmt.Errorf("kongprovider: no type of the CLI %s declares a config; embed a Bound in the command, or implement Configured", k.Model.Name)
 				return err
 			}
 			for _, c := range commands {
@@ -327,7 +328,7 @@ func Commands(ctx context.Context, opts func(*kong.Context) ([]config.Option, er
 					return err
 				}
 				if len(fields) == 0 {
-					err = fmt.Errorf("kongprovider: no flag of %s writes a field of the config its ConfigBinding binds; bind a field of a pointer receiver", c.name(k))
+					err = fmt.Errorf("kongprovider: no flag of %s writes a field of the config it declares; a ConfigBinding method binds a field of its pointer receiver", c.name(k))
 					return err
 				}
 				wired.add(c.binder, fields)
@@ -401,8 +402,8 @@ func (w *wiring) selected(path []*kong.Path) []int {
 	return positions
 }
 
-// CommandConfig is the config one command of a CLI declares by implementing
-// [Configured].
+// CommandConfig is the config one command of a CLI declares, by a [Bound] field
+// or by implementing [Configured].
 type CommandConfig struct {
 	// Command is the command's path below the application, as its usage
 	// line names it: "worker", "db migrate", "deploy <env>". It is empty for
@@ -437,7 +438,8 @@ func (c CommandConfig) name(k *kong.Kong) string {
 }
 
 // CommandConfigs returns the config of every type of the CLI k built that
-// implements [Configured], in the order Kong's help lists the commands, the
+// declares one, by a [Bound] field or by implementing [Configured], in the order
+// Kong's help lists the commands, the
 // application first. It is what [Commands] wires, for a reference that
 // renders each command's config:
 //
@@ -460,15 +462,19 @@ func CommandConfigs(k *kong.Kong) ([]CommandConfig, error) {
 	var commands []CommandConfig
 	var walk func(n *kong.Node) error
 	walk = func(n *kong.Node) error {
-		configured, ok := configuredBy(n)
-		if ok {
-			binding := configured.ConfigBinding()
-			c := CommandConfig{Command: commandPath(n), flags: flags, binder: binding.binder}
+		c := CommandConfig{Command: commandPath(n), flags: flags}
+		binding, declared, err := bindingOf(n)
+		if err != nil {
+			err = fmt.Errorf("kongprovider: %s %w", c.name(k), err)
+			return err
+		}
+		if declared {
+			c.binder = binding.binder
 			if c.binder == nil {
-				err := fmt.Errorf("kongprovider: %s returned an empty Binding; make it with Bind or BindReloader", c.name(k))
+				err = fmt.Errorf("kongprovider: %s returned an empty Binding; make it with Bind or BindReloader", c.name(k))
 				return err
 			}
-			err := c.binder.check()
+			err = c.binder.check()
 			if err != nil {
 				err = fmt.Errorf("%s: %w", c.name(k), err)
 				return err
@@ -477,7 +483,7 @@ func CommandConfigs(k *kong.Kong) ([]CommandConfig, error) {
 			commands = append(commands, c)
 		}
 		for _, child := range n.Children {
-			err := walk(child)
+			err = walk(child)
 			if err != nil {
 				return err
 			}
@@ -489,27 +495,6 @@ func CommandConfigs(k *kong.Kong) ([]CommandConfig, error) {
 		return nil, err
 	}
 	return commands, nil
-}
-
-// configuredBy returns the Configured the value of node n implements
-// through its address.
-func configuredBy(n *kong.Node) (Configured, bool) {
-	target := n.Target
-	if !target.IsValid() {
-		return nil, false
-	}
-	kind := target.Kind()
-	if kind != reflect.Pointer {
-		if !target.CanAddr() {
-			return nil, false
-		}
-		target = target.Addr()
-	}
-	if !target.CanInterface() {
-		return nil, false
-	}
-	configured, ok := target.Interface().(Configured)
-	return configured, ok
 }
 
 // commandPath names node n below the application as its usage line does:

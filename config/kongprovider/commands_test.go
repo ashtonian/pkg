@@ -23,8 +23,8 @@ type WorkerPool struct {
 	Size int `config:"size" default:"4" desc:"Pool size."`
 }
 
-// Validate is a section's rule, which only Kong calls: it refuses a value
-// no default holds, so it fails only on the loaded config.
+// Validate is a section's rule. It refuses a value no default holds, so it
+// fails only on the loaded config.
 func (p *WorkerPool) Validate() error {
 	if p.Size == 13 {
 		err := errors.New("pool size 13 is refused")
@@ -384,7 +384,7 @@ func TestCommands_WiringErrors(t *testing.T) {
 				b := Bind(&WorkerConfig{}, []string{"APP"})
 				return b
 			},
-			want: "kongprovider: no flag of command bound writes a field of the config its ConfigBinding binds",
+			want: "kongprovider: no flag of command bound writes a field of the config it declares",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -401,7 +401,7 @@ func TestCommands_WiringErrors(t *testing.T) {
 		}
 		_, err := kong.New(&cli, Commands(t.Context(), nil))
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "bind a field of a pointer receiver")
+		assert.Contains(t, err.Error(), "binds a field of its pointer receiver")
 	})
 
 	t.Run("no Configured type", func(t *testing.T) {
@@ -410,7 +410,8 @@ func TestCommands_WiringErrors(t *testing.T) {
 		}
 		_, err := kong.New(&cli, Commands(t.Context(), nil))
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "implements Configured")
+		assert.Contains(t, err.Error(), "no type of the CLI")
+		assert.Contains(t, err.Error(), "declares a config")
 	})
 }
 
