@@ -561,7 +561,7 @@ func WithValidator(v Validator) Option {
 }
 
 // WithSkipValidation disables validation — the validator, validate:"required"
-// included, and a root Validate method (see [Validatable]). Unknown keys still
+// included, and every Validate method (see [Validatable]). Unknown keys still
 // fail the load; [WithUnknownKeys] decides those separately.
 func WithSkipValidation() Option {
 	option := func(o *options) {

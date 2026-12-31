@@ -72,14 +72,36 @@ var (
 	ErrOption = errors.New("invalid configuration option")
 )
 
-// Validatable is a config with rules no tag can state: which keys go
-// together, which settings exclude each other. When *T implements it, Load
-// calls Validate after the validator passes, on the config the post-load
-// hooks produced; its error fails the load with [ErrValidation] and is kept
-// as the cause, its text in the message — keep values out of it. Validate
-// must not change the config (normalize in a [WithPostLoad] hook) and does no
-// I/O. [WithSkipValidation] skips it; a [WithValidator] validator does not
-// replace it.
+// Validatable is a config, or a part of one, with rules no tag can state:
+// which keys go together, which settings exclude each other.
+//
+//	func (p *Pool) Validate() error {
+//		if p.MinConns > p.MaxConns {
+//			err := errors.New("min_conns exceeds max_conns")
+//			return err
+//		}
+//		return nil
+//	}
+//
+// Load calls Validate on everything in the config that has it, after the
+// validator passes and on the config the post-load hooks produced: *T, its
+// sections, the entries of its maps and lists, and values of named types. A
+// Validate runs after those of what its value holds, and only when they all
+// passed, so it can rely on them; the others still run, and the load fails
+// with every error. An error's text is in the load's message after the key of
+// what returned it ("db.pool: min_conns exceeds max_conns"), and *T's own on
+// its own: name keys from the value down, and keep values out of it. The load
+// fails with [ErrValidation] and keeps each error as a cause.
+//
+// An embedded struct with no key of its own is named by the key of the struct
+// that embeds it. Its Validate runs even when that struct declares its own,
+// which need not call it. Go promotes it too, so where the enclosing struct
+// declares none it runs twice. A nil section, a config:"-" field and what an
+// interface holds are not validated.
+//
+// Validate must not change the config (normalize in a [WithPostLoad] hook) and
+// does no I/O. [WithSkipValidation] skips it; a [WithValidator] validator does
+// not replace it.
 type Validatable interface {
 	Validate() error
 }

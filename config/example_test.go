@@ -789,32 +789,32 @@ func ExampleWithPostLoad() {
 	// true
 }
 
+// TLSConfig has a rule no tag states.
 type TLSConfig struct {
 	Enabled  bool   `config:"enabled"`
 	CertFile string `config:"cert_file"`
 }
 
-// ServerConfig has a rule no tag states.
-type ServerConfig struct {
-	TLS TLSConfig `config:"tls"`
-}
-
-func (c *ServerConfig) Validate() error {
-	if c.TLS.Enabled && c.TLS.CertFile == "" {
-		err := errors.New("tls.cert_file is required when tls.enabled is set")
+func (c *TLSConfig) Validate() error {
+	if c.Enabled && c.CertFile == "" {
+		err := errors.New("cert_file is required when enabled is set")
 		return err
 	}
 	return nil
 }
 
-// ExampleValidatable fails a load on a rule its Validate method states.
+type ServerConfig struct {
+	TLS TLSConfig `config:"tls"`
+}
+
+// ExampleValidatable fails a load on a rule a section's Validate method states.
 func ExampleValidatable() {
 	ctx := context.Background()
 	_, err := config.Load[ServerConfig](ctx, config.WithDefaults(map[string]any{"tls.enabled": true}))
 	fmt.Println(errors.Is(err, config.ErrValidation), err)
 
 	// Output:
-	// true config validation: tls.cert_file is required when tls.enabled is set
+	// true config validation: tls: cert_file is required when enabled is set
 }
 
 // ExampleDecodeEdits judges a batch of edits together over one baseline:
