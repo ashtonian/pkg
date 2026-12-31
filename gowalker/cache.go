@@ -63,7 +63,10 @@ func (c *TypeCache[M]) Get(t reflect.Type) (M, error) {
 	} else {
 		entry.err = err
 	}
-	entry = c.entries.publish(t, entry, c.engine.settings.retains)
+	entry, kept := c.entries.publish(t, entry, c.engine.settings.retains)
+	if !kept {
+		c.engine.settings.reportUncached(t)
+	}
 	return entry.value, entry.err
 }
 
@@ -91,21 +94,21 @@ func (m *writeOnceMap[K, V]) load(key K) (V, bool) {
 
 // publish keeps v for key and returns it, unless a value is already held
 // for key, which it returns instead, or keeps refuses one more entry, which
-// the uncached count records.
-func (m *writeOnceMap[K, V]) publish(key K, v V, keeps func(held int) bool) V {
+// the uncached count records. kept is false for a value refused.
+func (m *writeOnceMap[K, V]) publish(key K, v V, keeps func(held int) bool) (value V, kept bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	held, ok := m.load(key)
 	if ok {
-		return held
+		return held, true
 	}
 	if !keeps(m.held) {
 		m.uncached++
-		return v
+		return v, false
 	}
 	m.entries.Store(key, v)
 	m.held++
-	return v
+	return v, true
 }
 
 // counts returns the entries held and the values published but not kept.

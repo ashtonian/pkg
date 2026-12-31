@@ -18,12 +18,10 @@ import (
 // FieldRule chooses a field's name and aliases, excludes it, inlines its
 // struct fields, or keeps it without a name. An empty Name uses the Go name.
 // Skip takes precedence. Inline accepts a struct or pointers to a struct; it
-// cannot inline an atomic type, which only [WithJSONFields] does, as
-// encoding/json promotes it. Atomic treats this field as a leaf without
-// changing other uses of its type. It cannot be combined with Inline. Raw
-// type relationships remain inspectable. Private fields are always excluded
-// except explicitly inlined anonymous fields, and the unexported embedded
-// structs [WithJSONFields] names as encoding/json does.
+// inlines an atomic type only with InlineLeaf. Atomic treats this field as a
+// leaf without changing other uses of its type. It cannot be combined with
+// Inline. Raw type relationships remain inspectable. Private fields are always
+// excluded except anonymous ones that are inlined or kept by PrivateEmbed.
 type FieldRule struct {
 	// Name is canonical; empty uses the Go field name.
 	Name string
@@ -46,19 +44,19 @@ type FieldRule struct {
 	// cannot be combined with Name, Aliases or Inline.
 	Unnamed bool
 
-	// privateEmbed selects an unexported embedded struct the rule names.
-	// Reflection cannot read or write its value whole; its exported fields
-	// it can. Only WithJSONFields grants it, so a resolver still cannot
-	// expose a private field.
-	privateEmbed bool
-	// caseStrict marks a field whose json tag sets case:strict, which
-	// encoding/json matches only by its exact name: Shape.Match does too.
-	// Only WithJSONFields sets it.
-	caseStrict bool
-	// inlineLeaf lets Inline expand a struct the leaf rules make a leaf, as
-	// encoding/json promotes an embedded struct whatever its methods. Only
-	// WithJSONFields sets it.
-	inlineLeaf bool
+	// PrivateEmbed keeps an unexported embedded struct, or pointer to one,
+	// under its name, as encoding/json does when its tag names it. Reflection
+	// reads and writes the struct's exported fields, and not its value whole.
+	// It applies to no other field, and cannot be combined with Inline, which
+	// needs no such leave, or Unnamed.
+	PrivateEmbed bool
+	// CaseStrict makes [Shape.Match] match the field only by its exact name,
+	// as a json tag's case:strict does.
+	CaseStrict bool
+	// InlineLeaf lets Inline expand a struct the leaf rules make a leaf, as
+	// encoding/json promotes an embedded struct whatever its methods. It
+	// needs Inline.
+	InlineLeaf bool
 }
 
 // FieldResolver runs once per field in each reachable, non-atomic struct during
@@ -226,6 +224,13 @@ func (s *Shape) Key() *Shape { return s.key }
 // read them, and [Schema.At] reports the conflict.
 func (s *Shape) Fields() []*Field {
 	fields := append([]*Field(nil), s.fields...)
+	return fields
+}
+
+// AllFields ranges over the fields Fields returns, in the same order and with
+// their ordinals, without copying them.
+func (s *Shape) AllFields() iter.Seq2[int, *Field] {
+	fields := slices.All(s.fields)
 	return fields
 }
 
@@ -875,12 +880,19 @@ func (b *builder) prepare(s *Shape) error {
 			err = failure("compile", ErrSchema, s.typ, emptyPath, -1, fmt.Errorf("field %s: an unnamed field takes no name, alias or inlining", field.field.Name))
 			return err
 		}
+		err = checkEmbedRule(field.field, rule)
+		if err != nil {
+			err = failure("compile", ErrSchema, s.typ, emptyPath, -1, err)
+			return err
+		}
 		if rule.Name == "" && !rule.Unnamed {
 			rule.Name = field.field.Name
 		}
 		rule.Aliases = append([]string(nil), rule.Aliases...)
 		field.rule = rule
-		if rule.Skip || !field.field.IsExported() && !(field.field.Anonymous && (rule.Inline || rule.privateEmbed)) {
+		embeds := field.field.Anonymous && (rule.Inline || rule.PrivateEmbed)
+		visible := field.field.IsExported() || embeds
+		if rule.Skip || !visible {
 			continue
 		}
 		if rule.Atomic || rule.Unnamed {
@@ -895,10 +907,35 @@ func (b *builder) prepare(s *Shape) error {
 			leaf.viewed, leaf.conflict, leaf.foldLen = false, nil, 0
 			field.shape = &leaf
 		}
-		field.selected = &Field{name: rule.Name, aliases: rule.Aliases, index: append([]int(nil), field.field.Index...), goField: field.field, shape: field.shape, declaring: s.typ, inline: rule.Inline, explicit: rule.Explicit, caseStrict: rule.caseStrict, keys: keys}
+		field.selected = &Field{name: rule.Name, aliases: rule.Aliases, index: append([]int(nil), field.field.Index...), goField: field.field, shape: field.shape, declaring: s.typ, inline: rule.Inline, explicit: rule.Explicit, caseStrict: rule.CaseStrict, keys: keys}
 		if !rule.Unnamed {
 			s.declaredView = append(s.declaredView, field.selected)
 		}
+	}
+	return nil
+}
+
+// checkEmbedRule refuses a rule for embedded structs on a field it says nothing
+// about. A skipped field's other rules do not apply.
+func checkEmbedRule(sf reflect.StructField, rule FieldRule) error {
+	if rule.Skip {
+		return nil
+	}
+	if rule.InlineLeaf && !rule.Inline {
+		err := fmt.Errorf("field %s: InlineLeaf needs Inline", sf.Name)
+		return err
+	}
+	if !rule.PrivateEmbed {
+		return nil
+	}
+	if rule.Inline || rule.Unnamed {
+		err := fmt.Errorf("field %s: PrivateEmbed keeps a field under its name, and cannot be combined with Inline or Unnamed", sf.Name)
+		return err
+	}
+	applies := !sf.IsExported() && sf.Anonymous && promotable(sf.Type, noLeaves)
+	if !applies {
+		err := fmt.Errorf("field %s: PrivateEmbed applies to an unexported embedded struct", sf.Name)
+		return err
 	}
 	return nil
 }
@@ -928,12 +965,12 @@ func (b *builder) expand(owner, current *Shape, index []int, parents []reflect.S
 			continue
 		}
 		if rule.Inline {
-			child, err := indirect(declared.shape, rule.inlineLeaf)
+			child, err := indirect(declared.shape, rule.InlineLeaf)
 			if err != nil {
 				err = failure("compile", ErrSchema, sf.Type, emptyPath, -1, fmt.Errorf("field %s: inlining %s: %w", sf.Name, TypeText(sf.Type), err))
 				return err
 			}
-			matched := child.atomic && !rule.inlineLeaf || child.Kind() != reflect.Struct
+			matched := child.atomic && !rule.InlineLeaf || child.Kind() != reflect.Struct
 			if matched {
 				err = failure("compile", ErrSchema, current.typ, emptyPath, -1, fmt.Errorf("field %s: %s is not a struct with fields to inline", sf.Name, TypeText(sf.Type)))
 				return err
@@ -960,7 +997,7 @@ func (b *builder) expand(owner, current *Shape, index []int, parents []reflect.S
 		}
 		field := declared.selected
 		if len(index) > 0 {
-			field = &Field{name: rule.Name, aliases: rule.Aliases, index: at, goField: sf, parents: append([]reflect.StructField(nil), parents...), shape: declared.shape, declaring: current.typ, explicit: rule.Explicit, caseStrict: rule.caseStrict, keys: declared.keys}
+			field = &Field{name: rule.Name, aliases: rule.Aliases, index: at, goField: sf, parents: append([]reflect.StructField(nil), parents...), shape: declared.shape, declaring: current.typ, explicit: rule.Explicit, caseStrict: rule.CaseStrict, keys: declared.keys}
 		}
 		listed.field = field
 		if rule.Unnamed {

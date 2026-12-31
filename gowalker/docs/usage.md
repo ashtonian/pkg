@@ -527,7 +527,8 @@ When a preset is not enough, `WithFieldResolver` receives each
 `reflect.StructField` and returns a `FieldRule`: a name, aliases, `Skip`,
 `Inline` to expose an embedded struct's fields, `Atomic` to make this one field
 a leaf, or `Unnamed` to keep it, nameless, for `Declarations` and `AccessField`
-only. This resolver reads a `cfg` tag, aliases from an `alias` tag and
+only. The [field views](api.md#field-views) list the rules for embedded structs
+and exact member names that `WithJSONFields` uses. This resolver reads a `cfg` tag, aliases from an `alias` tag and
 `,squash`, and refuses a name that is not lower case:
 
 ```go

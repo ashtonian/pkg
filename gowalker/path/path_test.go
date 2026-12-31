@@ -73,7 +73,8 @@ func TestPathsExtendingOnePathStayApart(t *testing.T) {
 			t.Errorf("got %q, %v; want %q", text, marshalErr, want)
 		}
 		again := path.Of(p.Steps()...)
-		if !reflect.DeepEqual(again, p) || again.Len() != p.Len() {
+		same := reflect.DeepEqual(again, p) && again.Len() == p.Len()
+		if !same {
 			t.Errorf("%q made from its steps differs", want)
 		}
 	}

@@ -16,6 +16,7 @@ var (
 	errNilResolver        = errors.New("WithFieldResolver: the resolver is nil")
 	errNilClassifier      = errors.New("WithAtomicType: the function is nil")
 	errNoAtomicInterfaces = errors.New("WithAtomicImplementers: no interface types given")
+	errNilOnUncached      = errors.New("WithOnUncached: the function is nil")
 	errDropTiesAlone      = errors.New("DropTies settles ties left by ResolveByDepth or WithJSONFields; give one of them")
 )
 
@@ -67,14 +68,23 @@ type settings struct {
 	dropTies bool
 	capacity int
 	// unbounded keeps every type, whatever capacity says.
-	unbounded bool
-	limits    Limits
+	unbounded  bool
+	onUncached func(reflect.Type)
+	limits     Limits
 }
 
 // retains reports whether a cache holding entries keeps one more.
 func (s *settings) retains(entries int) bool {
 	retains := s.unbounded || entries < s.capacity
 	return retains
+}
+
+// reportUncached tells the caller's function that a full cache did not keep
+// what was made for t.
+func (s *settings) reportUncached(t reflect.Type) {
+	if s.onUncached != nil {
+		s.onUncached(t)
+	}
 }
 
 // stats describes a cache these settings bound.
@@ -257,6 +267,22 @@ func WithUnboundedCache() Option {
 	return option
 }
 
+// WithOnUncached calls report with each type the engine compiled, or one of its
+// [TypeCache]s built, and did not keep because the cache was full, which
+// [CacheStats] counts. The next call for that type does the work again. report
+// runs on the goroutine that asked for the type, before it gets its result, and
+// must be safe for concurrent use. The last WithOnUncached applies.
+func WithOnUncached(report func(reflect.Type)) Option {
+	option := func(s *settings) error {
+		if report == nil {
+			return errNilOnUncached
+		}
+		s.onUncached = report
+		return nil
+	}
+	return option
+}
+
 // WithLimits replaces all compile/access budgets. Start from DefaultLimits to
 // adjust individual budgets. Zero and negative values are rejected.
 func WithLimits(limits Limits) Option {
@@ -381,6 +407,9 @@ func (e *Engine) CompileType(t reflect.Type) (*Schema, error) {
 	}
 	schema := &Schema{engine: e, root: root}
 	b.graph.schemas[root] = schema
-	compileType := e.schemas.publish(t, schema, e.settings.retains)
+	compileType, kept := e.schemas.publish(t, schema, e.settings.retains)
+	if !kept {
+		e.settings.reportUncached(t)
+	}
 	return compileType, nil
 }

@@ -170,6 +170,7 @@ other settings and reads no environment.
 | `WithAtomicType(fn)`, `WithAtomicImplementers(ifaces...)` | None | Types treated as leaves |
 | `WithCacheCapacity(n)` | 256 | Root schemas retained; 0 retains none |
 | `WithUnboundedCache()` | Off | Retains every type |
+| `WithOnUncached(fn)` | None | Calls `fn` with each type a full cache did not keep |
 | `WithLimits(Limits)` | `DefaultLimits()`: 4096 types, 65536 fields, depth 128, 256 path steps | Compilation and access budgets |
 
 Walks take `WithWalkLimits` (default depth 128, 100000 nodes),
@@ -185,6 +186,7 @@ goroutines. What an owner can observe:
 - `Engine.CacheStats()` and `TypeCache.CacheStats()`. A rising `Uncached` means
   a type compiles, or its metadata builds, on every call: raise the capacity or
   use `WithUnboundedCache` (see [choosing a cache bound](docs/performance.md#choosing-a-cache-bound)).
+  `WithOnUncached` reports each such type as it happens, to log or count.
 - Compilation, reads, writes and walks fail with a `*gowalker.Error` matching
   one sentinel (`ErrSchema`, `ErrPath`, `ErrType`, `ErrLimit` and the others in
   the [API reference](docs/api.md#results-and-errors)), with the operation, the

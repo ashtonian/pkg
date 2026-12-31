@@ -918,6 +918,46 @@ func ExampleEngine_CacheStats() {
 	// Output: 1 1 2
 }
 
+// A service logs the types its cache is too small for.
+func ExampleWithOnUncached() {
+	type A struct{ N int }
+	type B struct{ N int }
+	engine := gowalker.MustNew(
+		gowalker.WithCacheCapacity(1),
+		gowalker.WithOnUncached(func(t reflect.Type) { fmt.Println("compiled again:", t.Name()) }),
+	)
+	for range 2 {
+		_, err := engine.Compile[A]()
+		if err != nil {
+			panic(err)
+		}
+		_, err = engine.Compile[B]()
+		if err != nil {
+			panic(err)
+		}
+	}
+	// Output:
+	// compiled again: B
+	// compiled again: B
+}
+
+func ExampleShape_AllFields() {
+	type Row struct {
+		ID   int    `db:"id"`
+		Name string `db:"name"`
+	}
+	schema, err := gowalker.MustNew(gowalker.WithTaggedFields("db")).Compile[Row]()
+	if err != nil {
+		panic(err)
+	}
+	for ordinal, field := range schema.Root().AllFields() {
+		fmt.Println(ordinal, field.Name())
+	}
+	// Output:
+	// 0 id
+	// 1 name
+}
+
 func ExampleTypeCache_CacheStats() {
 	type Row struct{ ID int }
 	columns := gowalker.NewTypeCache(gowalker.MustNew(gowalker.WithUnboundedCache()),

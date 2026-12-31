@@ -132,7 +132,7 @@ func (s *Schema) AccessField(field *Field) (*Accessor, error) {
 	a := &Accessor{schema: s, path: path.Of(step), steps: []accessStep{{step: step, field: field}}, typ: field.shape.typ}
 	a.route = staticRoute(s.root, a.steps, s.engine.settings.limits.MaxDepth)
 	// The root's fields bound the map.
-	accessField := s.fieldAccess.publish(field, a, keepAll)
+	accessField, _ := s.fieldAccess.publish(field, a, keepAll)
 	return accessField, nil
 }
 
