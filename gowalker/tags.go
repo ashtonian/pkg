@@ -216,7 +216,9 @@ func DashCommaName() TagOption {
 // leaf ([FieldRule.Unnamed]) instead of skipping it: no name, path or walk
 // reaches it, and [Shape.Declarations] and [Schema.AccessField] do, for a
 // library that reads such fields under another tag, as a column list reads
-// the columns of json:"-" fields. A private field stays excluded.
+// the columns of json:"-" fields. With [WithJSONFields] it keeps an embedded
+// map or jsontext.Value too, which has no name of its own. A private field
+// stays excluded.
 func KeepHidden() TagOption {
 	keepHidden := func(n *tagNaming) error { n.keepHidden = true; return nil }
 	return keepHidden
@@ -382,6 +384,10 @@ func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool)
 		atomic = noLeaves
 		if !explicit && sf.IsExported() && jsonTagOption(raw, "embed") {
 			rule, ok := jsonEmbedRule(sf.Type)
+			if ok && rule.Skip && n.keepHidden {
+				kept := FieldRule{Unnamed: true}
+				return kept, nil
+			}
 			if ok {
 				return rule, nil
 			}

@@ -385,7 +385,8 @@ no path or walk reaches it, and `Declarations` and `AccessField` do. A column
 list reads the `db` column of a `json:"-"` field this way. It cannot be combined
 with `Name`, `Aliases` or `Inline`; `Skip` takes precedence. The `KeepHidden()`
 tag option applies it to exported fields a tag hides with `"-"`, under
-`WithTaggedFields` and `WithJSONFields` alike.
+`WithTaggedFields` and `WithJSONFields` alike, and under `WithJSONFields` to a
+map or `jsontext.Value` tagged `json:",embed"`.
 
 ### Name conflicts and raw fields
 
