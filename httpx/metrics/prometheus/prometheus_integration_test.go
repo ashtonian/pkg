@@ -119,7 +119,7 @@ func TestScrapeAfterRetryCacheHitAndBreakerTrip(t *testing.T) {
 	})
 	metricCount := 13
 	// These tests also run on the httpx release go.mod requires, and httpx
-	// reports attempts from v0.15.0.
+	// reports attempts from v0.16.0.
 	_, reportsAttempts := any(metrics.BaseHook{}).(interface {
 		OnAttempt(req *http.Request, attempt int, resp *http.Response, duration time.Duration, err error)
 	})

@@ -403,7 +403,7 @@ func (h *Hook) OnResponse(req *http.Request, resp *http.Response, duration time.
 }
 
 // OnAttempt records an attempt's duration under its method and status class.
-// The retry layer reports it from httpx v0.15.0.
+// The retry layer reports it from httpx v0.16.0.
 func (h *Hook) OnAttempt(req *http.Request, _ int, resp *http.Response, duration time.Duration, err error) {
 	o := requestOrigin(req)
 	method := methodLabel(req)
