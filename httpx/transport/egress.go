@@ -105,10 +105,9 @@ type addressRule struct {
 	verdict addressVerdict
 }
 
-// addressRules transcribes the IANA IPv4 Special-Purpose Address Space
-// registry (updated 2026-12-08) and IPv6 Special-Purpose Address Space
-// registry (updated 2025-10-09), as RFC 6890 and RFC 8190 define them:
-// every block whose Globally Reachable value is False or N/A, and the
+// addressRules transcribes the IANA IPv4 and IPv6 Special-Purpose Address Space
+// registries, as RFC 6890 and RFC 8190 define them and the snapshots in
+// testdata hold them, which a test compares it with: every block whose Globally Reachable value is False or N/A, and the
 // reachable blocks nested inside those. A terminated entry takes the verdict
 // of the block around it. The address-space rules complete it: IPv4 is
 // reachable outside these blocks except multicast (RFC 5771); IPv6 only

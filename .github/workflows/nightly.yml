@@ -25,3 +25,18 @@ jobs:
     secrets:
       CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
       PRIVATE_REFERENCE_PATTERNS: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
+  # Apart from ci.yml, whose scope runs nothing on a commit an earlier nightly
+  # passed: IANA changes a registry under code that has not moved.
+  egress-registries:
+    name: IANA address registries
+    if: github.actor_id == '4212452'
+    permissions:
+      contents: read
+    runs-on: arc-pkg-light
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: httpx's egress table follows the published registries
+        run: make egress-registry-check

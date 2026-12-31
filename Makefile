@@ -101,7 +101,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck docs-check cookbook-integration cookbook-services-up cookbook-services-down cookbook-postgres-up cookbook-vault-up cookbook-aws-up go-ci-actions-pin release-tools test-ci release-config-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck egress-registry-check egress-registry-update docs-check cookbook-integration cookbook-services-up cookbook-services-down cookbook-postgres-up cookbook-vault-up cookbook-aws-up go-ci-actions-pin release-tools test-ci release-config-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -260,6 +260,16 @@ cookbook-services-down:
 vulncheck:
 	cd $(firstword $(MODULES)) && $(GOVULNCHECK) $(foreach m,$(MODULES),$(MODULE_PATH)/$(m)/...)
 	set -e; for m in $(VULNCHECK_PROGRAMS); do echo "vulncheck: $$m"; (cd $$m && GOWORK=off $(GOVULNCHECK) ./...); done
+
+## egress-registry-check: the snapshots of IANA's special-purpose address registries behind
+## httpx's egress policy against what IANA publishes. The nightly workflow runs it.
+egress-registry-check:
+	python3 -B tools/ci_egress_registries.py
+
+## egress-registry-update: write what IANA publishes over the snapshots. httpx/transport's
+## tests then name the rules to change.
+egress-registry-update:
+	python3 -B tools/ci_egress_registries.py --update
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
 ## relative links and anchors, code maps, Go blocks (doccheck, with the allow list .doccheck.json).

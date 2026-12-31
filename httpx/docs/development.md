@@ -108,7 +108,7 @@ package under it, and each optional dependency is a module of its own.
 | `body.go` | `DrainAndClose`, `ReadAtMost` |
 | `example_test.go` | Untagged examples of the builders and helpers, which pkg.go.dev shows and the guides quote |
 | `transport/transport.go` | `transport.New` and its options: pool and timeout defaults |
-| `transport/egress.go` | `transport.EgressPolicy`, `transport.WithEgressPolicy`, resolved-address enforcement |
+| `transport/egress.go` | `transport.EgressPolicy`, `transport.WithEgressPolicy`, resolved-address enforcement; its address table follows the IANA registries in `transport/testdata`, which `make egress-registry-check` compares with IANA |
 | `retry/retry.go` | `retry.Transport`: the safe-replay gate, backoff, `Retry-After`, the attempt timeout |
 | `retry/hedging.go` | `retry.HedgingTransport`, `retry.AdaptiveHedgingTransport` |
 | `retry/budget.go` | `retry.Budget`: the per-origin window that caps retries and hedges |

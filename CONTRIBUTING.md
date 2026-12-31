@@ -25,7 +25,8 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's tests that run against servers: the database recipes on SQLite and PostgreSQL, the Vault recipe on Vault, the AWS recipe on moto (`make cookbook-services-up` starts them; see the [cookbook's README](config/examples/cookbook/README.md#build-and-test)) |
 | `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each example kept out of it (the cookbook and httpx's Gin and tracing examples) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the standard library of the Go that runs it (the nightly job sets up the latest stable release), not on one in a package the code never reaches. The nightly workflow runs it |
-| `make ci` | `test-ci`, `lint`, `lint-cookbook`, `test`, `release-check`, `cookbook-check`, `release-config-check`, `docs-check` and `vulncheck`: everything above except `fix`, `cookbook-integration`, `release-tools`, `release-pr-check` and `release-merge` |
+| `make egress-registry-check` | The snapshots of IANA's special-purpose address registries that httpx's egress policy follows (`httpx/transport/testdata`), against what IANA publishes now. The nightly workflow runs it. `make egress-registry-update` writes what IANA publishes over them |
+| `make ci` | `test-ci`, `lint`, `lint-cookbook`, `test`, `release-check`, `cookbook-check`, `release-config-check`, `docs-check` and `vulncheck`: everything above except `fix`, `cookbook-integration`, `release-tools`, `release-pr-check`, `release-merge` and the two `egress-registry` goals |
 
 | Make variable | Default | Description |
 |---|---|---|
