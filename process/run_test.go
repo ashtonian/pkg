@@ -3,6 +3,7 @@
 package process
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -28,4 +29,18 @@ func TestNewNamesTheOptionItRefuses(t *testing.T) {
 			require.Nil(t, supervisor)
 		})
 	}
+}
+
+func TestAFailureIsOneLineWithItsReasonsCauseFirst(t *testing.T) {
+	first, second := errors.New("first"), errors.New("second")
+	third := errors.Join(errors.New("third"), errors.New("fourth"))
+	err := failure("tool", cause{ReasonTimeout, nil}, cause{ReasonExit, first}, cause{ReasonLingering, second}, cause{ReasonSupervision, third})
+	require.EqualError(t, err, "execute tool: first; second; third; fourth")
+	require.ErrorIs(t, err, first)
+	require.ErrorIs(t, err, second)
+	failed, ok := errors.AsType[*Error](err)
+	require.True(t, ok)
+	require.Equal(t, ReasonExit, failed.Reason)
+	require.Equal(t, "tool", failed.Name)
+	require.NoError(t, failure("tool", cause{ReasonExit, nil}))
 }

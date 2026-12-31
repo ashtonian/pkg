@@ -47,13 +47,19 @@ type Command struct {
 }
 
 // Result holds the command's captured output, each stream cut at the
-// supervisor's limit, or neither when the Command has an Output. Run fills it
-// on failure too. Output is never logged.
+// supervisor's limit, or neither when the Command has an Output, and how it
+// ended. Run fills it on failure too. Output is never logged.
 type Result struct {
 	// PID is the process ID the command ran as. It has been reaped when Run
 	// returns, so the system may already have reused it.
 	PID            int
 	Stdout, Stderr []byte
+	// ExitCode is the command's exit status, or -1 when it has none: it did not
+	// start, or a signal ended it.
+	ExitCode int
+	// Duration is how long Run took from the command's start until it had
+	// exited, its output was closed and its process group was gone.
+	Duration time.Duration
 }
 
 // Supervisor owns timeout, process-group cleanup and output bounds for each Run.
@@ -93,7 +99,8 @@ func WithMaxOutputBytes(limit int) Option {
 const maxOutputLimit = 64 << 20
 
 // New validates the policy, naming the first option it refuses. Defaults are
-// 30s execution, 2s cleanup and 1 MiB per stream.
+// 30s execution, 2s cleanup and 1 MiB per stream. Outside Linux and macOS it
+// returns [ErrUnsupportedPlatform].
 func New(options ...Option) (*Supervisor, error) {
 	s := &Supervisor{timeout: 30 * time.Second, grace: 2 * time.Second, maxBytes: 1 << 20}
 	for _, option := range options {
@@ -111,31 +118,36 @@ func New(options ...Option) (*Supervisor, error) {
 		err := fmt.Errorf("process: max output bytes must be between 1 and %d, got %d", maxOutputLimit, s.maxBytes)
 		return nil, err
 	}
+	err := platform()
+	if err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
 // Run starts command in a new process group, waits for it, then kills any
 // process left in the group. It reaps the command only after its last signal
 // to the group, so a signal never reaches another group that reused the ID.
-// Its error matches:
+//
+// A run that fails returns an *[Error], whose Reason says why. It matches:
 //   - *exec.ExitError when the command exits nonzero or by a signal;
 //   - ctx's error when ctx is done, and context.DeadlineExceeded when the
 //     supervisor's timeout passes; a ctx that is done already starts nothing,
-//     and the Result is zero;
+//     and the Result has no PID;
 //   - [ErrOutputLimit] when a stream exceeds the cap;
 //   - the Output writer's error when a write to it fails;
 //   - exec.ErrWaitDelay when the command exits but a process it started
 //     still holds its output after the grace period, which Run cannot tell
 //     when Output is an *os.File;
-//   - exec.ErrNotFound, among start errors, when Name is not found;
-//   - [ErrUnsupportedPlatform] outside Linux and macOS.
+//   - exec.ErrNotFound, among start errors, when Name is not found.
 //
 // A command that leaves its process group, as a daemon does, escapes the
 // cleanup.
 func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 	if command.Name == "" {
 		err := errors.New("subprocess executable is required")
-		return Result{}, err
+		notRun := Result{ExitCode: -1}
+		return notRun, err
 	}
 	result, err := s.run(ctx, command)
 	return result, err
