@@ -71,7 +71,7 @@ What a reloader guarantees:
 - **A source that hangs or is down does not stop reloading.** A reload `Run` starts ends at a deadline and, when it failed for a reason that may pass, is tried again. See [timeouts and retries](#timeouts-and-retries).
 - **One moment, one snapshot.** The config, its generation (1 at boot, +1 per successful reload), accepted `UnknownKeys` report, `Shadowed` inputs and stats are published together. A clean publication clears the report; refused or canceled loads keep the prior one. An applier failure keeps the new publication and its report.
 - **Code that panics is a refused reload.** A source's and your own: the config stays live, the error carries the category of where it happened, and the stack is logged. See [panics](#panics).
-- **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.
+- **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable. To change one, take a copy of your own with `config.Clone`.
 
 `reload.WithOnSuccess` callbacks run after each swap with the old and new configs and the changed keys. `reload.NewFunc` gives a loader of your own the same lifecycle; name the files it reads with `reload.WithWatchedFiles`. `ExampleNew` shows a valid edit swapped in and an invalid one refused.
 

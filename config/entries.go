@@ -111,7 +111,7 @@ func (l *merger) readEntries(ctx context.Context, name string, p providerSource,
 		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 		return nil, err
 	}
-	entries := deepCopyMap(read)
+	entries := Clone(read)
 	l.keyClaims.dropClaimedEntries(l.schema, entries)
 	edits, refused := prepareEdits(l.schema, entries)
 	y := &layer{name: name, label: constant(src), byEntry: true, entries: edits, withhold: p.withhold, report: p.rejected,

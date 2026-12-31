@@ -67,7 +67,7 @@
 // its config or builds its appliers from it: every source is read once.
 //
 // Published configs are shared by every reader and must be treated as
-// immutable.
+// immutable: change a [config.Clone] of one instead.
 //
 // # Appliers
 //

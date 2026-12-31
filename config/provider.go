@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/input"
 )
 
@@ -196,7 +194,7 @@ func (p mapProvider) ReadContext(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	m = deepCopyMap(m)
+	m = Clone(m)
 	if m == nil {
 		return map[string]any{}, nil
 	}
@@ -251,13 +249,4 @@ func unflattenDotted(flat map[string]any) (map[string]any, error) {
 func hasKey(m map[string]any, k string) bool {
 	_, ok := m[k]
 	return ok
-}
-
-// deepCopyMap copies m and everything it holds.
-func deepCopyMap(m map[string]any) map[string]any {
-	if m == nil {
-		return nil
-	}
-	copyMap := deepcopy.Value(reflect.ValueOf(m)).Interface().(map[string]any)
-	return copyMap
 }
