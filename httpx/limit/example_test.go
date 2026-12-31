@@ -105,3 +105,45 @@ func ExampleNewRate() {
 	// first: HTTP 200
 	// second refused: true
 }
+
+// A 429 pauses its origin for every request, not only the one it answered.
+// Without WithWait those are refused until the pause ends.
+func ExampleWithServerPause() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Five requests a second, and 30 seconds for a 429 without Retry-After.
+	limited, err := limit.NewRate(http.DefaultTransport, 5, 5, limit.WithServerPause(30*time.Second))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	client := &http.Client{Transport: limited, Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	for range 2 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			fmt.Println("refused:", errors.Is(err, limit.ErrRateLimited))
+			continue
+		}
+		fmt.Println("HTTP", resp.StatusCode)
+		err = resp.Body.Close()
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+	}
+	// Output:
+	// HTTP 429
+	// refused: true
+}

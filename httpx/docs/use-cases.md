@@ -43,6 +43,7 @@ cookie jar, redirect policy, timeout and custom transport.
 | Persistently failing upstream | Retry plus `breaker.New` | The breaker stops repeated attempts during sustained failure |
 | Fail over to a backup host or region | Application routing or a load balancer, composed with httpx | httpx retries the same target; it does not select a backup endpoint. See [failure handling](resilience.md#failure-handling-and-failover) |
 | Upstream quota | `limit.NewRate` | Rate limits count attempts when inside retry/hedging; waiting consumes the deadline |
+| Upstream that penalizes requests sent after a 429 | `limit.NewRate` with `limit.WithServerPause` | Every request to the origin [waits out the 429](resilience.md#waiting-out-a-429), not only the one it answered |
 | Memory/socket pressure | `limit.NewConcurrency` plus transport pool settings | A slot lasts until body EOF/error/Close; HTTP/2 connection count differs from in-flight requests |
 | Read-heavy, latency-sensitive service | `retry.NewHedging` with measured delay and strict budgets | Hedging adds load and accepts the first response, including an error status |
 | Credentials for a particular API origin | `auth.New` | Bind the provider to the scheme/host/port; the application owns authorization and token refresh |

@@ -101,6 +101,10 @@ func TestConstructorsRejectInvalidConfig(t *testing.T) {
 		{"rate limit NaN rps", func() error { _, err := limit.NewRate(base, math.NaN(), 1); return err }},
 		{"rate limit zero burst", func() error { _, err := limit.NewRate(base, 10, 0); return err }},
 		{"rate limit zero buckets", func() error { _, err := limit.NewRate(base, 10, 1, limit.WithMaxBuckets(0)); return err }},
+		{"rate limit negative server pause", func() error {
+			_, err := limit.NewRate(base, 10, 1, limit.WithServerPause(-time.Second))
+			return err
+		}},
 
 		{"circuit nil base", func() error { _, err := breaker.New(nil); return err }},
 		{"circuit zero failure threshold", func() error {

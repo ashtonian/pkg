@@ -190,8 +190,10 @@ What the request metrics measure:
 - **A request held for a rate limiter token** under `limit.WithWait` is
   observed in `httpx_rate_wait_seconds` when its wait begins, with the time
   to its token. One whose context ends during the wait is still counted
-  with that time. A request that finds a token free is not observed, and
-  one whose wait would pass its deadline is counted in
+  with that time. One that a 429 holds longer under `limit.WithServerPause`
+  is observed again with the added time, so the sum stays the time waited
+  and the count can exceed the requests. A request that finds a token free
+  is not observed, and one whose wait would pass its deadline is counted in
   `httpx_rate_limited_total` instead.
 - **A request the client's `WithTimeout` ends** has reason
   `deadline_exceeded`, like one that runs past its caller's deadline. The

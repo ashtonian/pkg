@@ -133,7 +133,9 @@ receives every other layer's events as well:
   a concurrency slot, and carries no length. `OnRateLimited` is for the
   requests the rate limiter turns away: without `limit.WithWait` every
   request over the limit, and with it a request whose wait would pass its
-  deadline, which is refused at once and reports no wait.
+  deadline, which is refused at once and reports no wait. A 429 that
+  [pauses the origin](resilience.md#waiting-out-a-429) while a request waits
+  adds to its wait: `OnRateWait` reports the request again, with the added time.
 - **`OnHedge`, `OnHedgeWon`**: a hedge sent, and a hedge whose response was
   the one returned.
 - **`OnRetryBudgetExhausted`, `OnHedgeBudgetExhausted`**: a retry or a hedge

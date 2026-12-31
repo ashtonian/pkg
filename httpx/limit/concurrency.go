@@ -6,7 +6,8 @@
 // the slot until its response body is read to the end or closed.
 //
 // A request over the rate fails with [ErrRateLimited], or waits for a token
-// under [WithWait].
+// under [WithWait]. [WithServerPause] holds an origin's requests back for as
+// long as its 429 asks.
 package limit
 
 import (
