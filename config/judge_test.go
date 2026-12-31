@@ -376,7 +376,7 @@ func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			merged := deepCopyMap(tt.base)
+			merged := Clone(tt.base)
 			input.Merge(tt.edit, merged)
 			for key, want := range tt.want {
 				p, err := keypath.Parse(key)

@@ -355,6 +355,26 @@ func ExampleDiff() {
 	// features["export"].rate: + 1
 }
 
+// ExampleClone changes a copy of a config that others are reading.
+func ExampleClone() {
+	type AppConfig struct {
+		Port int
+		Tags []string
+	}
+	published := &AppConfig{Port: 8080, Tags: []string{"web"}}
+
+	mine := config.Clone(published)
+	mine.Port = 9090
+	mine.Tags[0] = "api"
+
+	fmt.Println(published.Port, published.Tags)
+	fmt.Println(mine.Port, mine.Tags)
+
+	// Output:
+	// 8080 [web]
+	// 9090 [api]
+}
+
 func ExampleMatchFields() {
 	type Settings struct {
 		Port int `config:"port" desc:"HTTP port"`

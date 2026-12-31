@@ -322,16 +322,16 @@ func TestDecodeEdits_MapBeneathAnEarlierEditsValueMergesIntoIt(t *testing.T) {
 		assert.Equal(t, want.Extra, got.Extra)
 	}
 	read := func(context.Context) (map[string]any, error) {
-		copyMap := deepCopyMap(edits)
+		copyMap := Clone(edits)
 		return copyMap, nil
 	}
 	t.Run("DecodeEdits", func(t *testing.T) {
-		got, err := DecodeEdits[configtest.EditConfig](t.Context(), nil, deepCopyMap(edits))
+		got, err := DecodeEdits[configtest.EditConfig](t.Context(), nil, Clone(edits))
 		require.NoError(t, err)
 		check(t, got)
 	})
 	t.Run("DecodeEdits over a baseline", func(t *testing.T) { // the list replaces the baseline's
-		got, err := DecodeEdits(t.Context(), &configtest.EditConfig{Addresses: map[string]configtest.EditServer{"a": {Host: "z", Port: 9}}, Pool: []configtest.EditServer{{Host: "z", Port: 9}, {Host: "z", Port: 9}}}, deepCopyMap(edits))
+		got, err := DecodeEdits(t.Context(), &configtest.EditConfig{Addresses: map[string]configtest.EditServer{"a": {Host: "z", Port: 9}}, Pool: []configtest.EditServer{{Host: "z", Port: 9}, {Host: "z", Port: 9}}}, Clone(edits))
 		require.NoError(t, err)
 		check(t, got)
 	})

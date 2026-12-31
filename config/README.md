@@ -202,7 +202,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 
 | File | Responsibility |
 |---|---|
-| `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
+| `internal/deepcopy` | The deep copy behind `Clone`, which config takes of defaults, provider data and stage snapshots; kongprovider uses it too |
 | `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, an ended context's, and a panicking source's |
 | `internal/keypath` | The key grammar: parsed, spelled and compared |
 | `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
@@ -222,6 +222,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `key.go`, `check_key.go`, `edits.go` | `Key`, `ParseKey` and `FormerKey`; key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
 | `errors.go` | Error categories, `Validatable`, `UnknownKeysError`, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, and `Diagnose` and its kinds |
 | `field.go` | `Field` and the functions that return it, the reload classes, `FieldName`, `DefaultsFromTags`, `ListElements`, `ForeignTagDeclarer` and `Defaulter`, over `internal/schema` and `internal/defaults` |
+| `clone.go` | `Clone`, over `internal/deepcopy` |
 | `diff.go` | `Diff`, `RestartChanges`, `KeyOf`, `KeyOfValue`, `MatchFields`, `IndexTargets`, `MatchTargets` and the types they return, over `internal/diff` |
 | `provenance.go`, `shadow.go` | Value origins; shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
 | `secrets.go` | `SecretsFrom`, secret tags and their population, and `RedactText` |

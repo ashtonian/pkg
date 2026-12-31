@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -355,7 +354,7 @@ func WithEnviron(environ func() []string) Option {
 // later. Other unexported struct fields, channels and functions are copied
 // by value.
 func WithDefaults(defaults map[string]any) Option {
-	snapshot := deepcopy.Value(reflect.ValueOf(defaults)).Interface().(map[string]any)
+	snapshot := Clone(defaults)
 	option := func(o *options) {
 		if o.defaults == nil {
 			o.defaults = make(map[string]any, len(snapshot))
