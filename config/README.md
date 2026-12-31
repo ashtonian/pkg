@@ -202,7 +202,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 
 | File | Responsibility |
 |---|---|
-| `internal/deepcopy` | The deep copy behind `Clone`, which config takes of defaults, provider data and stage snapshots; kongprovider uses it too |
+| `internal/deepcopy` | The deep copy behind `Clone`, which config takes of defaults, provider data and stage snapshots; released kongprovider versions before `config.Clone` import it |
 | `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, an ended context's, and a panicking source's |
 | `internal/keypath` | The key grammar: parsed, spelled and compared |
 | `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
