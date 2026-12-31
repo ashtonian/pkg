@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.1.0...httpx/codec/cbor/v0.2.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **httpx/codec/cbor:** v0.1.0 cannot read an integer field with the json string option as this version writes it. Update readers before writers.
+
+### Bug Fixes
+
+* **httpx/codec/cbor:** follow encoding/json's omitempty, and write quoted integers as numbers ([#889](https://github.com/ashtonian/pkg/issues/889)) ([e3c7033](https://github.com/ashtonian/pkg/commit/e3c70339a00df499f2130d04f98557970e872a4b)), refs [#885](https://github.com/ashtonian/pkg/issues/885) [#886](https://github.com/ashtonian/pkg/issues/886)
+
 ## 0.1.0 (2026-12-31)
 
 
