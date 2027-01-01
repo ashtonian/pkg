@@ -91,6 +91,9 @@ restored, err := httpx.ReadAtMost(reader, 1<<20)
 
 `Compress` returns a slice of `buf`; copy it before reusing the buffer.
 
+The reader `Decompress` returns is also an `io.Closer`. Closing it, once the
+last byte is read, hands its buffers to a later call.
+
 ## Documentation
 
 - [Compression](../../docs/compression.md): negotiation,
@@ -159,7 +162,7 @@ test lanes.
 
 | File | Responsibility |
 |---|---|
-| `brotli.go` | `Compressor` and its encoder pool |
+| `brotli.go` | `Compressor` and its encoder and decoder pools |
 | `example_test.go` | The examples the README quotes |
 | `brotli_test.go`, `brotli_integration_test.go` | Unit tests, and loopback servers through the compression transport |
 

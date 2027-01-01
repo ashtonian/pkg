@@ -47,10 +47,10 @@ func (b *Body) Ready() bool {
 	return ready
 }
 
-// Next clones req for another attempt with a fresh body. Call it only after
-// Ready reported true.
-func (b *Body) Next(req *http.Request) (*http.Request, error) {
-	next := req.Clone(req.Context())
+// Next clones req under ctx for another attempt with a fresh body. Call it
+// only after Ready reported true.
+func (b *Body) Next(ctx context.Context, req *http.Request) (*http.Request, error) {
+	next := req.Clone(ctx)
 	switch {
 	case b.none:
 	case b.getBody != nil:

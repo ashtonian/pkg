@@ -9,17 +9,48 @@
 package native
 
 import (
+	"bytes"
 	"fmt"
+	"sync"
 
 	"github.com/ashtonian/pkg/httpx/codec/msgpack/internal/limit"
 	"github.com/vmihailenco/msgpack/v5"
 )
 
+// maxPooledBuffer is the largest buffer kept for a later document.
+const maxPooledBuffer = 64 << 10
+
+// buffers holds what documents are written to before their size is known.
+var buffers = sync.Pool{New: newBuffer} //nolint:gochecknoglobals // scratch space; no call sees what another wrote
+
+func newBuffer() any {
+	buf := new(bytes.Buffer)
+	return buf
+}
+
 // Marshal returns the MessagePack encoding of v, as the library's Marshal
 // does. It does not detect a value that contains itself: the library recurses
 // until the stack overflows, which ends the process.
 func Marshal(v any) ([]byte, error) {
-	data, err := msgpack.Marshal(v)
+	buf := buffers.Get().(*bytes.Buffer)
+	enc := msgpack.GetEncoder()
+	enc.Reset(buf)
+	err := enc.Encode(v)
+	msgpack.PutEncoder(enc)
+	size := buf.Cap()
+	if size > maxPooledBuffer {
+		if err != nil {
+			return nil, err
+		}
+		data := buf.Bytes() // the caller's now, since no pool takes it
+		return data, nil
+	}
+	var data []byte
+	if err == nil {
+		data = bytes.Clone(buf.Bytes())
+	}
+	buf.Reset()
+	buffers.Put(buf)
 	return data, err
 }
 

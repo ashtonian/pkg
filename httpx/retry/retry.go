@@ -331,8 +331,7 @@ func (t *Transport) retry(req *http.Request) (*http.Response, error) {
 			// A retry repeats a request: a budget below must not count it
 			// as one, and a transport below can tell which resend it is.
 			resendCtx := asResend(sends)
-			resend := req.WithContext(resendCtx)
-			attemptReq, err = body.Next(resend)
+			attemptReq, err = body.Next(resendCtx, req)
 			if err != nil {
 				err = fmt.Errorf("httpx: retry: %w", err)
 				return nil, err

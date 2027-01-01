@@ -57,7 +57,7 @@ func ReadAtMost(r io.Reader, limit int64) ([]byte, error) {
 		err := cfgerr.Invalid("ReadAtMost: limit must be >= 1, got %d", limit)
 		return nil, err
 	}
-	data, complete, err := httpbody.ReadUpTo(r, limit)
+	data, complete, err := httpbody.ReadUpTo(r, 0, limit)
 	if err != nil {
 		return nil, err
 	}

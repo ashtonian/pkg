@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 )
 
 // ReadFile returns the exact bytes of the regular file at path, at most
@@ -74,20 +75,28 @@ func readAndCloseRegular(ctx context.Context, file *os.File, name string, info o
 		err = fmt.Errorf("state file %s changed while it was opened", name)
 		return nil, err
 	}
-	data, err = readBytes(ctx, file, name, maxBytes)
+	size := opened.Size()
+	data, err = readBytes(ctx, file, name, size, maxBytes)
 	return data, err
 }
 
-func readBytes(ctx context.Context, input io.Reader, name string, maxBytes int64) ([]byte, error) {
-	var data []byte
-	buffer := make([]byte, min(int64(64<<10), maxBytes+1))
+// readChunk is the most one read asks for, so that a context that ends stops
+// the read of a large file.
+const readChunk = 64 << 10
+
+// readBytes reads input, the file called name, whose size was size when it was
+// opened.
+func readBytes(ctx context.Context, input io.Reader, name string, size, maxBytes int64) ([]byte, error) {
+	// One byte more than the size shows the end without growing data.
+	data := make([]byte, 0, min(size, maxBytes)+1)
 	for {
 		err := ctx.Err()
 		if err != nil {
 			return nil, err
 		}
-		count, err := input.Read(buffer[:min(int64(len(buffer)), maxBytes+1-int64(len(data)))])
-		data = append(data, buffer[:count]...)
+		free := data[len(data):cap(data)]
+		count, err := input.Read(free[:min(len(free), readChunk)])
+		data = data[:len(data)+count]
 		if int64(len(data)) > maxBytes {
 			// The file grew after its size was checked, by an amount not known.
 			err = fmt.Errorf("state file %s is %w: at most %d bytes", name, ErrTooLarge, maxBytes)
@@ -99,6 +108,9 @@ func readBytes(ctx context.Context, input io.Reader, name string, maxBytes int64
 		if err != nil {
 			err = fmt.Errorf("read input: %w", err)
 			return nil, err
+		}
+		if len(data) == cap(data) {
+			data = slices.Grow(data, readChunk)
 		}
 	}
 }

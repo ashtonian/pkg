@@ -174,8 +174,6 @@ func (t *HedgingTransport) eligible(req *http.Request) bool {
 // while one is pending, up to the cap.
 func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.Response, error) {
 	sends := trackResends(req.Context())
-	first := req.Clone(req.Context())
-	body := replay.NewBody(first, 0)
 
 	type result struct {
 		attempt int
@@ -184,17 +182,16 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 	}
 	results := make(chan result, t.max)   // one slot per attempt: senders never block
 	var cancels []context.CancelCauseFunc // indexed by attempt; only this goroutine touches it
-	launch := func(attemptReq *http.Request) {
-		ctx, cancel := context.WithCancelCause(sends)
-		attempt := len(cancels)
+	// open returns the context of one more attempt, which launch then sends.
+	open := func(parent context.Context) context.Context {
+		ctx, cancel := context.WithCancelCause(parent)
 		cancels = append(cancels, cancel)
-		if attempt > 0 {
-			// A hedge repeats a request: a budget below must not count it
-			// as one, and a transport below can tell which resend it is.
-			ctx = asResend(ctx)
-		}
+		return ctx
+	}
+	launch := func(attemptReq *http.Request) {
+		attempt := len(cancels) - 1
 		go func() {
-			resp, err := t.base.RoundTrip(attemptReq.WithContext(ctx))
+			resp, err := t.base.RoundTrip(attemptReq) //nolint:bodyclose // the caller closes the winner, abandon the others
 			results <- result{attempt: attempt, resp: resp, err: err}
 		}()
 	}
@@ -218,6 +215,9 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 		}()
 	}
 
+	firstCtx := open(sends)
+	first := req.Clone(firstCtx)
+	body := replay.NewBody(first, 0)
 	launch(first)
 	pending := 1
 	timer := time.NewTimer(delay)
@@ -254,12 +254,16 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 					continue
 				}
 			}
-			next, err := body.Next(req)
+			next, err := body.Next(req.Context(), req)
 			if err != nil {
 				// No further hedge can be built; keep waiting on those in flight.
 				continue
 			}
-			launch(next)
+			// A hedge repeats a request: a budget below must not count it
+			// as one, and a transport below can tell which resend it is.
+			resend := asResend(sends)
+			hedgeCtx := open(resend)
+			launch(next.WithContext(hedgeCtx))
 			pending++
 			t.hook.OnHedge(req, len(cancels))
 			if len(cancels) < t.max {

@@ -21,7 +21,7 @@ func ReleaseWhenDone(resp *http.Response, release func()) *http.Response {
 		release()
 		return resp
 	}
-	b := &releasingBody{body: resp.Body, release: sync.OnceFunc(release)}
+	b := &releasingBody{body: resp.Body, release: release}
 	w, ok := resp.Body.(io.Writer)
 	if ok {
 		resp.Body = &releasingReadWriteBody{releasingBody: b, w: w}
@@ -33,20 +33,21 @@ func ReleaseWhenDone(resp *http.Response, release func()) *http.Response {
 
 type releasingBody struct {
 	body    io.ReadCloser
+	once    sync.Once
 	release func()
 }
 
 func (b *releasingBody) Read(p []byte) (int, error) {
 	n, err := b.body.Read(p)
 	if err != nil {
-		b.release()
+		b.once.Do(b.release)
 	}
 	return n, err
 }
 
 func (b *releasingBody) Close() error {
 	err := b.body.Close()
-	b.release()
+	b.once.Do(b.release)
 	return err
 }
 
@@ -168,11 +169,31 @@ func DrainResponse(ctx context.Context, resp *http.Response) {
 	DrainAndClose(ctx, resp.Body, MaxDiscardBytes)
 }
 
+// trustedSize is the most ReadUpTo allocates because of a length the sender
+// named. Past it, the buffer only doubles what has arrived.
+const trustedSize = 1 << 20
+
 // ReadUpTo reads r to its end when that is at most limit bytes. Otherwise
 // complete is false and buf holds what was read — up to limit+1 bytes — for
 // the caller to put back in front of the rest. No arithmetic on limit can
 // overflow, whatever its value.
-func ReadUpTo(r io.Reader, limit int64) (buf []byte, complete bool, err error) {
+//
+// size is how long r is said to be, and not positive when that is unknown. It
+// only sizes the buffer: a longer or shorter r is read the same.
+func ReadUpTo(r io.Reader, size, limit int64) (buf []byte, complete bool, err error) {
+	if size > 0 && size < limit {
+		buf, err = readSized(r, size)
+		if err == io.EOF { //nolint:errorlint // as io.ReadAll: an EOF that an error wraps is a failure
+			return buf, true, nil
+		}
+		if err != nil {
+			return buf, false, err
+		}
+		var rest []byte
+		rest, complete, err = ReadUpTo(r, 0, limit-int64(len(buf)))
+		buf = append(buf, rest...)
+		return buf, complete, err
+	}
 	buf, err = io.ReadAll(io.LimitReader(r, limit))
 	if err != nil || int64(len(buf)) < limit {
 		complete = err == nil
@@ -183,6 +204,36 @@ func ReadUpTo(r io.Reader, limit int64) (buf []byte, complete bool, err error) {
 	buf = append(buf, extra...)
 	complete = len(extra) == 0 && err == nil
 	return buf, complete, err
+}
+
+// readSized reads r until a read fails, with io.EOF at its end, or until r has
+// given the one byte more than size that shows it is longer.
+func readSized(r io.Reader, size int64) ([]byte, error) {
+	buf := make([]byte, 0, min(size, trustedSize)+1)
+	for {
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			return buf, err
+		}
+		if int64(len(buf)) > size {
+			return buf, nil
+		}
+		if len(buf) == cap(buf) {
+			grown := make([]byte, len(buf), min(size, 2*int64(cap(buf)))+1)
+			copy(grown, buf)
+			buf = grown
+		}
+	}
+}
+
+// ExpectedSize is the length resp gives its body, for [ReadUpTo]. A response
+// to HEAD names the length of a body it does not have.
+func ExpectedSize(resp *http.Response) int64 {
+	if resp.Request != nil && resp.Request.Method == http.MethodHead {
+		return 0
+	}
+	return resp.ContentLength
 }
 
 // ErrReader returns err after the buffered prefix of a failed body.

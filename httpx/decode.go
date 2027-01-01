@@ -183,7 +183,7 @@ func (c *decodeConfig) accept() string {
 // ErrResponseTooLarge, and resp.Body still reads the whole body from the
 // start and must be closed.
 func readBody(resp *http.Response, limit int64) ([]byte, error) {
-	data, complete, err := httpbody.ReadUpTo(resp.Body, limit)
+	data, complete, err := httpbody.ReadUpTo(resp.Body, httpbody.ExpectedSize(resp), limit)
 	if err == nil && !complete {
 		resp.Body = httpbody.Prefixed{Reader: io.MultiReader(bytes.NewReader(data), resp.Body), Closer: resp.Body}
 		err = tooLarge(limit)
@@ -216,7 +216,7 @@ func receiveBody(resp *http.Response, limit int64) receivedBody {
 		finishBody(resp, nil, nil)
 		return receivedBody{}
 	}
-	data, complete, err := httpbody.ReadUpTo(resp.Body, limit)
+	data, complete, err := httpbody.ReadUpTo(resp.Body, httpbody.ExpectedSize(resp), limit)
 	if err == nil && !complete {
 		data = data[:limit]
 		err = tooLarge(limit)

@@ -374,3 +374,53 @@ func TestUnmarshalLetsGoexitThrough(t *testing.T) {
 	}()
 	<-done
 }
+
+// halfWritten fails after the document has begun.
+type halfWritten struct{}
+
+func (halfWritten) EncodeMsgpack(enc *msgpack.Encoder) error {
+	err := enc.EncodeString("half")
+	if err != nil {
+		return err
+	}
+	err = errors.New("no second half")
+	return err
+}
+
+// The bytes a call returns are its caller's, whatever later calls write and
+// whether or not the document fits the buffer that is kept.
+func TestMarshalResultsAreIndependent(t *testing.T) {
+	values := []any{
+		tree{Name: "first", Children: []tree{{Name: "child"}}},
+		tree{Name: "second"},
+		strings.Repeat("x", 2*maxPooledBuffer),
+		nil,
+		"last",
+	}
+	var got [][]byte
+	for _, v := range values {
+		data, err := Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, data)
+		data, err = Marshal(halfWritten{})
+		if err == nil || data != nil {
+			t.Fatalf("a failed document returned %d bytes and %v", len(data), err)
+		}
+	}
+	for i, v := range values {
+		want, err := msgpack.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got[i], want) {
+			t.Errorf("value %d: % x, want % x", i, head(got[i]), head(want))
+		}
+	}
+}
+
+func head(data []byte) []byte {
+	part := data[:min(len(data), 32)]
+	return part
+}

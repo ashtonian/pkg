@@ -378,7 +378,7 @@ func (h *Hook) labels(o origin.Origin, values ...string) []string {
 
 // OnRequest counts a round trip as in flight.
 func (h *Hook) OnRequest(req *http.Request) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o)
 	h.inFlight.WithLabelValues(labels...).Inc()
 }
@@ -386,7 +386,7 @@ func (h *Hook) OnRequest(req *http.Request) {
 // OnResponse records the round trip's duration under its method and status
 // class and, when it returned an error, counts the error under its reason.
 func (h *Hook) OnResponse(req *http.Request, resp *http.Response, duration time.Duration, err error) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	method := methodLabel(req)
 	class := statusClass(resp, err)
 	inFlightLabels := h.labels(o)
@@ -405,7 +405,7 @@ func (h *Hook) OnResponse(req *http.Request, resp *http.Response, duration time.
 // OnAttempt records an attempt's duration under its method and status class.
 // The retry layer reports it from httpx v0.16.0.
 func (h *Hook) OnAttempt(req *http.Request, _ int, resp *http.Response, duration time.Duration, err error) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	method := methodLabel(req)
 	class := statusClass(resp, err)
 	labels := h.labels(o, method, class)
@@ -415,7 +415,7 @@ func (h *Hook) OnAttempt(req *http.Request, _ int, resp *http.Response, duration
 
 // OnRetry counts a scheduled retry under its cause before the wait.
 func (h *Hook) OnRetry(req *http.Request, _ int, cause retry.Cause, _ error) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	method := methodLabel(req)
 	label := causeLabel(cause)
 	labels := h.labels(o, method, label)
@@ -424,7 +424,7 @@ func (h *Hook) OnRetry(req *http.Request, _ int, cause retry.Cause, _ error) {
 
 // OnCacheHit counts a response served from the cache as fresh or stale.
 func (h *Hook) OnCacheHit(req *http.Request, fresh bool) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	result := resultStale
 	if fresh {
 		result = resultFresh
@@ -435,7 +435,7 @@ func (h *Hook) OnCacheHit(req *http.Request, fresh bool) {
 
 // OnCacheMiss counts a request the cache could not answer from storage.
 func (h *Hook) OnCacheMiss(req *http.Request) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o, resultMiss)
 	h.cache.WithLabelValues(labels...).Inc()
 }
@@ -460,14 +460,14 @@ func (h *Hook) OnCircuitStateChange(o origin.Origin, from, to breaker.State) {
 
 // OnLimiterBlocked counts a request that waited for a concurrency slot.
 func (h *Hook) OnLimiterBlocked(req *http.Request) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o)
 	h.limiterBlocked.WithLabelValues(labels...).Inc()
 }
 
 // OnRateLimited counts a request the rate limiter refused.
 func (h *Hook) OnRateLimited(req *http.Request) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o)
 	h.rateLimited.WithLabelValues(labels...).Inc()
 }
@@ -475,7 +475,7 @@ func (h *Hook) OnRateLimited(req *http.Request) {
 // OnRateWait observes how long a request has to wait for a rate limiter
 // token, which the limiter reports when the wait begins.
 func (h *Hook) OnRateWait(req *http.Request, wait time.Duration) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o)
 	seconds := wait.Seconds()
 	h.rateWait.WithLabelValues(labels...).Observe(seconds)
@@ -483,34 +483,36 @@ func (h *Hook) OnRateWait(req *http.Request, wait time.Duration) {
 
 // OnHedge counts a hedge attempt sent.
 func (h *Hook) OnHedge(req *http.Request, _ int) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o)
 	h.hedges.WithLabelValues(labels...).Inc()
 }
 
 // OnHedgeWon counts a response that came from a hedge attempt.
 func (h *Hook) OnHedgeWon(req *http.Request, _ int) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o)
 	h.hedgesWon.WithLabelValues(labels...).Inc()
 }
 
 // OnRetryBudgetExhausted counts a retry the retry budget did not allow.
 func (h *Hook) OnRetryBudgetExhausted(req *http.Request) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o, kindRetry)
 	h.budgetExhausted.WithLabelValues(labels...).Inc()
 }
 
 // OnHedgeBudgetExhausted counts a hedge the retry budget did not allow.
 func (h *Hook) OnHedgeBudgetExhausted(req *http.Request) {
-	o := requestOrigin(req)
+	o := h.requestOrigin(req)
 	labels := h.labels(o, kindHedge)
 	h.budgetExhausted.WithLabelValues(labels...).Inc()
 }
 
-func requestOrigin(req *http.Request) origin.Origin {
-	if req == nil {
+// requestOrigin is the origin req is labelled with, and the zero Origin when
+// the metrics have no origin label.
+func (h *Hook) requestOrigin(req *http.Request) origin.Origin {
+	if h.originLabel == nil || req == nil {
 		return origin.Origin{}
 	}
 	o := origin.Of(req.URL)

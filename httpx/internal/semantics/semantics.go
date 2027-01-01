@@ -35,8 +35,25 @@ func IsSafeMethod(method string) bool {
 // HeaderValuesFold includes non-canonical keys written directly into a
 // Header map. They reach the wire too, so identity and cache restrictions
 // must not silently omit them. Sorting makes duplicate spellings stable.
+//
+// The values can be h's own slice: read them, and clone what outlives h or
+// goes into another header.
 func HeaderValuesFold(h http.Header, name string) []string {
-	var keys []string
+	found, spellings := "", 0
+	for key := range h {
+		if strings.EqualFold(key, name) {
+			found = key
+			spellings++
+		}
+	}
+	switch spellings {
+	case 0:
+		return nil
+	case 1:
+		values := slices.Clip(h[found])
+		return values
+	}
+	keys := make([]string, 0, spellings)
 	for key := range h {
 		if strings.EqualFold(key, name) {
 			keys = append(keys, key)

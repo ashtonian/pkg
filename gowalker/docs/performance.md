@@ -92,8 +92,8 @@ capacity for large or dynamically constructed types.
 
 ## Current measurement baseline
 
-Measured on 2026-12-30 with Go 1.27.5, darwin/arm64, Apple M2 Max, on
-gowalker's code as of commit 43ba5a75, from the `gowalker/` directory:
+Measured on 2027-01-01 with Go 1.27.5, darwin/arm64, Apple M4, from the
+`gowalker/` directory:
 
 ```sh
 go test . -run '^$' -bench . -benchmem -benchtime=2000x -cpu=1
@@ -127,7 +127,7 @@ these fixtures, not every root shape.
 | Location through a pointer, `Locate` on `Child.N` | `Locate/through_pointer` | 0 | 0 |
 | Location allocating a nil pointer, `Locate` on `Child.N` | `Locate/allocate_pointer` | 88 | 3 |
 | Type walk | `Walk/type` | 720 | 23 |
-| Value walk | `Walk/value` | 897 | 18 |
+| Value walk | `Walk/value` | 873 | 17 |
 
 Reads use a shared accessor over a root passed by pointer. Write and walk
 fixtures include a pointer field, a one-entry map of structs and a boxed struct.
@@ -146,7 +146,7 @@ allocations: checked conversion compares exact rationals to preserve numeric
 correctness.
 
 A sorted walk over a 1024-entry string/int map (`WalkCollection/1024`)
-measured 125712 B in 4101 allocations. Each callback receives a retainable
+measured 125616 B in 4098 allocations. Each callback receives a retainable
 path; ordering and reflection materialize keys and values. A type or value
 walk is not a zero-allocation selection mechanism.
 

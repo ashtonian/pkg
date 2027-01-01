@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/ashtonian/pkg/gowalker/path"
 )
@@ -617,9 +618,9 @@ func (w *valueWalk) mapValues(v reflect.Value, shape *Shape, p path.Path, depth 
 	}
 	keys := v.MapKeys()
 	if stringKeys {
-		sort.Slice(keys, func(i, j int) bool {
-			less := keys[i].String() < keys[j].String()
-			return less
+		slices.SortFunc(keys, func(a, b reflect.Value) int {
+			order := strings.Compare(a.String(), b.String())
+			return order
 		})
 	} else {
 		sort.SliceStable(keys, func(i, j int) bool {

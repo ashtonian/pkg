@@ -177,7 +177,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	var snap *http.Request
 	if t.recordsRequest(ctx) {
-		snap = t.requestSnapshot(req)
+		headers := t.recordsHeaders(ctx)
+		snap = t.requestSnapshot(req, headers)
 		t.hook.LogRequest(snap)
 	}
 
@@ -188,14 +189,18 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.recordsResponse(ctx, resp, err) {
 		return resp, err
 	}
+	// Asked again: the level can change while the request is under way.
+	headers := t.recordsHeaders(ctx)
 	if snap == nil {
-		snap = t.requestSnapshot(req)
+		snap = t.requestSnapshot(req, headers)
 	}
+	respSnap := t.responseSnapshot(resp, snap, headers)
 	if err != nil {
-		t.hook.LogResponse(snap, t.responseSnapshot(resp, snap), duration, t.redactError(err, req.URL))
+		safeErr := t.redactError(err, req.URL)
+		t.hook.LogResponse(snap, respSnap, duration, safeErr)
 		return resp, err
 	}
-	t.hook.LogResponse(snap, t.responseSnapshot(resp, snap), duration, nil)
+	t.hook.LogResponse(snap, respSnap, duration, nil)
 	return resp, nil
 }
 
@@ -219,14 +224,30 @@ func (t *Transport) recordsResponse(ctx context.Context, resp *http.Response, er
 	return records
 }
 
-func (t *Transport) requestSnapshot(req *http.Request) *http.Request {
+// recordsHeaders reports whether the hook may record headers.
+func (t *Transport) recordsHeaders(ctx context.Context) bool {
+	selective, ok := t.hook.(selectiveHook)
+	if !ok {
+		return true
+	}
+	records := selective.recordsHeaders(ctx)
+	return records
+}
+
+// requestSnapshot is what the hook sees of req, without its headers unless
+// they are recorded.
+func (t *Transport) requestSnapshot(req *http.Request, headers bool) *http.Request {
+	var header http.Header
+	if headers {
+		header = t.redactHeader(req.Header)
+	}
 	snap := &http.Request{
 		Method:           req.Method,
 		URL:              t.redactURL(req.URL),
 		Proto:            req.Proto,
 		ProtoMajor:       req.ProtoMajor,
 		ProtoMinor:       req.ProtoMinor,
-		Header:           t.redactHeader(req.Header),
+		Header:           header,
 		Body:             http.NoBody,
 		ContentLength:    req.ContentLength,
 		TransferEncoding: append([]string(nil), req.TransferEncoding...),
@@ -236,9 +257,15 @@ func (t *Transport) requestSnapshot(req *http.Request) *http.Request {
 	return requestSnapshot
 }
 
-func (t *Transport) responseSnapshot(resp *http.Response, req *http.Request) *http.Response {
+// responseSnapshot is what the hook sees of resp, without its headers unless
+// they are recorded.
+func (t *Transport) responseSnapshot(resp *http.Response, req *http.Request, headers bool) *http.Response {
 	if resp == nil {
 		return nil
+	}
+	var header http.Header
+	if headers {
+		header = t.redactHeader(resp.Header)
 	}
 	responseSnapshot := &http.Response{
 		Status:           resp.Status,
@@ -246,7 +273,7 @@ func (t *Transport) responseSnapshot(resp *http.Response, req *http.Request) *ht
 		Proto:            resp.Proto,
 		ProtoMajor:       resp.ProtoMajor,
 		ProtoMinor:       resp.ProtoMinor,
-		Header:           t.redactHeader(resp.Header),
+		Header:           header,
 		Body:             http.NoBody,
 		ContentLength:    resp.ContentLength,
 		TransferEncoding: append([]string(nil), resp.TransferEncoding...),
@@ -542,11 +569,12 @@ type Hook interface {
 }
 
 // selectiveHook is a Hook that knows, before a snapshot is built, that it would
-// drop the record. It is asked about the live response, so it reads only what
-// decides that and keeps nothing.
+// drop the record or its headers. It is asked about the live response, so it
+// reads only what decides that and keeps nothing.
 type selectiveHook interface {
 	recordsRequest(ctx context.Context) bool
 	recordsResponse(ctx context.Context, resp *http.Response, err error) bool
+	recordsHeaders(ctx context.Context) bool
 }
 
 // noopHook is internal - pass nil to transports instead.
@@ -555,6 +583,8 @@ type noopHook struct{}
 func (noopHook) recordsRequest(context.Context) bool { return false }
 
 func (noopHook) recordsResponse(context.Context, *http.Response, error) bool { return false }
+
+func (noopHook) recordsHeaders(context.Context) bool { return false }
 
 func (noopHook) LogRequest(*http.Request) {}
 
