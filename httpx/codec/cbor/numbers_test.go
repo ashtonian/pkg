@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/big"
+	"strconv"
 	"testing"
 
 	wire "github.com/fxamacker/cbor/v2"
@@ -86,6 +87,8 @@ func TestExactNumbersEncode(t *testing.T) {
 		{"-1e-99999999999999999999", ""},
 		{"1.5e-99999999999999999999", ""},
 		{"9007199254740993.5", ""},
+		{"1e400", ""},
+		{"-1.5e99999999999999999999", ""},
 	}
 	exact := newCodec(t, WithExactNumbers())
 	rounding := newCodec(t)
@@ -93,7 +96,9 @@ func TestExactNumbersEncode(t *testing.T) {
 		t.Run(tt.number, func(t *testing.T) {
 			for _, value := range []any{json.Number(tt.number), []any{json.RawMessage(tt.number)}} {
 				_, err := rounding.Encode(value)
-				require.NoError(t, err)
+				if err != nil {
+					require.ErrorIs(t, err, strconv.ErrRange)
+				}
 				data, err := exact.Encode(value)
 				if tt.want == "" {
 					require.ErrorIs(t, err, ErrInexactNumber)

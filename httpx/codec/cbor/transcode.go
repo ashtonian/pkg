@@ -21,7 +21,9 @@ import (
 )
 
 // ErrInexactNumber reports a number that a codec with [WithExactNumbers] refuses
-// to encode, because neither an integer nor a float64 holds it.
+// to encode, because neither an integer nor a float64 holds it. A number beyond
+// float64's range is an integer only when it is written without a fraction or
+// an exponent.
 var ErrInexactNumber = errors.New("no CBOR integer or float64 holds the number")
 
 var errRepeatedName = errors.New("a map has the same key twice")
@@ -302,6 +304,9 @@ func (w *cborWriter) number() error {
 	if bytes.ContainsAny(token, ".eE") || string(token) == "-0" {
 		number, err := strconv.ParseFloat(string(token), 64)
 		if err != nil {
+			if w.exact {
+				err = fmt.Errorf("%w: %w", ErrInexactNumber, err)
+			}
 			return err
 		}
 		if w.exact && !holds(number, string(token)) {
