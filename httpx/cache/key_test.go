@@ -562,6 +562,13 @@ func TestQueryCacheCancellationDuringRead(t *testing.T) {
 	})
 }
 
+func TestNewRefusesAStoreThatIsANilPointer(t *testing.T) {
+	_, err := New(http.DefaultTransport, (*Memory)(nil))
+	if !errors.Is(err, cfgerr.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
 func TestQueryCacheBoundsAndStore(t *testing.T) {
 	store := httpxtest.Must(NewMemory(WithMaxEntries(2)))
 	_, err := New(http.DefaultTransport, store, WithQuery(-1))
