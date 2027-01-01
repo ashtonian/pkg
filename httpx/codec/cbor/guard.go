@@ -18,7 +18,6 @@ const (
 	guardStruct
 	guardInteger // JSON has it in quotes
 	guardAny     // a whole float must not become an integer
-	guardBytes   // embedded JSON is not the bytes
 )
 
 // guard says where a document needs care that depends on the Go type it is read
@@ -33,7 +32,7 @@ const (
 // With [WithGoPeers] there are two more:
 //
 //   - An interface has to tell 2.0 from 2, which JSON writes alike.
-//   - The library would store the text of embedded JSON in a byte slice.
+//   - The library would store the text of embedded JSON in a list of bytes.
 type guard struct {
 	kind    guardKind
 	ownZero bool // a UUID type that may refuse the nil UUID
@@ -83,8 +82,6 @@ func (gs guards) of(t reflect.Type) *guard {
 		g.kind = guardText
 	case t.Kind() == reflect.Interface:
 		g.kind = guardAny
-	case isBytes(t):
-		g.kind = guardBytes
 	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
 		g.kind = guardList
 		g.elem = gs.of(t.Elem())
@@ -197,10 +194,6 @@ func (g *guard) admits(c *cursor) bool {
 	case guardInteger:
 		c.skipContent(item)
 		return true
-	case guardBytes:
-		c.skipContent(item)
-		isNative := tag != tagEmbeddedJSON
-		return isNative
 	case guardUUID:
 		if item.major == majorText {
 			c.skipContent(item)
@@ -214,6 +207,11 @@ func (g *guard) admits(c *cursor) bool {
 		isAdmitted := !g.ownZero || !isZero(id)
 		return isAdmitted
 	case guardList:
+		if item.major == majorBytes {
+			c.skipContent(item)
+			isPlain := g.elem == nil && tag != tagEmbeddedJSON
+			return isPlain
+		}
 		isAdmitted := item.major == majorArray && g.admitsList(c, item)
 		return isAdmitted
 	case guardMap, guardStruct:

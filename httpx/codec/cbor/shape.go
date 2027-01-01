@@ -224,11 +224,10 @@ func (in *inspection) visitUnmarshalers(t reflect.Type) {
 func (in *inspection) visitKind(t reflect.Type) {
 	kind := t.Kind()
 	switch kind {
-	case reflect.Slice:
-		in.bytes = in.bytes || isBytes(t)
-		in.visit(t.Elem())
-	case reflect.Array:
-		in.needs.byteArrays = in.needs.byteArrays || t.Elem().Kind() == reflect.Uint8
+	case reflect.Slice, reflect.Array:
+		isBytes := t.Elem().Kind() == reflect.Uint8
+		in.bytes = in.bytes || isBytes
+		in.needs.byteArrays = in.needs.byteArrays || isBytes && kind == reflect.Array
 		in.visit(t.Elem())
 	case reflect.Map:
 		key := t.Key()
@@ -384,11 +383,6 @@ func hasPointerMarshaler(t reflect.Type) bool {
 		}
 	}
 	return false
-}
-
-func isBytes(t reflect.Type) bool {
-	isBytes := t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
-	return isBytes
 }
 
 func isTime(t reflect.Type) bool {

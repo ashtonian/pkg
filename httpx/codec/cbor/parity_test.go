@@ -291,6 +291,18 @@ func (l *level) UnmarshalText(b []byte) error {
 	return nil
 }
 
+// grade is a byte, which the library stores in a list without its method.
+type grade uint8
+
+func (g *grade) UnmarshalText(b []byte) error {
+	if string(b) != "a" {
+		err := errors.New("unknown grade")
+		return err
+	}
+	*g = 1
+	return nil
+}
+
 // jsonList is a slice with a JSON method of its own.
 type jsonList []int
 
@@ -400,6 +412,12 @@ func TestDecodeMatchesJSON(t *testing.T) {
 			}{time.Date(2026, 1, 1, 0, 0, 0, 7, time.UTC), int64(5), "old"}
 			return target
 		}},
+		{"a byte array", map[string]any{"Hash": []int{1, 2, 3, 4}}, newTarget[struct{ Hash [4]byte }]},
+		{"a pointer to a byte array", map[string]any{"Hash": []int{1, 2, 3}}, newTarget[struct{ Hash *[4]byte }]},
+		{"bytes of a type with text", "AQI=", newTarget[[]grade]},
+		{"text for a list of byte types", []string{"a", "a"}, newTarget[[]grade]},
+		{"numbers for a list of byte types", []int{1, 2}, newTarget[[]grade]},
+		{"numbers for an array of byte types", []int{1, 2}, newTarget[[2]grade]},
 		{"text for bytes", map[string]any{"Raw": "AQI="}, newTarget[ids]},
 		{"a decimal", []string{"1.50"}, newTarget[[]decimal]},
 		{"a whole float for an integer", 5.0, newTarget[int]},
