@@ -163,6 +163,10 @@ func (in *inspection) visitMarshalers(t, target reflect.Type) {
 	if hasCBOR {
 		return
 	}
+	if writesUnseen(pointer) {
+		in.needs.document = true
+		return
+	}
 	hasText := t.Implements(reflect.TypeFor[encoding.TextMarshaler]())
 	hasBinary := pointer.Implements(reflect.TypeFor[encoding.BinaryMarshaler]())
 	switch {
@@ -184,8 +188,16 @@ func (in *inspection) visitMarshalers(t, target reflect.Type) {
 
 func (in *inspection) visitUnmarshalers(t reflect.Type) {
 	pointer := reflect.PointerTo(t)
-	readsItself := pointer.Implements(reflect.TypeFor[wire.Unmarshaler]()) || pointer.Implements(reflect.TypeFor[json.Unmarshaler]())
-	if readsItself {
+	readsCBOR := pointer.Implements(reflect.TypeFor[wire.Unmarshaler]())
+	if readsCBOR {
+		return
+	}
+	if readsUnseen(pointer) {
+		in.needs.document = true
+		return
+	}
+	readsJSON := pointer.Implements(reflect.TypeFor[json.Unmarshaler]())
+	if readsJSON {
 		return
 	}
 	hasText := pointer.Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
@@ -284,7 +296,8 @@ func isPlainInteger(t reflect.Type) bool {
 		reflect.TypeFor[encoding.TextMarshaler](), reflect.TypeFor[encoding.TextUnmarshaler](),
 		reflect.TypeFor[wire.Marshaler](), reflect.TypeFor[wire.Unmarshaler](),
 	}
-	isPlain := !slices.ContainsFunc(methods, pointer.Implements)
+	hasMethod := slices.ContainsFunc(methods, pointer.Implements) || writesUnseen(pointer) || readsUnseen(pointer)
+	isPlain := !hasMethod
 	return isPlain
 }
 
@@ -324,6 +337,29 @@ func isPlainKey(t reflect.Type) bool {
 	hasText := pointer.Implements(reflect.TypeFor[encoding.TextMarshaler]()) || pointer.Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
 	isPlain := t.Kind() == reflect.String && !hasText
 	return isPlain
+}
+
+// writesUnseen reports whether pointer, or what it points to, has a method that
+// encoding/json may write it by and the library does not know: the library
+// would write the fields the method hides. Its JSON document is right either
+// way, so MarshalJSONTo is looked for by name. Its interface needs Go 1.27, or
+// an experiment before that.
+func writesUnseen(pointer reflect.Type) bool {
+	_, streams := pointer.MethodByName("MarshalJSONTo")
+	if streams {
+		return true
+	}
+	appends := pointer.Implements(reflect.TypeFor[encoding.TextAppender]()) &&
+		!pointer.Implements(reflect.TypeFor[json.Marshaler]()) &&
+		!pointer.Implements(reflect.TypeFor[encoding.TextMarshaler]())
+	return appends
+}
+
+// readsUnseen is writesUnseen for reading: the library would fill in fields
+// that UnmarshalJSONFrom checks.
+func readsUnseen(pointer reflect.Type) bool {
+	_, streams := pointer.MethodByName("UnmarshalJSONFrom")
+	return streams
 }
 
 func hasPointerMarshaler(t reflect.Type) bool {
