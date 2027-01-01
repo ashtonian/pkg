@@ -1078,14 +1078,16 @@ func TestShapeMatch_AllocatesNothing(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
 	}
+	// Long folds to exactly 128 bytes. A miss can cross that limit by a whole rune.
 	type longNamed struct {
-		Long  int `json:"ǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆ"`
+		Long  int `json:"ǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆǆ"`
 		Short int `json:"short"`
 	}
 	exact := schemaFor[longNamed](t, engine(t, gowalker.WithJSONFields("json"))).Root()
 	folding := schemaFor[longNamed](t, engine(t, gowalker.WithJSONFields("json"), gowalker.WithCaseFoldNames())).Root()
 	probes := []string{
-		strings.Repeat("ǆ", 60), strings.Repeat("Ǆ", 60), strings.Repeat("x", 100),
+		strings.Repeat("ǆ", 64), strings.Repeat("Ǆ", 64), strings.Repeat("x", 100),
+		strings.Repeat("x", 127) + "ǆ", strings.Repeat("x", 125) + "\U00010400",
 		strings.Repeat("x", 10000), "short", "SHORT", "nope",
 	}
 	for _, shape := range []*gowalker.Shape{exact, folding} {
