@@ -41,6 +41,7 @@ type settings struct {
 	maxItems      int
 	unknownFields bool
 	textForms     bool
+	exactNumbers  bool
 }
 
 // Option configures a [Codec].
@@ -70,6 +71,15 @@ func WithDisallowUnknownFields() Option {
 // then keep their nanoseconds on the wire. Decode reads both forms either way.
 func WithTextForms() Option {
 	option := func(s *settings) { s.textForms = true }
+	return option
+}
+
+// WithExactNumbers makes an interface receive a number as a [json.Number] with
+// its digits, as [json.Decoder.UseNumber] does, instead of as a float64. Encode
+// then refuses a json.Number, or a number in a type's JSON output, that it would
+// have to round. The error wraps [ErrInexactNumber].
+func WithExactNumbers() Option {
+	option := func(s *settings) { s.exactNumbers = true }
 	return option
 }
 
@@ -111,7 +121,7 @@ func (c *Codec) Encode(v any) ([]byte, error) {
 	}
 	f, ok := c.settings.formFor(found.needs)
 	if !ok || found.tooDeep {
-		data, err := encodeDocument(v)
+		data, err := c.encodeDocument(v)
 		return data, err
 	}
 	data, err := c.marshal(v, f)
@@ -121,7 +131,7 @@ func (c *Codec) Encode(v any) ([]byte, error) {
 	written := review(data)
 	if written.badText {
 		// encoding/json replaces invalid UTF-8; a decoder refuses it in CBOR.
-		data, err = encodeDocument(v)
+		data, err = c.encodeDocument(v)
 		return data, err
 	}
 	if written.roughTime {
@@ -174,4 +184,20 @@ func (c *Codec) Decode(data []byte, v any) error {
 	epochs := sh.walk && hasEpoch(data)
 	err = c.settle(target, sh, epochs)
 	return err
+}
+
+// JSON returns the JSON document that encoding/json would read into v as Decode
+// reads data, for a program with a JSON decoder of its own. Only the type of v,
+// a pointer, matters: it says which integers go in quotes. v can be a nil
+// pointer, and is not written to.
+func (c *Codec) JSON(data []byte, v any) ([]byte, error) {
+	t := reflect.TypeOf(v)
+	isPointer := t != nil && t.Kind() == reflect.Pointer
+	if !isPointer {
+		err := &json.InvalidUnmarshalError{Type: t}
+		return nil, err
+	}
+	sh := c.shapeOf(t.Elem(), true)
+	text, err := toJSON(c.document, data, sh.guard)
+	return text, err
 }

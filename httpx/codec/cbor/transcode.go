@@ -13,17 +13,25 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	wire "github.com/fxamacker/cbor/v2"
 )
 
+// ErrInexactNumber reports a number that a codec with [WithExactNumbers] refuses
+// to encode, because neither an integer nor a float64 holds it. A number beyond
+// float64's range is an integer only when it is written without a fraction or
+// an exponent.
+var ErrInexactNumber = errors.New("no CBOR integer or float64 holds the number")
+
 var errRepeatedName = errors.New("a map has the same key twice")
 
-type jsonToCBOR struct{}
+// jsonToCBOR writes JSON text as CBOR. exact refuses a number it would round.
+type jsonToCBOR struct{ exact bool }
 
-func (jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
+func (t jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
 	text, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -32,7 +40,7 @@ func (jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
 		err = errors.New("MarshalJSON returned invalid JSON")
 		return err
 	}
-	data, err := fromJSON(text)
+	data, err := t.convert(text)
 	if err != nil {
 		return err
 	}
@@ -56,7 +64,7 @@ func (t cborToJSON) Transcode(w io.Writer, r io.Reader) error {
 }
 
 // encodeDocument writes v from its JSON document.
-func encodeDocument(v any) ([]byte, error) {
+func (c *Codec) encodeDocument(v any) ([]byte, error) {
 	var text bytes.Buffer
 	encoder := json.NewEncoder(&text)
 	encoder.SetEscapeHTML(false)
@@ -64,7 +72,8 @@ func encodeDocument(v any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := fromJSON(text.Bytes())
+	converter := jsonToCBOR{exact: c.settings.exactNumbers}
+	data, err := converter.convert(text.Bytes())
 	return data, err
 }
 
@@ -79,13 +88,16 @@ func (c *Codec) decodeDocument(data []byte, v any, g *guard) error {
 	if c.settings.unknownFields {
 		decoder.DisallowUnknownFields()
 	}
+	if c.settings.exactNumbers {
+		decoder.UseNumber()
+	}
 	err = decoder.Decode(v)
 	return err
 }
 
-// fromJSON returns the CBOR of valid JSON text.
-func fromJSON(text []byte) ([]byte, error) {
-	w := cborWriter{text: text, out: make([]byte, 0, len(text))}
+// convert returns the CBOR of valid JSON text.
+func (t jsonToCBOR) convert(text []byte) ([]byte, error) {
+	w := cborWriter{text: text, exact: t.exact, out: make([]byte, 0, len(text))}
 	err := w.value()
 	if !errors.Is(err, errRepeatedName) {
 		return w.out, err
@@ -102,7 +114,7 @@ func fromJSON(text []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	w = cborWriter{text: text}
+	w = cborWriter{text: text, exact: t.exact}
 	err = w.value()
 	return w.out, err
 }
@@ -138,6 +150,7 @@ func hasRepeat(out []byte, names []span) bool {
 // cborWriter writes valid JSON text as CBOR.
 type cborWriter struct {
 	text  []byte
+	exact bool // refuse a number that would be rounded
 	at    int
 	out   []byte
 	names []span // the keys of the maps being written, innermost last
@@ -291,6 +304,13 @@ func (w *cborWriter) number() error {
 	if bytes.ContainsAny(token, ".eE") || string(token) == "-0" {
 		number, err := strconv.ParseFloat(string(token), 64)
 		if err != nil {
+			if w.exact {
+				err = fmt.Errorf("%w: %w", ErrInexactNumber, err)
+			}
+			return err
+		}
+		if w.exact && !holds(number, string(token)) {
+			err = w.exactInteger(number, string(token))
 			return err
 		}
 		w.out = append(w.out, 0xfb)
@@ -308,6 +328,57 @@ func (w *cborWriter) number() error {
 	}
 	w.out = appendHead(w.out, majorUnsigned, uint64(integer))
 	return nil
+}
+
+// exactInteger writes a token with a fraction or an exponent that no float64
+// holds, only number nearly. It can still be an integer, as 9007199254740993.0
+// is.
+func (w *cborWriter) exactInteger(number float64, token string) error {
+	digits, exponent := significant(token)
+	size := math.Abs(number)
+	if size < 1 || exponent < 0 {
+		err := fmt.Errorf("%w: %s", ErrInexactNumber, token)
+		return err
+	}
+	integer := digits + strings.Repeat("0", exponent)
+	if token[0] == '-' {
+		integer = "-" + integer
+	}
+	err := w.bigInteger(integer)
+	return err
+}
+
+// holds reports whether number, which token was read as, is written with the
+// same digits.
+func holds(number float64, token string) bool {
+	digits, exponent := significant(token)
+	if number == 0 {
+		isZero := digits == ""
+		return isZero
+	}
+	shortest := strconv.FormatFloat(number, 'e', -1, 64)
+	heldDigits, heldExponent := significant(shortest)
+	isHeld := digits == heldDigits && exponent == heldExponent
+	return isHeld
+}
+
+// significant returns the digits of a JSON number without the zeros on either
+// side, and the power of ten they are multiplied by. The sign is left out.
+func significant(token string) (string, int) {
+	mantissa := strings.TrimPrefix(token, "-")
+	exponent := 0
+	marker := strings.IndexAny(mantissa, "eE")
+	if marker >= 0 {
+		// Only a number read as zero has an exponent out of range.
+		exponent, _ = strconv.Atoi(mantissa[marker+1:])
+		mantissa = mantissa[:marker]
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+	trimmed := strings.TrimRight(digits, "0")
+	exponent += len(digits) - len(trimmed) - len(fraction)
+	trimmed = strings.TrimLeft(trimmed, "0")
+	return trimmed, exponent
 }
 
 func (w *cborWriter) bigInteger(token string) error {
@@ -524,17 +595,28 @@ func (w *jsonWriter) simple(h head, item []byte) error {
 		if err != nil {
 			return err
 		}
-		format := byte('f')
-		size := math.Abs(number)
-		if size != 0 && (size < 1e-6 || size >= 1e21) {
-			format = 'e'
-		}
-		w.out = strconv.AppendFloat(w.out, number, format, -1, 64)
+		w.out = appendFloat(w.out, number)
 	default:
 		err := fmt.Errorf("simple value %d has no JSON form", h.argument)
 		return err
 	}
 	return nil
+}
+
+// appendFloat appends number as encoding/json writes it.
+func appendFloat(dst []byte, number float64) []byte {
+	size := math.Abs(number)
+	if size == 0 || size >= 1e-6 && size < 1e21 {
+		dst = strconv.AppendFloat(dst, number, 'f', -1, 64)
+		return dst
+	}
+	dst = strconv.AppendFloat(dst, number, 'e', -1, 64)
+	end := len(dst)
+	if dst[end-4] == 'e' && dst[end-3] == '-' && dst[end-2] == '0' { // e-07 becomes e-7
+		dst[end-2] = dst[end-1]
+		dst = dst[:end-1]
+	}
+	return dst
 }
 
 // read lets the library decode the item that starts with h.
@@ -547,15 +629,32 @@ func (w *jsonWriter) read(h head, item []byte, v any) error {
 
 // decodedForm returns what encoding/json would put in an interface for a
 // value the library has decoded.
-func decodedForm(value any, epochs bool) (any, error) {
+func (c *Codec) decodedForm(value any, epochs bool) (any, error) {
 	switch v := value.(type) {
 	case uint64:
+		if c.settings.exactNumbers {
+			number := json.Number(strconv.FormatUint(v, 10))
+			return number, nil
+		}
 		number := float64(v)
 		return number, nil
 	case int64:
+		if c.settings.exactNumbers {
+			number := json.Number(strconv.FormatInt(v, 10))
+			return number, nil
+		}
 		number := float64(v)
 		return number, nil
+	case float64:
+		if c.settings.exactNumbers {
+			number := json.Number(appendFloat(nil, v))
+			return number, nil
+		}
 	case *big.Int:
+		if c.settings.exactNumbers {
+			number := json.Number(v.String())
+			return number, nil
+		}
 		number, _ := new(big.Float).SetInt(v).Float64()
 		if math.IsInf(number, 0) {
 			err := errors.New("an integer is beyond the range of float64")
@@ -578,14 +677,14 @@ func decodedForm(value any, epochs bool) (any, error) {
 			text, err := uuidForm(id)
 			return text, err
 		}
-		form, err := decodedForm(v.Content, epochs)
+		form, err := c.decodedForm(v.Content, epochs)
 		return form, err
 	case wire.SimpleValue:
 		err := fmt.Errorf("simple value %d has no JSON form", v)
 		return nil, err
 	case []any:
 		for i, element := range v {
-			form, err := decodedForm(element, epochs)
+			form, err := c.decodedForm(element, epochs)
 			if err != nil {
 				return nil, err
 			}
@@ -593,7 +692,7 @@ func decodedForm(value any, epochs bool) (any, error) {
 		}
 	case map[string]any:
 		for key, element := range v {
-			form, err := decodedForm(element, epochs)
+			form, err := c.decodedForm(element, epochs)
 			if err != nil {
 				return nil, err
 			}

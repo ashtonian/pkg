@@ -124,6 +124,16 @@ An `any` receives what `encoding/json` would put there: a number is a
 text. A program that turns a body into a generic document handles CBOR and JSON
 alike. A pointer already in an `any` is decoded into, as in JSON.
 
+`WithExactNumbers` puts a `json.Number` there instead of a `float64`, as
+`json.Decoder`'s `UseNumber` does, so an integer beyond 2^53 keeps its digits.
+`Encode` then refuses a `json.Number`, or a number a `MarshalJSON` wrote, that
+neither an integer nor a `float64` holds: `0.10000000000000000001` is an
+`ErrInexactNumber`. Without the option it is rounded.
+
+`JSON` returns the JSON document of a body, for a program that reads it with a
+JSON decoder of its own. It takes the target's type, which says which integers
+go in quotes.
+
 ### Differences from encoding/json
 
 - A zero `time.Time` is written as null, and null leaves a time as it was.
@@ -132,7 +142,8 @@ alike. A pointer already in an `any` is decoded into, as in JSON.
 - A `time.Time` can also be read from a number without a tag, in seconds since
   1970, and can lie beyond the year 9999.
 - An integer with `json:",string"` is written as a number. An untyped target
-  receives a `float64`, exact up to 2^53, where JSON gives it text.
+  receives a number, by default a `float64` exact up to 2^53, where JSON gives
+  it text.
 - A type with a `MarshalCBOR` method is written by it, and `omitempty` never
   leaves it out.
 
@@ -157,6 +168,7 @@ A decoding error can leave the target partly filled, as in `encoding/json`.
 | `WithMaxItems(items)` | `int` | 131072 | Elements of one array and pairs of one map in a decoded document, 16 to 2147483647 |
 | `WithDisallowUnknownFields()` | flag | off | `Decode` refuses a member that matches no field |
 | `WithTextForms()` | flag | off | Times and UUIDs are written as text |
+| `WithExactNumbers()` | flag | off | An `any` receives a `json.Number`, and `Encode` refuses a number it would round |
 
 `httpx.WithMaxResponseBytes` bounds the body a typed helper reads.
 

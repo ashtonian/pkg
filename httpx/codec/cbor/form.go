@@ -40,7 +40,7 @@ func (c *Codec) encoderFor(f form) (wire.EncMode, error) {
 		encoder := cached.(wire.EncMode)
 		return encoder, nil
 	}
-	made, err := newEncoder(f)
+	made, err := c.settings.newEncoder(f)
 	if err != nil {
 		err = fmt.Errorf("configuring the CBOR encoder: %w", err)
 		return nil, err
@@ -50,7 +50,7 @@ func (c *Codec) encoderFor(f form) (wire.EncMode, error) {
 	return encoder, nil
 }
 
-func newEncoder(f form) (wire.EncMode, error) {
+func (s settings) newEncoder(f form) (wire.EncMode, error) {
 	options := wire.EncOptions{
 		OmitEmpty:               wire.OmitEmptyGoValue,
 		NaNConvert:              wire.NaNConvertReject,
@@ -60,7 +60,7 @@ func newEncoder(f form) (wire.EncMode, error) {
 		TimeTag:                 wire.EncTagRequired,
 		BinaryMarshaler:         wire.BinaryMarshalerNone, // the library's default calls it
 		TextMarshaler:           wire.TextMarshalerNone,
-		JSONMarshalerTranscoder: jsonToCBOR{},
+		JSONMarshalerTranscoder: jsonToCBOR{exact: s.exactNumbers},
 	}
 	if f.textTimes {
 		options.Time = wire.TimeRFC3339NanoUTC

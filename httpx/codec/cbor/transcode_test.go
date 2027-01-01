@@ -42,7 +42,7 @@ func TestJSONText(t *testing.T) {
 	document := newCodec(t).document
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			data, err := fromJSON([]byte(tt.text))
+			data, err := (jsonToCBOR{}).convert([]byte(tt.text))
 			require.NoError(t, err)
 			back, err := toJSON(document, data, nil)
 			require.NoError(t, err)
@@ -56,7 +56,7 @@ func TestJSONText(t *testing.T) {
 
 func TestJSONTextKeepsDigits(t *testing.T) {
 	const text = `[18446744073709551615,-9223372036854775809,123456789012345678901234567890,0.1,-0,100000]`
-	data, err := fromJSON([]byte(text))
+	data, err := (jsonToCBOR{}).convert([]byte(text))
 	require.NoError(t, err)
 	back, err := toJSON(newCodec(t).document, data, nil)
 	require.NoError(t, err)
