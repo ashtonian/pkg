@@ -3,7 +3,9 @@ package cbor
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"math"
+	"reflect"
 	"unicode/utf8"
 )
 
@@ -33,6 +35,10 @@ const (
 	tagUnsignedBignum = 2
 	tagNegativeBignum = 3
 	tagUUID           = 37
+	tagEmbeddedJSON   = 262
+	// tagNumber marks a json.Number until Encode writes the number. The tag is
+	// registered as always invalid, so no document has it.
+	tagNumber = 65535
 )
 
 // cursor steps through CBOR that the library has written, or has found to be
@@ -149,6 +155,9 @@ func (c *cursor) skipContent(h head) {
 	}
 }
 
+// embeddedHead is the encoding of tagEmbeddedJSON.
+const embeddedHead = "\xd9\x01\x06"
+
 // exactSeconds is how far from 1970 a float64 of seconds tells every
 // microsecond from the next: beyond it, floats are over a microsecond apart.
 const exactSeconds = 1 << 33
@@ -195,10 +204,35 @@ func isZero(id []byte) bool {
 	return isZero
 }
 
-// replaceZeroUUIDs returns a document the library has written with text in place
-// of each UUID of zeros.
-func replaceZeroUUIDs(data []byte, text string) []byte {
-	out := make([]byte, 0, len(data)+len(text))
+// errNoText reports a value whose text encoding/json has to write.
+var errNoText = errors.New("a value has no text to write")
+
+// replaceZeroUUIDs returns a document the library has written with the text of
+// the zero value of t in place of each UUID of zeros.
+func replaceZeroUUIDs(data []byte, t reflect.Type) ([]byte, error) {
+	text, isText := zeroText(t)
+	if !isText {
+		return nil, errNoText
+	}
+	write := func(out, id []byte) ([]byte, error) {
+		if isZero(id) {
+			out = appendHead(out, majorText, uint64(len(text)))
+			out = append(out, text...)
+			return out, nil
+		}
+		out = appendHead(out, majorTag, tagUUID)
+		out = appendHead(out, majorBytes, uint64(len(id)))
+		out = append(out, id...)
+		return out, nil
+	}
+	replaced, err := replaceTagged(data, tagUUID, write)
+	return replaced, err
+}
+
+// replaceTagged returns a document the library has written with what write
+// appends for its content in place of each string under tag.
+func replaceTagged(data []byte, tag uint64, write func(out, content []byte) ([]byte, error)) ([]byte, error) {
+	out := make([]byte, 0, len(data))
 	c := cursor{data: data}
 	copied := 0
 	for len(c.data) > 0 {
@@ -208,20 +242,26 @@ func replaceZeroUUIDs(data []byte, text string) []byte {
 		if isString && h.info != infoIndefinite {
 			c.data = c.data[h.argument:]
 		}
-		if h.major != majorTag || h.argument != tagUUID {
+		if h.major != majorTag || h.argument != tag {
 			continue
 		}
-		id := c.content(c.head())
-		if !isZero(id) {
+		after := c
+		content := after.head()
+		isTagged := content.major == majorBytes || content.major == majorText
+		if !isTagged {
 			continue
 		}
+		var err error
 		out = append(out, data[copied:start]...)
-		out = appendHead(out, majorText, uint64(len(text)))
-		out = append(out, text...)
+		out, err = write(out, after.content(content))
+		if err != nil {
+			return nil, err
+		}
+		c = after
 		copied = len(data) - len(c.data)
 	}
 	out = append(out, data[copied:]...)
-	return out
+	return out, nil
 }
 
 // hasEpoch reports whether data has a time under tag 1.

@@ -108,6 +108,20 @@ func newRawPage() []rawRow {
 	return rows
 }
 
+// numberedRow adds a number whose digits are kept.
+type numberedRow struct {
+	pageRow
+	Amount json.Number `json:"amount"`
+}
+
+func newNumberedPage() []numberedRow {
+	var rows []numberedRow
+	for i, row := range newPage() {
+		rows = append(rows, numberedRow{pageRow: row, Amount: json.Number(fmt.Sprintf("%d.25", i))})
+	}
+	return rows
+}
+
 func newDocument() map[string]any {
 	rows := []any{}
 	for _, row := range newPage() {
@@ -140,6 +154,8 @@ func BenchmarkPage(b *testing.B) {
 	require.NoError(b, err)
 	text, err := New(WithTextForms())
 	require.NoError(b, err)
+	peers, err := New(WithGoPeers())
+	require.NoError(b, err)
 	page := newPage()
 	priced, mixed := newMixedPage()
 	serial := newSerialPage()
@@ -166,8 +182,12 @@ func BenchmarkPage(b *testing.B) {
 		{"serial/cbor", native, serial, newTarget[[]serialRow]},
 		{"raw/json", jsonCodec{}, newRawPage(), newTarget[[]rawRow]},
 		{"raw/cbor", native, newRawPage(), newTarget[[]rawRow]},
+		{"raw/cbor-go-peers", peers, newRawPage(), newTarget[[]rawRow]},
+		{"number/json", jsonCodec{}, newNumberedPage(), newTarget[[]numberedRow]},
+		{"number/cbor", native, newNumberedPage(), newTarget[[]numberedRow]},
 		{"map/json", jsonCodec{}, newDocument(), newTarget[map[string]any]},
 		{"map/cbor", native, newDocument(), newTarget[map[string]any]},
+		{"map/cbor-go-peers", peers, newDocument(), newTarget[map[string]any]},
 		{"held/json", jsonCodec{}, loosePage{Next: &page}, newHeld},
 		{"held/cbor", native, loosePage{Next: &page}, newHeld},
 	} {

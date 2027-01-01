@@ -265,16 +265,17 @@ func TestEncodeMatchesJSON(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			want, err := json.Marshal(tt.value)
 			require.NoError(t, err)
-			codec := newCodec(t)
-			data, err := codec.Encode(tt.value)
-			require.NoError(t, err)
-			var g *guard
-			if tt.value != nil {
-				g = codec.shapeOf(reflect.TypeOf(tt.value), true).guard
+			for _, codec := range []*Codec{newCodec(t), newCodec(t, WithGoPeers())} {
+				data, err := codec.Encode(tt.value)
+				require.NoError(t, err)
+				var g *guard
+				if tt.value != nil {
+					g = codec.shapeOf(reflect.TypeOf(tt.value), true).guard
+				}
+				got, err := codec.settings.toJSON(codec.document).convert(nil, data, g)
+				require.NoError(t, err)
+				assert.JSONEq(t, string(want), string(got))
 			}
-			got, err := toJSON(nil, codec.document, data, g)
-			require.NoError(t, err)
-			assert.JSONEq(t, string(want), string(got))
 		})
 	}
 }
@@ -411,7 +412,7 @@ func TestDecodeMatchesJSON(t *testing.T) {
 			codec := newCodec(t)
 			data, err := wire.Marshal(tt.value)
 			require.NoError(t, err)
-			text, err := toJSON(nil, codec.document, data, nil)
+			text, err := codec.settings.toJSON(codec.document).convert(nil, data, nil)
 			want := tt.target()
 			if err == nil {
 				err = json.Unmarshal(text, want)
@@ -426,6 +427,73 @@ func TestDecodeMatchesJSON(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 	}
+	for _, tt := range tests {
+		t.Run("go peers/"+tt.name, func(t *testing.T) {
+			codec := newCodec(t, WithGoPeers())
+			data, err := wire.Marshal(tt.value)
+			require.NoError(t, err)
+			text, err := codec.settings.toJSON(codec.document).convert(nil, data, nil)
+			want := tt.target()
+			if err == nil {
+				err = json.Unmarshal(text, want)
+			}
+			if tt.name == "an integer beyond float64 in an any" {
+				t.Skip("an interface receives it as a *big.Int")
+			}
+			documents := map[string][]byte{"native": data}
+			if text != nil {
+				documents["embedded"] = appendEmbedded(nil, text)
+				documents["embedded members"] = embedMembers(t, text)
+			}
+			for form, document := range documents {
+				got := tt.target()
+				gotErr := codec.Decode(document, got)
+				if err != nil {
+					require.Error(t, gotErr, form)
+					continue
+				}
+				require.NoError(t, gotErr, form)
+				// The numbers behind an interface differ in type, not in value.
+				wantText, err := json.Marshal(want)
+				require.NoError(t, err)
+				gotText, err := json.Marshal(got)
+				require.NoError(t, err)
+				assert.JSONEq(t, string(wantText), string(gotText), form)
+			}
+		})
+	}
+}
+
+// embedMembers returns the document of text with the JSON of each member of its
+// object, or of each element of its array, embedded.
+func embedMembers(t *testing.T, text []byte) []byte {
+	t.Helper()
+	embed := func(member json.RawMessage) any {
+		tagged := wire.Tag{Number: tagEmbeddedJSON, Content: []byte(member)}
+		return tagged
+	}
+	var value any
+	var object map[string]json.RawMessage
+	var array []json.RawMessage
+	switch {
+	case json.Unmarshal(text, &object) == nil && object != nil:
+		members := map[string]any{}
+		for name, member := range object {
+			members[name] = embed(member)
+		}
+		value = members
+	case json.Unmarshal(text, &array) == nil && array != nil:
+		elements := []any{}
+		for _, element := range array {
+			elements = append(elements, embed(element))
+		}
+		value = elements
+	default:
+		value = embed(text)
+	}
+	data, err := wire.Marshal(value)
+	require.NoError(t, err)
+	return data
 }
 
 // A type may write CBOR of its own, with lengths the library does not use.
@@ -472,7 +540,7 @@ func TestNativeFormsThatDiffer(t *testing.T) {
 			codec := newCodec(t)
 			data, err := codec.Encode(tt.value)
 			require.NoError(t, err)
-			got, err := toJSON(nil, codec.document, data, nil)
+			got, err := codec.settings.toJSON(codec.document).convert(nil, data, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, string(got))
 		})

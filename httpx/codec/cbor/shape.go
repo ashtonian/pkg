@@ -20,6 +20,7 @@ type shape struct {
 	needs   needs
 	guard   *guard // reading only
 	guarded bool   // guard has to admit a document
+	bytes   bool   // guard has to admit a document with embedded JSON
 	// walk is set when a value has to be walked. Writing, it can hold
 	// interfaces or contain itself. Reading, it can hold interfaces or times.
 	walk   bool
@@ -41,6 +42,7 @@ type needs struct {
 	ownCBOR    bool // a type chooses its own tags, which can be that of a UUID
 	quoted     bool // an integer that JSON quotes is written as a number
 	readsJSON  bool // a type that only reads JSON would find the number unquoted
+	numbers    bool // there is a json.Number
 }
 
 func (n *needs) merge(other needs) {
@@ -54,6 +56,7 @@ func (n *needs) merge(other needs) {
 	n.ownCBOR = n.ownCBOR || other.ownCBOR
 	n.quoted = n.quoted || other.quoted
 	n.readsJSON = n.readsJSON || other.readsJSON
+	n.numbers = n.numbers || other.numbers
 	if other.uuid == nil || other.uuid == n.uuid {
 		return
 	}
@@ -73,9 +76,9 @@ func (c *Codec) shapeOf(t reflect.Type, reading bool) *shape {
 		return known
 	}
 	in := inspect(t, reading)
-	s := &shape{needs: in.needs, walk: in.walks(), guarded: in.guarded}
+	s := &shape{needs: in.needs, walk: in.walks(), guarded: in.guarded, bytes: in.bytes}
 	if reading {
-		s.guard = guards{}.of(t)
+		s.guard = newGuards(c.settings.goPeers).of(t)
 	}
 	kind := t.Kind()
 	if kind == reflect.Struct {
@@ -107,6 +110,7 @@ type inspection struct {
 	recursive  bool
 	times      bool
 	guarded    bool
+	bytes      bool
 }
 
 func newInspection(reading bool) inspection {
@@ -140,7 +144,9 @@ func (in *inspection) visitType(t reflect.Type) {
 	switch {
 	case t == reflect.TypeFor[*big.Int]():
 	case t == reflect.TypeFor[json.Number]():
-		in.needs.document = true
+		// Reading, the library would leave a number out of it.
+		in.needs.document = in.needs.document || in.reading
+		in.needs.numbers = true
 	case isTime(t):
 		in.times = true
 	case kind == reflect.Interface:
@@ -219,6 +225,7 @@ func (in *inspection) visitKind(t reflect.Type) {
 	kind := t.Kind()
 	switch kind {
 	case reflect.Slice:
+		in.bytes = in.bytes || isBytes(t)
 		in.visit(t.Elem())
 	case reflect.Array:
 		in.needs.byteArrays = in.needs.byteArrays || t.Elem().Kind() == reflect.Uint8
@@ -377,6 +384,11 @@ func hasPointerMarshaler(t reflect.Type) bool {
 		}
 	}
 	return false
+}
+
+func isBytes(t reflect.Type) bool {
+	isBytes := t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
+	return isBytes
 }
 
 func isTime(t reflect.Type) bool {
