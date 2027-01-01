@@ -73,12 +73,12 @@ func (p Path) OrRoot() string {
 // Field, Key, Index and Any return p extended by one segment; p's backing
 // array is never shared.
 func (p Path) Field(name string) Path {
-	field := append(slices.Clip(p), Segment{Kind: SegField, Name: name})
+	field := p.Child(Segment{Kind: SegField, Name: name})
 	return field
 }
 
 func (p Path) Key(k string) Path {
-	key := append(slices.Clip(p), Segment{Kind: SegKey, Name: k})
+	key := p.Child(Segment{Kind: SegKey, Name: k})
 	return key
 }
 
@@ -88,7 +88,7 @@ func (p Path) Key(k string) Path {
 // wherever its name can be one and a quoted map key otherwise, so data
 // beneath an interface reads as a file writes it: extra.x, extra["a.b"].
 func (p Path) Member(name string) Path {
-	path := append(slices.Clip(p), MemberSegment(name))
+	path := p.Child(MemberSegment(name))
 	return path
 }
 
@@ -114,12 +114,12 @@ func EntrySegment(name string, beneathInterface bool) Segment {
 }
 
 func (p Path) Entry(name string, beneathInterface bool) Path {
-	entry := append(slices.Clip(p), EntrySegment(name, beneathInterface))
+	entry := p.Child(EntrySegment(name, beneathInterface))
 	return entry
 }
 
 func (p Path) Index(i int) Path {
-	index := append(slices.Clip(p), Segment{Kind: SegIndex, Index: i})
+	index := p.Child(Segment{Kind: SegIndex, Index: i})
 	return index
 }
 
@@ -137,13 +137,17 @@ func (p Path) Raw() []string {
 	return out
 }
 
+// Child is p extended by s. A walk holds many paths, so each has room for its
+// own segments only, where append would leave as many again free.
 func (p Path) Child(s Segment) Path {
-	child := append(slices.Clip(p), s)
+	child := make(Path, len(p)+1)
+	copy(child, p)
+	child[len(p)] = s
 	return child
 }
 
 func (p Path) Any() Path {
-	path := append(slices.Clip(p), Segment{Kind: SegAny})
+	path := p.Child(Segment{Kind: SegAny})
 	return path
 }
 
