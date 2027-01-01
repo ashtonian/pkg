@@ -499,7 +499,7 @@ func TestQuotedIntegersKeepNativeForms(t *testing.T) {
 	require.NoError(t, err)
 	shown, err := wire.Diagnose(data)
 	require.NoError(t, err)
-	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400), "count": 7}`, shown)
+	assert.Equal(t, `{"at": 1(1798700400), "id": 37(h'0198a3c27a1e7c008000000000000001'), "count": 7}`, shown)
 }
 
 // A document can hold an integer in quotes, as v0.1.0 wrote it, or beside
@@ -592,5 +592,5 @@ func TestOmitEmptyKeepsNativeForms(t *testing.T) {
 	require.NoError(t, err)
 	shown, err := wire.Diagnose(data)
 	require.NoError(t, err)
-	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400)}`, shown)
+	assert.Equal(t, `{"at": 1(1798700400), "id": 37(h'0198a3c27a1e7c008000000000000001')}`, shown)
 }

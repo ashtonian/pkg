@@ -154,9 +154,10 @@ func (s settings) validate() error {
 // ContentType returns [ContentType].
 func (*Codec) ContentType() string { return ContentType }
 
-// Encode returns v as CBOR. A value for which no setting of the library
-// chooses the fields and methods encoding/json would is written from its JSON
-// document, so its times, UUIDs and bytes have their JSON forms.
+// Encode returns v as CBOR, with the same bytes each time. A value for which no
+// setting of the library chooses the fields and methods encoding/json would is
+// written from its JSON document, so its times, UUIDs and bytes have their JSON
+// forms.
 func (c *Codec) Encode(v any) ([]byte, error) {
 	if v == nil {
 		data := []byte{0xf6}

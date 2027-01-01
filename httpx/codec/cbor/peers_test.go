@@ -277,7 +277,7 @@ func TestJSONNumberKeepsNativeForms(t *testing.T) {
 	number := json.Number("-3")
 	id := uuid.MustParse("0198a3c2-7a1e-7c00-8000-000000000001")
 	value := row{Declared: "1.5", Pointer: &number, Raw: []byte{1}, Held: []any{json.Number("7"), id, map[string]json.Number{"n": "1e2"}, "7"}}
-	diagnosis := `{"declared": 1.5, "pointer": -3, "raw": h'01', "held": [7, 37(h'0198a3c27a1e7c008000000000000001'), {"n": 100.0}, "7"]}`
+	diagnosis := `{"raw": h'01', "held": [7, 37(h'0198a3c27a1e7c008000000000000001'), {"n": 100.0}, "7"], "pointer": -3, "declared": 1.5}`
 	for _, codec := range []*Codec{newCodec(t), newCodec(t, WithExactNumbers()), newCodec(t, WithGoPeers())} {
 		data, err := codec.Encode(value)
 		require.NoError(t, err)

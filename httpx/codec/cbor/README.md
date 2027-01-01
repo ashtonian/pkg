@@ -12,7 +12,9 @@ than JSON.
   that hides or redacts a value in JSON hides it in CBOR.
 - **Binary values.** UUIDs, times, bytes and integers have their CBOR forms.
   A page of 100 rows with two UUIDs and two times each is 39% smaller than its
-  JSON, and 14% smaller after gzip.
+  JSON, and 13% smaller after gzip.
+- **One body per value.** [Maps and structs have a fixed order](#order-of-members),
+  so a body can be hashed for an `ETag`, signed or compared.
 - **Bounded decoding.** Nesting, lengths and repeated keys are checked before
   a document is acted on.
 
@@ -86,6 +88,26 @@ out there has all its times as RFC 3339 text in UTC, under tag 0.
 `WithTextForms` writes every time that way and every UUID as its text. Times
 then keep their nanoseconds, and a reader needs to know no binary form. A
 document that mixes the two forms is read to the microsecond.
+
+### Order of members
+
+A codec writes one value as the same bytes every time. The members of a map or
+struct are in the order of RFC 8949, section 4.2.1: shorter names first, and
+names of one length by their bytes. Two parts of a body have another fixed
+order:
+
+- A value that [takes its JSON form](#forms-that-depend-on-the-rest-of-the-value)
+  has the order of `encoding/json`: map keys sorted, struct fields as declared.
+- The JSON a type writes, such as a `json.RawMessage`, keeps its own order.
+
+The bytes still vary when a type's own marshal method varies them, and a new
+version of this module can change them.
+
+Sorting makes a document of 100 maps with seven members each take 28% longer to
+encode, 42 µs instead of 33 µs on an Apple M4, and allocates nothing more. A map
+of 100 structs takes 8% longer. Structs alone take no longer, since their fields
+are sorted once per type. These are `encode/map`, `encode/index` and
+`encode/rows` in `BenchmarkPage`.
 
 ### Forms that depend on the rest of the value
 
