@@ -51,6 +51,11 @@ func (h *slogHook) recordsResponse(ctx context.Context, resp *http.Response, err
 	return enabled
 }
 
+func (h *slogHook) recordsHeaders(ctx context.Context) bool {
+	enabled := h.logger.Enabled(ctx, slog.LevelDebug)
+	return enabled
+}
+
 // LogRequest implements Hook.
 func (h *slogHook) LogRequest(req *http.Request) {
 	ctx := req.Context()

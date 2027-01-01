@@ -258,3 +258,52 @@ func TestSlogLoggingHookWithoutLogger(t *testing.T) {
 		t.Error(closeErr)
 	}
 }
+
+// The URL redactor sees the response's Location only when its headers are
+// copied, so its calls show whether they were.
+func TestHeadersAreCopiedOnlyForAnEntryThatHasThem(t *testing.T) {
+	const moved = "https://api.example.com/moved"
+	tests := []struct {
+		name        string
+		level       slog.Level // when the request is sent
+		answered    slog.Level // when the response arrives
+		wantHeaders bool
+	}{
+		{"at Info", slog.LevelInfo, slog.LevelInfo, false},
+		{"at Debug", slog.LevelDebug, slog.LevelDebug, true},
+		{"lowered to Debug during the request", slog.LevelInfo, slog.LevelDebug, true},
+		{"raised to Info during the request", slog.LevelDebug, slog.LevelInfo, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var level slog.LevelVar
+			level.Set(tt.level)
+			var out bytes.Buffer
+			hook := NewSlogHook(slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: &level})))
+			base := httpxtest.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+				out.Reset()
+				level.Set(tt.answered)
+				resp := httpxtest.Reply(http.StatusCreated, "", "Location", moved)
+				return resp, nil
+			})
+			copied := false
+			transport := httpxtest.Must(New(base, hook, WithURLRedactor(func(u url.URL) (url.URL, error) {
+				if u.Path == "/moved" {
+					copied = true
+				}
+				return u, nil
+			})))
+			err := httpxtest.Send(t, transport, "https://api.example.com/items")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if copied != tt.wantHeaders {
+				t.Errorf("copied the headers: %t, want %t", copied, tt.wantHeaders)
+			}
+			written := strings.Contains(out.String(), moved)
+			if written != tt.wantHeaders {
+				t.Errorf("wrote the headers: %t, want %t: %s", written, tt.wantHeaders, out.String())
+			}
+		})
+	}
+}
