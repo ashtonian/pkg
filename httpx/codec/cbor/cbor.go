@@ -13,6 +13,7 @@
 package cbor
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,7 @@ type settings struct {
 	unknownFields bool
 	textForms     bool
 	exactNumbers  bool
+	goPeers       bool
 }
 
 // Option configures a [Codec].
@@ -83,11 +85,33 @@ func WithExactNumbers() Option {
 	return option
 }
 
-// New returns a codec, or an error when a limit is out of range.
+// WithGoPeers is for a document that is written and read by Go programs with
+// this option. It keeps what JSON's data model loses:
+//
+//   - An interface receives a number as the type it was written with: an int64,
+//     a uint64 above its range or a [*big.Int] beyond 64 bits, and a float64
+//     for a float, 2.0 included.
+//   - The JSON output of a type, such as a [json.RawMessage], is written as it
+//     is, under tag 262, and read by the rules of encoding/json. So is a
+//     json.Number that no float64 is near, which an interface receives as a
+//     json.Number.
+//
+// It excludes [WithExactNumbers].
+func WithGoPeers() Option {
+	option := func(s *settings) { s.goPeers = true }
+	return option
+}
+
+// New returns a codec, or an error when a limit is out of range or two options
+// exclude each other.
 func New(opts ...Option) (*Codec, error) {
 	s := settings{maxDepth: 32, maxItems: 131072}
 	for _, opt := range opts {
 		opt(&s)
+	}
+	if s.exactNumbers && s.goPeers {
+		err := errors.New("WithGoPeers and WithExactNumbers exclude each other")
+		return nil, err
 	}
 	document, err := s.documentOptions().DecMode()
 	if err != nil {
@@ -141,16 +165,18 @@ func (c *Codec) Encode(v any) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if written.zeroUUID && found.needs.ownZero && f.uuid != nil {
-		text, isText := zeroText(f.uuid)
-		if !isText {
-			// encoding/json has the error of its MarshalText, or text for it.
-			data, err = c.encodeDocument(v)
-			return data, err
-		}
-		data = replaceZeroUUIDs(data, text)
+	hasZeroUUID := written.zeroUUID && found.needs.ownZero && f.uuid != nil
+	if hasZeroUUID {
+		data, err = replaceZeroUUIDs(data, f.uuid)
 	}
-	return data, nil
+	if err == nil && f.numbers {
+		data, err = c.settings.toCBOR().replaceNumbers(data)
+	}
+	if errors.Is(err, errNoText) {
+		// encoding/json has the error that says why, or text in its place.
+		data, err = c.encodeDocument(v)
+	}
+	return data, err
 }
 
 func (c *Codec) marshal(v any, f form) ([]byte, error) {
@@ -165,6 +191,7 @@ func (c *Codec) marshal(v any, f form) ([]byte, error) {
 // Decode reads one CBOR document into v, a non-nil pointer. Times under tag 1
 // are read to the microsecond. An interface receives what encoding/json would
 // put there, so a number is a float64 and a time is its RFC 3339 text.
+// [WithExactNumbers] and [WithGoPeers] change what a number is.
 func (c *Codec) Decode(data []byte, v any) error {
 	target := reflect.ValueOf(v)
 	isPointer := target.Kind() == reflect.Pointer
@@ -188,12 +215,13 @@ func (c *Codec) Decode(data []byte, v any) error {
 	if err != nil {
 		return err
 	}
-	if sh.guarded && !sh.guard.admits(&cursor{data: data}) {
+	isGuarded := sh.guarded || sh.bytes && c.settings.goPeers && bytes.Contains(data, []byte(embeddedHead))
+	if isGuarded && !sh.guard.admits(&cursor{data: data}) {
 		err = c.decodeDocument(data, v, sh.guard)
 		return err
 	}
-	epochs := sh.walk && hasEpoch(data)
-	err = c.settle(target, sh, epochs)
+	s := settler{codec: c, epochs: sh.walk && hasEpoch(data)}
+	err = s.settle(target, sh)
 	return err
 }
 
@@ -209,6 +237,6 @@ func (c *Codec) JSON(data []byte, v any) ([]byte, error) {
 		return nil, err
 	}
 	sh := c.shapeOf(t.Elem(), true)
-	text, err := toJSON(nil, c.document, data, sh.guard)
+	text, err := c.settings.toJSON(c.document).convert(nil, data, sh.guard)
 	return text, err
 }

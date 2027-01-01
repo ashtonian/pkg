@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,8 +29,16 @@ var ErrInexactNumber = errors.New("no CBOR integer or float64 holds the number")
 
 var errRepeatedName = errors.New("a map has the same key twice")
 
-// jsonToCBOR writes JSON text as CBOR. exact refuses a number it would round.
-type jsonToCBOR struct{ exact bool }
+// jsonToCBOR writes JSON text as CBOR.
+type jsonToCBOR struct {
+	exact   bool // refuse a number that would be rounded
+	goPeers bool // embed the text
+}
+
+func (s settings) toCBOR() jsonToCBOR {
+	transcoder := jsonToCBOR{exact: s.exactNumbers, goPeers: s.goPeers}
+	return transcoder
+}
 
 func (t jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
 	text, err := contents(r)
@@ -48,14 +57,24 @@ func (t jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
 	return err
 }
 
-type cborToJSON struct{ document wire.DecMode }
+// cborToJSON writes a CBOR document as JSON text, within the limits of the
+// decoder document.
+type cborToJSON struct {
+	document wire.DecMode
+	goPeers  bool // the document can have JSON embedded
+}
+
+func (s settings) toJSON(document wire.DecMode) cborToJSON {
+	transcoder := cborToJSON{document: document, goPeers: s.goPeers}
+	return transcoder
+}
 
 func (t cborToJSON) Transcode(w io.Writer, r io.Reader) error {
 	data, err := contents(r)
 	if err != nil {
 		return err
 	}
-	text, err := toJSON(available(w), t.document, data, nil)
+	text, err := t.convert(available(w), data, nil)
 	if err != nil {
 		return err
 	}
@@ -99,15 +118,15 @@ func (c *Codec) encodeDocument(v any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	converter := jsonToCBOR{exact: c.settings.exactNumbers}
-	data, err := converter.convert(nil, text.Bytes())
+	document := bytes.TrimSuffix(text.Bytes(), []byte{'\n'})
+	data, err := c.settings.toCBOR().convert(nil, document)
 	return data, err
 }
 
 // decodeDocument reads v from the JSON document of data. g is the guard of the
 // type v points to.
 func (c *Codec) decodeDocument(data []byte, v any, g *guard) error {
-	text, err := toJSON(nil, c.document, data, g)
+	text, err := c.settings.toJSON(c.document).convert(nil, data, g)
 	if err != nil {
 		return err
 	}
@@ -115,15 +134,53 @@ func (c *Codec) decodeDocument(data []byte, v any, g *guard) error {
 	if c.settings.unknownFields {
 		decoder.DisallowUnknownFields()
 	}
-	if c.settings.exactNumbers {
+	if c.settings.exactNumbers || c.settings.goPeers {
 		decoder.UseNumber()
 	}
 	err = decoder.Decode(v)
+	if err != nil || !c.settings.goPeers {
+		return err
+	}
+	target := reflect.ValueOf(v).Elem()
+	s := settler{codec: c, followed: map[pointee]bool{}}
+	err = s.settle(target, c.shapeOf(target.Type(), true))
 	return err
 }
 
 // convert appends the CBOR of valid JSON text to dst.
 func (t jsonToCBOR) convert(dst, text []byte) ([]byte, error) {
+	if t.goPeers {
+		dst = appendEmbedded(dst, text)
+		return dst, nil
+	}
+	dst, err := t.translate(dst, text)
+	return dst, err
+}
+
+// appendEmbedded appends JSON text as it is. A null is the one of CBOR, which
+// the library leaves a pointer nil for.
+func appendEmbedded(dst, text []byte) []byte {
+	if string(text) == "null" {
+		dst = append(dst, majorSimple<<5|infoNull)
+		return dst
+	}
+	dst = appendHead(dst, majorTag, tagEmbeddedJSON)
+	dst = appendHead(dst, majorBytes, uint64(len(text)))
+	dst = append(dst, text...)
+	return dst
+}
+
+// embedded returns the JSON text in the content of tagEmbeddedJSON.
+func embedded(content []byte) ([]byte, error) {
+	if !json.Valid(content) {
+		err := errors.New("the embedded JSON is not valid")
+		return nil, err
+	}
+	return content, nil
+}
+
+// translate appends the CBOR of the values in valid JSON text to dst.
+func (t jsonToCBOR) translate(dst, text []byte) ([]byte, error) {
 	dst = slices.Grow(dst, len(text))
 	w := cborWriter{text: text, exact: t.exact, out: dst}
 	err := w.value()
@@ -329,7 +386,7 @@ func (w *cborWriter) number() error {
 		token = token[:end]
 	}
 	w.at += len(token)
-	if bytes.ContainsAny(token, ".eE") || string(token) == "-0" {
+	if bytes.ContainsAny(token, floatMarks) || string(token) == "-0" {
 		number, err := strconv.ParseFloat(string(token), 64)
 		if err != nil {
 			if w.exact {
@@ -420,15 +477,15 @@ func (w *cborWriter) bigInteger(token string) error {
 	return err
 }
 
-// toJSON appends the JSON text of one CBOR document to dst, within the limits
-// of the decoder document. g is the guard of the type the text is for.
-func toJSON(dst []byte, document wire.DecMode, data []byte, g *guard) ([]byte, error) {
-	err := document.Wellformed(data)
+// convert appends the JSON text of one CBOR document to dst. g is the guard of
+// the type the text is for.
+func (t cborToJSON) convert(dst, data []byte, g *guard) ([]byte, error) {
+	err := t.document.Wellformed(data)
 	if err != nil {
 		return nil, err
 	}
 	dst = slices.Grow(dst, 2*len(data))
-	w := jsonWriter{document: document, in: cursor{data: data}, out: dst}
+	w := jsonWriter{cborToJSON: t, in: cursor{data: data}, out: dst}
 	err = w.value(g)
 	if err != nil {
 		return nil, err
@@ -438,10 +495,10 @@ func toJSON(dst []byte, document wire.DecMode, data []byte, g *guard) ([]byte, e
 
 // jsonWriter writes well-formed CBOR as JSON text.
 type jsonWriter struct {
-	document wire.DecMode
-	in       cursor
-	out      []byte
-	names    []span // the keys of the maps being written, innermost last
+	cborToJSON
+	in    cursor
+	out   []byte
+	names []span // the keys of the maps being written, innermost last
 }
 
 func (w *jsonWriter) value(g *guard) error {
@@ -489,7 +546,7 @@ func (w *jsonWriter) item(g *guard) error {
 		err := w.tagged(h, item, g)
 		return err
 	default:
-		err := w.simple(h, item)
+		err := w.simple(h, item, g)
 		return err
 	}
 	return nil
@@ -595,6 +652,14 @@ func (w *jsonWriter) tagged(h head, item []byte, g *guard) error {
 		err := w.read(h, item, &integer)
 		w.out = integer.Append(w.out, 10)
 		return err
+	case w.goPeers && h.argument == tagEmbeddedJSON && contentHead.major == majorBytes:
+		text, err := embedded(content.content(contentHead))
+		if err != nil {
+			return err
+		}
+		w.in.skipContent(h)
+		w.out = append(w.out, text...)
+		return nil
 	case h.argument == tagUUID && contentHead.major == majorBytes:
 		text, err := uuidForm(content.content(contentHead))
 		if err != nil {
@@ -610,7 +675,7 @@ func (w *jsonWriter) tagged(h head, item []byte, g *guard) error {
 	return err
 }
 
-func (w *jsonWriter) simple(h head, item []byte) error {
+func (w *jsonWriter) simple(h head, item []byte, g *guard) error {
 	switch h.info {
 	case infoFalse:
 		w.out = append(w.out, "false"...)
@@ -624,7 +689,12 @@ func (w *jsonWriter) simple(h head, item []byte) error {
 		if err != nil {
 			return err
 		}
+		start := len(w.out)
 		w.out = appendFloat(w.out, number)
+		isWhole := !bytes.ContainsAny(w.out[start:], floatMarks)
+		if isWhole && g != nil && g.kind == guardAny {
+			w.out = append(w.out, ".0"...)
+		}
 	default:
 		err := fmt.Errorf("simple value %d has no JSON form", h.argument)
 		return err
@@ -660,36 +730,9 @@ func (w *jsonWriter) read(h head, item []byte, v any) error {
 // value the library has decoded.
 func (c *Codec) decodedForm(value any, epochs bool) (any, error) {
 	switch v := value.(type) {
-	case uint64:
-		if c.settings.exactNumbers {
-			number := json.Number(strconv.FormatUint(v, 10))
-			return number, nil
-		}
-		number := float64(v)
-		return number, nil
-	case int64:
-		if c.settings.exactNumbers {
-			number := json.Number(strconv.FormatInt(v, 10))
-			return number, nil
-		}
-		number := float64(v)
-		return number, nil
-	case float64:
-		if c.settings.exactNumbers {
-			number := json.Number(appendFloat(nil, v))
-			return number, nil
-		}
-	case *big.Int:
-		if c.settings.exactNumbers {
-			number := json.Number(v.String())
-			return number, nil
-		}
-		number, _ := new(big.Float).SetInt(v).Float64()
-		if math.IsInf(number, 0) {
-			err := errors.New("an integer is beyond the range of float64")
-			return nil, err
-		}
-		return number, nil
+	case uint64, int64, float64, *big.Int:
+		form, err := c.settings.numberForm(v)
+		return form, err
 	case []byte:
 		text := base64.StdEncoding.EncodeToString(v)
 		return text, nil
@@ -701,10 +744,14 @@ func (c *Codec) decodedForm(value any, epochs bool) (any, error) {
 		form := string(text)
 		return form, err
 	case wire.Tag:
-		id, isBytes := v.Content.([]byte)
+		content, isBytes := v.Content.([]byte)
 		if v.Number == tagUUID && isBytes {
-			text, err := uuidForm(id)
+			text, err := uuidForm(content)
 			return text, err
+		}
+		if c.settings.goPeers && v.Number == tagEmbeddedJSON && isBytes {
+			form, err := embeddedForm(content)
+			return form, err
 		}
 		form, err := c.decodedForm(v.Content, epochs)
 		return form, err
@@ -729,6 +776,23 @@ func (c *Codec) decodedForm(value any, epochs bool) (any, error) {
 		}
 	}
 	return value, nil
+}
+
+// embeddedForm returns what an interface receives for embedded JSON.
+func embeddedForm(content []byte) (any, error) {
+	text, err := embedded(content)
+	if err != nil {
+		return nil, err
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(text))
+	decoder.UseNumber()
+	err = decoder.Decode(&value)
+	if err != nil {
+		return nil, err
+	}
+	form := typedFromJSON(value)
+	return form, nil
 }
 
 func uuidForm(id []byte) (string, error) {

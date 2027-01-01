@@ -17,6 +17,7 @@ const (
 	guardMap
 	guardStruct
 	guardInteger // JSON has it in quotes
+	guardAny     // a whole float must not become an integer
 )
 
 // guard says where a document needs care that depends on the Go type it is read
@@ -27,6 +28,11 @@ const (
 //   - It would store the nil UUID too, which a type with a text of its own for
 //     its zero value may refuse.
 //   - encoding/json wants quotes around an integer with the string option.
+//
+// With [WithGoPeers] there are two more:
+//
+//   - An interface has to tell 2.0 from 2, which JSON writes alike.
+//   - The library would store the text of embedded JSON in a list of bytes.
 type guard struct {
 	kind    guardKind
 	ownZero bool // a UUID type that may refuse the nil UUID
@@ -41,22 +47,32 @@ type guardField struct {
 	tagged bool
 }
 
-type guards map[reflect.Type]*guard
+// guards makes the guards of types.
+type guards struct {
+	made    map[reflect.Type]*guard
+	goPeers bool
+}
+
+func newGuards(goPeers bool) guards {
+	gs := guards{made: map[reflect.Type]*guard{}, goPeers: goPeers}
+	return gs
+}
 
 func (gs guards) of(t reflect.Type) *guard {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	made, ok := gs[t]
+	made, ok := gs.made[t]
 	if ok {
 		return made
 	}
 	in := inspect(t, true)
-	if !in.guarded && !in.needs.quoted {
+	isPeers := gs.goPeers && (in.interfaces || in.bytes)
+	if !in.guarded && !in.needs.quoted && !isPeers {
 		return nil
 	}
 	g := &guard{}
-	gs[t] = g
+	gs.made[t] = g
 	hasText := reflect.PointerTo(t).Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
 	switch {
 	case hasText && isUUID(t):
@@ -64,6 +80,8 @@ func (gs guards) of(t reflect.Type) *guard {
 		g.ownZero = hasOwnZero(t)
 	case hasText:
 		g.kind = guardText
+	case t.Kind() == reflect.Interface:
+		g.kind = guardAny
 	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
 		g.kind = guardList
 		g.elem = gs.of(t.Elem())
@@ -142,6 +160,9 @@ func (g *guard) add(field guardField) {
 
 // element returns the guard of what a list or map holds.
 func (g *guard) element(kind guardKind) *guard {
+	if g != nil && g.kind == guardAny {
+		return g
+	}
 	if g == nil || g.kind != kind {
 		return nil
 	}
@@ -151,7 +172,7 @@ func (g *guard) element(kind guardKind) *guard {
 // admits reports whether the next item suits the guarded type, and moves past
 // it. The rest of the document is not read after an item that does not.
 func (g *guard) admits(c *cursor) bool {
-	if g == nil {
+	if g == nil || g.kind == guardAny {
 		c.skip()
 		return true
 	}
@@ -186,6 +207,11 @@ func (g *guard) admits(c *cursor) bool {
 		isAdmitted := !g.ownZero || !isZero(id)
 		return isAdmitted
 	case guardList:
+		if item.major == majorBytes {
+			c.skipContent(item)
+			isPlain := g.elem == nil && tag != tagEmbeddedJSON
+			return isPlain
+		}
 		isAdmitted := item.major == majorArray && g.admitsList(c, item)
 		return isAdmitted
 	case guardMap, guardStruct:

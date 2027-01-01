@@ -3,6 +3,7 @@ package cbor
 import (
 	"reflect"
 	"time"
+	"unsafe"
 )
 
 // maxWalk is how deep a value is walked before encoding/json, which finds
@@ -138,15 +139,30 @@ func roundTime(t time.Time) time.Time {
 	return rounded
 }
 
-// settle finishes a decoded value: it gives what is behind its interfaces the
+// settler finishes a decoded value: it gives what is behind its interfaces the
 // types encoding/json would, and rounds its times when they are epochs.
-func (c *Codec) settle(v reflect.Value, sh *shape, epochs bool) error {
+type settler struct {
+	codec  *Codec
+	epochs bool
+	// followed is set for a value that encoding/json has read, and that may have
+	// held pointers, to itself even, before. Only its numbers are not settled.
+	followed map[pointee]bool
+}
+
+// pointee is what a pointer points to. A struct has the address of its first
+// field, so the address alone does not tell.
+type pointee struct {
+	address unsafe.Pointer
+	held    reflect.Type
+}
+
+func (s *settler) settle(v reflect.Value, sh *shape) error {
 	if !sh.walk {
 		return nil
 	}
 	t := v.Type()
 	if isTime(t) {
-		if epochs {
+		if s.epochs {
 			held := v.Addr().Interface().(*time.Time)
 			*held = roundTime(*held)
 		}
@@ -155,38 +171,25 @@ func (c *Codec) settle(v reflect.Value, sh *shape, epochs bool) error {
 	kind := v.Kind()
 	switch kind {
 	case reflect.Interface:
-		if v.IsNil() {
-			return nil
-		}
-		form, err := c.decodedForm(v.Interface(), epochs)
-		if err != nil {
-			return err
-		}
-		if form == nil {
-			v.SetZero()
-			return nil
-		}
-		v.Set(reflect.ValueOf(form))
+		err := s.settleInterface(v)
+		return err
 	case reflect.Pointer:
-		if v.IsNil() {
-			return nil
-		}
-		err := c.settle(v.Elem(), c.shapeOf(t.Elem(), true), epochs)
+		err := s.settlePointer(v)
 		return err
 	case reflect.Slice, reflect.Array:
-		element := c.shapeOf(t.Elem(), true)
+		element := s.codec.shapeOf(t.Elem(), true)
 		for i := range v.Len() {
-			err := c.settle(v.Index(i), element, epochs)
+			err := s.settle(v.Index(i), element)
 			if err != nil {
 				return err
 			}
 		}
 	case reflect.Map:
-		element := c.shapeOf(t.Elem(), true)
+		element := s.codec.shapeOf(t.Elem(), true)
 		for _, key := range v.MapKeys() {
 			settled := reflect.New(t.Elem()).Elem()
 			settled.Set(v.MapIndex(key))
-			err := c.settle(settled, element, epochs)
+			err := s.settle(settled, element)
 			if err != nil {
 				return err
 			}
@@ -195,11 +198,53 @@ func (c *Codec) settle(v reflect.Value, sh *shape, epochs bool) error {
 	case reflect.Struct:
 		for _, i := range sh.fields {
 			field := v.Field(i)
-			err := c.settle(field, c.shapeOf(field.Type(), true), epochs)
+			err := s.settle(field, s.codec.shapeOf(field.Type(), true))
 			if err != nil {
 				return err
 			}
 		}
 	}
+	return nil
+}
+
+func (s *settler) settlePointer(v reflect.Value) error {
+	if v.IsNil() {
+		return nil
+	}
+	if s.followed != nil {
+		to := pointee{address: v.UnsafePointer(), held: v.Type().Elem()}
+		if s.followed[to] {
+			return nil
+		}
+		s.followed[to] = true
+	}
+	err := s.settle(v.Elem(), s.codec.shapeOf(v.Type().Elem(), true))
+	return err
+}
+
+func (s *settler) settleInterface(v reflect.Value) error {
+	if v.IsNil() {
+		return nil
+	}
+	var form any
+	var err error
+	held := v.Elem()
+	switch {
+	case s.followed == nil:
+		form, err = s.codec.decodedForm(v.Interface(), s.epochs)
+	case held.Kind() == reflect.Pointer:
+		err = s.settlePointer(held)
+		return err
+	default:
+		form = typedFromJSON(v.Interface())
+	}
+	if err != nil {
+		return err
+	}
+	if form == nil {
+		v.SetZero()
+		return nil
+	}
+	v.Set(reflect.ValueOf(form))
 	return nil
 }

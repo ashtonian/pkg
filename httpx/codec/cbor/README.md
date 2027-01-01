@@ -110,7 +110,9 @@ reads each form, so this changes only the size and the speed.
 - a type with `MarshalJSONTo` or `UnmarshalJSONFrom`, or with `AppendText` and
   neither `MarshalText` nor `MarshalJSON`
 - a type whose marshal method has a pointer receiver, held by value
-- a map whose keys are not plain strings, or a `json.Number`
+- a map whose keys are not plain strings
+- a `json.Number` in the type that is decoded into; one that is encoded is
+  written as a number beside native forms
 - a field with a `cbor` tag, which is ignored as `encoding/json` ignores it
 - a field with `omitempty` whose type has `MarshalText`, or has `MarshalJSON`
   and is not a struct, such as `json.RawMessage`; pointers, times and UUIDs are
@@ -135,9 +137,48 @@ alike. A pointer already in an `any` is decoded into, as in JSON.
 neither an integer nor a `float64` holds: `0.10000000000000000001` is an
 `ErrInexactNumber`. Without the option it is rounded.
 
+`WithGoPeers` [keeps the type of a number](#between-go-programs) instead.
+
 `JSON` returns the JSON document of a body, for a program that reads it with a
 JSON decoder of its own. It takes the target's type, which says which integers
 go in quotes.
+
+### Between Go programs
+
+`WithGoPeers` is for documents that are both written and read by this codec with
+the option on, such as messages between services. It keeps two things that
+JSON's data model loses.
+
+**The type of a number.** An `any` receives:
+
+- an `int64` for an integer, a `uint64` above its range and a `*big.Int` beyond
+  64 bits
+- a `float64` for a float, `2.0` included
+
+Smaller types are not kept: an `int8` arrives as an `int64` and a `float32` as a
+`float64`.
+
+**JSON as it was written.** What a `MarshalJSON` method or a `json.RawMessage`
+holds goes into the document as text, under tag 262, and is not converted:
+
+- A `json.RawMessage` arrives byte for byte, so `1.50` keeps its zero.
+- Any other target reads the text as `encoding/json` does. An `any` receives the
+  numbers in it by their spelling: `2` is an `int64` and `2.0` a `float64`.
+- A `json.Number` that no `float64` is near, such as `1e400`, is sent this way
+  too. An `any` receives it as a `json.Number`.
+
+Three limits:
+
+- `WithMaxDepth`, `WithMaxItems` and the refusal of repeated keys do not reach
+  into that text, which is bound only by the limits of `encoding/json`. Use the
+  option between programs that trust each other.
+- A value that [takes its JSON form](#forms-that-depend-on-the-rest-of-the-value)
+  has its floats written as JSON writes them. An `any` in it that holds `2.0`
+  arrives as an `int64`.
+- A reader without the option takes tag 262 for bytes, so turn the option on in
+  every reader before any writer.
+
+`WithGoPeers` excludes `WithExactNumbers`; `New` refuses the two together.
 
 ### Differences from encoding/json
 
@@ -166,7 +207,8 @@ A decoding error can leave the target partly filled, as in `encoding/json`.
 
 ## Configuration
 
-`New` takes the options and returns an error when a limit is out of range.
+`New` takes the options and returns an error when a limit is out of range or two
+options exclude each other.
 
 | Option | Type | Default | Description |
 |---|---|---|---|
@@ -175,6 +217,7 @@ A decoding error can leave the target partly filled, as in `encoding/json`.
 | `WithDisallowUnknownFields()` | flag | off | `Decode` refuses a member that matches no field |
 | `WithTextForms()` | flag | off | Times and UUIDs are written as text |
 | `WithExactNumbers()` | flag | off | An `any` receives a `json.Number`, and `Encode` refuses a number it would round |
+| `WithGoPeers()` | flag | off | Numbers keep their Go type in an `any`, and the JSON a type writes is sent as it is. [For programs that all have it on](#between-go-programs) |
 
 `httpx.WithMaxResponseBytes` bounds the body a typed helper reads.
 
@@ -189,7 +232,8 @@ check the [forms its types take](#forms-that-depend-on-the-rest-of-the-value).
 ## Security
 
 Treat a body as untrusted: the limits bound depth and lengths, not bytes, so
-bound the body too. The codec logs nothing. Its errors can name fields and
+bound the body too. [`WithGoPeers`](#between-go-programs) admits JSON that the
+limits do not reach into. The codec logs nothing. Its errors can name fields and
 types, and an error from a type's own method can carry its input.
 
 ## Dependencies
@@ -215,6 +259,8 @@ go test -tags=unit -run '^$' -bench . ./httpx/codec/cbor
 - `form.go`: the library configurations, and which one a value gets.
 - `walk.go`: what interfaces hold, before encoding and after decoding.
 - `guard.go`: items a type's `UnmarshalText` would not see.
+- `numbers.go`: a `json.Number` on the wire, and the type of a number in an
+  interface.
 - `transcode.go`: conversion between JSON text and CBOR.
 - `cursor.go`: reading CBOR item by item.
 
