@@ -149,20 +149,38 @@ func (c *cursor) skipContent(h head) {
 	}
 }
 
-// hasValidText reports whether every text string in data is valid UTF-8.
-func hasValidText(data []byte) bool {
+// exactSeconds is how far from 1970 a float64 of seconds tells every
+// microsecond from the next: beyond it, floats are over a microsecond apart.
+const exactSeconds = 1 << 33
+
+// findings is what the library can write that the codec does not send.
+type findings struct {
+	badText   bool // a text string that is not UTF-8
+	roughTime bool // a float under tag 1 too large to hold its microseconds
+}
+
+// review looks through a document the library has just written.
+func review(data []byte) findings {
+	found := findings{}
+	isEpoch := false // the item follows tag 1
 	c := cursor{data: data}
 	for len(c.data) > 0 {
 		h := c.head()
+		if isEpoch && h.major == majorSimple && h.info == infoFloat64 {
+			seconds := math.Float64frombits(h.argument)
+			found.roughTime = found.roughTime || math.Abs(seconds) >= exactSeconds
+		}
+		isEpoch = h.major == majorTag && h.argument == tagEpoch
 		if h.major != majorBytes && h.major != majorText || h.info == infoIndefinite {
 			continue
 		}
 		if h.major == majorText && !utf8.Valid(c.data[:h.argument]) {
-			return false
+			found.badText = true
+			return found
 		}
 		c.data = c.data[h.argument:]
 	}
-	return true
+	return found
 }
 
 // hasEpoch reports whether data has a time under tag 1.
