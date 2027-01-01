@@ -391,7 +391,7 @@ func TestDecodeRefusesHostileInput(t *testing.T) {
 			var document any
 			err := codec.Decode(tt.data, &document)
 			require.Error(t, err)
-			_, err = toJSON(codec.document, tt.data, nil)
+			_, err = toJSON(nil, codec.document, tt.data, nil)
 			assert.Error(t, err)
 		})
 	}

@@ -198,6 +198,6 @@ func (c *Codec) JSON(data []byte, v any) ([]byte, error) {
 		return nil, err
 	}
 	sh := c.shapeOf(t.Elem(), true)
-	text, err := toJSON(c.document, data, sh.guard)
+	text, err := toJSON(nil, c.document, data, sh.guard)
 	return text, err
 }

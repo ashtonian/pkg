@@ -32,7 +32,7 @@ var errRepeatedName = errors.New("a map has the same key twice")
 type jsonToCBOR struct{ exact bool }
 
 func (t jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
-	text, err := io.ReadAll(r)
+	text, err := contents(r)
 	if err != nil {
 		return err
 	}
@@ -40,7 +40,7 @@ func (t jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
 		err = errors.New("MarshalJSON returned invalid JSON")
 		return err
 	}
-	data, err := t.convert(text)
+	data, err := t.convert(available(w), text)
 	if err != nil {
 		return err
 	}
@@ -51,16 +51,43 @@ func (t jsonToCBOR) Transcode(w io.Writer, r io.Reader) error {
 type cborToJSON struct{ document wire.DecMode }
 
 func (t cborToJSON) Transcode(w io.Writer, r io.Reader) error {
-	data, err := io.ReadAll(r)
+	data, err := contents(r)
 	if err != nil {
 		return err
 	}
-	text, err := toJSON(t.document, data, nil)
+	text, err := toJSON(available(w), t.document, data, nil)
 	if err != nil {
 		return err
 	}
 	_, err = w.Write(text)
 	return err
+}
+
+// The library transcodes each value of a type with JSON methods from a
+// bytes.Reader to a bytes.Buffer that it reuses. contents and available save
+// two allocations for each of those values, which are often a few bytes.
+
+// contents reads all of r.
+func contents(r io.Reader) ([]byte, error) {
+	reader, isSized := r.(*bytes.Reader)
+	if !isSized {
+		data, err := io.ReadAll(r)
+		return data, err
+	}
+	data := make([]byte, reader.Len())
+	_, err := io.ReadFull(reader, data)
+	return data, err
+}
+
+// available returns an empty slice to append to before writing it to w. It is
+// the free room of w when w is a buffer, and that write then copies nothing.
+func available(w io.Writer) []byte {
+	buffer, isBuffer := w.(*bytes.Buffer)
+	if !isBuffer {
+		return nil
+	}
+	room := buffer.AvailableBuffer()
+	return room
 }
 
 // encodeDocument writes v from its JSON document.
@@ -73,14 +100,14 @@ func (c *Codec) encodeDocument(v any) ([]byte, error) {
 		return nil, err
 	}
 	converter := jsonToCBOR{exact: c.settings.exactNumbers}
-	data, err := converter.convert(text.Bytes())
+	data, err := converter.convert(nil, text.Bytes())
 	return data, err
 }
 
 // decodeDocument reads v from the JSON document of data. g is the guard of the
 // type v points to.
 func (c *Codec) decodeDocument(data []byte, v any, g *guard) error {
-	text, err := toJSON(c.document, data, g)
+	text, err := toJSON(nil, c.document, data, g)
 	if err != nil {
 		return err
 	}
@@ -95,9 +122,10 @@ func (c *Codec) decodeDocument(data []byte, v any, g *guard) error {
 	return err
 }
 
-// convert returns the CBOR of valid JSON text.
-func (t jsonToCBOR) convert(text []byte) ([]byte, error) {
-	w := cborWriter{text: text, exact: t.exact, out: make([]byte, 0, len(text))}
+// convert appends the CBOR of valid JSON text to dst.
+func (t jsonToCBOR) convert(dst, text []byte) ([]byte, error) {
+	dst = slices.Grow(dst, len(text))
+	w := cborWriter{text: text, exact: t.exact, out: dst}
 	err := w.value()
 	if !errors.Is(err, errRepeatedName) {
 		return w.out, err
@@ -114,7 +142,7 @@ func (t jsonToCBOR) convert(text []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	w = cborWriter{text: text, exact: t.exact}
+	w = cborWriter{text: text, exact: t.exact, out: dst}
 	err = w.value()
 	return w.out, err
 }
@@ -392,14 +420,15 @@ func (w *cborWriter) bigInteger(token string) error {
 	return err
 }
 
-// toJSON returns the JSON text of one CBOR document, within the limits of the
-// decoder document. g is the guard of the type the text is for.
-func toJSON(document wire.DecMode, data []byte, g *guard) ([]byte, error) {
+// toJSON appends the JSON text of one CBOR document to dst, within the limits
+// of the decoder document. g is the guard of the type the text is for.
+func toJSON(dst []byte, document wire.DecMode, data []byte, g *guard) ([]byte, error) {
 	err := document.Wellformed(data)
 	if err != nil {
 		return nil, err
 	}
-	w := jsonWriter{document: document, in: cursor{data: data}, out: make([]byte, 0, 2*len(data))}
+	dst = slices.Grow(dst, 2*len(data))
+	w := jsonWriter{document: document, in: cursor{data: data}, out: dst}
 	err = w.value(g)
 	if err != nil {
 		return nil, err

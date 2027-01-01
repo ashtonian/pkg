@@ -3,10 +3,12 @@
 package cbor
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	wire "github.com/fxamacker/cbor/v2"
 	"github.com/stretchr/testify/assert"
@@ -42,9 +44,9 @@ func TestJSONText(t *testing.T) {
 	document := newCodec(t).document
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			data, err := (jsonToCBOR{}).convert([]byte(tt.text))
+			data, err := (jsonToCBOR{}).convert(nil, []byte(tt.text))
 			require.NoError(t, err)
-			back, err := toJSON(document, data, nil)
+			back, err := toJSON(nil, document, data, nil)
 			require.NoError(t, err)
 			assert.JSONEq(t, tt.text, string(back))
 			var value any
@@ -56,9 +58,9 @@ func TestJSONText(t *testing.T) {
 
 func TestJSONTextKeepsDigits(t *testing.T) {
 	const text = `[18446744073709551615,-9223372036854775809,123456789012345678901234567890,0.1,-0,100000]`
-	data, err := (jsonToCBOR{}).convert([]byte(text))
+	data, err := (jsonToCBOR{}).convert(nil, []byte(text))
 	require.NoError(t, err)
-	back, err := toJSON(newCodec(t).document, data, nil)
+	back, err := toJSON(nil, newCodec(t).document, data, nil)
 	require.NoError(t, err)
 	assert.Equal(t, text, string(back))
 }
@@ -94,5 +96,42 @@ func TestEncodeRefusesInvalidJSON(t *testing.T) {
 	for _, text := range []string{"", "{", `{"a"}`, "[1,]", "tru", "1 2", `"a`} {
 		_, err := newCodec(t).Encode(badJSON{text})
 		assert.Error(t, err, text)
+	}
+}
+
+// TestTranscodeAppends gives the transcoders the library's own reader and
+// buffer, which they take a shortcut for, and plain ones.
+func TestTranscodeAppends(t *testing.T) {
+	codec := newCodec(t)
+	long := strings.Repeat("long ", 2000)
+	texts := []string{`{"n":1,"note":"kept"}`, `7`, `{"a":"` + long + `"}`, `null`, `[{"a":1},{"a":2}]`}
+	var bodies []string
+	for _, text := range texts {
+		body, err := (jsonToCBOR{}).convert(nil, []byte(text))
+		require.NoError(t, err)
+		bodies = append(bodies, string(body))
+	}
+	tests := []struct {
+		name       string
+		transcoder wire.Transcoder
+		from, to   []string
+	}{
+		{"JSON to CBOR", jsonToCBOR{}, texts, bodies},
+		{"CBOR to JSON", cborToJSON{document: codec.document}, bodies, texts},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buffer bytes.Buffer
+			var plain strings.Builder
+			for _, source := range tt.from {
+				err := tt.transcoder.Transcode(&buffer, bytes.NewReader([]byte(source)))
+				require.NoError(t, err)
+				err = tt.transcoder.Transcode(&plain, iotest.OneByteReader(strings.NewReader(source)))
+				require.NoError(t, err)
+			}
+			want := strings.Join(tt.to, "")
+			assert.Equal(t, want, buffer.String())
+			assert.Equal(t, want, plain.String())
+		})
 	}
 }
