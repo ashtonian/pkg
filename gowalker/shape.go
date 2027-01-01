@@ -1173,14 +1173,17 @@ const foldBuffer = 128
 // Unicode simple-fold orbit, so two names fold alike exactly when
 // strings.EqualFold reports them equal: an orbit, not lowercasing, relates S
 // and long s, or K and the Kelvin sign. It is encoding/json's fold. Invalid
-// UTF-8 folds to U+FFFD, as encoding/json decodes it. It stops, returning
-// false, once more than limit bytes are appended.
+// UTF-8 folds to U+FFFD, as encoding/json decodes it. Check the limit
+// before appending so a miss cannot grow a full lookup buffer.
 func appendFold[N string | []byte](dst []byte, name N, limit int) ([]byte, bool) {
 	end := math.MaxInt
 	if limit < math.MaxInt-len(dst) {
 		end = len(dst) + limit
 	}
 	for i := 0; i < len(name); {
+		if len(dst) == end {
+			return dst, false
+		}
 		c := name[i]
 		if c < utf8.RuneSelf {
 			if 'a' <= c && c <= 'z' {
@@ -1196,11 +1199,13 @@ func appendFold[N string | []byte](dst []byte, name N, limit int) ([]byte, bool)
 			for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
 				least = min(least, next)
 			}
+			remaining := end - len(dst)
+			tooWide := remaining < utf8.UTFMax && utf8.RuneLen(least) > remaining
+			if tooWide {
+				return dst, false
+			}
 			dst = utf8.AppendRune(dst, least)
 			i += size
-		}
-		if len(dst) > end {
-			return dst, false
 		}
 	}
 	return dst, true
