@@ -3,11 +3,11 @@
 // satisfies, and a set of sentinels for the usual kinds of failure.
 //
 // A package declares its codes as [CodeDef] values and can make basic errors
-// from them with [ErrorOf]. A program implements [APIError] for richer coded
-// errors with their own messages, causes or details, and [Store] for a catalog
-// of the codes it can return. A package that only declares and matches codes
-// needs only errcontract. A package that builds richer errors imports the
-// implementation it uses.
+// from them with [ErrorOf]. A program implements, in one place, [APIError] for
+// richer coded errors with their own messages, causes or details, and [Store]
+// for a catalog of the codes it can return. A package that only declares and
+// matches codes needs only errcontract. A package that builds richer errors
+// imports that implementation.
 //
 // The package has no dependencies and keeps no state.
 package errcontract
