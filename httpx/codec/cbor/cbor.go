@@ -7,6 +7,9 @@
 // is encoded or decoded. Encode a request body with [httpx.EncodeRequest],
 // and give a typed request helper the codec for the response with
 // [httpx.WithResponseCodecs].
+//
+// [httpx.EncodeRequest]: https://pkg.go.dev/github.com/ashtonian/pkg/httpx#EncodeRequest
+// [httpx.WithResponseCodecs]: https://pkg.go.dev/github.com/ashtonian/pkg/httpx#WithResponseCodecs
 package cbor
 
 import (
@@ -16,14 +19,11 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/ashtonian/pkg/httpx"
 	wire "github.com/fxamacker/cbor/v2"
 )
 
 // ContentType is the media type of CBOR.
 const ContentType = "application/cbor"
-
-var _ httpx.Codec = (*Codec)(nil)
 
 // Codec encodes and decodes CBOR. It is immutable and safe for concurrent use.
 type Codec struct {
