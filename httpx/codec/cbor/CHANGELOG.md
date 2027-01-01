@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.2.1...httpx/codec/cbor/v0.3.0) (2027-01-01)
+
+
+### Features
+
+* **httpx/codec/cbor:** exact numbers, and the JSON document of a body ([#898](https://github.com/ashtonian/pkg/issues/898)) ([0695180](https://github.com/ashtonian/pkg/commit/0695180c6186817698622dde7429ea9ffdbdae87))
+* **httpx/codec/cbor:** WithGoPeers keeps number types and raw JSON ([#904](https://github.com/ashtonian/pkg/issues/904)) ([0e96295](https://github.com/ashtonian/pkg/commit/0e96295f52201438ad159d6feff9bd86f3fd8901))
+
+
+### Bug Fixes
+
+* **httpx/codec/cbor:** keep the microseconds of a time in every year ([#896](https://github.com/ashtonian/pkg/issues/896)) ([f77973f](https://github.com/ashtonian/pkg/commit/f77973fedac1b826cab74e851d128a5bb7638476))
+* **httpx/codec/cbor:** write a zero UUID as its type's own text ([#903](https://github.com/ashtonian/pkg/issues/903)) ([8d12b7b](https://github.com/ashtonian/pkg/commit/8d12b7bfc2c996eb3dd57aa0b63dc561dd690443))
+
+
+### Performance Improvements
+
+* **httpx/codec/cbor:** convert short JSON values without a fixed cost ([#901](https://github.com/ashtonian/pkg/issues/901)) ([cc5192f](https://github.com/ashtonian/pkg/commit/cc5192f58e35cc0ec810361cea31023fc71e191f))
+
 ## [0.2.1](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.2.0...httpx/codec/cbor/v0.2.1) (2027-01-01)
 
 
