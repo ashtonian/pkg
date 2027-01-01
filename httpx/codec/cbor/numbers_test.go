@@ -121,3 +121,21 @@ func TestExactNumbersRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, data, again)
 }
+
+func TestJSON(t *testing.T) {
+	codec := newCodec(t)
+	want := newQuotedRow()
+	data, err := codec.Encode(want)
+	require.NoError(t, err)
+	text, err := codec.JSON(data, (*quotedRow)(nil))
+	require.NoError(t, err)
+	expected, err := json.Marshal(want)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(expected), string(text))
+
+	_, err = codec.JSON(data[:len(data)-1], &want)
+	require.Error(t, err)
+	_, err = codec.JSON(data, want)
+	var invalid *json.InvalidUnmarshalError
+	assert.ErrorAs(t, err, &invalid)
+}

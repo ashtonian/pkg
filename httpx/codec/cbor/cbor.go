@@ -185,3 +185,19 @@ func (c *Codec) Decode(data []byte, v any) error {
 	err = c.settle(target, sh, epochs)
 	return err
 }
+
+// JSON returns the JSON document that encoding/json would read into v as Decode
+// reads data, for a program with a JSON decoder of its own. Only the type of v,
+// a pointer, matters: it says which integers go in quotes. v can be a nil
+// pointer, and is not written to.
+func (c *Codec) JSON(data []byte, v any) ([]byte, error) {
+	t := reflect.TypeOf(v)
+	isPointer := t != nil && t.Kind() == reflect.Pointer
+	if !isPointer {
+		err := &json.InvalidUnmarshalError{Type: t}
+		return nil, err
+	}
+	sh := c.shapeOf(t.Elem(), true)
+	text, err := toJSON(c.document, data, sh.guard)
+	return text, err
+}

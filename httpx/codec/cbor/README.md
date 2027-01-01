@@ -130,6 +130,10 @@ alike. A pointer already in an `any` is decoded into, as in JSON.
 neither an integer nor a `float64` holds: `0.10000000000000000001` is an
 `ErrInexactNumber`. Without the option it is rounded.
 
+`JSON` returns the JSON document of a body, for a program that reads it with a
+JSON decoder of its own. It takes the target's type, which says which integers
+go in quotes.
+
 ### Differences from encoding/json
 
 - A zero `time.Time` is written as null, and null leaves a time as it was.
