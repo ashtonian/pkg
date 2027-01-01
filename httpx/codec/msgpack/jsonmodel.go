@@ -44,6 +44,7 @@ func (jsonCodec) Encode(v any) ([]byte, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
+	out.Grow(len(doc)) // JSON is the longer form of most documents
 	err = encodeJSONValue(wire.NewEncoder(&out), value)
 	if err != nil {
 		return nil, err
@@ -246,6 +247,7 @@ func (jsonCodec) Decode(data []byte, v any) error {
 		return err
 	}
 	var doc bytes.Buffer
+	doc.Grow(2 * len(data)) // JSON is the longer form of most documents
 	err = writeJSONValue(&doc, value)
 	if err != nil {
 		err = fmt.Errorf("msgpack JSON document: %w", err)
