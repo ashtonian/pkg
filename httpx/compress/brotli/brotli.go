@@ -11,6 +11,7 @@ package brotli
 import (
 	"bytes"
 	"io"
+	"net/http"
 	"sync"
 
 	"github.com/andybalholm/brotli"
@@ -21,10 +22,12 @@ import (
 // Level 4 provides a good balance between speed and compression ratio.
 const DefaultLevel = 4
 
-// Compressor implements compress.Compressor for brotli.
+// Compressor implements compress.Compressor for brotli. Its methods may be
+// called concurrently.
 type Compressor struct {
-	level int
-	pool  sync.Pool
+	level    int
+	pool     sync.Pool
+	decoders sync.Pool
 }
 
 // New creates a new brotli compressor with the default compression level.
@@ -57,10 +60,54 @@ func (c *Compressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, error) {
 	return compressed, nil
 }
 
-// Decompress wraps a reader with brotli decompression.
+// Decompress wraps a reader with brotli decompression. The reader it returns is
+// also an io.Closer: Close gives its buffers to a later call and leaves r open.
+// A reader that is never closed is collected as any other value.
 func (c *Compressor) Decompress(r io.Reader) (io.Reader, error) {
-	decompress := brotli.NewReader(r)
+	decoder := c.getDecoder(r)
+	decompress := &pooledReader{pool: &c.decoders, decoder: decoder}
 	return decompress, nil
+}
+
+func (c *Compressor) getDecoder(r io.Reader) *brotli.Reader {
+	pooled := c.decoders.Get()
+	if pooled != nil {
+		decoder := pooled.(*brotli.Reader)
+		_ = decoder.Reset(r) // documented to return nil
+		return decoder
+	}
+	decoder := brotli.NewReader(r)
+	return decoder
+}
+
+// pooledReader reads one stream. Close returns the decoder, after which a Read
+// fails here instead of reaching the stream that borrows it next.
+type pooledReader struct {
+	pool    *sync.Pool
+	decoder *brotli.Reader // nil once closed
+	err     error          // what the last Read returned
+}
+
+func (r *pooledReader) Read(p []byte) (int, error) {
+	if r.decoder == nil {
+		return 0, r.err
+	}
+	n, err := r.decoder.Read(p)
+	r.err = err
+	return n, err
+}
+
+func (r *pooledReader) Close() error {
+	if r.decoder == nil {
+		return nil
+	}
+	if r.err == nil {
+		r.err = http.ErrBodyReadAfterClose
+	}
+	_ = r.decoder.Reset(nil) // an idle decoder holds no stream
+	r.pool.Put(r.decoder)
+	r.decoder = nil
+	return nil
 }
 
 func (c *Compressor) getWriter(buf *bytes.Buffer) *brotli.Writer {
