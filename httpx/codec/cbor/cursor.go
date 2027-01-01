@@ -182,7 +182,7 @@ func review(data []byte) findings {
 			found.roughTime = found.roughTime || math.Abs(seconds) >= exactSeconds
 		}
 		isEpoch = h.major == majorTag && h.argument == tagEpoch
-		if isID && h.major == majorBytes {
+		if isID && h.major == majorBytes && h.info != infoIndefinite {
 			found.zeroUUID = found.zeroUUID || isZero(c.data[:h.argument])
 		}
 		isID = h.major == majorTag && h.argument == tagUUID

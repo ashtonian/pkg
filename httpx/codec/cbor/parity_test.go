@@ -516,14 +516,18 @@ func embedMembers(t *testing.T, text []byte) []byte {
 
 // A type may write CBOR of its own, with lengths the library does not use.
 func TestEncodeAcceptsIndefiniteLengths(t *testing.T) {
-	value := []any{wire.RawMessage{0x7f, 0x61, 'a', 0x61, 'b', 0xff}, wire.RawMessage{0x9f, 0x01, 0xff}}
+	id := uuid.MustParse("0197f1c2-7c5e-7a10-8a7e-0123456789ab")
+	chunkedID := wire.RawMessage{0xd8, tagUUID, 0x5f, 0x50}
+	chunkedID = append(chunkedID, id[:]...)
+	chunkedID = append(chunkedID, breakCode)
+	value := []any{wire.RawMessage{0x7f, 0x61, 'a', 0x61, 'b', 0xff}, wire.RawMessage{0x9f, 0x01, 0xff}, chunkedID}
 	codec := newCodec(t)
 	data, err := codec.Encode(value)
 	require.NoError(t, err)
 	var got any
 	err = codec.Decode(data, &got)
 	require.NoError(t, err)
-	assert.Equal(t, []any{"ab", []any{1.0}}, got)
+	assert.Equal(t, []any{"ab", []any{1.0}, id.String()}, got)
 }
 
 func TestEncodeRefusesWhatJSONRefuses(t *testing.T) {
