@@ -158,7 +158,7 @@ func (c *Codec) settle(v reflect.Value, sh *shape, epochs bool) error {
 		if v.IsNil() {
 			return nil
 		}
-		form, err := decodedForm(v.Interface(), epochs)
+		form, err := c.decodedForm(v.Interface(), epochs)
 		if err != nil {
 			return err
 		}

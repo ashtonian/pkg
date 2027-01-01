@@ -143,3 +143,25 @@ func ExampleWithTextForms() {
 	// 10 bytes
 	// 33 bytes
 }
+
+// Exact numbers keep the digits of an integer that no float64 holds.
+func ExampleWithExactNumbers() {
+	codec, err := cbor.New(cbor.WithExactNumbers())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	data, err := codec.Encode(map[string]int64{"id": 9007199254740993})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	var document map[string]any
+	err = codec.Decode(data, &document)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(document["id"])
+	// Output: 9007199254740993
+}

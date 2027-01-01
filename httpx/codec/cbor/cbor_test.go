@@ -452,7 +452,7 @@ func TestQuotedIntegersAreReadInBothForms(t *testing.T) {
 	row := newQuotedRow()
 	native, err := codec.Encode(row)
 	require.NoError(t, err)
-	text, err := encodeDocument(row)
+	text, err := newCodec(t).encodeDocument(row)
 	require.NoError(t, err)
 	mixed := map[string]any{}
 	err = wire.Unmarshal(native, &mixed)
