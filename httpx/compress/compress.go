@@ -12,7 +12,6 @@
 package compress
 
 import (
-	"bufio"
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
@@ -430,14 +429,16 @@ func (d *decompressReader) Close() error {
 	return err
 }
 
-// gzipCompressor implements Compressor for gzip with writer pooling.
+// gzipCompressor implements Compressor for gzip, with its writers and decoders
+// pooled.
 type gzipCompressor struct {
-	level int
-	pool  sync.Pool
+	level    int
+	pool     sync.Pool
+	decoders sync.Pool
 }
 
 func newGzipCompressor(level int) *gzipCompressor {
-	compressor := &gzipCompressor{level: level}
+	compressor := &gzipCompressor{level: level, decoders: sync.Pool{New: newGzipDecoder}}
 	return compressor
 }
 
@@ -458,7 +459,7 @@ func (c *gzipCompressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, error
 }
 
 func (c *gzipCompressor) Decompress(r io.Reader) (io.Reader, error) {
-	decompress, err := gzip.NewReader(r)
+	decompress, err := openPooled(&c.decoders, r)
 	return decompress, err
 }
 
@@ -478,14 +479,16 @@ func (c *gzipCompressor) putWriter(w *gzip.Writer) {
 }
 
 // deflateCompressor implements the HTTP "deflate" coding: the zlib format
-// (RFC 1950) around DEFLATE data (RFC 9110 §8.4.1.2), with writer pooling.
+// (RFC 1950) around DEFLATE data (RFC 9110 §8.4.1.2), with its writers and
+// decoders pooled.
 type deflateCompressor struct {
-	level int
-	pool  sync.Pool
+	level    int
+	pool     sync.Pool
+	decoders sync.Pool
 }
 
 func newDeflateCompressor(level int) *deflateCompressor {
-	compressor := &deflateCompressor{level: level}
+	compressor := &deflateCompressor{level: level, decoders: sync.Pool{New: newDeflateDecoder}}
 	return compressor
 }
 
@@ -505,26 +508,9 @@ func (c *deflateCompressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, er
 	return compress, nil
 }
 
-// Decompress reads the zlib format. A body without a zlib header is read as
-// raw DEFLATE, which some servers send for "deflate"; browsers and curl
-// accept both.
 func (c *deflateCompressor) Decompress(r io.Reader) (io.Reader, error) {
-	br := bufio.NewReader(r)
-	header, err := br.Peek(2)
-	if err == nil && isZlibHeader(header) {
-		var decompress io.ReadCloser
-		decompress, err = zlib.NewReader(br)
-		return decompress, err
-	}
-	decompress := flate.NewReader(br)
-	return decompress, nil
-}
-
-// isZlibHeader reports whether h starts a zlib stream: compression method 8
-// and a header checksum that is a multiple of 31 (RFC 1950 §2.2).
-func isZlibHeader(h []byte) bool {
-	ok := h[0]&0x0f == 8 && (uint16(h[0])<<8|uint16(h[1]))%31 == 0
-	return ok
+	decompress, err := openPooled(&c.decoders, r)
+	return decompress, err
 }
 
 func (c *deflateCompressor) getWriter(buf *bytes.Buffer) *zlib.Writer {
