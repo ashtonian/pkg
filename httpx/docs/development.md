@@ -44,10 +44,16 @@ Release archives and the release process are maintainer work; see
 ## Benchmarks
 
 ```sh
-GOWORK=off go test -tags=integration -run '^$' -bench=. -benchmem ./
+GOWORK=off go test -tags=unit,integration -run '^$' -bench=. -benchmem ./
 cd internal/bench
 GOWORK=off go test -tags=integration -run '^$' -bench=. -benchmem ./
 ```
+
+Three benchmarks run over a transport that answers from memory, so what they
+report is the client's own cost. `BenchmarkLayer` sends a request through one
+layer alone; its `none` case is the same request with no layer.
+`BenchmarkStack` sends it through the stacks a client builds, and
+`BenchmarkHelper` through the typed helpers.
 
 The [comparison suite](../internal/bench/README.md) compares equivalent
 operations with resty, go-retryablehttp and gobreaker. Report the toolchain,
@@ -124,6 +130,7 @@ package under it, and each optional dependency is a module of its own.
 | `cache/cachetest/cachetest.go` | The conformance suite's entry points and options, for a custom store's own tests |
 | `cache/cachetest/checks.go` | What the suite checks, one requirement of `cache.Store` or `cache.QueryStore` each |
 | `compress/compress.go` | `compress.Transport`, lazy decoding, the gzip and deflate compressors |
+| `compress/decoder.go` | The pooled gzip, zlib and raw DEFLATE decoders, each lent to one response until its body is closed |
 | `compress/pool.go` | `compress.BufferPool` |
 | `auth/auth.go` | `auth.Transport`, `auth.Binding` and the providers |
 | `auth/format.go` | How the providers and the token source print: without their credential |
