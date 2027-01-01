@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.2.0...httpx/codec/cbor/v0.2.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **httpx/codec/cbor:** write a type by its MarshalJSONTo or AppendText ([#894](https://github.com/ashtonian/pkg/issues/894)) ([d1e0f8a](https://github.com/ashtonian/pkg/commit/d1e0f8a313f800b9e108f07e2f99e47bcf405377))
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.1.0...httpx/codec/cbor/v0.2.0) (2026-12-31)
 
 
