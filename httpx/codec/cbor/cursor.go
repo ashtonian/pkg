@@ -157,12 +157,14 @@ const exactSeconds = 1 << 33
 type findings struct {
 	badText   bool // a text string that is not UTF-8
 	roughTime bool // a float under tag 1 too large to hold its microseconds
+	zeroUUID  bool // a UUID of zeros, which can have a text of its own
 }
 
 // review looks through a document the library has just written.
 func review(data []byte) findings {
 	found := findings{}
 	isEpoch := false // the item follows tag 1
+	isID := false    // the item follows tag 37
 	c := cursor{data: data}
 	for len(c.data) > 0 {
 		h := c.head()
@@ -171,6 +173,10 @@ func review(data []byte) findings {
 			found.roughTime = found.roughTime || math.Abs(seconds) >= exactSeconds
 		}
 		isEpoch = h.major == majorTag && h.argument == tagEpoch
+		if isID && h.major == majorBytes {
+			found.zeroUUID = found.zeroUUID || isZero(c.data[:h.argument])
+		}
+		isID = h.major == majorTag && h.argument == tagUUID
 		if h.major != majorBytes && h.major != majorText || h.info == infoIndefinite {
 			continue
 		}
@@ -181,6 +187,41 @@ func review(data []byte) findings {
 		c.data = c.data[h.argument:]
 	}
 	return found
+}
+
+func isZero(id []byte) bool {
+	digits := bytes.TrimLeft(id, "\x00")
+	isZero := len(digits) == 0
+	return isZero
+}
+
+// replaceZeroUUIDs returns a document the library has written with text in place
+// of each UUID of zeros.
+func replaceZeroUUIDs(data []byte, text string) []byte {
+	out := make([]byte, 0, len(data)+len(text))
+	c := cursor{data: data}
+	copied := 0
+	for len(c.data) > 0 {
+		start := len(data) - len(c.data)
+		h := c.head()
+		isString := h.major == majorBytes || h.major == majorText
+		if isString && h.info != infoIndefinite {
+			c.data = c.data[h.argument:]
+		}
+		if h.major != majorTag || h.argument != tagUUID {
+			continue
+		}
+		id := c.content(c.head())
+		if !isZero(id) {
+			continue
+		}
+		out = append(out, data[copied:start]...)
+		out = appendHead(out, majorText, uint64(len(text)))
+		out = append(out, text...)
+		copied = len(data) - len(c.data)
+	}
+	out = append(out, data[copied:]...)
+	return out
 }
 
 // hasEpoch reports whether data has a time under tag 1.

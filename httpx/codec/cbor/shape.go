@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	wire "github.com/fxamacker/cbor/v2"
 )
@@ -36,6 +37,8 @@ type needs struct {
 	uuid       reflect.Type
 	binaryUUID bool // uuid has MarshalBinary
 	uuids      bool // there is more than one UUID type
+	ownZero    bool // uuid's zero value has a text of its own
+	ownCBOR    bool // a type chooses its own tags, which can be that of a UUID
 	quoted     bool // an integer that JSON quotes is written as a number
 	readsJSON  bool // a type that only reads JSON would find the number unquoted
 }
@@ -47,6 +50,8 @@ func (n *needs) merge(other needs) {
 	n.noBinary = n.noBinary || other.noBinary
 	n.byteArrays = n.byteArrays || other.byteArrays
 	n.uuids = n.uuids || other.uuids
+	n.ownZero = n.ownZero || other.ownZero
+	n.ownCBOR = n.ownCBOR || other.ownCBOR
 	n.quoted = n.quoted || other.quoted
 	n.readsJSON = n.readsJSON || other.readsJSON
 	if other.uuid == nil || other.uuid == n.uuid {
@@ -160,6 +165,7 @@ func (in *inspection) visitType(t reflect.Type) {
 func (in *inspection) visitMarshalers(t, target reflect.Type) {
 	pointer := reflect.PointerTo(target)
 	hasCBOR := pointer.Implements(reflect.TypeFor[wire.Marshaler]())
+	in.needs.ownCBOR = in.needs.ownCBOR || hasCBOR || target == reflect.TypeFor[wire.Tag]()
 	if hasCBOR {
 		return
 	}
@@ -174,7 +180,7 @@ func (in *inspection) visitMarshalers(t, target reflect.Type) {
 		in.needs.noText = in.needs.noText || hasText
 		in.needs.noBinary = in.needs.noBinary || hasBinary
 	case isUUID(t):
-		own := needs{uuid: t, binaryUUID: hasBinary}
+		own := needs{uuid: t, binaryUUID: hasBinary, ownZero: hasOwnZero(t)}
 		in.needs.merge(own)
 	default:
 		in.needs.noBinary = in.needs.noBinary || hasBinary
@@ -395,4 +401,21 @@ func isUUID(t reflect.Type) bool {
 	text, err := sample.Interface().(encoding.TextMarshaler).MarshalText()
 	matches := err == nil && string(text) == uuidText(id)
 	return matches
+}
+
+// zeroText returns the text of the zero value of a UUID type, and false when it
+// has none.
+func zeroText(t reflect.Type) (string, bool) {
+	zero := reflect.Zero(t).Interface().(encoding.TextMarshaler)
+	text, err := zero.MarshalText()
+	isText := err == nil && utf8.Valid(text)
+	return string(text), isText
+}
+
+// hasOwnZero reports whether the zero value of a UUID type is written as
+// something else than the nil UUID, as one that stands for an unset ID is.
+func hasOwnZero(t reflect.Type) bool {
+	text, isText := zeroText(t)
+	isOwn := !isText || text != uuidText([16]byte{})
+	return isOwn
 }

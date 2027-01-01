@@ -20,7 +20,9 @@ type form struct {
 // formFor returns the form that meets n, or false when none does.
 func (s settings) formFor(n needs) (form, bool) {
 	f := form{text: n.text, textTimes: s.textForms}
-	if n.uuid != nil && !n.uuids && !s.textForms {
+	// Only the UUIDs of uuid may be under tag 37 when its zero value is looked for.
+	isClear := !n.ownZero || !n.ownCBOR
+	if n.uuid != nil && !n.uuids && !s.textForms && isClear {
 		// Without its MarshalBinary a UUID is written as the array it is, which
 		// a type that is no UUID may be too.
 		f.binary = n.binaryUUID && !n.noBinary
