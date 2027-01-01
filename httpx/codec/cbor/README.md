@@ -65,7 +65,7 @@ if err != nil {
 | Go value | Written as | Also read from |
 |---|---|---|
 | UUID | Tag 37 over 16 bytes | Its text |
-| `time.Time` | Tag 1, seconds as a float | RFC 3339 text |
+| `time.Time` | Tag 1, seconds from 1970: an integer, or a float with a fraction | RFC 3339 text |
 | `[]byte` | Byte string | Base64 text |
 | Integer, `*big.Int` | Integer, or a bignum beyond 64 bits | A float with no fraction |
 | Integer with `json:",string"` | Integer | Its text |
@@ -76,10 +76,13 @@ if err != nil {
 A UUID is any 16-byte array type whose `MarshalText` writes a UUID's text. That
 covers `github.com/google/uuid` and Go 1.27's `uuid`.
 
-Times under tag 1 are exact to the microsecond from 1698 to 2241.
-`WithTextForms` writes times and UUIDs as text instead, which keeps nanoseconds
-and suits a reader that does not know the tags. A document that mixes the two
-forms is read to the microsecond.
+Times under tag 1 are exact to the microsecond. Before 1698 and after 2241 a
+float holds only whole seconds that well. A document with a fraction of a second
+out there has all its times as RFC 3339 text in UTC, under tag 0.
+
+`WithTextForms` writes every time that way and every UUID as its text. Times
+then keep their nanoseconds, and a reader needs to know no binary form. A
+document that mixes the two forms is read to the microsecond.
 
 ### Forms that depend on the rest of the value
 

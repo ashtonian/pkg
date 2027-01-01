@@ -168,22 +168,62 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// A tag 1 float holds a microsecond up to 2^33 seconds from 1970.
 func TestTimesAreExactToTheMicrosecond(t *testing.T) {
-	codec := newCodec(t)
-	for _, want := range []time.Time{
-		time.Date(1700, 1, 1, 0, 0, 0, 1000, time.UTC),
-		time.Date(1969, 12, 31, 23, 59, 59, 999999000, time.UTC),
-		time.Date(2026, 12, 31, 7, 0, 0, 123457000, time.UTC),
-		time.Date(2241, 12, 31, 23, 59, 59, 999999000, time.UTC),
-	} {
-		data, err := codec.Encode(want)
-		require.NoError(t, err)
-		var got time.Time
-		err = codec.Decode(data, &got)
-		require.NoError(t, err)
-		assert.Equal(t, want, got)
+	tests := []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(1, 1, 1, 0, 0, 0, 1000, time.UTC), `0("0001-01-01T00:00:00.000001Z")`},
+		{time.Date(1600, 1, 1, 0, 0, 0, 123456000, time.UTC), `0("1600-01-01T00:00:00.123456Z")`},
+		{time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC), "1(-11676096000)"},
+		{time.Date(1700, 1, 1, 0, 0, 0, 1000, time.UTC), "1(-8520335999.999999)"},
+		{time.Date(1969, 12, 31, 23, 59, 59, 999999000, time.UTC), "1(-0.0000010000000000287557)"},
+		{time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC), "1(0)"},
+		{time.Date(2026, 12, 31, 7, 0, 0, 0, time.UTC), "1(1798700400)"},
+		{time.Date(2026, 12, 31, 7, 0, 0, 123457000, time.UTC), "1(1798700400.123457)"},
+		{time.Date(2241, 12, 31, 0, 0, 0, 123456000, time.UTC), "1(8583408000.123456)"},
+		{time.Unix(1<<33-1, 999999000).UTC(), "1(8589934591.999999)"},
+		{time.Unix(1<<33, 1000).UTC(), `0("2242-03-16T12:56:32.000001Z")`},
+		{time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), "1(253402300799)"},
+		{time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC), `0("9999-12-31T23:59:59.999999Z")`},
 	}
+	codec := newCodec(t)
+	for _, tt := range tests {
+		t.Run(tt.at.Format(time.RFC3339Nano), func(t *testing.T) {
+			data, err := codec.Encode(tt.at)
+			require.NoError(t, err)
+			shown, err := wire.Diagnose(data)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, shown)
+			var got time.Time
+			err = codec.Decode(data, &got)
+			require.NoError(t, err)
+			assert.Equal(t, tt.at, got)
+			var untyped any
+			err = codec.Decode(data, &untyped)
+			require.NoError(t, err)
+			assert.Equal(t, tt.at.Format(time.RFC3339Nano), untyped)
+		})
+	}
+}
+
+// A time that no float holds takes its text form, and the times beside it with
+// it. Nothing else does.
+func TestEncodeWritesATimeNoFloatHolds(t *testing.T) {
+	type row struct {
+		ID    uuid.UUID
+		From  time.Time
+		Until any
+	}
+	id := uuid.MustParse("0198a3c2-7a1e-7c00-8000-000000000001")
+	from := time.Date(2026, 12, 31, 7, 0, 0, 123456000, time.UTC)
+	until := time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+	data, err := newCodec(t).Encode(row{id, from, until})
+	require.NoError(t, err)
+	shown, err := wire.Diagnose(data)
+	require.NoError(t, err)
+	assert.Equal(t, `{"ID": 37(h'0198a3c27a1e7c008000000000000001'), "From": 0("2026-12-31T07:00:00.123456Z"), `+
+		`"Until": 0("9999-12-31T23:59:59.999999Z")}`, shown)
 }
 
 func TestTextFormsKeepNanoseconds(t *testing.T) {
@@ -262,10 +302,10 @@ func TestEncodeForms(t *testing.T) {
 		value any
 		want  string
 	}{
-		{"any", []any{id, at, []byte{1}}, "[" + nativeID + ", 1(1.0), h'01']"},
+		{"any", []any{id, at, []byte{1}}, "[" + nativeID + ", 1(1), h'01']"},
 		{"beside a decimal", []any{id, decimal{"1.50"}}, "[" + nativeID + `, "1.50"]`},
 		{"beside a text type", []any{id, status(1)}, "[" + nativeID + `, "active"]`},
-		{"beside an address", []any{id, at, netip.MustParseAddr("192.0.2.1")}, "[" + textID + `, 1(1.0), "192.0.2.1"]`},
+		{"beside an address", []any{id, at, netip.MustParseAddr("192.0.2.1")}, "[" + textID + `, 1(1), "192.0.2.1"]`},
 		{"beside a byte array", []any{id, [1]byte{2}}, "[" + nativeID + ", [2]]"},
 		{"decimal and text type", []any{id, at, decimal{"1.50"}, status(1)}, "[" + textID + `, "1970-01-01T00:00:01Z", "1.50", "active"]`},
 		{"16 bytes that are no UUID", ulid{15: 7}, `"00000000000000000000000007"`},
@@ -402,7 +442,7 @@ func TestQuotedIntegersKeepNativeForms(t *testing.T) {
 	require.NoError(t, err)
 	shown, err := wire.Diagnose(data)
 	require.NoError(t, err)
-	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400.0), "count": 7}`, shown)
+	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400), "count": 7}`, shown)
 }
 
 // A document can hold an integer in quotes, as v0.1.0 wrote it, or beside
@@ -495,5 +535,5 @@ func TestOmitEmptyKeepsNativeForms(t *testing.T) {
 	require.NoError(t, err)
 	shown, err := wire.Diagnose(data)
 	require.NoError(t, err)
-	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400.0)}`, shown)
+	assert.Equal(t, `{"id": 37(h'0198a3c27a1e7c008000000000000001'), "at": 1(1798700400)}`, shown)
 }

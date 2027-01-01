@@ -7,6 +7,9 @@
 // is encoded or decoded. Encode a request body with [httpx.EncodeRequest],
 // and give a typed request helper the codec for the response with
 // [httpx.WithResponseCodecs].
+//
+// [httpx.EncodeRequest]: https://pkg.go.dev/github.com/ashtonian/pkg/httpx#EncodeRequest
+// [httpx.WithResponseCodecs]: https://pkg.go.dev/github.com/ashtonian/pkg/httpx#WithResponseCodecs
 package cbor
 
 import (
@@ -16,14 +19,11 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/ashtonian/pkg/httpx"
 	wire "github.com/fxamacker/cbor/v2"
 )
 
 // ContentType is the media type of CBOR.
 const ContentType = "application/cbor"
-
-var _ httpx.Codec = (*Codec)(nil)
 
 // Codec encodes and decodes CBOR. It is immutable and safe for concurrent use.
 type Codec struct {
@@ -114,20 +114,31 @@ func (c *Codec) Encode(v any) ([]byte, error) {
 		data, err := encodeDocument(v)
 		return data, err
 	}
+	data, err := c.marshal(v, f)
+	if err != nil {
+		return nil, err
+	}
+	written := review(data)
+	if written.badText {
+		// encoding/json replaces invalid UTF-8; a decoder refuses it in CBOR.
+		data, err = encodeDocument(v)
+		return data, err
+	}
+	if written.roughTime {
+		f.textTimes = true
+		data, err = c.marshal(v, f)
+		return data, err
+	}
+	return data, nil
+}
+
+func (c *Codec) marshal(v any, f form) ([]byte, error) {
 	encoder, err := c.encoderFor(f)
 	if err != nil {
 		return nil, err
 	}
 	data, err := encoder.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	if !hasValidText(data) {
-		// encoding/json replaces invalid UTF-8; a decoder refuses it in CBOR.
-		data, err = encodeDocument(v)
-		return data, err
-	}
-	return data, nil
+	return data, err
 }
 
 // Decode reads one CBOR document into v, a non-nil pointer. Times under tag 1

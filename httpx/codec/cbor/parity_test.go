@@ -228,6 +228,7 @@ func TestEncodeMatchesJSON(t *testing.T) {
 			D time.Duration
 		}{at, &at, []time.Time{at}, time.Second}},
 		{"times before 1970", []time.Time{time.Date(1969, 12, 31, 23, 59, 59, 999999000, time.UTC)}},
+		{"times no float holds", []time.Time{at, time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)}},
 		{"addresses", struct {
 			A netip.Addr
 			B netip.Prefix

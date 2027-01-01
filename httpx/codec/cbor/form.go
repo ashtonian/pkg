@@ -11,14 +11,15 @@ import (
 // type at once, so a value can only be written with a form that suits all the
 // types in it.
 type form struct {
-	text   bool         // call MarshalText; without it MarshalJSON is reached
-	binary bool         // call MarshalBinary
-	uuid   reflect.Type // written under tag 37; the library allows one per tag
+	text      bool         // call MarshalText; without it MarshalJSON is reached
+	binary    bool         // call MarshalBinary
+	textTimes bool         // write times as RFC 3339 text
+	uuid      reflect.Type // written under tag 37; the library allows one per tag
 }
 
 // formFor returns the form that meets n, or false when none does.
 func (s settings) formFor(n needs) (form, bool) {
-	f := form{text: n.text}
+	f := form{text: n.text, textTimes: s.textForms}
 	if n.uuid != nil && !n.uuids && !s.textForms {
 		// Without its MarshalBinary a UUID is written as the array it is, which
 		// a type that is no UUID may be too.
@@ -39,7 +40,7 @@ func (c *Codec) encoderFor(f form) (wire.EncMode, error) {
 		encoder := cached.(wire.EncMode)
 		return encoder, nil
 	}
-	made, err := c.settings.newEncoder(f)
+	made, err := newEncoder(f)
 	if err != nil {
 		err = fmt.Errorf("configuring the CBOR encoder: %w", err)
 		return nil, err
@@ -49,19 +50,19 @@ func (c *Codec) encoderFor(f form) (wire.EncMode, error) {
 	return encoder, nil
 }
 
-func (s settings) newEncoder(f form) (wire.EncMode, error) {
+func newEncoder(f form) (wire.EncMode, error) {
 	options := wire.EncOptions{
 		OmitEmpty:               wire.OmitEmptyGoValue,
 		NaNConvert:              wire.NaNConvertReject,
 		InfConvert:              wire.InfConvertReject,
 		ByteArray:               wire.ByteArrayToArray,
-		Time:                    wire.TimeUnixMicro,
+		Time:                    wire.TimeUnixDynamic, // TimeUnixMicro rounds twice, which can lose a microsecond
 		TimeTag:                 wire.EncTagRequired,
 		BinaryMarshaler:         wire.BinaryMarshalerNone, // the library's default calls it
 		TextMarshaler:           wire.TextMarshalerNone,
 		JSONMarshalerTranscoder: jsonToCBOR{},
 	}
-	if s.textForms {
+	if f.textTimes {
 		options.Time = wire.TimeRFC3339NanoUTC
 	}
 	if f.text {
