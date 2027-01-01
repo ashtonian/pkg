@@ -2,11 +2,12 @@
 // codes: the definition of a code, the interfaces an error with a code
 // satisfies, and a set of sentinels for the usual kinds of failure.
 //
-// A package declares its codes as [CodeDef] values and makes its errors from
-// them with [ErrorOf]. A program that needs more than that, such as details on
-// an error or a catalog of every code it can return, implements [APIError] and
-// [Store] in one place. The packages that declare codes never import that
-// implementation.
+// A package declares its codes as [CodeDef] values and can make basic errors
+// from them with [ErrorOf]. A program implements [APIError] for richer coded
+// errors with their own messages, causes or details, and [Store] for a catalog
+// of the codes it can return. A package that only declares and matches codes
+// needs only errcontract. A package that builds richer errors imports the
+// implementation it uses.
 //
 // The package has no dependencies and keeps no state.
 package errcontract
