@@ -245,7 +245,7 @@ slot is released and what the cap spans.
 | `auth.NewBearer(token)` | `Authorization: Bearer <token>`, a fixed token; one that expires goes in a [token source](#automatic-bearer-refresh) |
 | `auth.NewBasic(user, password)` | `Authorization: Basic …` |
 | `auth.NewAPIKey(key)` / `auth.NewAPIKeyWithHeader(key, header)` | `X-API-Key: <key>` or a custom header |
-| `auth.NewQueryParam(name, value)` | A query parameter, after the request's own query, which keeps its order and escaping |
+| `auth.NewQueryParam(name, value)` | A query parameter, after the request's own query, which keeps its order and escaping; an empty name is refused when the client is built |
 | `auth.NewChain(providers...)` | Every provider in order |
 | `auth.ProviderFunc(fn)` | Whatever `fn` sets |
 
