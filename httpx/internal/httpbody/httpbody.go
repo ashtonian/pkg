@@ -21,7 +21,7 @@ func ReleaseWhenDone(resp *http.Response, release func()) *http.Response {
 		release()
 		return resp
 	}
-	b := &releasingBody{body: resp.Body, release: sync.OnceFunc(release)}
+	b := &releasingBody{body: resp.Body, release: release}
 	w, ok := resp.Body.(io.Writer)
 	if ok {
 		resp.Body = &releasingReadWriteBody{releasingBody: b, w: w}
@@ -33,20 +33,21 @@ func ReleaseWhenDone(resp *http.Response, release func()) *http.Response {
 
 type releasingBody struct {
 	body    io.ReadCloser
+	once    sync.Once
 	release func()
 }
 
 func (b *releasingBody) Read(p []byte) (int, error) {
 	n, err := b.body.Read(p)
 	if err != nil {
-		b.release()
+		b.once.Do(b.release)
 	}
 	return n, err
 }
 
 func (b *releasingBody) Close() error {
 	err := b.body.Close()
-	b.release()
+	b.once.Do(b.release)
 	return err
 }
 
