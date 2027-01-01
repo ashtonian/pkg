@@ -316,6 +316,18 @@ func TestSuiteFindsWhatAStoreBreaks(t *testing.T) {
 	}
 }
 
+func TestOptionsConfigureTheSuite(t *testing.T) {
+	var waited time.Duration
+	c := newConfig([]Option{WithSynctest(), WithOversizedBody(oversized), WithWait(func(d time.Duration) { waited += d })})
+	if !c.synctest || c.oversizedBody != oversized {
+		t.Errorf("WithSynctest and WithOversizedBody(%d) gave %+v", oversized, c)
+	}
+	c.wait(time.Second)
+	if waited != time.Second {
+		t.Errorf("the suite waits %s through WithWait, want 1s", waited)
+	}
+}
+
 func TestSuiteFindsMixedValues(t *testing.T) {
 	// Each field of a value is its own row, so a reader can see two writers'.
 	var mu sync.Mutex

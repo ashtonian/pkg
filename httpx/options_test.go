@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -168,5 +169,24 @@ func TestWithCheckRedirect(t *testing.T) {
 	_, err = NewClient(WithCheckRedirect(nil))
 	if !errors.Is(err, ErrInvalidConfig) {
 		t.Errorf("a nil policy = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestWithJarKeepsCookies(t *testing.T) {
+	upstream := &httpxtest.Upstream{Respond: func(int, *http.Request) *http.Response {
+		reply := httpxtest.Reply(http.StatusOK, "ok", "Set-Cookie", "session=one")
+		return reply
+	}}
+	jar := httpxtest.Must(cookiejar.New(nil))
+	client := httpxtest.Must(NewClient(WithTransport(upstream), WithJar(jar)))
+	for range 2 {
+		_, _, err := httpxtest.GetBody(t.Context(), client, httpxtest.ItemsURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent := upstream.Last().Header.Get("Cookie")
+	if sent != "session=one" {
+		t.Errorf("the second request sent Cookie %q, want the one the first response set", sent)
 	}
 }
