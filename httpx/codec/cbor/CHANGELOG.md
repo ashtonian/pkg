@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.1](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.3.0...httpx/codec/cbor/v0.3.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **httpx/codec/cbor:** encode a UUID a value writes in chunks ([#909](https://github.com/ashtonian/pkg/issues/909)) ([6879783](https://github.com/ashtonian/pkg/commit/68797831d5f14dc45aa48b1636c6c32d4278d6a7))
+
+
+### Performance Improvements
+
+* **httpx/codec/cbor:** read the finished document in less time ([#910](https://github.com/ashtonian/pkg/issues/910)) ([9e01d4d](https://github.com/ashtonian/pkg/commit/9e01d4d3aaee85e7bed857a5e0a0090fe29d1de0)), refs [#905](https://github.com/ashtonian/pkg/issues/905)
+
 ## [0.3.0](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.2.1...httpx/codec/cbor/v0.3.0) (2027-01-01)
 
 
