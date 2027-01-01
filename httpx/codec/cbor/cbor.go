@@ -137,7 +137,18 @@ func (c *Codec) Encode(v any) ([]byte, error) {
 	if written.roughTime {
 		f.textTimes = true
 		data, err = c.marshal(v, f)
-		return data, err
+		if err != nil {
+			return nil, err
+		}
+	}
+	if written.zeroUUID && found.needs.ownZero && f.uuid != nil {
+		text, isText := zeroText(f.uuid)
+		if !isText {
+			// encoding/json has the error of its MarshalText, or text for it.
+			data, err = c.encodeDocument(v)
+			return data, err
+		}
+		data = replaceZeroUUIDs(data, text)
 	}
 	return data, nil
 }

@@ -74,7 +74,10 @@ if err != nil {
 | Type with only `MarshalText`, or only `AppendText` on Go 1.27 | Text | The same |
 
 A UUID is any 16-byte array type whose `MarshalText` writes a UUID's text. That
-covers `github.com/google/uuid` and Go 1.27's `uuid`.
+covers `github.com/google/uuid` and Go 1.27's `uuid`. A type can have another
+text for its zero value, such as an empty one for an ID that is not set. That
+value is written as its text, and `Decode` gives the nil UUID to the type's
+`UnmarshalText`, which can refuse it.
 
 Times under tag 1 are exact to the microsecond. Before 1698 and after 2241 a
 float holds only whole seconds that well. A document with a fraction of a second
@@ -97,6 +100,8 @@ reads each form, so this changes only the size and the speed.
 - a type with only `MarshalText`, when the UUID type has no `MarshalBinary`
   (Go 1.27's has none) or some other type has one (`netip.Addr` does)
 - another byte array, when the UUID type has no `MarshalBinary`
+- a type with `MarshalCBOR`, or a `cbor.Tag`, when the UUID type's zero value
+  has a text of its own
 
 **Every UUID, time and byte slice takes its JSON form** when the value holds:
 
@@ -154,7 +159,8 @@ go in quotes.
 - **Decoding:** NaN and infinity, repeated keys, keys that are not text, text
   that is not UTF-8, data after the document, a UUID that does not have 16
   bytes, and a document beyond the [limits](#configuration). A type with
-  `UnmarshalText` accepts only text, so a number cannot get past its checks.
+  `UnmarshalText` accepts only text, so a number cannot get past its checks. A
+  UUID under tag 37 is stored without calling it, except for the nil UUID above.
 
 A decoding error can leave the target partly filled, as in `encoding/json`.
 

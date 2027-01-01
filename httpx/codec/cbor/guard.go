@@ -24,11 +24,14 @@ const (
 //
 //   - The library would store an item without calling the type's UnmarshalText:
 //     an integer for an enumeration, or bytes of any length for an array.
+//   - It would store the nil UUID too, which a type with a text of its own for
+//     its zero value may refuse.
 //   - encoding/json wants quotes around an integer with the string option.
 type guard struct {
-	kind   guardKind
-	elem   *guard
-	fields []guardField
+	kind    guardKind
+	ownZero bool // a UUID type that may refuse the nil UUID
+	elem    *guard
+	fields  []guardField
 }
 
 type guardField struct {
@@ -58,6 +61,7 @@ func (gs guards) of(t reflect.Type) *guard {
 	switch {
 	case hasText && isUUID(t):
 		g.kind = guardUUID
+		g.ownZero = hasOwnZero(t)
 	case hasText:
 		g.kind = guardText
 	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
@@ -170,9 +174,16 @@ func (g *guard) admits(c *cursor) bool {
 		c.skipContent(item)
 		return true
 	case guardUUID:
-		c.skipContent(item)
+		if item.major == majorText {
+			c.skipContent(item)
+			return true
+		}
 		isNative := item.major == majorBytes && item.info != infoIndefinite && item.argument == 16 && tag == tagUUID
-		isAdmitted := isNative || item.major == majorText
+		if !isNative {
+			return false
+		}
+		id := c.content(item)
+		isAdmitted := !g.ownZero || !isZero(id)
 		return isAdmitted
 	case guardList:
 		isAdmitted := item.major == majorArray && g.admitsList(c, item)
