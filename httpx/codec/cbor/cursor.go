@@ -52,10 +52,16 @@ type head struct {
 }
 
 func (c *cursor) head() head {
-	data := c.data
-	h := head{major: data[0] >> 5, info: data[0] & 0x1f}
+	h, size := readHead(c.data)
+	c.data = c.data[size:]
+	return h
+}
+
+// readHead returns the head that data starts with, and its size.
+func readHead(data []byte) (h head, size int) {
+	h = head{major: data[0] >> 5, info: data[0] & 0x1f}
 	h.argument = uint64(h.info)
-	size := 1
+	size = 1
 	switch h.info {
 	case 24:
 		h.argument = uint64(data[1])
@@ -70,8 +76,7 @@ func (c *cursor) head() head {
 		h.argument = binary.BigEndian.Uint64(data[1:])
 		size = 9
 	}
-	c.data = data[size:]
-	return h
+	return h, size
 }
 
 func appendHead(dst []byte, major byte, argument uint64) []byte {
@@ -169,33 +174,63 @@ type findings struct {
 	zeroUUID  bool // a UUID of zeros, which can have a text of its own
 }
 
-// review looks through a document the library has just written.
+// review looks through a document the library has just written. It reads every
+// document Encode returns, so it steps by index and calls readHead only for a
+// head of more than one byte.
 func review(data []byte) findings {
 	found := findings{}
-	isEpoch := false // the item follows tag 1
-	isID := false    // the item follows tag 37
-	c := cursor{data: data}
-	for len(c.data) > 0 {
-		h := c.head()
+	tag := uint64(0)
+	isTagged := false // the item follows tag
+	for i := 0; i < len(data); {
+		h := head{major: data[i] >> 5, info: data[i] & 0x1f}
+		h.argument = uint64(h.info)
+		size := 1
+		if h.info >= 24 {
+			h, size = readHead(data[i:])
+		}
+		i += size
+		if h.major == majorTag {
+			tag = h.argument
+			isTagged = true
+			continue
+		}
+		isEpoch := isTagged && tag == tagEpoch
+		isID := isTagged && tag == tagUUID
+		isTagged = false
 		if isEpoch && h.major == majorSimple && h.info == infoFloat64 {
 			seconds := math.Float64frombits(h.argument)
 			found.roughTime = found.roughTime || math.Abs(seconds) >= exactSeconds
 		}
-		isEpoch = h.major == majorTag && h.argument == tagEpoch
-		if isID && h.major == majorBytes && h.info != infoIndefinite {
-			found.zeroUUID = found.zeroUUID || isZero(c.data[:h.argument])
-		}
-		isID = h.major == majorTag && h.argument == tagUUID
-		if h.major != majorBytes && h.major != majorText || h.info == infoIndefinite {
+		isString := h.major == majorBytes || h.major == majorText
+		if !isString || h.info == infoIndefinite {
 			continue
 		}
-		if h.major == majorText && !utf8.Valid(c.data[:h.argument]) {
+		content := data[i : i+int(h.argument)]
+		i += len(content)
+		if h.major == majorText && !isUTF8(content) {
 			found.badText = true
 			return found
 		}
-		c.data = c.data[h.argument:]
+		if h.major == majorBytes && isID {
+			found.zeroUUID = found.zeroUUID || isZero(content)
+		}
 	}
 	return found
+}
+
+// isUTF8 is utf8.Valid, faster for a short text in ASCII, as most field names
+// and values are.
+func isUTF8(text []byte) bool {
+	if len(text) > 32 {
+		isValid := utf8.Valid(text)
+		return isValid
+	}
+	bits := byte(0)
+	for _, b := range text {
+		bits |= b
+	}
+	isValid := bits < utf8.RuneSelf || utf8.Valid(text)
+	return isValid
 }
 
 func isZero(id []byte) bool {
