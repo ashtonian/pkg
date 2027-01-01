@@ -409,7 +409,8 @@ func zeroText(t reflect.Type) (string, bool) {
 	zero := reflect.Zero(t).Interface().(encoding.TextMarshaler)
 	text, err := zero.MarshalText()
 	isText := err == nil && utf8.Valid(text)
-	return string(text), isText
+	form := string(text)
+	return form, isText
 }
 
 // hasOwnZero reports whether the zero value of a UUID type is written as
