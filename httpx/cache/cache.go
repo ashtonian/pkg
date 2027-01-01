@@ -141,6 +141,7 @@ type cacheStripe struct {
 	mu     sync.Mutex
 	outage stripePause
 	active map[string]map[versionKey]*cacheVersion // by target
+	spare  map[versionKey]*cacheVersion            // an emptied map of active, for the next target read
 	solo   soloKeys
 }
 
@@ -187,7 +188,10 @@ func (s *cacheStripe) acquire(target string, key versionKey) *cacheVersion {
 	}
 	group := s.active[target]
 	if group == nil {
-		group = make(map[versionKey]*cacheVersion)
+		group, s.spare = s.spare, nil
+		if group == nil {
+			group = make(map[versionKey]*cacheVersion)
+		}
 		s.active[target] = group
 	}
 	version := group[key]
@@ -209,6 +213,7 @@ func (s *cacheStripe) drop(target string, key versionKey) {
 	delete(group, key)
 	if len(group) == 0 {
 		delete(s.active, target)
+		s.spare = group
 	}
 }
 
