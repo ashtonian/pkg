@@ -78,7 +78,7 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 		}
 		c.selected = make([]selectedCodec, 0, len(c.responseCodecs))
 		for _, codec := range c.responseCodecs {
-			if codec == nil {
+			if cfgerr.IsNil(codec) {
 				err := cfgerr.Invalid("decode: WithResponseCodecs with a nil codec")
 				return c, err
 			}
