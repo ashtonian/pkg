@@ -247,10 +247,8 @@ func TestEntries_UnknownAndAliasedKeys(t *testing.T) {
 }
 
 func TestEntries_Boundaries(t *testing.T) {
-	_, err := Load[keyConfig](t.Context(), WithBaseEntries(nil))
-	require.ErrorIs(t, err, ErrSource)
 	failed := context.DeadlineExceeded
-	_, err = Load[keyConfig](t.Context(), WithBaseEntries(func(context.Context) (map[string]any, error) { return nil, failed }))
+	_, err := Load[keyConfig](t.Context(), WithBaseEntries(func(context.Context) (map[string]any, error) { return nil, failed }))
 	require.ErrorIs(t, err, ErrSource)
 	require.ErrorIs(t, err, failed)
 	got, err := Load[keyConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(nil)))

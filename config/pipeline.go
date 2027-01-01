@@ -123,6 +123,11 @@ func (o *options) checkDeclarations(root reflect.Type) (*schema.Node, error) {
 		err = fmt.Errorf("loading config: %w", err)
 		return nil, err
 	}
+	err = o.checkGiven()
+	if err != nil {
+		err = fmt.Errorf("loading config: %w", err)
+		return nil, err
+	}
 	err = o.checkHookTypes(reflect.PointerTo(root))
 	if err != nil {
 		return nil, err

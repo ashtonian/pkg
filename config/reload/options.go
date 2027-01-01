@@ -78,6 +78,24 @@ func (o *options) checkTimes() error {
 	return nil
 }
 
+// checkCallbacks reports a callback that is nil: it would fail each time it is
+// called, long after construction.
+func (o *options) checkCallbacks() error {
+	for i, hook := range o.onSuccess {
+		if hook.run == nil {
+			err := fmt.Errorf("%w: WithOnSuccess callback %d is nil", config.ErrOption, i)
+			return err
+		}
+	}
+	for i, fn := range o.onError {
+		if fn == nil {
+			err := fmt.Errorf("%w: WithOnError callback %d is nil", config.ErrOption, i)
+			return err
+		}
+	}
+	return nil
+}
+
 // checkHookTypes reports a callback or applier written for a type other than
 // cfg, or for a pointer to a config type.
 func (o *options) checkHookTypes(cfg reflect.Type) error {
@@ -120,12 +138,12 @@ const DefaultFileWatchDebounce = 500 * time.Millisecond
 // included — its event's Changes is then empty. Callbacks run in registration
 // order, panics are recovered, and they run while the reload holds the
 // single-flight slot: hand long work off, and never call [Reloader.Stop] or
-// [Reloader.Arm] from one. A callback written for a type other than the
-// reloader's fails construction.
+// [Reloader.Arm] from one. A nil callback, or one written for a type other
+// than the reloader's, fails construction with [config.ErrOption].
 func WithOnSuccess[T any](fn func(ctx context.Context, ev Event[T])) Option {
-	hook := successHook{
-		target: reflect.TypeFor[*T](),
-		run:    func(ctx context.Context, ev any) { fn(ctx, ev.(Event[T])) },
+	hook := successHook{target: reflect.TypeFor[*T]()}
+	if fn != nil {
+		hook.run = func(ctx context.Context, ev any) { fn(ctx, ev.(Event[T])) }
 	}
 	option := func(o *options) {
 		o.onSuccess = append(o.onSuccess, hook)

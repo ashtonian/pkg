@@ -268,6 +268,10 @@ func newReloader[T any](ro *options, logger *slog.Logger, configFiles []string) 
 		err = fmt.Errorf("config: a reloader compares the configs it publishes: %w", err)
 		return nil, err
 	}
+	checkCallbacksErr := ro.checkCallbacks()
+	if checkCallbacksErr != nil {
+		return nil, checkCallbacksErr
+	}
 	checkHookTypesErr := ro.checkHookTypes(reflect.TypeFor[*T]())
 	if checkHookTypesErr != nil {
 		return nil, checkHookTypesErr
