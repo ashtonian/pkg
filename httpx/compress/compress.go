@@ -49,6 +49,7 @@ type Transport struct {
 	base        http.RoundTripper
 	pool        *BufferPool
 	encodings   []string              // Priority order for Accept-Encoding
+	accept      string                // encodings as the header's value
 	compressors map[string]Compressor // By lowercase content coding
 	options     compressionOptions
 }
@@ -158,6 +159,10 @@ func New(base http.RoundTripper, opts ...Option) (*Transport, error) {
 		t.compressors[enc] = c
 	}
 	t.encodings = encodings
+	t.accept = "identity"
+	if len(encodings) > 0 {
+		t.accept = strings.Join(encodings, ", ")
+	}
 	err := errors.Join(o.errs...)
 	if err != nil {
 		return nil, err
@@ -297,11 +302,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	negotiate := clone.Method != http.MethodHead && len(clone.Header.Values("Range")) == 0
 	matched := negotiate && clone.Header.Get("Accept-Encoding") == ""
 	if matched {
-		accept := "identity"
-		if len(t.encodings) > 0 {
-			accept = strings.Join(t.encodings, ", ")
-		}
-		clone.Header.Set("Accept-Encoding", accept)
+		clone.Header.Set("Accept-Encoding", t.accept)
 	}
 
 	resp, err := t.base.RoundTrip(clone)
