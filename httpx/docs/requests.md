@@ -36,6 +36,9 @@ bounded value into a Go type in one call, use the
 Close each response body. Read it to EOF when appropriate for connection
 reuse, but do not drain an unbounded stream just to reuse a connection.
 Closing also releases a concurrency limiter slot or hedge winner's context.
+A response httpx discards for a retry, a hedge or a revalidation is read for at
+most 8 KiB more, then closed; `net/http` decides whether its connection is
+reused.
 
 ## Bounded response cleanup
 

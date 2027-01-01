@@ -37,7 +37,8 @@ func New() *Compressor {
 }
 
 // NewWithLevel creates a new brotli compressor with the specified level (0-11).
-// Higher levels provide better compression but are slower.
+// Higher levels provide better compression but are slower. The encoder clamps
+// a level outside that range.
 func NewWithLevel(level int) *Compressor {
 	compressor := &Compressor{level: level}
 	return compressor

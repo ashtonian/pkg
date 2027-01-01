@@ -101,7 +101,7 @@ leave the first call out or set each option again.
 | `transport.WithEgressPolicy(policy)` | `*transport.EgressPolicy` | off | Checks every resolved address before connecting and disables every proxy but `WithEgressProxy`'s; nil is rejected |
 | `transport.WithEgressProxy(proxy)` | `*url.URL` | none | Tunnels each connection to a permitted address through this HTTP proxy; requires `WithEgressPolicy` ([behind an egress proxy](egress.md#behind-an-egress-proxy)) |
 | `transport.WithTransportSettings(fn)` | `func(*http.Transport)` | none | Configures standard fields; guarded bases reject alternate dial functions |
-| `transport.WithTLSConfig(cfg)` | `*tls.Config` | nil (Go defaults) | Client TLS settings |
+| `transport.WithTLSConfig(cfg)` | `*tls.Config` | nil (Go defaults) | Client TLS settings, copied when the transport is built |
 | `transport.WithHTTP2()` / `transport.WithDisableHTTP2()` | — | HTTP/2 attempted | Enable or disable HTTP/2 |
 | `transport.WithDisableKeepAlives()` | — | keep-alives on | One request per connection |
 | `transport.WithWriteBufferSize(n)` / `transport.WithReadBufferSize(n)` | `int` | 0 (4 KiB) | Connection buffer sizes |
@@ -245,7 +245,7 @@ slot is released and what the cap spans.
 | `auth.NewBearer(token)` | `Authorization: Bearer <token>`, a fixed token; one that expires goes in a [token source](#automatic-bearer-refresh) |
 | `auth.NewBasic(user, password)` | `Authorization: Basic …` |
 | `auth.NewAPIKey(key)` / `auth.NewAPIKeyWithHeader(key, header)` | `X-API-Key: <key>` or a custom header |
-| `auth.NewQueryParam(name, value)` | A query parameter, after the request's own query, which keeps its order and escaping |
+| `auth.NewQueryParam(name, value)` | A query parameter, after the request's own query, which keeps its order and escaping; an empty name is refused when the client is built |
 | `auth.NewChain(providers...)` | Every provider in order |
 | `auth.ProviderFunc(fn)` | Whatever `fn` sets |
 

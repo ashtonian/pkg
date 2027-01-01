@@ -825,10 +825,17 @@ func TestLoad_PanicInTheCallersCodeIsRecoveredOnlyByReload(t *testing.T) {
 // panic in the package's own code fails the reload as well.
 func TestReload_PanicInThePackagesOwnCodeFailsTheReload(t *testing.T) {
 	broken := false
-	// As a bug of the package's own would leave it: a hook with nothing to run.
+	// As a bug of the package's own would leave it: a hook that asserts the
+	// wrong type.
 	corrupt := Option(func(o *options) {
 		if broken {
-			o.postLoad = append(o.postLoad, postLoadHook{target: reflect.TypeFor[*configtest.PortConfig]()})
+			o.postLoad = append(o.postLoad, postLoadHook{
+				target: reflect.TypeFor[*configtest.PortConfig](),
+				run: func(_ context.Context, cfg any) error {
+					_ = cfg.(*keyConfig)
+					return nil
+				},
+			})
 		}
 	})
 	loader := NewLoader[configtest.PortConfig](corrupt, WithSkipValidation())
@@ -839,4 +846,32 @@ func TestReload_PanicInThePackagesOwnCodeFailsTheReload(t *testing.T) {
 	_, err = loaded.Reload(t.Context())
 	require.ErrorIs(t, err, ErrPostLoad)
 	require.EqualError(t, err, "config post-load hook: panicked while running hook 0")
+}
+
+func TestLoad_RefusesAnOptionGivenNil(t *testing.T) {
+	tests := []struct {
+		name   string
+		option Option
+		want   string
+	}{
+		{"WithBaseProvider", WithBaseProvider(nil, nil), "base provider 1 is nil"},
+		{"WithOverrideProvider", WithOverrideProvider(nil, nil), "override provider 0 is nil"},
+		{"WithBaseEntries", WithBaseEntries(nil), "base provider 1 is nil"},
+		{"WithOverrideEntries", WithOverrideEntries(nil), "override provider 0 is nil"},
+		{"WithDecodeHook", WithDecodeHook(nil), "WithDecodeHook hook 0 is nil"},
+		{"WithPostLoad", WithPostLoad[keyConfig](nil), "WithPostLoad hook 0 is nil"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reads := 0
+			counted := WithBaseEntries(func(context.Context) (map[string]any, error) {
+				reads++
+				return nil, nil
+			})
+			_, err := Load[keyConfig](t.Context(), counted, tt.option)
+			require.ErrorIs(t, err, ErrOption)
+			require.ErrorContains(t, err, tt.want)
+			assert.Zero(t, reads, "no source is read")
+		})
+	}
 }

@@ -656,6 +656,46 @@ func TestRefreshBackoffIsValidated(t *testing.T) {
 	}
 }
 
+func TestWithRefreshTimeoutBoundsARefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const bound = 3 * time.Second
+		source := httpxtest.Must(NewTokenSource("", time.Time{}, func(ctx context.Context) (string, time.Time, error) {
+			<-ctx.Done()
+			err := ctx.Err()
+			return "", time.Time{}, err
+		}, WithRefreshTimeout(bound)))
+		defer httpxtest.Close(t, source)
+		started := time.Now()
+		_, _, err := source.Token(t.Context())
+		took := time.Since(started)
+		if !errors.Is(err, context.DeadlineExceeded) || took != bound {
+			t.Errorf("Token failed after %s with %v, want context.DeadlineExceeded after %s", took, err, bound)
+		}
+	})
+}
+
+func TestTokenSourceNamesEveryInvalidOption(t *testing.T) {
+	_, err := NewTokenSource("", time.Time{}, nil, WithTokenClock(nil), WithRefreshMargin(-time.Second), WithRefreshTimeout(0), WithRefreshBackoff(0, 0))
+	if !errors.Is(err, cfgerr.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+	for _, name := range []string{"refresh callback", "WithTokenClock", "WithRefreshMargin", "-1s", "WithRefreshTimeout", "WithRefreshBackoff"} {
+		named := strings.Contains(err.Error(), name)
+		if !named {
+			t.Errorf("err = %v, want it to name %s", err, name)
+		}
+	}
+}
+
+func TestTokenTransportRefusesANilSource(t *testing.T) {
+	for _, source := range []TokenSource{nil, (*RefreshingTokenSource)(nil)} {
+		_, err := NewTokenTransport(http.DefaultTransport, TokenBinding{URL: "https://api.example.com", Source: source})
+		if !errors.Is(err, cfgerr.ErrInvalid) {
+			t.Errorf("NewTokenTransport with source %#v: %v, want ErrInvalidConfig", source, err)
+		}
+	}
+}
+
 func TestTheTokenSourceDoesNotPrintItsToken(t *testing.T) {
 	const secret = "credential-marker"
 	source := httpxtest.Must(NewTokenSource(secret, time.Now().Add(time.Hour), (&issuer{}).refresh))

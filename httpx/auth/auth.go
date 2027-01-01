@@ -60,13 +60,14 @@ func New(base http.RoundTripper, bindings ...Binding) (*Transport, error) {
 	}
 	providers := make(map[origin.Origin]Provider, len(bindings))
 	for _, b := range bindings {
-		if b.Provider == nil {
-			err := cfgerr.Invalid("auth: provider is nil")
-			return nil, err
-		}
 		o, err := origin.Parse(b.URL)
 		if err != nil {
 			err = cfgerr.Invalid("auth: %v", err)
+			return nil, err
+		}
+		err = checkProvider(b.Provider)
+		if err != nil {
+			err = fmt.Errorf("%w, for origin %s", err, o)
 			return nil, err
 		}
 		_, dup := providers[o]
@@ -78,6 +79,30 @@ func New(base http.RoundTripper, bindings ...Binding) (*Transport, error) {
 	}
 	authTransport := &Transport{base: base, providers: providers}
 	return authTransport, nil
+}
+
+// checkProvider refuses a provider that could only fail or misplace its
+// credential on a request.
+func checkProvider(provider Provider) error {
+	if cfgerr.IsNil(provider) {
+		err := cfgerr.Invalid("auth: provider is nil")
+		return err
+	}
+	switch p := provider.(type) {
+	case *QueryParam:
+		if p.key == "" {
+			err := cfgerr.Invalid("auth: NewQueryParam requires a parameter name")
+			return err
+		}
+	case *Chain:
+		for _, inner := range p.providers {
+			err := checkProvider(inner)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -226,6 +251,7 @@ type QueryParam struct {
 }
 
 // NewQueryParam creates a provider that sends value in the parameter named key.
+// [New] and [NewTokenTransport] refuse one with an empty key.
 func NewQueryParam(key, value string) *QueryParam {
 	queryParamAuthProvider := &QueryParam{
 		key:   key,

@@ -281,6 +281,10 @@ func New(base http.RoundTripper, store Store, opts ...Option) (*Transport, error
 		}
 		store = mc
 	}
+	if cfgerr.IsNil(store) {
+		err := cfgerr.Invalid("cache: store is a nil %T; pass nil itself for the default memory store", store)
+		return nil, err
+	}
 	t := &Transport{
 		base:              base,
 		store:             store,

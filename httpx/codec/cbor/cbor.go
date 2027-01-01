@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"sync"
 
@@ -50,14 +51,15 @@ type settings struct {
 type Option func(*settings)
 
 // WithMaxDepth sets how deeply arrays, maps and tags may nest in a document
-// that is decoded. The default is 32.
+// that is decoded, from 4 to 65535 levels. The default is 32.
 func WithMaxDepth(levels int) Option {
 	option := func(s *settings) { s.maxDepth = levels }
 	return option
 }
 
 // WithMaxItems sets how many elements one array, and how many pairs one map,
-// may have in a document that is decoded. The default is 131072.
+// may have in a document that is decoded, from 16 to 2147483647. The default is
+// 131072.
 func WithMaxItems(items int) Option {
 	option := func(s *settings) { s.maxItems = items }
 	return option
@@ -109,8 +111,8 @@ func New(opts ...Option) (*Codec, error) {
 	for _, opt := range opts {
 		opt(&s)
 	}
-	if s.exactNumbers && s.goPeers {
-		err := errors.New("WithGoPeers and WithExactNumbers exclude each other")
+	err := s.validate()
+	if err != nil {
 		return nil, err
 	}
 	document, err := s.documentOptions().DecMode()
@@ -125,6 +127,28 @@ func New(opts ...Option) (*Codec, error) {
 	}
 	codec := &Codec{settings: s, document: document, decoder: decoder}
 	return codec, nil
+}
+
+// The limits the library accepts. It reads a zero as its own default.
+const (
+	minDepth, maxDepth = 4, 65535
+	minItems, maxItems = 16, math.MaxInt32
+)
+
+func (s settings) validate() error {
+	if s.maxDepth < minDepth || s.maxDepth > maxDepth {
+		err := fmt.Errorf("WithMaxDepth must be within [%d, %d], got %d", minDepth, maxDepth, s.maxDepth)
+		return err
+	}
+	if s.maxItems < minItems || s.maxItems > maxItems {
+		err := fmt.Errorf("WithMaxItems must be within [%d, %d], got %d", minItems, maxItems, s.maxItems)
+		return err
+	}
+	if s.exactNumbers && s.goPeers {
+		err := errors.New("WithGoPeers and WithExactNumbers exclude each other")
+		return err
+	}
+	return nil
 }
 
 // ContentType returns [ContentType].

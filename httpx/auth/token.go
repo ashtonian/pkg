@@ -139,16 +139,33 @@ func NewTokenSource(token string, expiry time.Time, refresh RefreshFunc, opts ..
 	for _, opt := range opts {
 		opt(s)
 	}
-	if refresh == nil || s.now == nil || s.margin < 0 || s.timeout <= 0 {
-		err := cfgerr.Invalid("token source: refresh and clock are required, margin must be nonnegative and timeout positive")
-		return nil, err
-	}
-	if s.holdOff.initial <= 0 || s.holdOff.max < s.holdOff.initial {
-		err := cfgerr.Invalid("token source: WithRefreshBackoff initial wait must be > 0 and max wait no less, got %s and %s", s.holdOff.initial, s.holdOff.max)
+	err := s.validate()
+	if err != nil {
 		return nil, err
 	}
 	s.install(token, expiry)
 	return s, nil
+}
+
+func (s *RefreshingTokenSource) validate() error {
+	var errs []error
+	if s.refresh == nil {
+		errs = append(errs, cfgerr.Invalid("token source: refresh callback is nil"))
+	}
+	if s.now == nil {
+		errs = append(errs, cfgerr.Invalid("token source: WithTokenClock requires a non-nil function"))
+	}
+	if s.margin < 0 {
+		errs = append(errs, cfgerr.Invalid("token source: WithRefreshMargin must be >= 0, got %s", s.margin))
+	}
+	if s.timeout <= 0 {
+		errs = append(errs, cfgerr.Invalid("token source: WithRefreshTimeout must be > 0, got %s", s.timeout))
+	}
+	if s.holdOff.initial <= 0 || s.holdOff.max < s.holdOff.initial {
+		errs = append(errs, cfgerr.Invalid("token source: WithRefreshBackoff initial wait must be > 0 and max wait no less, got %s and %s", s.holdOff.initial, s.holdOff.max))
+	}
+	err := errors.Join(errs...)
+	return err
 }
 
 func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
@@ -408,9 +425,16 @@ func NewTokenTransport(base http.RoundTripper, bindings ...TokenBinding) (*Token
 			err = cfgerr.Invalid("token auth: %v", err)
 			return nil, err
 		}
-		if binding.Source == nil {
+		if cfgerr.IsNil(binding.Source) {
 			err = cfgerr.Invalid("token auth: source is nil")
 			return nil, err
+		}
+		if binding.InitialAuth != nil {
+			err = checkProvider(binding.InitialAuth)
+			if err != nil {
+				err = fmt.Errorf("%w, for the initial auth of origin %s", err, bound)
+				return nil, err
+			}
 		}
 		_, exists := t.bindings[bound]
 		if exists {

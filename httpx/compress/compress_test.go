@@ -10,7 +10,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -339,6 +341,21 @@ func TestCompressionLevelsSurviveWithEncodings(t *testing.T) {
 	}
 }
 
+// Run with -race.
+func TestOneOptionConfiguresTransportsBuiltAtOnce(t *testing.T) {
+	option := WithCompressor("X-Custom", httpxtest.CountingGzip{Decompressed: new(atomic.Int32)})
+	var builds sync.WaitGroup
+	for range 4 {
+		builds.Go(func() {
+			transport, err := New(http.DefaultTransport, option)
+			if err != nil || !slices.Contains(transport.encodings, "x-custom") {
+				t.Errorf("New = %v, %v; want it to advertise x-custom", transport, err)
+			}
+		})
+	}
+	builds.Wait()
+}
+
 func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -348,6 +365,8 @@ func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
 		{"brotli without its compressor", []Option{WithEncodings(EncodingBrotli)}},
 		{"empty", []Option{WithEncodings("gzip", " ")}},
 		{"listed twice", []Option{WithEncodings("gzip", "GZIP")}},
+		{"a nil compressor", []Option{WithCompressor("x-custom", nil)}},
+		{"a compressor that is a nil pointer", []Option{WithCompressor("x-custom", (*gzipCompressor)(nil))}},
 		{"a supplied coding replaced by another list", []Option{WithEncodings("x-custom"), WithEncodings("x-missing"), WithCompressor("x-custom", httpxtest.CountingGzip{Decompressed: new(atomic.Int32)})}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

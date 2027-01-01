@@ -347,6 +347,7 @@ func TestWithResponseCodecs(t *testing.T) {
 	}{
 		{"empty", WithResponseCodecs()},
 		{"nil codec", WithResponseCodecs(JSON, nil)},
+		{"a codec that is a nil pointer", WithResponseCodecs(JSON, (*mediaCodec)(nil))},
 		{"one media type twice", WithResponseCodecs(JSON, mediaCodec{contentType: "Application/JSON; charset=utf-8"})},
 		{"one media type in two spellings", WithResponseCodecs(mediaCodec{contentType: "application/x-test"}, mediaCodec{contentType: "Application/X-Test; charset=utf-8"})},
 		{"no media type", WithResponseCodecs(mediaCodec{contentType: ""})},

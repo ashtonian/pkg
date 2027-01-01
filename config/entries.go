@@ -82,12 +82,6 @@ func WithOverrideEntries(read func(ctx context.Context) (map[string]any, error),
 }
 
 func entrySource(read func(ctx context.Context) (map[string]any, error), opts []SourceOption) providerSource {
-	if read == nil {
-		read = func(context.Context) (map[string]any, error) {
-			err := fmt.Errorf("config: an entries option has no read function")
-			return nil, err
-		}
-	}
 	s := providerSource{entries: read}
 	for _, opt := range opts {
 		opt(&s)

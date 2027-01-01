@@ -487,6 +487,16 @@ func TestNew_RefusesTimesItCannotKeep(t *testing.T) {
 	}
 }
 
+func TestNew_RefusesANilCallback(t *testing.T) {
+	for name, option := range map[string]Option{"WithOnSuccess": WithOnSuccess[configtest.PortConfig](nil), "WithOnError": WithOnError(nil)} {
+		store := newRemoteStore(9000)
+		_, err := New(t.Context(), store.loader(t), configtest.DiscardLogger(), option)
+		require.ErrorIs(t, err, config.ErrOption, name)
+		require.ErrorContains(t, err, name)
+		assert.Zero(t, store.reads.Load(), "%s: no source is read", name)
+	}
+}
+
 // A manual Reload keeps its caller's context: the reload timeout does not
 // end it, and one that fails is returned to its caller and not tried again.
 func TestReload_ManualReloadHasNoDeadlineAndNoRetry(t *testing.T) {

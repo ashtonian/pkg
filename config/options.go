@@ -536,12 +536,12 @@ func WithSecretPopulator(p SecretPopulator) Option {
 // in registration order; the first error stops the chain. A hook written for
 // a type other than the one loaded fails the load before any source is read.
 func WithPostLoad[T any](fn func(ctx context.Context, cfg *T) error) Option {
-	hook := postLoadHook{
-		target: reflect.TypeFor[*T](),
-		run: func(ctx context.Context, cfg any) error {
+	hook := postLoadHook{target: reflect.TypeFor[*T]()}
+	if fn != nil {
+		hook.run = func(ctx context.Context, cfg any) error {
 			err := fn(ctx, cfg.(*T))
 			return err
-		},
+		}
 	}
 	option := func(o *options) {
 		o.postLoad = append(o.postLoad, hook)
@@ -606,6 +606,37 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 	hooks = append(hooks, schema.BuiltinDecodeHooks()...)
 	hook := mapstructure.ComposeDecodeHookFunc(hooks...)
 	return hook
+}
+
+// checkGiven refuses an option given nil where a load needs something to call.
+func (o *options) checkGiven() error {
+	for _, sources := range []struct {
+		name string
+		list []providerSource
+	}{
+		{"base", o.base},
+		{"override", o.overrides},
+	} {
+		for i, source := range sources.list {
+			if source.provider == nil && source.entries == nil {
+				err := fmt.Errorf("%w: %s provider %d is nil", ErrOption, sources.name, i)
+				return err
+			}
+		}
+	}
+	for i, hook := range o.decodeHooks {
+		if hook == nil {
+			err := fmt.Errorf("%w: WithDecodeHook hook %d is nil", ErrOption, i)
+			return err
+		}
+	}
+	for i, hook := range o.postLoad {
+		if hook.run == nil {
+			err := fmt.Errorf("%w: WithPostLoad hook %d is nil", ErrOption, i)
+			return err
+		}
+	}
+	return nil
 }
 
 // checkHookTypes reports a post-load hook written for a type other than cfg,

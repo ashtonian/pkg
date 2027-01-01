@@ -212,10 +212,10 @@ func WithEncodings(encodings ...string) Option {
 // and deflate; with it, list the encoding there to advertise it. Either way
 // the transport decodes responses in it.
 func WithCompressor(encoding string, c Compressor) Option {
+	encoding = contentCoding(encoding)
 	compressionOption := func(t *Transport) {
 		o := &t.options
-		encoding = contentCoding(encoding)
-		if encoding == "" || c == nil {
+		if encoding == "" || cfgerr.IsNil(c) {
 			o.errs = append(o.errs, cfgerr.Invalid("compression: WithCompressor requires an encoding and a non-nil compressor"))
 			return
 		}

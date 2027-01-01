@@ -4,7 +4,10 @@ package transport
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -68,9 +71,9 @@ func TestWithTLSHandshakeTimeout(t *testing.T) {
 }
 
 func TestWithHTTP2(t *testing.T) {
-	transport := httpxtest.Must(New(WithHTTP2()))
+	transport := httpxtest.Must(New(WithDisableHTTP2(), WithHTTP2()))
 	if !transport.ForceAttemptHTTP2 {
-		t.Error("expected ForceAttemptHTTP2 to be true")
+		t.Error("expected the later WithHTTP2 to set ForceAttemptHTTP2")
 	}
 }
 
@@ -96,8 +99,51 @@ func TestWithTLSConfig(t *testing.T) {
 		MinVersion: tls.VersionTLS12,
 	}
 	transport := httpxtest.Must(New(WithTLSConfig(tlsConfig)))
-	if transport.TLSClientConfig != tlsConfig {
-		t.Error("expected TLSClientConfig to be set")
+	if transport.TLSClientConfig == nil || transport.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Errorf("TLSClientConfig = %+v, want the one given", transport.TLSClientConfig)
+	}
+}
+
+func TestTransportsOfOneTLSConfigAreIndependent(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	for _, tt := range []struct {
+		name string
+		with func(*tls.Config) Option
+	}{
+		{"WithTLSConfig", WithTLSConfig},
+		{"WithTransportSettings", func(shared *tls.Config) Option {
+			option := WithTransportSettings(func(settings *http.Transport) { settings.TLSClientConfig = shared })
+			return option
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			shared := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			protocol := func(opts ...Option) string {
+				opts = append(opts, tt.with(shared))
+				transport := httpxtest.Must(New(opts...))
+				defer transport.CloseIdleConnections()
+				resp, err := transport.RoundTrip(httpxtest.NewGet(t, server.URL))
+				if err != nil {
+					t.Fatalf("RoundTrip: %v", err)
+				}
+				_ = resp.Body.Close()
+				return resp.Proto
+			}
+			first := protocol()
+			second := protocol(WithDisableHTTP2())
+			if first != "HTTP/2.0" || second != "HTTP/1.1" {
+				t.Errorf("spoke %s, then %s without HTTP/2; want HTTP/2.0, then HTTP/1.1", first, second)
+			}
+			if shared.NextProtos != nil {
+				t.Errorf("the caller's config gained NextProtos %v", shared.NextProtos)
+			}
+		})
 	}
 }
 
@@ -119,6 +165,13 @@ func TestWithResponseHeaderTimeout(t *testing.T) {
 	transport := httpxtest.Must(New(WithResponseHeaderTimeout(30 * time.Second)))
 	if transport.ResponseHeaderTimeout != 30*time.Second {
 		t.Errorf("expected ResponseHeaderTimeout 30s, got %v", transport.ResponseHeaderTimeout)
+	}
+}
+
+func TestWithExpectContinueTimeout(t *testing.T) {
+	transport := httpxtest.Must(New(WithExpectContinueTimeout(5 * time.Second)))
+	if transport.ExpectContinueTimeout != 5*time.Second {
+		t.Errorf("expected ExpectContinueTimeout 5s, got %v", transport.ExpectContinueTimeout)
 	}
 }
 

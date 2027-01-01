@@ -3,6 +3,7 @@
 package cbor
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -429,6 +430,62 @@ func newQuotedRow() quotedRow {
 		Plain: 4,
 	}
 	return row
+}
+
+func TestLimitsBoundADocument(t *testing.T) {
+	nested := func(levels int) []byte {
+		// Arrays of one element, the innermost empty.
+		document := append(bytes.Repeat([]byte{0x81}, levels-1), 0x80)
+		return document
+	}
+	array := func(items int) []byte {
+		document := append([]byte{0x98, byte(items)}, make([]byte, items)...)
+		return document
+	}
+	object := func(pairs int) []byte {
+		document := []byte{0xb8, byte(pairs)}
+		for i := range pairs {
+			document = append(document, 0x62, 'k', byte('0'+i), 0x00)
+		}
+		return document
+	}
+	tests := []struct {
+		name            string
+		option          Option
+		within, outside []byte
+	}{
+		{"WithMaxDepth", WithMaxDepth(4), nested(4), nested(5)},
+		{"WithMaxDepth above the default", WithMaxDepth(40), nested(40), nested(41)},
+		{"WithMaxItems of an array", WithMaxItems(24), array(24), array(25)},
+		{"WithMaxItems of a map", WithMaxItems(24), object(24), object(25)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			codec := newCodec(t, tt.option)
+			var got any
+			err := codec.Decode(tt.within, &got)
+			require.NoError(t, err)
+			err = codec.Decode(tt.outside, &got)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestNewRefusesALimitOutOfRange(t *testing.T) {
+	tests := []struct {
+		option Option
+		want   string
+	}{
+		{WithMaxDepth(0), "WithMaxDepth must be within [4, 65535], got 0"},
+		{WithMaxDepth(3), "WithMaxDepth must be within [4, 65535], got 3"},
+		{WithMaxDepth(65536), "WithMaxDepth must be within [4, 65535], got 65536"},
+		{WithMaxItems(0), "WithMaxItems must be within [16, 2147483647], got 0"},
+		{WithMaxItems(-1), "WithMaxItems must be within [16, 2147483647], got -1"},
+	}
+	for _, tt := range tests {
+		_, err := New(tt.option)
+		require.EqualError(t, err, tt.want)
+	}
 }
 
 func TestQuotedIntegersKeepNativeForms(t *testing.T) {

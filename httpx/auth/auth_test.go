@@ -6,13 +6,16 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ashtonian/pkg/httpx/internal/cfgerr"
 	"github.com/ashtonian/pkg/httpx/internal/httpxtest"
 )
 
@@ -206,6 +209,39 @@ func TestAPIKeyHeaderDefaults(t *testing.T) {
 	text := provider.String()
 	if text != `APIKey{Header: "X-API-Key", Key: [REDACTED]}` {
 		t.Errorf("String = %s, want the header it sends", text)
+	}
+}
+
+func TestNewRefusesAProviderThatCannotAuthenticate(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider Provider
+	}{
+		{"nil", nil},
+		{"a nil pointer", (*APIKey)(nil)},
+		{"a nil function", ProviderFunc(nil)},
+		{"a nil one in a chain", NewChain(NewBearer("token"), NewChain(nil))},
+		{"a query parameter without a name", NewQueryParam("", "credential-marker")},
+		{"one without a name in a chain", NewChain(NewQueryParam("", "credential-marker"))},
+	}
+	source := httpxtest.Must(NewTokenSource("token", time.Time{}, (&issuer{}).refresh))
+	defer httpxtest.Close(t, source)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := New(http.DefaultTransport, Binding{URL: "https://api.example.com", Provider: tt.provider})
+			refused := errors.Is(err, cfgerr.ErrInvalid) && strings.Contains(err.Error(), "https://api.example.com")
+			leaked := refused && strings.Contains(err.Error(), "credential-marker")
+			if !refused || leaked {
+				t.Errorf("New: %v, want ErrInvalidConfig naming the origin and not the credential", err)
+			}
+			if tt.provider == nil {
+				return
+			}
+			_, err = NewTokenTransport(http.DefaultTransport, TokenBinding{URL: "https://api.example.com", Source: source, InitialAuth: tt.provider})
+			if !errors.Is(err, cfgerr.ErrInvalid) {
+				t.Errorf("NewTokenTransport with it as InitialAuth: %v, want ErrInvalidConfig", err)
+			}
+		})
 	}
 }
 

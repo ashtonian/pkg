@@ -46,6 +46,8 @@ type config struct {
 //   - TLSHandshakeTimeout: 10s
 //   - ResponseHeaderTimeout: 30s (no per-request bound otherwise — a server
 //     that accepts the connection but never sends headers would hang the call)
+//   - Proxy: http.ProxyFromEnvironment, which reads HTTP_PROXY, HTTPS_PROXY and
+//     NO_PROXY, unless WithEgressPolicy is given
 //   - ForceAttemptHTTP2: true
 //   - DisableCompression: false: like net/http's default transport, it asks
 //     for gzip and decodes it when a request names no Accept-Encoding. A
@@ -70,6 +72,8 @@ func New(opts ...Option) (*http.Transport, error) {
 	if cfg.configErr != nil {
 		return nil, cfg.configErr
 	}
+	// net/http writes the protocols it offers into the config it is given.
+	cfg.TLSClientConfig = cfg.TLSClientConfig.Clone()
 	if cfg.egress != nil && (cfg.DialContext != nil || cfg.DialTLSContext != nil || cfg.DialTLS != nil) {
 		err := cfgerr.Invalid("base transport: egress policy requires WithDialer, not custom transport dial functions")
 		return nil, err
@@ -233,7 +237,8 @@ func WithDialer(d *net.Dialer) Option {
 	return baseOption
 }
 
-// WithTLSConfig sets a custom TLS configuration.
+// WithTLSConfig sets a custom TLS configuration. [New] copies it, so clients
+// given the same one stay independent and it can be used elsewhere.
 func WithTLSConfig(cfg *tls.Config) Option {
 	baseOption := func(t *config) {
 		t.TLSClientConfig = cfg
