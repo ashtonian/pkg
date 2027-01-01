@@ -215,7 +215,7 @@ func (t *Transport) prepareQuery(req *http.Request) (*http.Request, []byte, erro
 		httpbody.CloseRequestBody(req)
 		close(closed)
 	})
-	data, complete, readErr := httpbody.ReadUpTo(req.Body, t.maxQueryBytes)
+	data, complete, readErr := httpbody.ReadUpTo(req.Body, req.ContentLength, t.maxQueryBytes)
 	if !stop() {
 		<-closed
 		err := ctx.Err()

@@ -818,7 +818,7 @@ func (t *Transport) storeResponse(req *http.Request, read cacheRead, resp *http.
 		return
 	}
 
-	body, complete, readErr := httpbody.ReadUpTo(resp.Body, t.maxBodyBytes)
+	body, complete, readErr := httpbody.ReadUpTo(resp.Body, httpbody.ExpectedSize(resp), t.maxBodyBytes)
 	switch {
 	case readErr != nil:
 		// A truncated body must not look like a successful empty one.
