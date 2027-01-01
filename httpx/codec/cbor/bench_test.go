@@ -94,6 +94,20 @@ func newSerialPage() []serialRow {
 	return rows
 }
 
+// rawRow adds a short JSON document, which the codec converts on its own.
+type rawRow struct {
+	pageRow
+	Extra json.RawMessage `json:"extra"`
+}
+
+func newRawPage() []rawRow {
+	var rows []rawRow
+	for _, row := range newPage() {
+		rows = append(rows, rawRow{pageRow: row, Extra: json.RawMessage(`{"n":1,"note":"kept"}`)})
+	}
+	return rows
+}
+
 func newDocument() map[string]any {
 	rows := []any{}
 	for _, row := range newPage() {
@@ -150,6 +164,8 @@ func BenchmarkPage(b *testing.B) {
 		{"mixed/cbor", native, mixed, newTarget[[]mixedRow]},
 		{"serial/json", jsonCodec{}, serial, newTarget[[]serialRow]},
 		{"serial/cbor", native, serial, newTarget[[]serialRow]},
+		{"raw/json", jsonCodec{}, newRawPage(), newTarget[[]rawRow]},
+		{"raw/cbor", native, newRawPage(), newTarget[[]rawRow]},
 		{"map/json", jsonCodec{}, newDocument(), newTarget[map[string]any]},
 		{"map/cbor", native, newDocument(), newTarget[map[string]any]},
 		{"held/json", jsonCodec{}, loosePage{Next: &page}, newHeld},

@@ -272,7 +272,7 @@ func TestEncodeMatchesJSON(t *testing.T) {
 			if tt.value != nil {
 				g = codec.shapeOf(reflect.TypeOf(tt.value), true).guard
 			}
-			got, err := toJSON(codec.document, data, g)
+			got, err := toJSON(nil, codec.document, data, g)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(want), string(got))
 		})
@@ -411,7 +411,7 @@ func TestDecodeMatchesJSON(t *testing.T) {
 			codec := newCodec(t)
 			data, err := wire.Marshal(tt.value)
 			require.NoError(t, err)
-			text, err := toJSON(codec.document, data, nil)
+			text, err := toJSON(nil, codec.document, data, nil)
 			want := tt.target()
 			if err == nil {
 				err = json.Unmarshal(text, want)
@@ -472,7 +472,7 @@ func TestNativeFormsThatDiffer(t *testing.T) {
 			codec := newCodec(t)
 			data, err := codec.Encode(tt.value)
 			require.NoError(t, err)
-			got, err := toJSON(codec.document, data, nil)
+			got, err := toJSON(nil, codec.document, data, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, string(got))
 		})

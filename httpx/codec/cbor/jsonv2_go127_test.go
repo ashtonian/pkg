@@ -111,7 +111,7 @@ func TestEncodeCallsTheMethodsOfJSONv2(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.NotContains(t, string(data), secret)
-			got, err := toJSON(codec.document, data, nil)
+			got, err := toJSON(nil, codec.document, data, nil)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(want), string(got))
 		})
