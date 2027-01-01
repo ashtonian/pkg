@@ -1262,7 +1262,8 @@ func varyValues(respHeader http.Header, req *http.Request) http.Header {
 			if out == nil {
 				out = http.Header{}
 			}
-			out[name] = requestValues(req, name)
+			values := requestValues(req, name)
+			out[name] = slices.Clone(values) // the entry outlives the request
 		}
 	}
 	return out

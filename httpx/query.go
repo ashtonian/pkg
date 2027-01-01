@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -174,7 +175,7 @@ func CheckQueryRedirect(req *http.Request, via []*http.Request) error {
 		}
 		values = semantics.HeaderValuesFold(prev.Header, name)
 		if len(values) != 0 {
-			req.Header[name] = values
+			req.Header[name] = slices.Clone(values)
 		}
 	}
 	return nil
