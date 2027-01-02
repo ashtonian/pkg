@@ -254,6 +254,25 @@ func TestLoad_ScalarMapKeysAreText(t *testing.T) {
 	}
 }
 
+// A section's keys are text too, so two keys a source holds apart that read
+// the same are one key, not one spelled twice. Which value it takes is the
+// source map's to say.
+func TestDecode_SectionKeysWithOneTextAreOneKey(t *testing.T) {
+	type spelled string
+	type server struct {
+		Port int `config:"port"`
+	}
+	type root struct {
+		Server server `config:"server"`
+	}
+	for range 50 { // a map yields its keys in a new order each time
+		section := map[any]any{"port": 80, spelled("port"): 81}
+		got, err := Decode[root](t.Context(), map[string]any{"server": section})
+		require.NoError(t, err)
+		assert.Contains(t, []int{80, 81}, got.Server.Port)
+	}
+}
+
 // A json.Number fits a field exactly when the number it holds does.
 func TestDecode_JSONNumbersAreChecked(t *testing.T) {
 	for key, tt := range map[string]struct {
