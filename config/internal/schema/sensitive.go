@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/credname"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -104,7 +105,7 @@ func textCapableType(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
-	if ReadsText(t) {
+	if decode.ReadsText(t) {
 		return true
 	}
 	kind := t.Kind()

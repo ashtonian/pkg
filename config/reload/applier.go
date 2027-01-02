@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/keypath"
@@ -469,7 +470,7 @@ func holdSide(d *diff.Delta, i int) heldValue {
 		return h
 	}
 	if s.V.IsValid() {
-		h.v = schema.Detach(s.V)
+		h.v = decode.Detach(s.V)
 	}
 	return h
 }
@@ -691,7 +692,7 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 	s := schema.Resolve(slot)
 	h := heldValue{present: present, isNil: present && s.IsNil}
 	if s.V.IsValid() {
-		h.typ, h.v = s.V.Type(), schema.Detach(s.V)
+		h.typ, h.v = s.V.Type(), decode.Detach(s.V)
 	}
 	return h, nil
 }

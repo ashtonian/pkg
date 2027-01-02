@@ -9,8 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/diff"
@@ -74,10 +73,9 @@ type Origin struct {
 	// listed, the value is the last one's — computed from whatever it read —
 	// and Input names only what it replaced.
 	Transforms []Source `json:"transforms,omitempty"`
-	// Exact is false when Input cannot be named with certainty: decoding
-	// reshaped the input — a weakly decoded shape, or a decode hook that
-	// rebuilt a map or list — so Input is the one source of what the value
-	// was decoded from, or unknown.
+	// Exact is false when Input cannot be named with certainty: a decode hook
+	// rebuilt a map or list, or an array is longer than the list that set it,
+	// so Input is the one source of what the value was decoded from, or unknown.
 	Exact bool `json:"exact"`
 }
 
@@ -499,31 +497,15 @@ func (n *originNode) originOf(p keypath.Path) (o Origin, found bool) {
 				return o, true
 			}
 			node = node.elems[s.Index]
-		case s.Kind == keypath.SegIndex && s.Index == 0:
-			// Weak decoding takes a map as a list's one element.
-		case s.Kind == keypath.SegIndex:
-			o = reshaped(node)
-			return o, true
-		case node.children != nil:
+		case s.Kind != keypath.SegIndex && node.children != nil:
 			child := node.children[s.Name]
 			if child == nil {
 				return Origin{}, false
 			}
 			node = child
 		default:
-			// Weak decoding merges a list of maps into one map, a later
-			// element's entry replacing an earlier one's.
-			var child *originNode
-			for _, e := range slices.Backward(node.elems) {
-				child = e.children[s.Name]
-				if child != nil {
-					break
-				}
-			}
-			if child == nil {
-				return Origin{}, false
-			}
-			node = child
+			o = reshaped(node)
+			return o, true
 		}
 	}
 	if node.children == nil && node.elems == nil {
@@ -708,9 +690,9 @@ func newOriginRecorder(root *schema.Node) *originRecorder {
 
 // observeHook wraps hook, the composed custom decode hooks, to note each
 // target type it hands a map or list other than the one it was given.
-func (r *originRecorder) observeHook(hook mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc {
+func (r *originRecorder) observeHook(hook decode.Hook) decode.Hook {
 	observeHook := func(from, to reflect.Value) (any, error) {
-		out, err := mapstructure.DecodeHookExec(hook, from, to)
+		out, err := hook(from, to)
 		if err == nil && replacedStructure(from, out) {
 			r.rebuilt[schema.DerefType(to.Type())] = true
 		}

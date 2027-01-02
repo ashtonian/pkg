@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -383,33 +384,41 @@ func (b *schemaBuilder) node(shape *gowalker.Shape) *Node {
 		return n // a recursive type points back at its own node
 	}
 	t := shape.Type()
-	n = &Node{Type: t}
+	n = &Node{Type: t, Kind: nodeKind(t)}
 	b.nodes[shape] = n
-	k := t.Kind()
+	isMap := t.Kind() == reflect.Map
 	switch {
-	case k == reflect.Interface:
-		n.Kind = NodeDynamic
-	case IsBranch(t):
-		n.Kind = NodeBranch
+	case n.Kind == NodeBranch:
 		n.ByKey = map[string]*NodeField{}
 		b.fields(n, shape)
-	case Opaque(t):
-		n.Kind = NodeLeaf
-	case k == reflect.Map && KeyCodecOf(t.Key()) != nil:
-		n.Kind = NodeMap
+	case n.Kind == NodeMap:
 		n.Keys = KeyCodecOf(t.Key())
 		n.Elem = b.node(shape.Elem())
-	case k == reflect.Map:
-		n.Kind = NodeLeaf
-		n.Elem = b.node(shape.Elem()) // decoded whole for diagnostics, but element tags still apply
-	case (k == reflect.Slice || k == reflect.Array) && t.Elem().Kind() != reflect.Uint8:
-		n.Kind = NodeList
+	case n.Kind == NodeList:
 		n.Elem = b.node(shape.Elem())
-	default:
-		n.Kind = NodeLeaf
+	case n.Kind == NodeLeaf && isMap && !Opaque(t):
+		n.Elem = b.node(shape.Elem()) // decoded whole for diagnostics, but element tags still apply
 	}
 	n.OpaqueUnsafe = n.Kind == NodeLeaf && MayHoldUncomparable(t)
 	return n
+}
+
+// nodeKind is the kind of the node of t, no pointer.
+func nodeKind(t reflect.Type) NodeKind {
+	kind := t.Kind()
+	switch {
+	case kind == reflect.Interface:
+		return NodeDynamic
+	case IsBranch(t):
+		return NodeBranch
+	case Opaque(t):
+		return NodeLeaf
+	case kind == reflect.Map && KeyCodecOf(t.Key()) != nil:
+		return NodeMap
+	case IsListType(t) && t.Elem().Kind() != reflect.Uint8:
+		return NodeList
+	}
+	return NodeLeaf
 }
 
 // Fields annotates the shared view with config policy, retaining its handles
@@ -653,8 +662,8 @@ func checkTags(t reflect.Type, f reflect.StructField) error {
 			err = fmt.Errorf("%w: field %s of %s has a default that does not decode into %s", cfgerr.ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
 			return err
 		}
-	case textMap(DerefType(f.Type)):
-		_, err = parseMapEntries(def)
+	case PlanOf(DerefType(f.Type)).ReadsEntries():
+		_, err = decode.ReadEntries(def)
 		if err != nil {
 			err = fmt.Errorf("%w: field %s of %s has a default that is not key=value entries: %w", cfgerr.ErrSchema, f.Name, gowalker.TypeText(t), err)
 			return err
@@ -913,11 +922,11 @@ func (n *Node) WalkTo(c Cursor, p keypath.Path) (Cursor, *Node, error) {
 
 // ownsBeneath reports a value decoded whole whose source can still hold
 // keys beneath it: a type that decodes itself from whatever its source
-// holds (mapstructure.Unmarshaler), or a map whose keys have no text (see
+// holds (see [decode.Unmarshaler]), or a map whose keys have no text (see
 // KeyCodec). A scalar, []byte and a value read from text, such as a
 // netip.Prefix, have no keys beneath them.
 func ownsBeneath(t reflect.Type) bool {
-	ok := t.Kind() == reflect.Map || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	ok := t.Kind() == reflect.Map || decode.DecodesItself(t)
 	return ok
 }
 

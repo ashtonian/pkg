@@ -7,9 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -39,7 +38,7 @@ type TypeDefaults struct {
 
 // Of is what t, whose schema is root, declares as its defaults. Its
 // Defaulters are handed the tags decoded through hook.
-func Of(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookFunc) (TypeDefaults, error) {
+func Of(t reflect.Type, root *schema.Node, hook decode.Hook) (TypeDefaults, error) {
 	var declared TypeDefaults
 	flat := schema.DefaultsFrom(schema.FieldsOf(t))
 	if len(flat) > 0 {
@@ -70,7 +69,7 @@ func Of(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookFunc) (Ty
 // codeDefaults is what t's Defaulters change in a value holding tags, t's
 // tag defaults: a tree of the values they set, keyed as the fields are, nil
 // when t has no Defaulter or they change nothing.
-func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook mapstructure.DecodeHookFunc) (map[string]any, error) {
+func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook decode.Hook) (map[string]any, error) {
 	t = schema.DerefType(t)
 	if !SetsDefaults(t) {
 		return nil, nil
@@ -80,7 +79,7 @@ func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook m
 		return nil, err
 	}
 	before := reflect.New(t)
-	_, err = input.Decode(hook, root, tags, before.Interface())
+	_, err = input.Decode(hook, root, tags, before.Elem())
 	if err != nil {
 		err = fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), cfgerr.ErrValidation, err)
 		return nil, err
@@ -420,7 +419,7 @@ func defaultInput(n *schema.Node, v reflect.Value) any {
 		}
 		in := out.Interface()
 		return in
-	case v.Type() == schema.LocationType && v.CanAddr():
+	case v.Type() == decode.LocationType && v.CanAddr():
 		in := v.Addr().Interface()
 		return in
 	}

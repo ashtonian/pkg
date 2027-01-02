@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -355,13 +354,13 @@ func TestDecodeEdits_MapBeneathAnEarlierEditsValueMergesIntoIt(t *testing.T) {
 // A batch of one is DecodeKey: the same candidate, with the decode hooks
 // applied; its failures name keys and never values.
 func TestDecodeEdits_OneEditIsDecodeKey(t *testing.T) {
-	nine := WithDecodeHook(mapstructure.DecodeHookFuncType(func(from, to reflect.Type, v any) (any, error) {
+	nine := WithDecodeHook(func(from, to reflect.Type, v any) (any, error) {
 		matched := from.Kind() == reflect.String && to.Kind() == reflect.Int && v == "nine"
 		if matched {
 			return 9, nil
 		}
 		return v, nil
-	}))
+	})
 	for _, tc := range []struct {
 		key   string
 		value any

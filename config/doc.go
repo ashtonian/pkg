@@ -127,15 +127,15 @@
 //	post-load (WithPostLoad) → validate (the validator, then the Validate method
 //	of each Validatable in the config, innermost first)
 //
-// Decoding adds string → time.Duration, comma-separated string → slice (a
-// field's sep tag names another separator, or none; elements are trimmed and
-// empty ones dropped, see [ListElements]), key=value entries → map,
-// encoding.TextUnmarshaler, and string → url.URL and time.Location to
-// mapstructure's weak typing, and refuses a number or bool its field cannot
-// hold: 300 for an int8, 80.9 for an int, a number without a unit for a
-// time.Duration, 1 for a bool, an unquoted 1.10 for a string.
-// [WithDecodeHook] hooks precede the built-in hooks, and a sep field is split
-// before any hook.
+// Decoding reads text as its field's type: a number, a bool, a time.Duration, a
+// list split at its commas (a field's sep tag names another separator, or none;
+// elements are trimmed and empty ones dropped, see [ListElements]), a map's
+// key=value entries, what an encoding.TextUnmarshaler makes of it, a url.URL or
+// a time.Location. It refuses a number or bool its field cannot hold: 300 for
+// an int8, 80.9 for an int, a number without a unit for a time.Duration, 1 for
+// a bool, an unquoted 1.10 for a string. A value that fails is a [DecodeError].
+// [WithDecodeHook] hooks see a value before it is converted, and a sep field is
+// split before any hook.
 // A key no field decodes, or a variable under the prefix that names no key,
 // fails the load — a misspelling cannot leave a service on the default it
 // meant to override — unless a [WithUnknownKeys] handler accepts it, say after

@@ -19,7 +19,6 @@ import (
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/reload"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -868,9 +867,9 @@ func TestStructFromText_Variable(t *testing.T) {
 	want := "'routes[0]' expected a map or struct, got \"string\"; routes: " + listHint + "\n" +
 		"'routes[1]' expected a map or struct, got \"string\""
 	assert.Contains(t, err.Error(), want, "commas split the text, and the hint is given once")
-	var de *mapstructure.DecodeError
+	var de *config.DecodeError
 	require.ErrorAs(t, err, &de)
-	assert.Equal(t, "routes[0]", de.Name())
+	assert.Equal(t, "routes[0]", de.Key)
 }
 
 // A key inside a sensitive map is not named, by the hint either.

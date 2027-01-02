@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -469,7 +468,7 @@ func TestLoad_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 }
 
 // A failure on an ordinary field keeps its decoder's detail and stays
-// reachable as a *mapstructure.DecodeError, even beside a withheld one.
+// reachable as a *DecodeError, even beside a withheld one.
 func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	type cfg struct {
 		Plain  echoText `config:"plain"`
@@ -479,9 +478,9 @@ func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	_, err := Load[cfg](t.Context(), WithEnvPrefix("DECODE"), WithSkipValidation())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "visible-input")
-	var de *mapstructure.DecodeError
+	var de *DecodeError
 	require.ErrorAs(t, err, &de)
-	assert.Equal(t, "plain", de.Name())
+	assert.Equal(t, "plain", de.Key)
 
 	t.Setenv("DECODE_SECRET", configtest.LeakedSecret)
 	_, err = Load[cfg](t.Context(), WithEnvPrefix("DECODE"), WithSkipValidation())
@@ -489,7 +488,7 @@ func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	assert.Contains(t, err.Error(), "visible-input")
 	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	require.ErrorAs(t, err, &de)
-	assert.Equal(t, "plain", de.Name())
+	assert.Equal(t, "plain", de.Key)
 }
 
 // Decode failures name keys in the package's grammar; a map key named like a
@@ -525,7 +524,7 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 	err := load("byname:\n  a.b:\n    port: abc\n")
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `'byname["a.b"].port'`)
-	var de *mapstructure.DecodeError
+	var de *DecodeError
 	require.ErrorAs(t, err, &de)
 
 	err = load("byname:\n  credential:\n    start: " + configtest.LeakedSecret + "\n")
@@ -553,8 +552,8 @@ func TestLoad_DecodeErrorWithholdsThroughSquash(t *testing.T) {
 	assert.Contains(t, err.Error(), "'rotated'")
 }
 
-// nestedDecode decodes itself with a decode of its own, whose errors carry
-// names relative to it.
+// nestedDecode decodes itself with a decode of its own, whose errors quote what
+// it was given.
 type nestedDecode struct {
 	Rows []struct {
 		Token time.Time `config:"token"`
@@ -563,14 +562,16 @@ type nestedDecode struct {
 
 func (v *nestedDecode) UnmarshalMapstructure(in any) error {
 	type raw nestedDecode
-	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
-	})
+	text, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	err = fmt.Errorf("nested conversion: %w", d.Decode(in))
-	return err
+	err = json.Unmarshal(text, (*raw)(v))
+	if err != nil {
+		err = fmt.Errorf("nested conversion: %w", err)
+		return err
+	}
+	return nil
 }
 
 // A failure on a field whose type could hold a sensitive value anywhere
@@ -588,38 +589,28 @@ func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 }
 
 // remainDecode decodes itself into a remain map of times, so whatever key a
-// source writes under it — a token — reaches a value-quoting decoder.
+// source writes under it — a token — reaches a decode whose errors quote it.
 type remainDecode struct {
 	Extra map[string]time.Time `config:",remain"`
 }
 
 func (v *remainDecode) UnmarshalMapstructure(in any) error {
-	type raw remainDecode
-	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
-	})
+	text, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	err = d.Decode(in)
+	err = json.Unmarshal(text, &v.Extra)
 	return err
 }
 
-// textComposite decodes a whole struct from one string, reporting the nested
-// decode's error, which quotes it.
+// textComposite decodes a whole struct from one string, reporting its token's
+// own error, which quotes it.
 type textComposite struct {
 	Token time.Time `config:"token"`
 }
 
 func (v *textComposite) UnmarshalText(in []byte) error {
-	type raw textComposite
-	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
-	})
-	if err != nil {
-		return err
-	}
-	err = d.Decode(map[string]any{"token": string(in)})
+	err := v.Token.UnmarshalText(in)
 	return err
 }
 
@@ -686,7 +677,7 @@ func TestLoad_DecodeErrorOrdinaryFieldsKeepTheirMessage(t *testing.T) {
 	_, err = Load[cfg](t.Context(), WithDefaults(map[string]any{"ports": 17}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "'ports' expected type 'map[string]int', got unconvertible type 'int'")
-	var de *mapstructure.DecodeError
+	var de *DecodeError
 	require.ErrorAs(t, err, &de)
 }
 
@@ -1131,7 +1122,7 @@ func TestWithDecodeHook_TakesOverURLs(t *testing.T) {
 		u := &url.URL{Scheme: "https", Host: "prod.example.com"}
 		return u, nil
 	}
-	cfg, err := Load[remotes](t.Context(), WithDecodeHook(mapstructure.DecodeHookFuncType(hook)),
+	cfg, err := Load[remotes](t.Context(), WithDecodeHook(hook),
 		WithDefaults(map[string]any{"api": "production"}))
 	require.NoError(t, err)
 	assert.Equal(t, "https://prod.example.com", cfg.API.String())

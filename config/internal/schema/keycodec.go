@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"encoding"
 	"fmt"
 	"reflect"
 	"slices"
@@ -9,9 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-viper/mapstructure/v2"
-
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -26,13 +25,12 @@ import (
 // text back with UnmarshalText, a time.Duration's String, and otherwise the
 // key's kind — a string as it is, a number in decimal, an fs.FileMode in
 // octal, a bool as true or false. Text is read back exactly as a load
-// decodes a source's key into the map: weakly typed, through the built-in
-// decode hooks, so "010" is the integer 10 and "0x10" is 16 (see
-// scalarText). A WithDecodeHook that reads a key type its own way is not
-// consulted: a key's spelling does not depend on a load's options. Text
-// names an entry only when its key is one entry a map can hold and name
-// again: a key equal to itself whose own text reads back to it, so "60s"
-// and "1m" are one entry, written "1m0s".
+// decodes a source's key into the map, so "010" is the integer 10 and "0x10"
+// is 16 (see [decode.DecimalText]). A WithDecodeHook that reads a key type
+// its own way is not consulted: a key's spelling does not depend on a load's
+// options. Text names an entry only when its key is one entry a map can hold
+// and name again: a key equal to itself whose own text reads back to it, so
+// "60s" and "1m" are one entry, written "1m0s".
 //
 // A map keyed by any other type — an interface, a struct without text
 // methods, a type that reads text but writes none — has no codec: it is
@@ -43,26 +41,16 @@ import (
 type KeyCodec struct {
 	typ   reflect.Type
 	write func(k reflect.Value) (string, error)
-	// Plain is a string kind no built-in hook reads: its text is the key.
+	// Plain is a string kind that reads no text of its own: its text is the
+	// key.
 	Plain bool
-	// decoders holds idle *keyDecoder: building a mapstructure decoder costs
-	// more than the decode it runs. There is one pool per codec and one codec
-	// per key type, and a pool keeps only the decoders reads used at once
-	// until the GC releases them, so nothing here grows with input.
-	decoders sync.Pool
-}
-
-// keyDecoder decodes into its own result, which no other read touches
-// while it is out of the pool. The built-in hooks hold no state between
-// decodes.
-type keyDecoder struct {
-	dec    *mapstructure.Decoder
-	result reflect.Value
 }
 
 // keyCodecs holds each key type's codec: reflect.Type → *KeyCodec, nil for
 // a type with none.
 var keyCodecs sync.Map //nolint:gochecknoglobals // process-wide cache of immutable per-type data, bounded by the program's types
+
+var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]() //nolint:gochecknoglobals // immutable reflect type
 
 // KeyCodecOf is t's codec, built once per type, or nil when a key of type t
 // has no text.
@@ -78,24 +66,23 @@ func KeyCodecOf(t reflect.Type) *KeyCodec {
 }
 
 func newKeyCodec(t reflect.Type) *KeyCodec {
-	p := reflect.PointerTo(t)
-	if p.Implements(mapstructureUnmarshaler) {
+	if decode.DecodesItself(t) {
 		return nil // it reads its input its own way
 	}
-	readsText := p.Implements(textUnmarshaler)
+	readsText := reflect.PointerTo(t).Implements(textUnmarshaler)
 	c := &KeyCodec{typ: t, Plain: t.Kind() == reflect.String && !readsText}
 	switch {
-	case t == DurationType:
+	case t == decode.DurationType:
 		c.write = func(k reflect.Value) (string, error) {
 			duration := time.Duration(k.Int()).String()
 			return duration, nil
 		}
-	case t == FileModeType:
+	case t == decode.FileModeType:
 		c.write = func(k reflect.Value) (string, error) {
 			mode := FileModeText(k.Uint())
 			return mode, nil
 		}
-	case readsText && MarshalsText(t):
+	case readsText && decode.MarshalsText(t):
 		c.write = writeText
 	case readsText && t.Kind() != reflect.String:
 		return nil // it reads text, but has none of its own to be named by
@@ -148,7 +135,7 @@ func kindText(t reflect.Type) func(reflect.Value) (string, error) {
 }
 
 func writeText(k reflect.Value) (string, error) {
-	text, _, err := TextOf(k)
+	text, _, err := decode.TextOf(k)
 	if err != nil {
 		err = fmt.Errorf("writing a %s map key as text: %w", gowalker.TypeText(k.Type()), err)
 		return "", err
@@ -191,7 +178,8 @@ func (c *KeyCodec) read(text string) (key reflect.Value, canonical string, err e
 		key = reflect.ValueOf(text).Convert(c.typ)
 		return key, text, nil
 	}
-	key, err = c.decode(text)
+	plan := PlanOf(c.typ)
+	key, err = plan.New(text)
 	if err != nil {
 		return reflect.Value{}, "", err
 	}
@@ -203,80 +191,13 @@ func (c *KeyCodec) read(text string) (key reflect.Value, canonical string, err e
 	// deterministic, so only the comparison is left to make.
 	again := key
 	if canonical != text {
-		again, err = c.decode(canonical)
+		again, err = plan.New(canonical)
 	}
 	if err != nil || !again.Equal(key) {
 		err = fmt.Errorf("%q reads as a %s key that its text %q does not read back to", text, gowalker.TypeText(c.typ), canonical)
 		return reflect.Value{}, "", err
 	}
 	return key, canonical, nil
-}
-
-// decode is a new key decoded from text. The pooled result is zeroed first,
-// so a decode that sets part of it, or fails, leaves nothing for the next.
-func (c *KeyCodec) decode(text string) (reflect.Value, error) {
-	d, ok := c.decoders.Get().(*keyDecoder)
-	if !ok {
-		var err error
-		d, err = c.newDecoder()
-		if err != nil {
-			return reflect.Value{}, err
-		}
-	}
-	defer c.decoders.Put(d)
-	d.result.SetZero()
-	err := d.dec.Decode(text)
-	if err != nil {
-		return reflect.Value{}, err
-	}
-	key := reflect.New(c.typ).Elem()
-	key.Set(d.result)
-	return key, nil
-}
-
-func (c *KeyCodec) newDecoder() (*keyDecoder, error) {
-	result := reflect.New(c.typ)
-	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       BuiltinDecodeHook(),
-		WeaklyTypedInput: true,
-		Result:           result.Interface(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	d := &keyDecoder{dec: dec, result: result.Elem()}
-	return d, nil
-}
-
-// BuiltinDecodeHooks is the decode hooks every load runs, after a caller's:
-// a number or bool to one of another type when it fits (checkedScalar),
-// string → time.Duration, comma-separated string → slice, a struct to one of
-// another type through text (textBetween), TextUnmarshaler, string → url.URL
-// and time.Location (readStdText), text bound for a number or a bool by the
-// rules of its field's type (scalarText), and last a value already of its
-// target type set as it is (setTyped, setLocation).
-func BuiltinDecodeHooks() []mapstructure.DecodeHookFunc {
-	hooks := []mapstructure.DecodeHookFunc{
-		mapstructure.DecodeHookFuncType(plainInput),
-		mapstructure.DecodeHookFuncValue(checkedScalar),
-		mapstructure.StringToTimeDurationHookFunc(),
-		mapstructure.DecodeHookFuncType(stringToSlice),
-		mapstructure.DecodeHookFuncType(stringToMap),
-		mapstructure.DecodeHookFuncType(textBetween),
-		mapstructure.TextUnmarshallerHookFunc(),
-		mapstructure.DecodeHookFuncType(readStdText),
-		mapstructure.DecodeHookFuncType(scalarText),
-		mapstructure.DecodeHookFuncValue(setTyped),
-		mapstructure.DecodeHookFuncValue(setLocation),
-	}
-	return hooks
-}
-
-// BuiltinDecodeHook is BuiltinDecodeHooks as one, for a decode no caller's
-// hook takes part in: a key's text, a tag's, a secret.
-func BuiltinDecodeHook() mapstructure.DecodeHookFunc {
-	hook := mapstructure.ComposeDecodeHookFunc(BuiltinDecodeHooks()...)
-	return hook
 }
 
 // EntryName is the text naming the entry of key k in a map a source, a
@@ -331,39 +252,4 @@ func SortedEntries(m reflect.Value) []NamedEntry {
 		return cmp
 	})
 	return out
-}
-
-// setTyped sets data that is already a value of its target's type, or a
-// pointer to one, as a copy of it, where the target decodes itself
-// (mapstructure.Unmarshaler), and stops the decode there. Its
-// UnmarshalMapstructure reads what a source writes, such as a map, and is
-// handed whatever data is: a typed value from a provider, WithDefaults or
-// a baseline config would reach it too. mapstructure already sets a value
-// of any other type as it is.
-func setTyped(from, to reflect.Value) (any, error) {
-	matched := !from.IsValid() || !to.CanSet() || !decodesInput(to.Type())
-	if matched {
-		typed := from.Interface()
-		return typed, nil
-	}
-	v := from
-	matched = v.Type() != to.Type() && v.Kind() == reflect.Pointer && v.Type().Elem() == to.Type() && !v.IsNil()
-	if matched {
-		v = v.Elem()
-	}
-	vType := v.Type()
-	toType := to.Type()
-	if vType != toType {
-		typed := from.Interface()
-		return typed, nil
-	}
-	to.Set(deepcopy.Value(v))
-	return nil, nil // nothing left to decode
-}
-
-// decodesInput reports a type whose value, or pointer, reads its decode
-// input itself (mapstructure.Unmarshaler).
-func decodesInput(t reflect.Type) bool {
-	ok := t.Implements(mapstructureUnmarshaler) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
-	return ok
 }

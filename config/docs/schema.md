@@ -20,7 +20,7 @@ A config is a plain struct, and its tags are the whole schema: they say how each
 | `sensitive` | `"true"` redacts diagnostics — on a struct, slice, map or interface, everything inside it; `"false"` exempts a field that holds no secret though one of its names — its Go name, its key, an `alias` or an `env` variable — has a credential word (`key_prefix`). Numeric counters, booleans and durations do not redact from their names alone. | Printing, diffs, reload results and usage tables show `[REDACTED]`; starter files and the JSON Schema leave out its default and any rule that names a value. | `sensitive:"true"` |
 | `secret` | Where the value lives in your secret store (see [Secrets](secrets.md#secrets)); implies `sensitive`. | `SecretsFrom` and `WithSecretPopulator`, after decoding and before validation. A load with neither fails unless the tag is `,optional`. | `secret:"prod/db#password"` |
 
-- Pointers are followed. A struct that decodes itself — an `encoding.TextUnmarshaler` such as `time.Time` or `netip.Addr`, or a mapstructure `Unmarshaler` — is one value, not a section, and so are a `url.URL` and a `time.Location`, which config reads from text itself. A value already of an `Unmarshaler` type, or a pointer to one, that a provider, `WithDefaults` or a `DecodeEdits` baseline hands over is set as a copy of itself: `UnmarshalMapstructure` reads only what a source writes, such as a map.
+- Pointers are followed. A struct that decodes itself — an `encoding.TextUnmarshaler` such as `time.Time` or `netip.Addr`, or a type with an `UnmarshalMapstructure(any) error` method — is one value, not a section, and so are a `url.URL` and a `time.Location`, which config reads from text itself. A value already of a type with that method, or a pointer to one, that a provider, `WithDefaults` or a `DecodeEdits` baseline hands over is set as a copy of itself: `UnmarshalMapstructure` reads only what a source writes, such as a map.
 - Maps, slices and interfaces are values whose entries are keys of their own. An element struct's `default` tags apply to every map entry and list element a source creates, below what the source set; map defaults merge missing entries there too. A written `null` stays null; write `{}` for an entry that should take its defaults. In a YAML file, an entry with nothing after its key [is not set](sources.md#empty-yaml-values) and does not exist.
 - An unexported field is no key, and a load ignores one with no tag from the table above. One with such a tag is refused with `ErrSchema`, naming the field, since decoding cannot set it and the tag would be ignored: export the field or drop the tag. `config:"-"` on it says it is no key, and its other tags are then left to whoever reads them. An unexported embedded struct tagged `config:",squash"` is promoted, as the table says.
 - An embedded pointer to an unexported struct cannot be squashed: decoding cannot allocate it, so the type is refused with `ErrSchema`; embed the struct itself, or export its type.
@@ -73,7 +73,7 @@ A key begins with a field, or with a quoted map key: the root is a struct, so a 
 
 A map entry is named by its key's text, whatever the map's key type: a string as it is, a number in decimal (`ports["80"]`), an `fs.FileMode` in octal (`modes["0644"]`), a bool as `true` or `false`, a `time.Duration` as its `String` (`timeouts["1m0s"]`), and a type with both `MarshalText` and `UnmarshalText` by what `MarshalText` writes (`levels["WARN"]` for a `slog.Level`, `routes["10.0.0.0/8"]` for a `netip.Prefix`). Every output that names an entry, from a diff to a validation failure, names it so, and keys beneath it are a section's keys like any other: `levels["WARN"].host`, through aliases and letter case.
 
-A key's entry text is read as a load reads a file's key into the map: weakly typed, through the built-in decode hooks. A number is read as [any number held as text](#numbers-as-text) is, so `ports["0x50"]` and `ports["080"]` both name `ports["80"]`, `ports["0120"]` names `ports["120"]`, and `ports[""]` names nothing; a bool reads `1`, `t` or `TRUE` as `true`. Each source's entry keys are rewritten to that text before the sources merge, so precedence holds whichever spelling each source used (`"080":` in a file is overridden by a stored `ports["80"]`), an entry's origin and shadowing are recorded under its text, and a source that writes one entry two ways (`"080":` and `"80":`) fails as a key spelled two ways. `CanonicalKey` writes each entry in its one text, so two spellings of one entry are one key: `timeouts["60s"]` and `timeouts["1m"]` are `timeouts["1m0s"]`, `levels["info"]` and `levels["INFO"]` are `levels["INFO"]`. Text whose key a map cannot hold as one entry names nothing: a float that is not finite, and text whose key writes a text that reads back to another key (a `MarshalText` that rounds, say).
+A key's entry text is read as a load reads a file's key into the map. A number is read as [any number held as text](#numbers-as-text) is, so `ports["0x50"]` and `ports["080"]` both name `ports["80"]`, `ports["0120"]` names `ports["120"]`, and `ports[""]` names nothing; a bool reads `1`, `t` or `TRUE` as `true`. Each source's entry keys are rewritten to that text before the sources merge, so precedence holds whichever spelling each source used (`"080":` in a file is overridden by a stored `ports["80"]`), an entry's origin and shadowing are recorded under its text, and a source that writes one entry two ways (`"080":` and `"80":`) fails as a key spelled two ways. `CanonicalKey` writes each entry in its one text, so two spellings of one entry are one key: `timeouts["60s"]` and `timeouts["1m"]` are `timeouts["1m0s"]`, `levels["info"]` and `levels["INFO"]` are `levels["INFO"]`. Text whose key a map cannot hold as one entry names nothing: a float that is not finite, and text whose key writes a text that reads back to another key (a `MarshalText` that rounds, say).
 
 A `WithDecodeHook` of yours that reads a key type its own way is not consulted: a key's spelling does not depend on a load's options. Where your hook reads a key from text the built-in decoding does not (`low` for a numbered level), `CanonicalKey`, `CheckKey`, `DecodeKey`, `DecodeEdits` and `WithOverrideEntries` refuse a key naming the entry that way; name it by the text its key writes (`levels["1"]`), as diffs and validation failures do. A load still names what fails inside such an entry by the key the source wrote: `levels["low"].bogus`. Your hook sees a source's key as written only where the built-in decoding cannot read it; a key it can read reaches your hook as its text (`"080"` as `"80"`).
 
@@ -154,7 +154,23 @@ Caller `WithDefaults` still supplies runtime profiles — values the program kno
 
 ## Decoding and unknown keys
 
-Values decode with mapstructure's weak typing (`"8080"` fills an `int`) plus string → `time.Duration`, comma-separated string → a slice of any element type (`"80, 443"` fills a `[]int`, `"1s,2m"` a `[]time.Duration`; a `[]byte` or a slice type that decodes itself takes the string whole; a field's `sep` tag splits on its own separator instead, before any hook), `key=value` entries → a map (`"team=core, tier=1"`; a map of structs takes no string, unless its field is tagged `format:"json"`), `encoding.TextUnmarshaler`, string → `url.URL` as `url.Parse` reads it, and string → `time.Location` by its IANA name (`America/Chicago`, `UTC`, `Local`) — each by value, behind a pointer, or as a list's or map's element. A split string's elements and entries are trimmed of surrounding white space and empty ones are dropped, so `"a, b,"` and `"a,b"` set the same list; `ListElements` exposes that rule for integrations that split a list themselves. A list a file writes as a list keeps its elements as written. `WithDecodeHook` adds hooks of your own, which run first.
+A value already of its field's type is set as it is. Any other is converted, in a section, behind a pointer, and as a list's or a map's element alike:
+
+- **Text for a number, a bool or a duration.** `"8080"` fills an `int` (see [numbers as text](#numbers-as-text)), `"true"` a `bool` in any spelling `strconv.ParseBool` takes, and `"1m30s"` a `time.Duration`.
+- **Text for a list** is split at its commas: `"80, 443"` fills a `[]int`, and `"1s,2m"` a `[]time.Duration`. A field's `sep` tag splits on its own separator instead, before any hook. A `[]byte`, a slice type that reads text and an array take the text whole, an array as its first element.
+- **Text for a map** is `key=value` entries: `"team=core, tier=1"`. A map of structs takes no text, unless its field is tagged `format:"json"`.
+- **Text for a type that reads it** goes to its `UnmarshalText`. A `url.URL` is read by `url.Parse`, and a `time.Location` by its IANA name (`America/Chicago`, `UTC`, `Local`).
+- **One value for a list** is its only element: `ports: 80` fills a `[]int` with `[80]`. A map is not one value: write `items: [{port: 80}]`, not `items: {port: 80}`.
+- **An empty list for a map, and an empty map for a list,** are no entries and no elements.
+- **A list for an array** may be the shorter, which leaves zeros after it. A longer one fails the load.
+- **`null` in a list** is the zero value of the element's type.
+- **Bytes for a string,** from a provider, are its text.
+- **A struct for a section of another type,** from a provider or `WithDefaults`, replaces the section and sets the fields whose keys it shares. Where the one writes text and the other reads it, as a type that embeds a `netip.Prefix` does, its text is what is read.
+- **A map for a struct that reads text** sets the struct's exported fields.
+
+The elements and entries text is split into are trimmed of surrounding white space and empty ones are dropped, so `"a, b,"` and `"a,b"` set the same list; `ListElements` exposes that rule for integrations that split a list themselves. A list a file writes as a list keeps its elements as written.
+
+Nothing else converts, a list for a map, a map for a list and a struct for a map among them: the load fails with `ErrValidation`, and `errors.As` finds a `*DecodeError` that names the key, the field's type and what is wrong with the value. `WithDecodeHook` adds [conversions of your own](#your-own-conversions).
 
 An empty string in a file sets a `*url.URL` or `*time.Location` to nil, and one held by value to its zero value; an empty environment variable [is not set](sources.md#environment-variables). Neither type takes keys: `api: {host: example.com}` for a URL fails the load. `url.Parse` accepts most text, `localhost` included, as a relative URL, so check the scheme or host in a `Validatable` where the program needs one. The error for text that is not a URL names the key and never quotes the text, which may hold a password. Location names come from the host's time zone database: an `unknown time zone` error for a correct name means the host or image has none, so install `tzdata` or import `time/tzdata`, which embeds it in the program. A `time.FixedZone` has no name a load can read, so set one in code.
 
@@ -195,7 +211,27 @@ The error names the key, the field's type and the reason. For a sensitive field 
 - **Text.** A quoted value or an environment variable is parsed as its field's type (see [numbers as text](#numbers-as-text)), which checks its range too: `APP_SMALL=300` fails as `small: 300` does.
 - **Go values.** A value already of its field's type is set as it is, so a `time.Duration` from `WithDefaults`, `SetDefaults` or a provider loads.
 - **Nested values.** List elements, map entries and pointers follow the same rules, and so does `CheckKey`.
-- **Your own conversions.** A `WithDecodeHook` hook sees the value first. To keep reading files that write a duration as a number of seconds, add one that returns the `time.Duration`. A type with an `UnmarshalMapstructure` method gets the value as the source holds it.
+
+### Your own conversions
+
+A `WithDecodeHook` hook sees each value before config converts it, and returns the one to convert in its place. To keep reading files that write a duration as a number of seconds:
+
+```go
+seconds := func(_, to reflect.Type, data any) (any, error) {
+	fillsDuration := to == reflect.TypeFor[time.Duration]()
+	n, isInt := data.(int)
+	if !fillsDuration || !isInt {
+		return data, nil
+	}
+	timeout := time.Duration(n) * time.Second
+	return timeout, nil
+}
+cfg, err := config.Load[AppConfig](context.Background(), config.WithFile(file), config.WithDecodeHook(seconds))
+```
+
+A hook may take the types, the kinds or the `reflect.Value`s of both sides, which are the three shapes of `DecodeHook`. One that returns nil leaves its field unset.
+
+To convert one type everywhere, give the type the method instead: `UnmarshalText` to read text, or `UnmarshalMapstructure(any) error`, which gets the value as the source holds it, a map among them.
 
 ### Numbers as text
 

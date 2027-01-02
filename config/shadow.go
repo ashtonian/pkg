@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -421,7 +422,7 @@ func inputKey(root *schema.Node, raw string) (keypath.Path, bool) {
 		case schema.NodeList:
 			i, err := strconv.Atoi(name)
 			if err != nil || i < 0 {
-				return p, true // a map weak decoding reads as the list's one element
+				return p, true // a map, which sets no element: it was set for the list
 			}
 			p, n = p.Index(i), n.Elem
 		default:
@@ -596,9 +597,9 @@ func (e *encoder) value(v reflect.Value) {
 		return
 	}
 	e.text(v.Type().String())
-	matched := v.CanInterface() && schema.MarshalsText(v.Type())
+	matched := v.CanInterface() && decode.MarshalsText(v.Type())
 	if matched {
-		text, ok, err := schema.TextOf(v)
+		text, ok, err := decode.TextOf(v)
 		if ok && err == nil {
 			e.tag('t')
 			e.text(text)

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
@@ -80,7 +81,7 @@ func usageBoundText(target string, bound json.Number) string {
 }
 
 func omissionSchema(t reflect.Type) (map[string]any, bool) {
-	if t == schema.FileModeType {
+	if t == decode.FileModeType {
 		zero := map[string]any{"const": uint64(0)} // the number its bounds compare with, not its text
 		return zero, true
 	}

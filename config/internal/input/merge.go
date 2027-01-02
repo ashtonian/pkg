@@ -230,22 +230,3 @@ func MapEntry(v any, text string) (e any, ok bool) {
 	e = m.MapIndex(k).Interface()
 	return e, true
 }
-
-// mapEntryNames is the text naming each of v's entries, v a map of a tree.
-func mapEntryNames(v any) []string {
-	tree, isMap := MergedMap(v)
-	if isMap {
-		entryNames := slices.Collect(maps.Keys(tree))
-		return entryNames
-	}
-	m := reflect.ValueOf(v)
-	kind := m.Kind()
-	if kind != reflect.Map {
-		return nil
-	}
-	names := make([]string, 0, m.Len())
-	for it := m.MapRange(); it.Next(); {
-		names = append(names, schema.EntryName(it.Key()))
-	}
-	return names
-}

@@ -187,9 +187,9 @@ those components own their error-message redaction.
 
 ## Dependencies
 
-The module uses mapstructure for decoding, gowalker for field discovery,
-go-playground/validator for validation, fsnotify for file watching, and
-`go.yaml.in/yaml/v3` for YAML files and output. koanf's providers and parsers
+The module uses gowalker for field discovery, go-playground/validator for
+validation, fsnotify for file watching, and `go.yaml.in/yaml/v3` for YAML files
+and output. koanf's providers and parsers
 satisfy `Provider` and `Parser`, and the module requires none of koanf: the
 [cookbook](examples/cookbook/README.md#build-and-test), a module of its own,
 tests that they do. Versions are in [go.mod](go.mod). No external service is
@@ -209,7 +209,8 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `internal/credname` | The words that make a field name, a map key or a URL's query parameter a credential's |
 | `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
 | `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch, and the digest that says whether a path changed |
-| `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; the built-in decode hooks, which refuse a number or bool its field cannot hold; a value read along the type; why a key is not one of the type's |
+| `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; how `internal/decode` is to read its structs; a value read along the type; why a key is not one of the type's |
+| `internal/decode` | A source's values set into Go ones, by a plan built once per type: every conversion, the number or bool a field cannot hold refused, each failure and each key no field reads placed by its path |
 | `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `config:"-"` fields of typed sections carried beside the merge |
 | `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
 | `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
@@ -220,7 +221,8 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `judge.go` | The judging itself: which entries of the `WithInvalidEntries` sources merge, each set of them judged over the final merge of every layer, and why each other entry is withheld |
 | `unknown.go` | What claims input no field decodes: `WithUnknownEntries` for the unknown keys one source set, `WithKeysOf` for another type's keys, with top-level `x-` keys, and `WithKnownVariables`, `WithVariableFilter` and `WithVariablesOf` for environment variables |
 | `key.go`, `check_key.go`, `edits.go` | `Key`, `ParseKey` and `FormerKey`; key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
-| `errors.go` | Error categories, `Validatable`, `UnknownKeysError`, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, and `Diagnose` and its kinds |
+| `decode_hook.go` | `WithDecodeHook`'s functions as `internal/decode` calls them, and several as one |
+| `errors.go` | Error categories, `Validatable`, `DecodeError`, `UnknownKeysError`, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, and `Diagnose` and its kinds |
 | `field.go` | `Field` and the functions that return it, the reload classes, `FieldName`, `DefaultsFromTags`, `ListElements`, `ForeignTagDeclarer` and `Defaulter`, over `internal/schema` and `internal/defaults` |
 | `clone.go` | `Clone`, over `internal/deepcopy` |
 | `diff.go` | `Diff`, `RestartChanges`, `KeyOf`, `KeyOfValue`, `MatchFields`, `IndexTargets`, `MatchTargets` and the types they return, over `internal/diff` |

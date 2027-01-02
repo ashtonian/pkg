@@ -16,7 +16,6 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,14 +86,14 @@ func TestStrictKeys_InputAHookConsumes(t *testing.T) {
 	type cfg struct {
 		Item *item `config:"item"`
 	}
-	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+	hook := func(_, to reflect.Type, v any) (any, error) {
 		typeFor := reflect.TypeFor[*item]()
 		if to == typeFor {
 			p := &item{Value: 42}
 			return p, nil
 		}
 		return v, nil
-	})
+	}
 	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"external": 42}}, nil),
 		WithDecodeHook(hook), WithSkipValidation())
 	require.NoError(t, err)
@@ -108,7 +107,7 @@ func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 	type cfg struct {
 		Item item `config:"item"`
 	}
-	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+	hook := func(_, to reflect.Type, v any) (any, error) {
 		m, ok := v.(map[string]any)
 		matched := ok && to == reflect.TypeFor[item]()
 		if matched {
@@ -119,7 +118,7 @@ func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 			}
 		}
 		return v, nil
-	})
+	}
 	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"external": 42}}, nil),
 		WithDecodeHook(hook), WithSkipValidation())
 	require.NoError(t, err)
@@ -218,7 +217,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 			Port int `config:"port"`
 		}
 		calls := 0
-		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+		hook := func(_, to reflect.Type, v any) (any, error) {
 			kind := to.Kind()
 			if kind == reflect.Int {
 				calls++
@@ -228,7 +227,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 				}
 			}
 			return v, nil
-		})
+		}
 		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"port": 80}, nil), WithDecodeHook(hook), WithSkipValidation())
 		require.NoError(t, err)
 	})
@@ -240,7 +239,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 		type cfg struct {
 			Block block `config:"block"`
 		}
-		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+		hook := func(_, to reflect.Type, v any) (any, error) {
 			m, ok := v.(map[string]any)
 			matched := ok && to == reflect.TypeFor[block]()
 			if matched {
@@ -250,7 +249,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 				}
 			}
 			return v, nil
-		})
+		}
 		got, err := Load[cfg](t.Context(),
 			WithBaseProvider(configtest.MapSource{"block": map[string]any{"port": 80}}, nil),
 			WithOverrideProvider(configtest.MapSource{"block": map[string]any{"name": "override"}}, nil),
@@ -286,39 +285,6 @@ func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 	assert.Nil(t, got.Items[1].Child)
 	assert.Zero(t, got.Items[1].Port)
 	assert.False(t, got.Items[1].Enabled)
-}
-
-// The weakly decoded shapes — a map for a one-element slice, a list of maps
-// for one map — take element defaults too.
-func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
-	type cfg struct {
-		Items []elementEntry          `config:"items"`
-		Named map[string]elementEntry `config:"named"`
-	}
-	tests := []struct {
-		source string
-		entry  func(*cfg) elementEntry
-	}{
-		{"items: {enabled: false}\n", func(c *cfg) elementEntry {
-			item := c.Items[0]
-			return item
-		}},
-		{"named: [{first: {enabled: false}}]\n", func(c *cfg) elementEntry {
-			first := c.Named["first"]
-			return first
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.source, func(t *testing.T) {
-			got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(tt.source), YAMLParser()), WithSkipValidation())
-			require.NoError(t, err)
-			e := tt.entry(got)
-			assert.Equal(t, 50, e.Port)
-			assert.False(t, e.Enabled)
-			require.NotNil(t, e.Child)
-			assert.Equal(t, 51, e.Child.Port)
-		})
-	}
 }
 
 // A struct whose keys cannot be told apart fails the load before any source
@@ -446,10 +412,9 @@ func TestKey_DollarNamesTheRootAndNoField(t *testing.T) {
 	assert.ElementsMatch(t, []string{`["$"]`, `server["$"]`}, keys)
 }
 
-// A name the source tree holds in two readings, a field's key and the key
-// beneath it or a key of its own, cannot be placed: it is named by the
-// nearest key that holds it, and at the root by the root, $.
-func TestUnknownKeys_AnAmbiguousNameIsNamedByItsNearestKey(t *testing.T) {
+// A key beneath a field and a key of its own that holds a dot are told apart,
+// though both are written port.x.
+func TestUnknownKeys_KeysThatReadAlikeAreToldApart(t *testing.T) {
 	type port struct {
 		N int `config:"n"`
 	}
@@ -465,23 +430,24 @@ func TestUnknownKeys_AnAmbiguousNameIsNamedByItsNearestKey(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		load func() error
-		want string
+		want []string
 	}{
 		{"beneath a struct", func() error {
 			_, err := Load[nested](t.Context(), WithBaseProvider(configtest.MapSource{"server": ambiguous}, nil), WithSkipValidation())
 			return err
-		}, "server"},
+		}, []string{"server.port.x", `server["port.x"]`}},
 		{"at the root", func() error {
 			_, err := Load[root](t.Context(), WithBaseProvider(configtest.MapSource(ambiguous), nil), WithSkipValidation())
 			return err
-		}, "$"},
+		}, []string{`["port.x"]`, "port.x"}},
 	} {
 		var unknown *UnknownKeysError
 		require.ErrorAs(t, tc.load(), &unknown, tc.name)
-		require.NotEmpty(t, unknown.Keys, tc.name)
+		var keys []string
 		for _, k := range unknown.Keys {
-			assert.Equal(t, tc.want, k.Key, tc.name)
+			keys = append(keys, k.Key)
 		}
+		assert.Equal(t, tc.want, keys, tc.name)
 	}
 }
 

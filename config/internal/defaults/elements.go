@@ -4,8 +4,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -22,11 +21,9 @@ import (
 //
 // A value set to null is explicit and stays null — an entry, or a field on
 // the way to a default — so a null that turns an optional part off is not
-// turned back on. Write {} for an entry that should take its defaults. The
-// collection shapes decoding accepts weakly — a map for a one-element slice,
-// a list of maps for one map — are filled the same way.
+// turned back on. Write {} for an entry that should take its defaults.
 type Elements struct {
-	hook mapstructure.DecodeHookFunc // what an element's tags are decoded through
+	hook decode.Hook // what an element's tags are decoded through
 	code map[reflect.Type]map[string]any
 	// filled records, by map and key, which kind of default filled each key
 	// in, so provenance attributes it; nil when the load records none.
@@ -43,7 +40,7 @@ const (
 
 // NewElements returns a filler for one load; with record, it notes
 // what it fills for provenance.
-func NewElements(hook mapstructure.DecodeHookFunc, record bool) *Elements {
+func NewElements(hook decode.Hook, record bool) *Elements {
 	e := &Elements{hook: hook, code: map[reflect.Type]map[string]any{}}
 	if record {
 		e.filled = map[uintptr]map[string]Kind{}
@@ -67,13 +64,6 @@ func (e *Elements) Fill(t reflect.Type, data any) error {
 				return err
 			}
 		}
-	case t.Kind() == reflect.Map && schema.IsList(v):
-		for i := range v.Len() {
-			err := e.Fill(t, v.Index(i).Interface())
-			if err != nil {
-				return err
-			}
-		}
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && schema.IsList(v):
 		for i := range v.Len() {
 			err := e.element(t.Elem(), v.Index(i).Interface())
@@ -81,9 +71,6 @@ func (e *Elements) Fill(t reflect.Type, data any) error {
 				return err
 			}
 		}
-	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && v.Kind() == reflect.Map:
-		err := e.element(t.Elem(), data)
-		return err
 	case t.Kind() == reflect.Struct && v.Kind() == reflect.Map:
 		m, ok := data.(map[string]any)
 		if !ok {

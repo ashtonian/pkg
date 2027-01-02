@@ -107,6 +107,19 @@ type Validatable interface {
 	Validate() error
 }
 
+// DecodeError is one value its field cannot hold. A load whose input does not
+// decode fails with one for each such value, under [ErrValidation], and
+// errors.As reaches the first.
+//
+// Key is the value's key as diagnostics may show it: cut short where the keys
+// of a sensitive map, list or interface begin. Type is the type of the field,
+// entry or element there. Err says what is wrong with the value. A type's own
+// UnmarshalText or UnmarshalMapstructure, or a [WithDecodeHook] hook, may have
+// returned it, and errors.Is and errors.As reach that error. For a field that
+// is sensitive, or could hold a sensitive value, such an error is dropped and
+// Err names the type only.
+type DecodeError = input.DecodeError
+
 // UnknownKeysError reports the input a load's sources gave that no field
 // reads (see [WithUnknownKeys]). A load fails with it, wrapped together with
 // [ErrValidation], when no handler accepts the unknown keys and variables;

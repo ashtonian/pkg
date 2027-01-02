@@ -858,7 +858,7 @@ func TestLoad_RefusesAnOptionGivenNil(t *testing.T) {
 		{"WithOverrideProvider", WithOverrideProvider(nil, nil), "override provider 0 is nil"},
 		{"WithBaseEntries", WithBaseEntries(nil), "base provider 1 is nil"},
 		{"WithOverrideEntries", WithOverrideEntries(nil), "override provider 0 is nil"},
-		{"WithDecodeHook", WithDecodeHook(nil), "WithDecodeHook hook 0 is nil"},
+		{"WithDecodeHook", WithDecodeHook((func(from, to reflect.Type, data any) (any, error))(nil)), "WithDecodeHook hook 0 is nil"},
 		{"WithPostLoad", WithPostLoad[keyConfig](nil), "WithPostLoad hook 0 is nil"},
 	}
 	for _, tt := range tests {

@@ -52,12 +52,12 @@ func WithUnknownEntries(report func(ctx context.Context, unknown []UnknownKey) e
 }
 
 // claimUnknown divides the input no field reads between the sources under
-// WithUnknownEntries and the load: unused, the decoder's names for the
-// keys of merged it did not use, and each layer's keys that never merged.
+// WithUnknownEntries and the load: unused, the keys of the merge no field
+// read, and each layer's keys that never merged.
 // defaults is the merge of the defaults the layers merged over. claimed
 // holds each layer's keys, by layer index; rest and additional are the
-// load's, unused names and keys.
-func (l *merger) claimUnknown(merged, defaults map[string]any, unused []string, layers []*layer) (claimed [][]UnknownKey, rest []string, additional []UnknownKey) {
+// load's, unused keys and unmerged ones.
+func (l *merger) claimUnknown(defaults map[string]any, unused []keypath.Path, layers []*layer) (claimed [][]UnknownKey, rest []keypath.Path, additional []UnknownKey) {
 	claimed = make([][]UnknownKey, len(layers))
 	if !slices.ContainsFunc(layers, func(y *layer) bool { return y.claimsUnknown }) {
 		for _, y := range layers {
@@ -76,13 +76,13 @@ func (l *merger) claimUnknown(merged, defaults map[string]any, unused []string, 
 			additional = append(additional, u)
 		}
 	}
-	for _, name := range unused {
-		c, ok := s.claimant(unusedPath(l.schema, merged, name))
+	for _, at := range unused {
+		c, ok := s.claimant(unusedPath(at))
 		if ok {
-			claimed[c] = append(claimed[c], UnknownKey(input.UnusedKey(l.schema, merged, name)))
+			claimed[c] = append(claimed[c], UnknownKey(input.UnusedKey(l.schema, at)))
 			continue
 		}
-		rest = append(rest, name)
+		rest = append(rest, at)
 	}
 	return claimed, rest, additional
 }
@@ -192,32 +192,14 @@ func holdsRaw(tree any, raw []string) bool {
 	return true
 }
 
-// unusedPath is the raw path, as the merge keys it, of the key the decoder
-// names name in tree: the key input.TreeKey proves, through the one element of a
-// list a map stands for as decoding reads it, and then the key no field
-// took.
-func unusedPath(root *schema.Node, tree any, name string) []string {
-	p, _, used, exact := input.TreeKey(root, tree, name)
-	var raw []string
-	data := tree
-	for _, s := range p {
-		switch s.Kind {
-		case keypath.SegIndex:
-			_, ok := data.([]any)
-			if !ok {
-				continue // a map decoding reads as the list's one element
-			}
-			raw, data = append(raw, strconv.Itoa(s.Index)), input.TreeElement(data, s.Index)
-		default:
-			raw, data = append(raw, s.Name), input.TreeEntry(data, s.Name)
+// unusedPath is the raw path of at, a key no field read, as the merge keys it.
+func unusedPath(at keypath.Path) []string {
+	raw := make([]string, len(at))
+	for i, s := range at {
+		raw[i] = s.Name
+		if s.Kind == keypath.SegIndex {
+			raw[i] = strconv.Itoa(s.Index)
 		}
-	}
-	if exact {
-		return raw
-	}
-	rest := name[used:]
-	if used == 0 || strings.HasPrefix(rest, ".") {
-		raw = append(raw, strings.TrimPrefix(rest, "."))
 	}
 	return raw
 }
@@ -348,24 +330,16 @@ func (c keyClaims) claims(key keypath.Path) bool {
 	return false
 }
 
-// unclaimed is unused, the decoder's names for the keys of tree no field of
-// root reads, without root's extensions and those a WithKeysOf type reads. A
-// name whose whole key the tree does not prove stays.
-func (c keyClaims) unclaimed(root *schema.Node, tree map[string]any, unused []string) []string {
+// unclaimed is unused, the keys no field of root read, without root's
+// extensions and those a WithKeysOf type reads.
+func (c keyClaims) unclaimed(root *schema.Node, unused []keypath.Path) []keypath.Path {
 	if len(unused) == 0 {
 		return unused
 	}
 	extensions := root.AcceptsExtensions()
-	kept := slices.DeleteFunc(slices.Clone(unused), func(name string) bool {
-		// A name begins with its top-level key, which no field has here.
-		if extensions && strings.HasPrefix(name, schema.ExtensionPrefix) {
-			return true
-		}
-		if len(c) == 0 {
-			return false
-		}
-		key, proven := input.UnusedKeyPath(root, tree, name)
-		claimed := proven && c.claims(key)
+	kept := slices.DeleteFunc(slices.Clone(unused), func(at keypath.Path) bool {
+		isExtension := extensions && len(at) == 1 && strings.HasPrefix(at[0].Name, schema.ExtensionPrefix)
+		claimed := isExtension || len(c) > 0 && c.claims(at)
 		return claimed
 	})
 	return kept

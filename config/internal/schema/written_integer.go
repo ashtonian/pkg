@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/decode"
 )
 
 // WrittenInteger is an integer a YAML file holds as a number, with its text:
@@ -28,12 +30,12 @@ func (w WrittenInteger) In(t reflect.Type) any {
 		t = DerefType(t.Elem())
 	}
 	kind := t.Kind()
-	if !numberKind(kind) || t == DurationType || decodesItself(t) {
+	if !decode.IsNumber(kind) || t == decode.DurationType || decodesItself(t) {
 		return w.Value
 	}
 	text := strings.ReplaceAll(w.Text, "_", "")
-	if t == FileModeType {
-		octal := octalText(text)
+	if t == decode.FileModeType {
+		octal := decode.OctalText(text)
 		mode, err := strconv.ParseUint(octal, 0, t.Bits())
 		if err != nil {
 			return w.Text // no mode, as 800 is none; the decode refuses the text
@@ -41,7 +43,7 @@ func (w WrittenInteger) In(t reflect.Type) any {
 		value := int(mode)
 		return value
 	}
-	decimal := decimalText(text)
+	decimal := decode.DecimalText(text)
 	signed, err := strconv.ParseInt(decimal, 0, strconv.IntSize)
 	if err == nil {
 		value := int(signed)

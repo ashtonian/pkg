@@ -11,8 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-viper/mapstructure/v2"
-
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
@@ -290,8 +289,6 @@ func nullable(t reflect.Type) bool {
 	return false
 }
 
-var decoderType = reflect.TypeFor[mapstructure.Unmarshaler]() //nolint:gochecknoglobals // immutable reflect type
-
 // node describes a value of n's type at c; val holds the defaults of a
 // struct, and env names the variables that address it. A node the type
 // holds within itself is a reference to its $defs entry for c's policy,
@@ -386,7 +383,7 @@ func acceptModeText(s any) {
 		for _, e := range x {
 			acceptModeText(e)
 		}
-		modeType := gowalker.TypeText(schema.FileModeType)
+		modeType := gowalker.TypeText(decode.FileModeType)
 		if x["type"] != "integer" || x["x-config-type"] != modeType {
 			return
 		}
@@ -411,21 +408,21 @@ func acceptModeText(s any) {
 
 // leafSchema describes a value decoded whole.
 func leafSchema(t reflect.Type) map[string]any {
-	if t == schema.DurationType {
+	if t == decode.DurationType {
 		doc := map[string]any{"type": "string", "x-config-type": "time.Duration"}
 		return doc
 	}
 	switch {
-	case t == schema.FileModeType:
+	case t == decode.FileModeType:
 		doc := map[string]any{"type": "integer", "minimum": 0, "x-config-type": gowalker.TypeText(t)}
 		return doc
-	case t == schema.URLType:
+	case t == decode.URLType:
 		doc := map[string]any{"type": "string", "format": "uri", "x-config-type": gowalker.TypeText(t)}
 		return doc
-	case reflect.PointerTo(t).Implements(decoderType):
+	case decode.DecodesItself(t):
 		doc := map[string]any{"x-config-type": gowalker.TypeText(t)}
 		return doc
-	case schema.ReadsText(t):
+	case decode.ReadsText(t):
 		doc := map[string]any{"type": "string", "x-config-type": gowalker.TypeText(t)}
 		return doc
 	}
