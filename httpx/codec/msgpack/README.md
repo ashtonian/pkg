@@ -102,8 +102,8 @@ Here `jsonModel` decodes to `map[data:AQID name:a.bin]` and `nativeModel` to
 `map[data:[1 2 3] name:a.bin secret:s3]`: base64 text against binary, and
 the `json:"-"` field left out against kept.
 
-`Codec` materializes a JSON document and intermediate values, so it buffers
-complete representations and does not stream. `NativeCodec` calls
+`Codec` converts to and from a complete JSON document, so it buffers both
+forms and does not stream. `NativeCodec` calls
 `native.Marshal` and `native.Unmarshal`, which support the library's tags,
 binary and time values and custom extensions without JSON transcoding.
 
@@ -234,7 +234,7 @@ limit bounds it. Apply one before decoding untrusted bodies: typed helpers
 use `httpx.WithMaxResponseBytes`, while direct codec calls and
 `native.Unmarshal` decode whatever slice they are given. How much memory per
 byte depends on the target. Into `any` or maps, valid bodies measured up to
-about 250 bytes of heap per body byte with `Codec`, which builds a JSON
+about 200 bytes of heap per body byte with `Codec`, which builds a JSON
 document and lets `encoding/json` decode it, and about 170 with `NativeCodec`.
 
 The bounds of `NativeCodec` and `native.Unmarshal` cover what the library decodes.

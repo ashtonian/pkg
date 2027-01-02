@@ -219,11 +219,10 @@ func TestCodecRefusesNestedFalseLengths(t *testing.T) {
 			if !refused || !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Errorf("error %v", err)
 			}
-			// A claimed map member, the largest thing the transcoder makes
-			// for a claim, takes 32 bytes, and the claims together never
-			// exceed the document's length.
+			// The JSON text starts at twice the document's length, and a
+			// claim allocates nothing until its elements arrive.
 			allocated := after.TotalAlloc - before.TotalAlloc
-			bound := uint64(32*len(tt.data) + 64<<10)
+			bound := uint64(2*len(tt.data) + 64<<10)
 			if allocated > bound {
 				t.Errorf("allocated %d bytes for a %d-byte document, more than %d", allocated, len(tt.data), bound)
 			}
