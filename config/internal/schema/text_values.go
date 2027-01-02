@@ -4,16 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"math"
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 )
 
@@ -38,7 +35,7 @@ func plainInput(from, to reflect.Type, data any) (any, error) {
 	case from == reflect.TypeFor[json.Number]() && scalarKind(to.Kind()):
 		input, err := jsontext.Number(data.(json.Number))
 		return input, err
-	case from.Kind() == reflect.String && from != reflect.TypeFor[string]() && to == DurationType:
+	case from.Kind() == reflect.String && from != reflect.TypeFor[string]() && to == decode.DurationType:
 		input := reflect.ValueOf(data).String()
 		return input, nil
 	}
@@ -55,7 +52,7 @@ func textBetween(from, to reflect.Type, data any) (any, error) {
 		from = from.Elem()
 	}
 	matched := from.Kind() == reflect.Struct && to.Kind() == reflect.Struct && from != to &&
-		MarshalsText(from) && ReadsText(to)
+		decode.MarshalsText(from) && decode.ReadsText(to)
 	if !matched {
 		return data, nil
 	}
@@ -64,21 +61,11 @@ func textBetween(from, to reflect.Type, data any) (any, error) {
 	if isNil {
 		return data, nil
 	}
-	text, _, err := TextOf(v)
+	text, _, err := decode.TextOf(v)
 	if err != nil {
 		return nil, err
 	}
 	return text, nil
-}
-
-func numberKind(k reflect.Kind) bool {
-	switch k {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
-		reflect.Float32, reflect.Float64:
-		return true
-	}
-	return false
 }
 
 // scalarText respells text bound for a number as the field's type reads it.
@@ -90,7 +77,7 @@ func numberKind(k reflect.Kind) bool {
 // mapstructure parses the rest, and refuses what the field cannot hold.
 func scalarText(_, to reflect.Type, data any) (any, error) {
 	kind := to.Kind()
-	isScalar := kind == reflect.Bool || numberKind(kind)
+	isScalar := kind == reflect.Bool || decode.IsNumber(kind)
 	text, isText := StringValue(DerefValue(reflect.ValueOf(data)))
 	if !isScalar || !isText || decodesItself(to) {
 		return data, nil
@@ -104,16 +91,16 @@ func scalarText(_, to reflect.Type, data any) (any, error) {
 		return text, nil
 	case floatKind(kind):
 		f, err := strconv.ParseFloat(text, to.Bits())
-		if err == nil && !Finite(f) {
+		if err == nil && !decode.Finite(f) {
 			err = &mapstructure.ParseError{Expected: reflect.Zero(to), Value: data, Err: errNotFinite}
 			return nil, err
 		}
 		return text, nil
-	case to == FileModeType:
-		mode := octalText(text)
+	case to == decode.FileModeType:
+		mode := decode.OctalText(text)
 		return mode, nil
 	}
-	integer := decimalText(text)
+	integer := decode.DecimalText(text)
 	return integer, nil
 }
 
@@ -121,33 +108,6 @@ var (
 	errEmptyText = errors.New("empty text")
 	errNotFinite = errors.New("not a finite number")
 )
-
-// leadingZeros matches an integer whose digits follow a 0 with no base
-// prefix, capturing its sign and the digits past the zeros.
-var leadingZeros = regexp.MustCompile(`^([+-]?)(?:0_?)+([0-9][0-9_]*)$`)
-
-// decimalText is an integer's text without the leading zeros that make Go
-// read it as octal: "0080" is "80". Any other text is itself.
-func decimalText(text string) string {
-	decimal := leadingZeros.ReplaceAllString(text, "$1$2")
-	return decimal
-}
-
-// bareDigits matches an integer with no sign and no base prefix.
-var bareDigits = regexp.MustCompile(`^[0-9][0-9_]*$`)
-
-// octalText is a file mode's text as Go reads it in octal: "644" and "0644"
-// are both 0o644. Any other text is itself.
-func octalText(text string) string {
-	if !bareDigits.MatchString(text) {
-		return text
-	}
-	octal := "0o" + text
-	return octal
-}
-
-// FileModeType is the one integer type whose text is octal.
-var FileModeType = reflect.TypeFor[fs.FileMode]() //nolint:gochecknoglobals // immutable reflect type
 
 // FileModeText is the text an fs.FileMode is read back from: "0644".
 func FileModeText(mode uint64) string {
@@ -160,12 +120,6 @@ func floatKind(k reflect.Kind) bool {
 	return matched
 }
 
-// Finite reports a float that is neither NaN nor an infinity.
-func Finite(f float64) bool {
-	finite := !math.IsNaN(f) && !math.IsInf(f, 0)
-	return finite
-}
-
 // NonFinite reports v, or what it points to, as a NaN or an infinity bound
 // for a float of type t.
 func NonFinite(t reflect.Type, v reflect.Value) bool {
@@ -174,7 +128,7 @@ func NonFinite(t reflect.Type, v reflect.Value) bool {
 	if !bothFloats {
 		return false
 	}
-	nonFinite := !Finite(v.Float())
+	nonFinite := !decode.Finite(v.Float())
 	return nonFinite
 }
 
@@ -182,21 +136,8 @@ func NonFinite(t reflect.Type, v reflect.Value) bool {
 // as a list or a map when its field is one, leaving each element or value to
 // decode on its own.
 
-// ListElements is the elements a list keeps of parts (see
-// config.ListElements).
-func ListElements(parts []string) []string {
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 // splitText is s as the elements of a list split on sep (see
-// [ListElements]), or with sep "none" as one element, kept as written. An
+// [decode.ListElements]), or with sep "none" as one element, kept as written. An
 // empty s is no elements.
 func splitText(s, sep string) []string {
 	if s == "" {
@@ -206,7 +147,7 @@ func splitText(s, sep string) []string {
 		text := []string{s}
 		return text
 	}
-	text := ListElements(strings.Split(s, sep))
+	text := decode.ListElements(strings.Split(s, sep))
 	return text
 }
 
@@ -351,13 +292,13 @@ func variableSets(t reflect.Type) bool {
 }
 
 func decodesItself(t reflect.Type) bool {
-	ok := ReadsText(t) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	ok := decode.ReadsText(t) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
 	return ok
 }
 
 // parseMapEntries reads comma-separated key=value entries, a value running to
 // the next comma and keeping any "=" after the first. Entries are list
-// elements (see [ListElements]): "team=core, tier=1," is two. An empty string
+// elements (see [decode.ListElements]): "team=core, tier=1," is two. An empty string
 // is an empty map. Errors name an entry by position, never by its text, which
 // may hold a credential.
 func parseMapEntries(s string) (map[string]any, error) {
@@ -377,5 +318,3 @@ func parseMapEntries(s string) (map[string]any, error) {
 	}
 	return out, nil
 }
-
-var DurationType = reflect.TypeFor[time.Duration]() //nolint:gochecknoglobals // immutable reflect type

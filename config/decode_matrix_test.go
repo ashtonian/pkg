@@ -300,6 +300,7 @@ func matrixSources(t *testing.T) []matrixSource {
 // matrixTarget is a field type a source's values are decoded into.
 type matrixTarget struct {
 	name   string
+	holder reflect.Type // a struct whose one field, value, is of the type
 	decode func(value any, opts ...Option) (reflect.Value, error)
 }
 
@@ -307,7 +308,7 @@ func matrixTargetOf[T any](name string) matrixTarget {
 	type holder struct {
 		Value T `config:"value"`
 	}
-	target := matrixTarget{name: name, decode: func(value any, opts ...Option) (reflect.Value, error) {
+	target := matrixTarget{name: name, holder: reflect.TypeFor[holder](), decode: func(value any, opts ...Option) (reflect.Value, error) {
 		opts = append(opts, WithSkipValidation())
 		got, err := Decode[holder](context.Background(), map[string]any{"value": value}, opts...)
 		if err != nil {

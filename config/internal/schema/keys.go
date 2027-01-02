@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/decode"
 )
 
 //nolint:gochecknoglobals // immutable reflect types
@@ -18,13 +20,13 @@ var (
 )
 
 // Opaque reports a type decoding hands its input whole: it decodes itself or
-// reads text (see [ReadsText]), or it is an interface.
+// reads text (see [decode.ReadsText]), or it is an interface.
 func Opaque(t reflect.Type) bool {
 	kind := t.Kind()
 	if kind == reflect.Interface {
 		return true
 	}
-	ok := reflect.PointerTo(t).Implements(mapstructureUnmarshaler) || kind == reflect.Struct && ReadsText(t)
+	ok := reflect.PointerTo(t).Implements(mapstructureUnmarshaler) || kind == reflect.Struct && decode.ReadsText(t)
 	return ok
 }
 

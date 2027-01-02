@@ -14,6 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -323,15 +324,15 @@ func expandable(t reflect.Type) bool {
 // text marshaler's representation.
 func scalarOf(v reflect.Value) (any, error) {
 	vType := v.Type()
-	if vType == schema.DurationType {
+	if vType == decode.DurationType {
 		duration := time.Duration(v.Int()).String()
 		return duration, nil
 	}
-	if vType == schema.FileModeType {
+	if vType == decode.FileModeType {
 		mode := schema.FileModeText(v.Uint()) // octal, as a YAML file's 420 is
 		return mode, nil
 	}
-	text, ok, err := schema.TextOf(v)
+	text, ok, err := decode.TextOf(v)
 	if ok {
 		return text, err
 	}
@@ -653,7 +654,7 @@ func (n *outNode) scalarText() string {
 func (n *outNode) settable() bool {
 	f, ok := n.scalar.(float64)
 	if ok {
-		finite := schema.Finite(f)
+		finite := decode.Finite(f)
 		return finite
 	}
 	hasText := n.scalarText() != ""

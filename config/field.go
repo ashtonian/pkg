@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -223,7 +224,7 @@ func DefaultsFromTags[T any]() map[string]any {
 // integration that splits a list flag itself, as Kong does, passes the
 // elements through it for the flag to set the list the variable would.
 func ListElements(parts []string) []string {
-	elements := schema.ListElements(parts)
+	elements := decode.ListElements(parts)
 	return elements
 }
 

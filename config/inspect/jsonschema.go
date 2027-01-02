@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
@@ -386,7 +387,7 @@ func acceptModeText(s any) {
 		for _, e := range x {
 			acceptModeText(e)
 		}
-		modeType := gowalker.TypeText(schema.FileModeType)
+		modeType := gowalker.TypeText(decode.FileModeType)
 		if x["type"] != "integer" || x["x-config-type"] != modeType {
 			return
 		}
@@ -411,21 +412,21 @@ func acceptModeText(s any) {
 
 // leafSchema describes a value decoded whole.
 func leafSchema(t reflect.Type) map[string]any {
-	if t == schema.DurationType {
+	if t == decode.DurationType {
 		doc := map[string]any{"type": "string", "x-config-type": "time.Duration"}
 		return doc
 	}
 	switch {
-	case t == schema.FileModeType:
+	case t == decode.FileModeType:
 		doc := map[string]any{"type": "integer", "minimum": 0, "x-config-type": gowalker.TypeText(t)}
 		return doc
-	case t == schema.URLType:
+	case t == decode.URLType:
 		doc := map[string]any{"type": "string", "format": "uri", "x-config-type": gowalker.TypeText(t)}
 		return doc
 	case reflect.PointerTo(t).Implements(decoderType):
 		doc := map[string]any{"x-config-type": gowalker.TypeText(t)}
 		return doc
-	case schema.ReadsText(t):
+	case decode.ReadsText(t):
 		doc := map[string]any{"type": "string", "x-config-type": gowalker.TypeText(t)}
 		return doc
 	}

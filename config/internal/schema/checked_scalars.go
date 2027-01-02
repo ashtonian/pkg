@@ -8,6 +8,8 @@ import (
 	"reflect"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/decode"
 )
 
 // checkedScalar converts a number or a bool bound for a number, a bool or a
@@ -48,7 +50,7 @@ func checkedScalar(from, to reflect.Value) (any, error) {
 
 // scalarKind reports a number or a bool.
 func scalarKind(k reflect.Kind) bool {
-	ok := k == reflect.Bool || numberKind(k)
+	ok := k == reflect.Bool || decode.IsNumber(k)
 	return ok
 }
 
@@ -76,9 +78,9 @@ func kindMismatch(k reflect.Kind, target reflect.Type) string {
 		return "is a bool, not a string; quote it"
 	case wantsText:
 		return "is a number, not a string; quote it"
-	case target == DurationType && isBool:
+	case target == decode.DurationType && isBool:
 		return "is a bool, not a duration"
-	case target == DurationType:
+	case target == decode.DurationType:
 		return `has no unit; write a duration with one, such as "30s"`
 	case isBool && !wantsBool:
 		return "is a bool, not a number"

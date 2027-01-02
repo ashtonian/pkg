@@ -10,6 +10,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -420,7 +421,7 @@ func defaultInput(n *schema.Node, v reflect.Value) any {
 		}
 		in := out.Interface()
 		return in
-	case v.Type() == schema.LocationType && v.CanAddr():
+	case v.Type() == decode.LocationType && v.CanAddr():
 		in := v.Addr().Interface()
 		return in
 	}

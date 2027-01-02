@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -85,17 +86,17 @@ func newKeyCodec(t reflect.Type) *KeyCodec {
 	readsText := p.Implements(textUnmarshaler)
 	c := &KeyCodec{typ: t, Plain: t.Kind() == reflect.String && !readsText}
 	switch {
-	case t == DurationType:
+	case t == decode.DurationType:
 		c.write = func(k reflect.Value) (string, error) {
 			duration := time.Duration(k.Int()).String()
 			return duration, nil
 		}
-	case t == FileModeType:
+	case t == decode.FileModeType:
 		c.write = func(k reflect.Value) (string, error) {
 			mode := FileModeText(k.Uint())
 			return mode, nil
 		}
-	case readsText && MarshalsText(t):
+	case readsText && decode.MarshalsText(t):
 		c.write = writeText
 	case readsText && t.Kind() != reflect.String:
 		return nil // it reads text, but has none of its own to be named by
@@ -148,7 +149,7 @@ func kindText(t reflect.Type) func(reflect.Value) (string, error) {
 }
 
 func writeText(k reflect.Value) (string, error) {
-	text, _, err := TextOf(k)
+	text, _, err := decode.TextOf(k)
 	if err != nil {
 		err = fmt.Errorf("writing a %s map key as text: %w", gowalker.TypeText(k.Type()), err)
 		return "", err
