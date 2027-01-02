@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -239,8 +238,7 @@ func readBounded(path string, limit int64) ([]byte, error) {
 	if most < math.MaxInt64 {
 		most++
 	}
-	bounded := io.LimitReader(f, most)
-	data, err := io.ReadAll(bounded)
+	data, err := readAll(f, most)
 	if err != nil {
 		return nil, err
 	}

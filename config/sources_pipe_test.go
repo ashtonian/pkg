@@ -259,6 +259,55 @@ func TestPipeReads_LoadsWaitingTogetherShareOneRead(t *testing.T) {
 	assert.Nil(t, reads.out, "the read was taken")
 }
 
+// A pipe ends when its writer closes it, also as the read begins to wait for
+// more. macOS does not wake a few in a thousand such reads, so this takes many
+// deliveries.
+func TestReadBounded_NamedPipeEndsWithItsWriter(t *testing.T) {
+	for _, file := range []string{"", "port: 9001\n"} {
+		t.Run(fmt.Sprintf("%d bytes", len(file)), func(t *testing.T) {
+			path := newPipe(t)
+			for i := range 2000 {
+				untilClose := time.Duration(i%100) * 200 * time.Nanosecond
+				got := readDelivery(t, path, file, untilClose)
+				require.Equal(t, file, got, "delivery %d", i)
+			}
+		})
+	}
+}
+
+// readDelivery reads the pipe at path while a writer sends file and closes
+// the pipe untilClose later.
+func readDelivery(t *testing.T, path, file string, untilClose time.Duration) string {
+	t.Helper()
+	type result struct {
+		data []byte
+		err  error
+	}
+	ended := make(chan result, 1)
+	go func() {
+		data, err := readBounded(path, DefaultMaxFileBytes)
+		ended <- result{data: data, err: err}
+	}()
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = w.WriteString(file)
+	require.NoError(t, err)
+	// A sleep is too coarse to close the pipe as the read begins to wait.
+	written := time.Now()
+	for time.Since(written) < untilClose {
+	}
+	require.NoError(t, w.Close())
+	select {
+	case read := <-ended:
+		require.NoError(t, read.err)
+		data := string(read.data)
+		return data
+	case <-time.After(stuck):
+		t.Fatal("the writer closed the pipe, and the read did not end")
+		return ""
+	}
+}
+
 // openPipe returns the path a shell gives a program for <(cmd): a descriptor
 // of a pipe that has no name, to which cmd wrote content.
 func openPipe(t *testing.T, content string) string {
