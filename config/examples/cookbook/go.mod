@@ -10,6 +10,7 @@ require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/ashtonian/pkg/config v0.24.0
 	github.com/ashtonian/pkg/config/kongprovider v0.9.0
+	github.com/ashtonian/pkg/slogx v0.1.0
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.3
@@ -94,4 +95,5 @@ require (
 replace (
 	github.com/ashtonian/pkg/config => ../..
 	github.com/ashtonian/pkg/config/kongprovider => ../../kongprovider
+	github.com/ashtonian/pkg/slogx => ../../../slogx
 )

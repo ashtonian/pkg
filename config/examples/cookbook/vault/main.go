@@ -22,6 +22,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/reload"
+	"github.com/ashtonian/pkg/slogx"
 )
 
 type DBConfig struct {
@@ -105,7 +106,7 @@ func newReloader(ctx context.Context, secret config.ContextProvider, poll time.D
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slogx.New(os.Stdout, new(slog.LevelVar))
 	err := run(ctx, logger)
 	stop()
 	if err != nil {

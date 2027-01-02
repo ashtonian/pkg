@@ -108,7 +108,7 @@ func TestNewReloader_FollowsVolumeUpdates(t *testing.T) {
 
 	writeVolume(t, boot.SecretDir, map[string]string{"db.password": "second\n", "log_level": "debug"})
 	assert.Eventually(t, func() bool {
-		added := r.Config().LogLevel == "debug"
+		added := r.Config().LogLevel.Level() == slog.LevelDebug
 		return added
 	}, 10*time.Second, 20*time.Millisecond, "a key added to the Secret reloads")
 

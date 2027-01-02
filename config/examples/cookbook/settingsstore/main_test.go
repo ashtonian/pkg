@@ -25,6 +25,7 @@ import (
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/examples/cookbook/internal/dbtest"
 	"github.com/ashtonian/pkg/config/reload"
+	"github.com/ashtonian/pkg/slogx"
 )
 
 // database is one test's settings database. Every replica opens a pool of
@@ -444,8 +445,8 @@ func TestLogStarting(t *testing.T) {
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	level := new(slog.LevelVar)
-	require.NoError(t, level.UnmarshalText([]byte(boot.LogLevel)))
-	require.NoError(t, logStarting(t.Context(), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: level})), level, "serve", boot))
+	level.Set(boot.LogLevel.Level())
+	require.NoError(t, logStarting(t.Context(), slogx.New(&logs, level), level, "serve", boot))
 
 	var entry struct {
 		Level, Msg, LogLevel string

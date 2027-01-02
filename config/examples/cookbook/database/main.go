@@ -22,6 +22,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/reload"
+	"github.com/ashtonian/pkg/slogx"
 )
 
 // BootConfig is what the process needs before it can read the table, from
@@ -94,7 +95,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slogx.New(os.Stdout, new(slog.LevelVar))
 	err := run(ctx, logger)
 	stop()
 	if err != nil {

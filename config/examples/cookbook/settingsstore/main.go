@@ -30,7 +30,7 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
-	"runtime/debug"
+
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +44,7 @@ import (
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/reload"
+	"github.com/ashtonian/pkg/slogx"
 )
 
 // Schema creates the tables, as `settingsstore migrate` applies it:
@@ -66,7 +67,7 @@ type BootConfig struct {
 	ConfigFile        string        `config:"config_file" default:"config.yaml"`
 	Addr              string        `config:"addr" default:":8080"`
 	AdminToken        string        `config:"admin_token" sensitive:"true"`
-	LogLevel          string        `config:"log_level" default:"warn" validate:"oneof=debug info warn error"`
+	LogLevel          slogx.Level   `config:"log_level" default:"warn"`
 	MaxOpenConns      int           `config:"max_open_conns" default:"4" validate:"min=1"`
 	MaxIdleConns      int           `config:"max_idle_conns" default:"2" validate:"min=0,ltefield=MaxOpenConns"`
 	ConnMaxIdleTime   time.Duration `config:"conn_max_idle_time" default:"5m" validate:"min=1s"`
@@ -1157,7 +1158,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	level := new(slog.LevelVar)
 	level.Set(slog.LevelWarn)
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	logger := slogx.New(os.Stderr, level)
 	err := run(ctx, os.Args[1:], os.Environ, sql.Open, logger, level)
 	stop()
 	if err != nil {
@@ -1184,10 +1185,7 @@ func run(ctx context.Context, args []string, environ func() []string, open func(
 	if err != nil {
 		return err
 	}
-	err = level.UnmarshalText([]byte(boot.LogLevel))
-	if err != nil {
-		return err
-	}
+	level.Set(boot.LogLevel.Level())
 	err = logStarting(ctx, logger, level, command, boot)
 	if err != nil {
 		return err
@@ -1352,20 +1350,10 @@ func logStarting(ctx context.Context, logger *slog.Logger, level *slog.LevelVar,
 	if err != nil {
 		return err
 	}
-	version := "unknown"
-	info, ok := debug.ReadBuildInfo()
-	if ok {
-		version = info.Main.Version
-	}
-	record := slog.NewRecord(time.Now(), slog.LevelInfo, "starting", 0)
-	record.AddAttrs(
-		slog.String("service", "settingsstore"),
-		slog.String("version", version),
+	err = slogx.Starting(ctx, logger, level, "settingsstore", slogx.BuildVersion(),
 		slog.String("command", command),
-		slog.String("log_level", level.Level().String()),
 		slog.Any("config", shown),
 	)
-	err = logger.Handler().Handle(ctx, record)
 	return err
 }
 

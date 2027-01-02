@@ -33,6 +33,7 @@ import (
 	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/kongprovider"
 	"github.com/ashtonian/pkg/config/reload"
+	"github.com/ashtonian/pkg/slogx"
 )
 
 type HTTPConfig struct {
@@ -42,7 +43,7 @@ type HTTPConfig struct {
 }
 
 type LogConfig struct {
-	Level string `config:"level" default:"info" validate:"oneof=debug info warn error" desc:"Log level"`
+	Level string `config:"level" default:"info" validate:"oneof=trace debug info warn error" desc:"Log level"`
 }
 
 // AppConfig is the whole schema: keys, defaults, validation, help and flags.
@@ -109,8 +110,13 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 				Prefixes:     []string{levelKey},
 				ApplyInitial: true,
 				Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
-					err := level.UnmarshalText([]byte(ev.Desired.Log.Level))
-					return reload.ApplyResult{}, err
+					var desired slogx.Level
+					err := desired.UnmarshalText([]byte(ev.Desired.Log.Level))
+					if err != nil {
+						return reload.ApplyResult{}, err
+					}
+					level.Set(desired.Level())
+					return reload.ApplyResult{}, nil
 				},
 			}),
 			reload.WithApplier(reload.Applier[AppConfig]{
@@ -285,7 +291,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	level := new(slog.LevelVar)
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	logger := slogx.New(os.Stderr, level)
 
 	var cli CLI
 	opts, err := loading(ctx, &cli, logger, level)
