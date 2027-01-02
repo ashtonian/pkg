@@ -17,5 +17,6 @@ use (
 	./httpx/oauth2
 	./onepassword
 	./process
+	./slogx
 	./state
 )

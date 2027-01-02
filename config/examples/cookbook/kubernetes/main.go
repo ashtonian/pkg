@@ -29,6 +29,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/reload"
+	"github.com/ashtonian/pkg/slogx"
 )
 
 type DBConfig struct {
@@ -38,8 +39,8 @@ type DBConfig struct {
 }
 
 type AppConfig struct {
-	LogLevel string   `config:"log_level" default:"info" validate:"oneof=debug info warn error"`
-	DB       DBConfig `config:"db"`
+	LogLevel slogx.Level `config:"log_level" default:"info"`
+	DB       DBConfig    `config:"db"`
 }
 
 // BootConfig names the volumes' mount paths, from the BOOT_* variables.
@@ -80,7 +81,7 @@ func newReloader(ctx context.Context, boot *BootConfig, logger *slog.Logger) (*r
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slogx.New(os.Stdout, new(slog.LevelVar))
 	err := run(ctx, logger)
 	stop()
 	if err != nil {

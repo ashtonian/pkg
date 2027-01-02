@@ -290,7 +290,7 @@ Both commands read the variables below: the pool, the request timeouts and caps,
 | `SETTINGS_CONFIG_FILE` | path | `config.yaml` | The optional file beneath the environment and the table |
 | `SETTINGS_ADDR` | address | `:8080` | The admin API's listen address |
 | `SETTINGS_ADMIN_TOKEN` | string | required to serve | The bearer token `PUT /admin/settings` requires; sensitive, shown in the startup entry only as `set` or `unset`. `migrate` reads none |
-| `SETTINGS_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `warn` | The JSON log's level; `info` adds one entry per write, written or refused, with its `key_count`; `debug` adds the `keys` to it, a key whose field is sensitive shown as its field's pattern (`tokens[*]`), since a sensitive map's entries may be named by secrets |
+| `SETTINGS_LOG_LEVEL` | `trace`, `debug`, `info`, `warn`, `error` | `warn` | The JSON log's level; `info` adds one entry per write, written or refused, with its `key_count`; `debug` adds the `keys` to it, a key whose field is sensitive shown as its field's pattern (`tokens[*]`), since a sensitive map's entries may be named by secrets |
 | `SETTINGS_MAX_OPEN_CONNS` | int | `4` | The pool's open connections |
 | `SETTINGS_MAX_IDLE_CONNS` | int | `2` | The pool's idle connections, at most the open ones |
 | `SETTINGS_CONN_MAX_IDLE_TIME` | duration | `5m` | How long a connection idles before it closes |
@@ -315,7 +315,7 @@ curl -X PUT -H "Authorization: Bearer $SETTINGS_ADMIN_TOKEN" -d '{"limits.max": 
 ```
 
 ```txt
-{"time":"…","level":"INFO","msg":"starting","service":"settingsstore","version":"…","command":"serve","log_level":"WARN","config":{"addr":":8080","admin_token":"set","database_url":"set",…}}
+{"time":"…","level":"INFO","msg":"starting","service":"settingsstore","version":"…","log_level":"WARN","command":"serve","config":{"addr":":8080","admin_token":"set","database_url":"set",…}}
 ```
 
 ## Security

@@ -66,6 +66,10 @@
       "component": "errcontract",
       "initial-version": "0.1.0"
     },
+    "slogx": {
+      "component": "slogx",
+      "initial-version": "0.1.0"
+    },
     "gowalker": {
       "component": "gowalker",
       "initial-version": "0.1.0"

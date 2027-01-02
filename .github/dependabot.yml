@@ -23,6 +23,7 @@ updates:
       - /httpx/oauth2
       - /onepassword
       - /process
+      - /slogx
       - /state
     schedule:
       interval: weekly

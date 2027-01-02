@@ -35,7 +35,7 @@ unvalidated. The scope lists the workspace's packages with
 - The jobs whose packages or paths the change reaches: the Ubuntu suites and lint for any
   package, macOS for the platform modules, PostgreSQL for the cookbook's settings-store
   recipe when the recipe, its database fixture or the cookbook's dependencies change or a
-  change reaches the config package, and Go 1.26 for httpx.
+  change reaches the config package, and Go 1.26 for httpx and slogx.
   Their test and lint targets cover only the reached packages (`PACKAGES`), and of those
   only the ones with a file under the target's build tags, as a `path/...` pattern does: go
   refuses a package named explicitly whose files the tags all exclude.
@@ -94,7 +94,7 @@ root documentation. A change to either runs it. The suites run once each:
   the floor's build check; the cookbook lints there whenever its check runs or lint covers
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
   keeps generic methods in declaration order; on earlier ones its facts about methods are
-  misattributed (golang/go#82106). httpx runs its tests on Go 1.26, its floor.
+  misattributed (golang/go#82106). httpx and slogx run their tests on Go 1.26, their floor.
 - A run can name another Go release: `gh workflow run ci.yml --ref <branch> -f go-version=go1.28rc1`
   sets it up in the test, cookbook and module jobs in place of the release each names, so a
   branch is checked on a release candidate before `stable` moves to it. Lint and httpx's
@@ -300,8 +300,8 @@ Published modules contain no local replacements, and a module requires released 
 the others ([Modules](CONTRIBUTING.md#modules)). Validate candidate archives with
 `make release-check`, or one module's check: `native-release-check` (process, state and
 onepassword), `gowalker-release-check`, `httpx-release-check`, and the standalone builds
-`config-release-check`, `kongprovider-release-check` and `errcontract-release-check`. Verify public-proxy installation after
-a release.
+`config-release-check`, `kongprovider-release-check`, `errcontract-release-check` and
+`slogx-release-check`. Verify public-proxy installation after a release.
 
 `httpx-release-check` builds separate archives for httpx and its five add-on modules (OAuth2,
 MessagePack, protobuf, Brotli and Prometheus metrics), resolves them in fresh consumers through a local module
