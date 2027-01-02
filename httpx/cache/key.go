@@ -2,6 +2,7 @@ package cache
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -80,14 +81,14 @@ func (t *Transport) partitionKey(req *http.Request, detected []string) string {
 		writeSecret(&id, "query", target.RawQuery)
 		target.RawQuery = shown
 	}
-	for _, names := range [...][]string{t.identityHeaders, detected} {
-		for _, name := range names {
-			for _, value := range semantics.HeaderValuesFold(req.Header, name) {
-				id.WriteString(name)
-				id.WriteByte(':')
-				id.WriteString(value)
-				id.WriteByte('\n')
-			}
+	var few [8]identityHeader
+	held := appendIdentityHeaders(few[:0], req.Header, t.identityHeaders, detected)
+	for _, header := range held {
+		for _, value := range req.Header[header.key] {
+			id.WriteString(header.name)
+			id.WriteByte(':')
+			id.WriteString(value)
+			id.WriteByte('\n')
 		}
 	}
 	key := http.MethodGet + " " + target.String()
@@ -97,6 +98,38 @@ func (t *Transport) partitionKey(req *http.Request, detected []string) string {
 		key += " id:" + hex.EncodeToString(sum[:])
 	}
 	return key
+}
+
+// identityHeader is a header of a request that a key's digest covers.
+type identityHeader struct {
+	name string // as the digest names it
+	rank int    // the name's place among the names
+	key  string // as the request spells it
+}
+
+// appendIdentityHeaders adds the headers of h that the names in lists select,
+// in the order of the names and, for a name h spells twice, of the spellings.
+// It reads h once, however many names there are.
+func appendIdentityHeaders(held []identityHeader, h http.Header, lists ...[]string) []identityHeader {
+	for key := range h {
+		rank := 0
+		for _, names := range lists {
+			for _, name := range names {
+				if strings.EqualFold(key, name) {
+					held = append(held, identityHeader{name: name, rank: rank, key: key})
+				}
+				rank++
+			}
+		}
+	}
+	if len(held) < 2 {
+		return held
+	}
+	slices.SortFunc(held, func(a, b identityHeader) int {
+		order := cmp.Or(cmp.Compare(a.rank, b.rank), strings.Compare(a.key, b.key))
+		return order
+	})
+	return held
 }
 
 // writeSecret adds the part of the URL called part to a key's digest. The space

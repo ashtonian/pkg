@@ -1176,11 +1176,9 @@ func storageBypass(req *http.Request) string {
 	if req.Method == http.MethodGet && req.Body != nil && req.Body != http.NoBody {
 		return "bypass" // a GET body has no defined meaning; send it to the origin as is
 	}
-	for _, h := range []string{"Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range"} {
-		valuesFold := semantics.HeaderValuesFold(req.Header, h)
-		if len(valuesFold) != 0 {
-			return "bypass" // range and caller-conditional requests go to the origin untouched
-		}
+	untouched := [...]string{"Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range"}
+	if semantics.HasHeaderValueFold(req.Header, untouched[:]) {
+		return "bypass" // range and caller-conditional requests go to the origin untouched
 	}
 	return ""
 }

@@ -67,6 +67,22 @@ func HeaderValuesFold(h http.Header, name string) []string {
 	return values
 }
 
+// HasHeaderValueFold reports whether h has a value under one of names, in any
+// spelling. It reads h once, however many names there are.
+func HasHeaderValueFold(h http.Header, names []string) bool {
+	for key, values := range h {
+		if len(values) == 0 {
+			continue
+		}
+		for _, name := range names {
+			if strings.EqualFold(key, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // MediaTypeKey returns a media type's type/subtype, lowercase and without
 // parameters, the form HTTP compares case-insensitively (RFC 9110 §8.3.1).
 // A value mime.ParseMediaType rejects, malformed parameters included, or

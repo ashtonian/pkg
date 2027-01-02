@@ -8,6 +8,34 @@ import (
 	"testing"
 )
 
+func TestHasHeaderValueFold(t *testing.T) {
+	h := http.Header{
+		"Accept":   {"text/html"},
+		"if-match": {`"a"`},
+		"Range":    nil,
+		"If-Range": {},
+	}
+	tests := []struct {
+		name  string
+		names []string
+		want  bool
+	}{
+		{"a canonical key", []string{"Accept"}, true},
+		{"another spelling", []string{"Range", "If-Match"}, true},
+		{"keys without a value", []string{"Range", "If-Range"}, false},
+		{"absent", []string{"Cookie"}, false},
+		{"no names", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := HasHeaderValueFold(h, tt.names)
+			if got != tt.want {
+				t.Fatalf("HasHeaderValueFold(%q) = %v, want %v", tt.names, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHeaderValuesFold(t *testing.T) {
 	h := http.Header{
 		"Accept":    {"text/html", "text/plain"},
