@@ -161,6 +161,23 @@ func TestCredentialHeaderMemo(t *testing.T) {
 	}
 }
 
+// Each memo answers as the rule it remembers.
+func TestMemosAnswerAsTheirRules(t *testing.T) {
+	params, names := &ParamMemo{}, &NameMemo{}
+	for range 2 {
+		for _, name := range []string{"code", "Code", "pageToken", "page", "X-Api-Key", "monkey", "access_token", ""} {
+			got, want := params.IsCredentialParam(name), IsCredentialParam(name)
+			if got != want {
+				t.Errorf("IsCredentialParam(%q) = %v, want %v", name, got, want)
+			}
+			got, want = names.IsCredential(name), IsCredential(name)
+			if got != want {
+				t.Errorf("IsCredential(%q) = %v, want %v", name, got, want)
+			}
+		}
+	}
+}
+
 // The cache reads every header name of a request on every hit.
 func TestCredentialHeaderMemoDoesNotAllocate(t *testing.T) {
 	memo := &HeaderMemo{}

@@ -166,11 +166,27 @@ func (w *KeyWalk) StructMap(t reflect.Type, v reflect.Value, path keypath.Path) 
 	}
 	out := reflect.MakeMapWithSize(mapStringAnyType, v.Len())
 	written := make(map[string]reflect.Value, v.Len())
-	for _, k := range v.MapKeys() {
-		written[fmt.Sprint(k.Interface())] = v.MapIndex(k)
+	names := make([]string, 0, v.Len())
+	plain := v.Type().Key() == reflect.TypeFor[string]()
+	entryKey := reflect.New(v.Type().Key()).Elem() // each entry's key in turn: a copy of each would allocate
+	for it := v.MapRange(); it.Next(); {
+		entryKey.SetIterKey(it)
+		var name string
+		if plain {
+			name = entryKey.String()
+		} else {
+			name = fmt.Sprint(entryKey.Interface())
+		}
+		_, twice := written[name]
+		if !twice {
+			names = append(names, name)
+		}
+		written[name] = it.Value()
 	}
+	slices.Sort(names)
+	outKey := reflect.New(out.Type().Key()).Elem()   // each field's key in turn
 	claimed := make(map[string]string, len(written)) // field key → the key written
-	for _, k := range slices.Sorted(maps.Keys(written)) {
+	for _, k := range names {
 		f, alias := n.Lookup(k)
 		if f == nil {
 			value := written[k]
@@ -192,7 +208,8 @@ func (w *KeyWalk) StructMap(t reflect.Type, v reflect.Value, path keypath.Path) 
 				w.Unknown = append(w.Unknown, u)
 				value = w.elem(out.Type().Elem(), schema.AnyType, value, at)
 			}
-			out.SetMapIndex(reflect.ValueOf(k).Convert(out.Type().Key()), value)
+			outKey.SetString(k)
+			out.SetMapIndex(outKey, value)
 			continue
 		}
 		key, ft, tag := f.Key, f.StructField.Type, f.StructField.Tag
@@ -217,7 +234,8 @@ func (w *KeyWalk) StructMap(t reflect.Type, v reflect.Value, path keypath.Path) 
 			parsed, err := jsontext.Parse([]byte(s))
 			if err != nil {
 				w.NotJSON = append(w.NotJSON, w.jsonProblem(path.Field(key), s, err))
-				out.SetMapIndex(reflect.ValueOf(key).Convert(out.Type().Key()), raw)
+				outKey.SetString(key)
+				out.SetMapIndex(outKey, raw)
 				continue
 			}
 			raw = reflect.ValueOf(&parsed).Elem() // JSON null stays an explicit null
@@ -228,7 +246,8 @@ func (w *KeyWalk) StructMap(t reflect.Type, v reflect.Value, path keypath.Path) 
 		if matched {
 			val = reflect.ValueOf(schema.SplitList(val.String(), sep))
 		}
-		out = schema.SetMapValue(out, reflect.ValueOf(key).Convert(out.Type().Key()), val)
+		outKey.SetString(key)
+		out = schema.SetMapValue(out, outKey, val)
 	}
 	structMap := keepWhole(v, out)
 	return structMap
@@ -265,8 +284,9 @@ func (w *KeyWalk) mapValues(declared reflect.Type, v reflect.Value, path keypath
 	if !source || codec == nil || codec.Plain {
 		// Typed keys, or source text that is already the key's.
 		out := reflect.MakeMapWithSize(t, v.Len())
-		for _, k := range v.MapKeys() {
-			out = schema.SetMapValue(out, k, w.elem(t.Elem(), elem, v.MapIndex(k), path.Key(schema.EntryName(k))))
+		for it := v.MapRange(); it.Next(); {
+			k := it.Key()
+			out = schema.SetMapValue(out, k, w.elem(t.Elem(), elem, it.Value(), path.Key(schema.EntryName(k))))
 		}
 		mapValues := keepWhole(v, out)
 		return mapValues

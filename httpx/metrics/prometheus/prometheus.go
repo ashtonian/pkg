@@ -23,11 +23,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
@@ -101,11 +104,15 @@ func defaultRateWaitBuckets() []float64 {
 // WithOriginLabel adds an origin label to every metric. Its value is what
 // label returns for the origin of the request's URL, or of the breaker for a
 // circuit metric; a request without an http or https URL has the zero
-// Origin. label runs on every event, so it must be cheap, must return the
-// same value for the same origin, and must return values from a set the
-// caller bounds: name the origins the service knows and give every other one
-// a single value. Returning the host of an arbitrary URL gives the registry
-// a series per host.
+// Origin. label must return the same value for the same origin, and must
+// return values from a set the caller bounds: name the origins the service
+// knows and give every other one a single value. Returning the host of an
+// arbitrary URL gives the registry a series per host.
+//
+// The hook keeps the label of the first 256 scheme and host pairs its
+// requests name, each of 264 bytes at most, and calls label once for each.
+// For any other request and for every circuit metric it calls label on each
+// event, so label must be cheap.
 func WithOriginLabel(label func(origin.Origin) string) Option {
 	option := func(cfg *config) {
 		cfg.originLabel = label
@@ -177,8 +184,9 @@ type Hook struct {
 	// Embedded so an event httpx adds later is ignored, not a compile error.
 	metrics.BaseHook
 
-	originLabel func(origin.Origin) string
-	collectors  []prom.Collector
+	originLabel  func(origin.Origin) string
+	originLabels originLabels // originLabel's answers, by the URL's scheme and host
+	collectors   []prom.Collector
 
 	inFlight        *prom.GaugeVec
 	duration        *prom.HistogramVec
@@ -363,80 +371,142 @@ func (h *Hook) Collect(ch chan<- prom.Metric) {
 	}
 }
 
-// labels returns values, followed by the origin label when the hook has one.
-func (h *Hook) labels(o origin.Origin, values ...string) []string {
+// labels returns the label values of an event. values end with the origin's
+// label, which labels leaves out when the metrics have no origin label: the
+// caller's argument list is then the room for it, and nothing is allocated.
+func (h *Hook) labels(values ...string) []string {
 	if h.originLabel == nil {
-		return values
+		values = values[:len(values)-1]
+	}
+	return values
+}
+
+// labelOf is the origin label of o, and "" when the metrics have none.
+func (h *Hook) labelOf(o origin.Origin) string {
+	if h.originLabel == nil {
+		return ""
 	}
 	label := h.originLabel(o)
 	// The client panics on a label value that is not UTF-8, and a host can
 	// carry percent-decoded bytes that are not.
 	label = strings.ToValidUTF8(label, "\uFFFD")
-	values = append(values, label)
-	return values
+	return label
+}
+
+// authority is a URL's scheme and host as the URL writes them: what its
+// origin, and so its origin label, is read from.
+type authority struct{ scheme, host string }
+
+// An originLabels holds maxRememberedAuthorities authorities at most, none
+// longer than maxRememberedAuthorityLen bytes, which is room for https, the
+// longest DNS name and a port. The label of any other is worked out on each
+// event.
+const (
+	maxRememberedAuthorities  = 256
+	maxRememberedAuthorityLen = 264
+)
+
+// originLabels remembers the origin label of each authority: a client sends
+// to the same few, and working a label out builds two strings per event.
+type originLabels struct {
+	known atomic.Pointer[map[authority]string] // replaced, never changed
+	mu    sync.Mutex                           // serializes the replacements
+}
+
+func (l *originLabels) load(key authority) (string, bool) {
+	known := l.known.Load()
+	if known == nil {
+		return "", false
+	}
+	label, ok := (*known)[key]
+	return label, ok
+}
+
+func (l *originLabels) store(key authority, label string) {
+	if len(key.scheme)+len(key.host) > maxRememberedAuthorityLen {
+		return
+	}
+	known := l.known.Load()
+	if known != nil && len(*known) >= maxRememberedAuthorities {
+		return // full: every later event of a new authority comes here, so take no lock
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next := map[authority]string{}
+	known = l.known.Load()
+	if known != nil {
+		if len(*known) >= maxRememberedAuthorities {
+			return
+		}
+		next = maps.Clone(*known)
+	}
+	// A key of its own: the URL's strings would keep the whole URL.
+	key = authority{scheme: strings.Clone(key.scheme), host: strings.Clone(key.host)}
+	next[key] = label
+	l.known.Store(&next)
 }
 
 // OnRequest counts a round trip as in flight.
 func (h *Hook) OnRequest(req *http.Request) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(originLabel)
 	h.inFlight.WithLabelValues(labels...).Inc()
 }
 
 // OnResponse records the round trip's duration under its method and status
 // class and, when it returned an error, counts the error under its reason.
 func (h *Hook) OnResponse(req *http.Request, resp *http.Response, duration time.Duration, err error) {
-	o := h.requestOrigin(req)
+	originLabel := h.requestLabel(req)
 	method := methodLabel(req)
 	class := statusClass(resp, err)
-	inFlightLabels := h.labels(o)
+	inFlightLabels := h.labels(originLabel)
 	h.inFlight.WithLabelValues(inFlightLabels...).Dec()
-	durationLabels := h.labels(o, method, class)
+	durationLabels := h.labels(method, class, originLabel)
 	seconds := duration.Seconds()
 	h.duration.WithLabelValues(durationLabels...).Observe(seconds)
 	if err == nil {
 		return
 	}
 	reason := errorReason(req, err)
-	failureLabels := h.labels(o, method, reason)
+	failureLabels := h.labels(method, reason, originLabel)
 	h.failures.WithLabelValues(failureLabels...).Inc()
 }
 
 // OnAttempt records an attempt's duration under its method and status class.
 // The retry layer reports it from httpx v0.16.0.
 func (h *Hook) OnAttempt(req *http.Request, _ int, resp *http.Response, duration time.Duration, err error) {
-	o := h.requestOrigin(req)
+	originLabel := h.requestLabel(req)
 	method := methodLabel(req)
 	class := statusClass(resp, err)
-	labels := h.labels(o, method, class)
+	labels := h.labels(method, class, originLabel)
 	seconds := duration.Seconds()
 	h.attempts.WithLabelValues(labels...).Observe(seconds)
 }
 
 // OnRetry counts a scheduled retry under its cause before the wait.
 func (h *Hook) OnRetry(req *http.Request, _ int, cause retry.Cause, _ error) {
-	o := h.requestOrigin(req)
+	originLabel := h.requestLabel(req)
 	method := methodLabel(req)
 	label := causeLabel(cause)
-	labels := h.labels(o, method, label)
+	labels := h.labels(method, label, originLabel)
 	h.retries.WithLabelValues(labels...).Inc()
 }
 
 // OnCacheHit counts a response served from the cache as fresh or stale.
 func (h *Hook) OnCacheHit(req *http.Request, fresh bool) {
-	o := h.requestOrigin(req)
+	originLabel := h.requestLabel(req)
 	result := resultStale
 	if fresh {
 		result = resultFresh
 	}
-	labels := h.labels(o, result)
+	labels := h.labels(result, originLabel)
 	h.cache.WithLabelValues(labels...).Inc()
 }
 
 // OnCacheMiss counts a request the cache could not answer from storage.
 func (h *Hook) OnCacheMiss(req *http.Request) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o, resultMiss)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(resultMiss, originLabel)
 	h.cache.WithLabelValues(labels...).Inc()
 }
 
@@ -444,79 +514,90 @@ func (h *Hook) OnCacheMiss(req *http.Request) {
 // between the tripped gauge's states. httpx reports a dropped or reset
 // breaker as a change to closed, so the gauge returns to zero with it.
 func (h *Hook) OnCircuitStateChange(o origin.Origin, from, to breaker.State) {
+	originLabel := h.labelOf(o)
 	fromLabel := from.String()
 	toLabel := to.String()
-	changeLabels := h.labels(o, fromLabel, toLabel)
+	changeLabels := h.labels(fromLabel, toLabel, originLabel)
 	h.transitions.WithLabelValues(changeLabels...).Inc()
 	if from != breaker.StateClosed {
-		leftLabels := h.labels(o, fromLabel)
+		leftLabels := h.labels(fromLabel, originLabel)
 		h.tripped.WithLabelValues(leftLabels...).Dec()
 	}
 	if to != breaker.StateClosed {
-		enteredLabels := h.labels(o, toLabel)
+		enteredLabels := h.labels(toLabel, originLabel)
 		h.tripped.WithLabelValues(enteredLabels...).Inc()
 	}
 }
 
 // OnLimiterBlocked counts a request that waited for a concurrency slot.
 func (h *Hook) OnLimiterBlocked(req *http.Request) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(originLabel)
 	h.limiterBlocked.WithLabelValues(labels...).Inc()
 }
 
 // OnRateLimited counts a request the rate limiter refused.
 func (h *Hook) OnRateLimited(req *http.Request) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(originLabel)
 	h.rateLimited.WithLabelValues(labels...).Inc()
 }
 
 // OnRateWait observes how long a request has to wait for a rate limiter
 // token, which the limiter reports when the wait begins.
 func (h *Hook) OnRateWait(req *http.Request, wait time.Duration) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(originLabel)
 	seconds := wait.Seconds()
 	h.rateWait.WithLabelValues(labels...).Observe(seconds)
 }
 
 // OnHedge counts a hedge attempt sent.
 func (h *Hook) OnHedge(req *http.Request, _ int) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(originLabel)
 	h.hedges.WithLabelValues(labels...).Inc()
 }
 
 // OnHedgeWon counts a response that came from a hedge attempt.
 func (h *Hook) OnHedgeWon(req *http.Request, _ int) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(originLabel)
 	h.hedgesWon.WithLabelValues(labels...).Inc()
 }
 
 // OnRetryBudgetExhausted counts a retry the retry budget did not allow.
 func (h *Hook) OnRetryBudgetExhausted(req *http.Request) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o, kindRetry)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(kindRetry, originLabel)
 	h.budgetExhausted.WithLabelValues(labels...).Inc()
 }
 
 // OnHedgeBudgetExhausted counts a hedge the retry budget did not allow.
 func (h *Hook) OnHedgeBudgetExhausted(req *http.Request) {
-	o := h.requestOrigin(req)
-	labels := h.labels(o, kindHedge)
+	originLabel := h.requestLabel(req)
+	labels := h.labels(kindHedge, originLabel)
 	h.budgetExhausted.WithLabelValues(labels...).Inc()
 }
 
-// requestOrigin is the origin req is labelled with, and the zero Origin when
-// the metrics have no origin label.
-func (h *Hook) requestOrigin(req *http.Request) origin.Origin {
-	if h.originLabel == nil || req == nil {
-		return origin.Origin{}
+// requestLabel is the origin label of req, and "" when the metrics have none.
+func (h *Hook) requestLabel(req *http.Request) string {
+	if h.originLabel == nil {
+		return ""
+	}
+	if req == nil || req.URL == nil {
+		label := h.labelOf(origin.Origin{})
+		return label
+	}
+	key := authority{scheme: req.URL.Scheme, host: req.URL.Host}
+	label, ok := h.originLabels.load(key)
+	if ok {
+		return label
 	}
 	o := origin.Of(req.URL)
-	return o
+	label = h.labelOf(o)
+	h.originLabels.store(key, label)
+	return label
 }
 
 // methodLabel bounds the method label: a caller can send any token as a

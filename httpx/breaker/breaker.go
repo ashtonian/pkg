@@ -11,7 +11,6 @@ package breaker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"net/http"
 	"sync"
@@ -449,7 +448,7 @@ func (t *Transport) admit(ctx context.Context, o origin.Origin) (func(error), er
 			t.stateMu.Unlock()
 			t.report()
 			if err != nil {
-				err = fmt.Errorf("%w: %s", ErrOpen, o)
+				err = &openError{origin: o}
 			}
 			return done, err
 		}
@@ -531,3 +530,14 @@ func (t *Transport) Unwrap() http.RoundTripper { return t.base }
 
 // ErrOpen is returned when the circuit breaker is open.
 var ErrOpen = errors.New("httpx: circuit breaker is open")
+
+// openError is ErrOpen for one origin. It builds its text when read: an open
+// circuit rejects every request, and few of those errors are printed.
+type openError struct{ origin origin.Origin }
+
+func (e *openError) Error() string {
+	text := ErrOpen.Error() + ": " + e.origin.String()
+	return text
+}
+
+func (e *openError) Unwrap() error { return ErrOpen }

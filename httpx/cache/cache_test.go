@@ -691,6 +691,31 @@ func TestCacheVary(t *testing.T) {
 	})
 }
 
+// A header reaches the origin however the caller spells its key.
+func TestCacheBypassesAConditionalHeaderInAnySpelling(t *testing.T) {
+	tests := []struct {
+		name   string
+		header http.Header
+		want   string
+	}{
+		{"none", http.Header{"Accept": {"text/html"}}, ""},
+		{"canonical", http.Header{"If-None-Match": {`"a"`}}, "bypass"},
+		{"lower case", http.Header{"accept": {"text/html"}, "if-range": {`"a"`}}, "bypass"},
+		{"upper case", http.Header{"RANGE": {"bytes=0-2"}}, "bypass"},
+		{"a key without a value", http.Header{"Range": nil, "If-Match": {}}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httpxtest.NewGet(t, httpxtest.ItemsURL)
+			req.Header = tt.header
+			got := storageBypass(req)
+			if got != tt.want {
+				t.Fatalf("storageBypass = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCachePartitionsByIdentity(t *testing.T) {
 	tests := []struct {
 		name   string

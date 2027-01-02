@@ -4,6 +4,8 @@ package cache
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"maps"
@@ -361,6 +363,70 @@ func TestCacheKeyKeepsOrdinaryQueries(t *testing.T) {
 	key := ct.targetKey(req)
 	if key != "GET https://api.example.com/items?page=2&q=a%20b&empty=&flag" {
 		t.Errorf("key %q", key)
+	}
+}
+
+// The key of a caller is the target followed by the digest of the caller's
+// identity, a line for each value: the URL's secrets, the identity headers in
+// their order, then the detected credentials, a header's spellings in sorted
+// order. A persistent store finds what it holds only while that stays so.
+func TestCacheKeyKeepsItsDigest(t *testing.T) {
+	const items = "https://api.example.com/items"
+	digest := func(id string) string {
+		sum := sha256.Sum256([]byte(id))
+		text := " id:" + hex.EncodeToString(sum[:])
+		return text
+	}
+	long := strings.Repeat("credential", 40)
+	tests := []struct {
+		name   string
+		opts   []Option
+		url    string
+		header http.Header
+		want   string
+	}{
+		{"no identity", nil, items, http.Header{"Accept": {"text/html"}}, "GET " + items},
+		{
+			"identity headers in their order", nil, items,
+			http.Header{"Cookie": {"c=1"}, "Authorization": {"Bearer a"}},
+			"GET " + items + digest("Authorization:Bearer a\nCookie:c=1\n"),
+		},
+		{
+			"a header spelled twice", nil, items,
+			http.Header{"authorization": {"lower"}, "Authorization": {"canonical", "again"}},
+			"GET " + items + digest("Authorization:canonical\nAuthorization:again\nAuthorization:lower\n"),
+		},
+		{
+			"a header the caller names, then a detected credential", []Option{WithIdentityHeaders("X-Tenant-ID")}, items,
+			http.Header{"X-Api-Key": {"k"}, "x-tenant-id": {"t"}, "Authorization": {"Bearer a"}},
+			"GET " + items + digest("Authorization:Bearer a\nX-Tenant-Id:t\nX-Api-Key:k\n"),
+		},
+		{
+			"a credential longer than most", nil, items,
+			http.Header{"Authorization": {long}},
+			"GET " + items + digest("Authorization:"+long+"\n"),
+		},
+		{
+			"a credential in the query", nil, items + "?token=s3cret&page=2",
+			http.Header{"Authorization": {"Bearer a"}},
+			"GET " + items + "?token=[REDACTED]&page=2" + digest("url query:\"token=s3cret&page=2\"\nAuthorization:Bearer a\n"),
+		},
+		{
+			"userinfo", nil, "https://ann:s3cret@api.example.com/items",
+			nil,
+			"GET " + items + digest("url userinfo:\"ann:s3cret\"\n"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ct := newCache(t, &httpxtest.Upstream{}, tt.opts...)
+			req := httpxtest.NewGet(t, tt.url)
+			req.Header = tt.header
+			key := ct.targetKey(req)
+			if key != tt.want {
+				t.Errorf("key %q, want %q", key, tt.want)
+			}
+		})
 	}
 }
 

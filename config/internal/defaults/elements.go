@@ -61,8 +61,8 @@ func (e *Elements) Fill(t reflect.Type, data any) error {
 	}
 	switch {
 	case t.Kind() == reflect.Map && v.Kind() == reflect.Map:
-		for _, k := range v.MapKeys() {
-			err := e.element(t.Elem(), v.MapIndex(k).Interface())
+		for it := v.MapRange(); it.Next(); {
+			err := e.element(t.Elem(), it.Value().Interface())
 			if err != nil {
 				return err
 			}

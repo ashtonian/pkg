@@ -2,6 +2,7 @@ package cache
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -67,46 +68,83 @@ func (t *Transport) detectedCredentials(h http.Header) []string {
 // a log, so the credentials of the URL are in the digest with the headers' and
 // not in what the key shows.
 func (t *Transport) partitionKey(req *http.Request, detected []string) string {
-	var id strings.Builder
+	var short [256]byte // holds a caller's identity unless a credential is long
+	id := short[:0]
 	target := *req.URL
 	target.Host = effectiveHost(req)
 	target.Fragment, target.RawFragment = "", ""
 	if target.User != nil {
-		writeSecret(&id, "userinfo", target.User.String())
+		id = appendSecret(id, "userinfo", target.User.String())
 		target.User = nil
 	}
 	shown := t.withoutCredentials(target.RawQuery)
 	if shown != target.RawQuery {
-		writeSecret(&id, "query", target.RawQuery)
+		id = appendSecret(id, "query", target.RawQuery)
 		target.RawQuery = shown
 	}
-	for _, names := range [...][]string{t.identityHeaders, detected} {
-		for _, name := range names {
-			for _, value := range semantics.HeaderValuesFold(req.Header, name) {
-				id.WriteString(name)
-				id.WriteByte(':')
-				id.WriteString(value)
-				id.WriteByte('\n')
-			}
+	var few [8]identityHeader
+	held := appendIdentityHeaders(few[:0], req.Header, t.identityHeaders, detected)
+	for _, header := range held {
+		for _, value := range req.Header[header.key] {
+			id = append(id, header.name...)
+			id = append(id, ':')
+			id = append(id, value...)
+			id = append(id, '\n')
 		}
 	}
-	key := http.MethodGet + " " + target.String()
-	idLen := id.Len()
-	if idLen > 0 {
-		sum := sha256.Sum256([]byte(id.String()))
-		key += " id:" + hex.EncodeToString(sum[:])
+	shownTarget := target.String()
+	if len(id) == 0 {
+		key := http.MethodGet + " " + shownTarget
+		return key
 	}
+	sum := sha256.Sum256(id)
+	var digest [2 * sha256.Size]byte
+	hex.Encode(digest[:], sum[:])
+	key := http.MethodGet + " " + shownTarget + " id:" + string(digest[:])
 	return key
 }
 
-// writeSecret adds the part of the URL called part to a key's digest. The space
+// identityHeader is a header of a request that a key's digest covers.
+type identityHeader struct {
+	name string // as the digest names it
+	rank int    // the name's place among the names
+	key  string // as the request spells it
+}
+
+// appendIdentityHeaders adds the headers of h that the names in lists select,
+// in the order of the names and, for a name h spells twice, of the spellings.
+// It reads h once, however many names there are.
+func appendIdentityHeaders(held []identityHeader, h http.Header, lists ...[]string) []identityHeader {
+	for key := range h {
+		rank := 0
+		for _, names := range lists {
+			for _, name := range names {
+				if strings.EqualFold(key, name) {
+					held = append(held, identityHeader{name: name, rank: rank, key: key})
+				}
+				rank++
+			}
+		}
+	}
+	if len(held) < 2 {
+		return held
+	}
+	slices.SortFunc(held, func(a, b identityHeader) int {
+		order := cmp.Or(cmp.Compare(a.rank, b.rank), strings.Compare(a.key, b.key))
+		return order
+	})
+	return held
+}
+
+// appendSecret adds the part of the URL called part to a key's digest. The space
 // keeps it apart from a header, whose name has none.
-func writeSecret(id *strings.Builder, part, value string) {
-	id.WriteString("url ")
-	id.WriteString(part)
-	id.WriteByte(':')
-	id.WriteString(strconv.Quote(value))
-	id.WriteByte('\n')
+func appendSecret(id []byte, part, value string) []byte {
+	id = append(id, "url "...)
+	id = append(id, part...)
+	id = append(id, ':')
+	id = strconv.AppendQuote(id, value)
+	id = append(id, '\n')
+	return id
 }
 
 // withoutCredentials is a raw query with the value of each parameter that holds
@@ -115,28 +153,39 @@ func (t *Transport) withoutCredentials(rawQuery string) string {
 	if rawQuery == "" {
 		return ""
 	}
-	pairs := strings.Split(rawQuery, "&")
 	replaced := false
-	for i, pair := range pairs {
-		rawName, _, _ := strings.Cut(pair, "=")
-		name, err := url.QueryUnescape(rawName)
-		// An origin may split at a semicolon, which starts a parameter whose
-		// name is not judged here.
-		if err != nil || strings.Contains(pair, ";") {
-			pairs[i] = credname.Redacted
-			replaced = true
-			continue
-		}
-		if t.isSensitiveParam(name) {
-			pairs[i] = rawName + "=" + credname.Redacted
-			replaced = true
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		_, replaced = t.withoutCredential(pair)
+		if replaced {
+			break
 		}
 	}
 	if !replaced {
 		return rawQuery
 	}
+	pairs := strings.Split(rawQuery, "&")
+	for i, pair := range pairs {
+		pairs[i], _ = t.withoutCredential(pair)
+	}
 	shown := strings.Join(pairs, "&")
 	return shown
+}
+
+// withoutCredential is one parameter of a raw query as a key shows it, and
+// whether that differs from pair.
+func (t *Transport) withoutCredential(pair string) (shown string, replaced bool) {
+	rawName, _, _ := strings.Cut(pair, "=")
+	name, err := url.QueryUnescape(rawName)
+	// An origin may split at a semicolon, which starts a parameter whose
+	// name is not judged here.
+	if err != nil || strings.Contains(pair, ";") {
+		return credname.Redacted, true
+	}
+	if t.isSensitiveParam(name) {
+		shown = rawName + "=" + credname.Redacted
+		return shown, true
+	}
+	return pair, false
 }
 
 func (t *Transport) isSensitiveParam(name string) bool {
