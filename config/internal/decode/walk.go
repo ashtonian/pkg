@@ -486,9 +486,9 @@ func (w *walk) elements(p *Plan, v, dst reflect.Value) {
 	}
 }
 
-// mapping sets a map's entries: from a map, from text that is key=value
-// entries, or from a struct's fields. A list of none is no entries, as a source
-// that has one word for both writes it.
+// mapping sets a map's entries, from a map or from text that is key=value
+// entries. A list of none is no entries, as a source that has one word for both
+// writes it.
 func (w *walk) mapping(p *Plan, v, dst reflect.Value) {
 	switch {
 	case v.Kind() == reflect.Map:
@@ -500,8 +500,6 @@ func (w *walk) mapping(p *Plan, v, dst reflect.Value) {
 			return
 		}
 		w.entries(p, reflect.ValueOf(entries), dst)
-	case v.Kind() == reflect.Struct:
-		w.structEntries(p, v, dst)
 	case isList(v) && v.Len() == 0:
 		if dst.IsNil() {
 			dst.Set(reflect.MakeMap(p.typ))
@@ -509,41 +507,6 @@ func (w *walk) mapping(p *Plan, v, dst reflect.Value) {
 	default:
 		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
 	}
-}
-
-// structEntries sets dst to the fields of struct v, a struct among them to a
-// map of its own.
-func (w *walk) structEntries(p *Plan, v, dst reflect.Value) {
-	entries := reflect.MakeMap(p.typ)
-	key := reflect.New(p.key.typ).Elem()
-	fields := p.plans.shapes.Entries(v)
-	namesEntries := p.key.form == formString || p.key.form == formInterface
-	if len(fields) > 0 && !namesEntries {
-		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
-		return
-	}
-	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		value := reflect.ValueOf(fields[name])
-		held := valueOf(fields[name])
-		isStruct := held.Kind() == reflect.Struct
-		if isStruct && p.elem.form == formInterface {
-			nested := reflect.New(p.typ).Elem()
-			w.structEntries(p, held, nested)
-			value = nested
-		}
-		if !value.IsValid() {
-			value = reflect.Zero(p.elem.typ)
-		}
-		given := value.Type()
-		if !given.AssignableTo(p.elem.typ) {
-			text := fmt.Sprintf("cannot assign type %q to map value field of type %q", given, p.elem.typ)
-			w.fail(&ShapeError{Given: given, text: text})
-			return
-		}
-		key.Set(reflect.ValueOf(name).Convert(p.key.typ))
-		entries.SetMapIndex(key, value)
-	}
-	dst.Set(entries)
 }
 
 // entries sets dst's entries from those of map v, each decoded anew.

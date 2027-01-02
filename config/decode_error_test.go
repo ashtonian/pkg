@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"net/netip"
 	"reflect"
 	"testing"
 
@@ -149,6 +150,14 @@ func TestLoad_RefusesAnotherShape(t *testing.T) {
 		"a map for a list": {
 			source: map[string]any{"ports": map[string]any{"http": 80}},
 			want:   "'ports' expected type '[]int', got unconvertible type 'map[string]interface {}'",
+		},
+		"a struct for a map": {
+			source: map[string]any{"labels": item{Port: 80}},
+			want:   "'labels' expected type 'map[string]string', got unconvertible type 'config.item'",
+		},
+		"a struct with nothing exported for a map": {
+			source: map[string]any{"labels": netip.MustParseAddr("192.0.2.1")},
+			want:   "'labels' expected type 'map[string]string', got unconvertible type 'netip.Addr'",
 		},
 		"a map for an array": {
 			source: map[string]any{"pair": map[string]any{"port": 80}},

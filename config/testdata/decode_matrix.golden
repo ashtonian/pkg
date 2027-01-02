@@ -2151,15 +2151,8 @@ any-keyed {80:web} = {"80": "web"}
 any-keyed {name:a} = {"name": "a"}
 typed {80:web} = {"80": "web"}
 typed nil map = nil
-self = {"Saw": "set"}
-pointer to self = {"Saw": "set"}
-address = {}
-pointer to address = {}
-time = {}
-location = {}
-local = {}
 refused: 'value' cannot be decoded into map[string]string (it may hold a sensitive value, so the value is not shown)
-	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1" | section | pointer to section | other struct | pointer to other struct | twin | endpoint | url | pointer to url
+	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1"
 refused: 'value["Port"]' does not decode into string: 80 is a number, not a string; quote it
 	{NAME:a Port:80}
 refused: 'value["a"]' does not decode into string: 1 is a number, not a string; quote it
@@ -2173,7 +2166,7 @@ refused: 'value["one"]' expected type 'string', got unconvertible type 'map[stri
 refused: 'value["port"]' does not decode into string: 80 is a number, not a string; quote it
 	{name:a port:80} | {host:db port:80}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # map[string]int8
 nil = nil
@@ -2188,13 +2181,8 @@ typed nil list = {}
 typed {a:1} = {"a": 1}
 typed nil map = nil
 pointer to typed {a:1} = {"a": 1}
-address = {}
-pointer to address = {}
-time = {}
-location = {}
-local = {}
 refused: 'value' cannot be decoded into map[string]int8 (it may hold a sensitive value, so the value is not shown)
-	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1" | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | url | pointer to url
+	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1"
 refused: 'value["-"]' cannot parse value as 'int8': strconv.ParseInt: invalid syntax
 	{-:a}
 refused: 'value["80"]' cannot parse value as 'int8': strconv.ParseInt: invalid syntax
@@ -2214,7 +2202,7 @@ refused: 'value["name"]' cannot parse value as 'int8': strconv.ParseInt: invalid
 refused: 'value["one"]' expected type 'int8', got unconvertible type 'map[string]interface {}'
 	{one:{name:a port:80}} | {one:{port:x extra:1}}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # map[string]any
 nil = nil
@@ -2241,25 +2229,10 @@ typed {a:1} = {"a": int(1)}
 typed {80:web} = {"80": string("web")}
 typed nil map = nil
 pointer to typed {a:1} = {"a": int(1)}
-section = {"name": string("a"), "port": int(80)}
-pointer to section = {"name": string("a"), "port": int(80)}
-other struct = {"name": string("a"), "port": uint16(80)}
-pointer to other struct = {"name": string("a"), "port": uint16(80)}
-twin = {"addr": map[string]interface {}({}), "part": map[string]interface {}({"addr": map[string]interface {}({})})}
-endpoint = {"host": string("db"), "port": int(80)}
-self = {"Saw": string("set")}
-pointer to self = {"Saw": string("set")}
-address = {}
-pointer to address = {}
-time = {}
-url = {"ForceQuery": bool(false), "Fragment": string(""), "Host": string("example.com"), "OmitHost": bool(false), "Opaque": string(""), "Path": string("/a"), "RawFragment": string(""), "RawPath": string(""), "RawQuery": string(""), "Scheme": string("https"), "User": *url.Userinfo(nil)}
-pointer to url = {"ForceQuery": bool(false), "Fragment": string(""), "Host": string("example.com"), "OmitHost": bool(false), "Opaque": string(""), "Path": string("/a"), "RawFragment": string(""), "RawPath": string(""), "RawQuery": string(""), "Scheme": string("https"), "User": *url.Userinfo(nil)}
-location = {}
-local = {}
 refused: 'value' cannot be decoded into map[string]interface {} (it may hold a sensitive value, so the value is not shown)
 	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1"
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # map[int]string
 nil = nil
@@ -2270,11 +2243,6 @@ typed nil list = {}
 any-keyed {80:web} = {80: "web"}
 typed {80:web} = {80: "web"}
 typed nil map = nil
-address = {}
-pointer to address = {}
-time = {}
-location = {}
-local = {}
 refused: 'value["-"]' cannot parse value as 'int': strconv.ParseInt: invalid syntax
 	{-:a}
 refused: 'value["NAME"]' cannot parse value as 'int': strconv.ParseInt: invalid syntax; 'value["Port"]' cannot parse value as 'int': strconv.ParseInt: invalid syntax
@@ -2294,7 +2262,7 @@ refused: 'value["name"]' cannot parse value as 'int': strconv.ParseInt: invalid 
 refused: 'value["one"]' cannot parse value as 'int': strconv.ParseInt: invalid syntax
 	{one:{name:a port:80}} | {one:{port:x extra:1}}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | json.Number 8 | json.Number 1.10 | duration 5s | file mode 0644 | "" | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1, b=2" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | url | pointer to url | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | json.Number 8 | json.Number 1.10 | duration 5s | file mode 0644 | "" | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1, b=2" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # map[any]any
 nil = nil
@@ -2318,23 +2286,8 @@ typed {a:1} = {string("a"): int(1)}
 typed {80:web} = {string("80"): string("web")}
 typed nil map = nil
 pointer to typed {a:1} = {string("a"): int(1)}
-section = {string("name"): string("a"), string("port"): int(80)}
-pointer to section = {string("name"): string("a"), string("port"): int(80)}
-other struct = {string("name"): string("a"), string("port"): uint16(80)}
-pointer to other struct = {string("name"): string("a"), string("port"): uint16(80)}
-twin = {string("addr"): map[interface {}]interface {}({}), string("part"): map[interface {}]interface {}({string("addr"): map[interface {}]interface {}({})})}
-endpoint = {string("host"): string("db"), string("port"): int(80)}
-self = {string("Saw"): string("set")}
-pointer to self = {string("Saw"): string("set")}
-address = {}
-pointer to address = {}
-time = {}
-url = {string("ForceQuery"): bool(false), string("Fragment"): string(""), string("Host"): string("example.com"), string("OmitHost"): bool(false), string("Opaque"): string(""), string("Path"): string("/a"), string("RawFragment"): string(""), string("RawPath"): string(""), string("RawQuery"): string(""), string("Scheme"): string("https"), string("User"): *url.Userinfo(nil)}
-pointer to url = {string("ForceQuery"): bool(false), string("Fragment"): string(""), string("Host"): string("example.com"), string("OmitHost"): bool(false), string("Opaque"): string(""), string("Path"): string("/a"), string("RawFragment"): string(""), string("RawPath"): string(""), string("RawQuery"): string(""), string("Scheme"): string("https"), string("User"): *url.Userinfo(nil)}
-location = {}
-local = {}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | json.Number 8 | json.Number 1.10 | duration 5s | file mode 0644 | "" | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1, b=2" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | json.Number 8 | json.Number 1.10 | duration 5s | file mode 0644 | "" | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1, b=2" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # map[any]section
 nil = nil
@@ -2344,13 +2297,6 @@ typed nil list = {}
 {} = {}
 {one:{name:a port:80}} = {string("one"): {Name: "a", Port: 80}}
 typed nil map = nil
-address = {}
-pointer to address = {}
-time = {}
-location = {}
-local = {}
-refused: 'value' cannot be decoded into map[interface {}]config.matrixSection (it may hold a sensitive value, so the value is not shown)
-	section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | url | pointer to url
 refused: 'value' cannot be decoded into map[interface {}]config.matrixSection: an entry's key or value does not decode into the map's key or element type (entries are not shown)
 	{a:x b:nil} | {one:{port:x extra:1}} | {-:a} | any-keyed {80:web} | any-keyed {name:a} | typed {a:1} | typed {80:web} | pointer to typed {a:1}
 refused: 'value' cannot be decoded into map[interface {}]config.matrixSection: an entry's key or value does not decode into the map's key or element type (entries are not shown); 'value' cannot be decoded into map[interface {}]config.matrixSection: an entry's key or value does not decode into the map's key or element type (entries are not shown)
@@ -2358,7 +2304,7 @@ refused: 'value' cannot be decoded into map[interface {}]config.matrixSection: a
 refused: 'value' cannot be decoded into map[interface {}]config.matrixSection: an entry's key or value does not decode into the map's key or element type (entries are not shown); 'value' cannot be decoded into map[interface {}]config.matrixSection: an entry's key or value does not decode into the map's key or element type (entries are not shown); 'value' cannot be decoded into map[interface {}]config.matrixSection: an entry's key or value does not decode into the map's key or element type (entries are not shown)
 	{name:a port:x extra:1}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | json.Number 8 | json.Number 1.10 | duration 5s | file mode 0644 | "" | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1, b=2" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | json.Number 8 | json.Number 1.10 | duration 5s | file mode 0644 | "" | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1, b=2" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # map[string][]int
 nil = nil
@@ -2373,13 +2319,8 @@ typed nil list = {}
 typed {a:1} = {"a": [1]}
 typed nil map = nil
 pointer to typed {a:1} = {"a": [1]}
-address = {}
-pointer to address = {}
-time = {}
-location = {}
-local = {}
 refused: 'value' cannot be decoded into map[string][]int (it may hold a sensitive value, so the value is not shown)
-	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1" | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | url | pointer to url
+	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1"
 refused: 'value["-"][0]' cannot parse value as 'int': strconv.ParseInt: invalid syntax
 	{-:a}
 refused: 'value["80"][0]' cannot parse value as 'int': strconv.ParseInt: invalid syntax
@@ -2399,7 +2340,7 @@ refused: 'value["name"][0]' cannot parse value as 'int': strconv.ParseInt: inval
 refused: 'value["one"]' expected type '[]int', got unconvertible type 'map[string]interface {}'
 	{one:{name:a port:80}} | {one:{port:x extra:1}}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # *map[string]int
 nil = nil
@@ -2414,13 +2355,8 @@ typed nil list = nil
 typed {a:1} = &{"a": 1}
 typed nil map = nil
 pointer to typed {a:1} = &{"a": 1}
-address = &{}
-pointer to address = &{}
-time = &{}
-location = &{}
-local = &{}
 refused: 'value' cannot be decoded into map[string]int (it may hold a sensitive value, so the value is not shown)
-	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1" | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | url | pointer to url
+	json.Number 8 | json.Number 1.10 | "8" | "0080" | "0x10" | "1_000" | "300" | "-1" | "1.10" | "NaN" | "30s" | "true" | "T" | "no" | "a, b," | "1,2" | "1,2,3" | "a=1,a=2" | "192.0.2.1" | "2026-01-02T03:04:05Z" | "https://example.com/a" | "America/Chicago" | "warn" | "db:80" | "ab" | named text "8" | named text "30s" | pointer to "8" | pointer to "30s" | pointer to "192.0.2.1"
 refused: 'value["-"]' cannot parse value as 'int': strconv.ParseInt: invalid syntax
 	{-:a}
 refused: 'value["80"]' cannot parse value as 'int': strconv.ParseInt: invalid syntax
@@ -2440,7 +2376,7 @@ refused: 'value["name"]' cannot parse value as 'int': strconv.ParseInt: invalid 
 refused: 'value["one"]' expected type 'int', got unconvertible type 'map[string]interface {}'
 	{one:{name:a port:80}} | {one:{port:x extra:1}}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # section
 nil = {Name: "", Port: 0}
@@ -2669,13 +2605,6 @@ typed nil list = {}
 {} = {}
 {one:{name:a port:80}} = {"one": {Name: "a", Port: 80}}
 typed nil map = nil
-address = {}
-pointer to address = {}
-time = {}
-location = {}
-local = {}
-refused: 'value' cannot be decoded into map[string]config.matrixSection (it may hold a sensitive value, so the value is not shown)
-	section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | url | pointer to url
 refused: 'value' expected type 'map[string]config.matrixSection', got unconvertible type 'config.matrixText'; value: a map of structs takes one JSON value from a field tagged format:"json"
 	named text "8" | named text "30s"
 refused: 'value' expected type 'map[string]config.matrixSection', got unconvertible type 'json.Number'; value: a map of structs takes one JSON value from a field tagged format:"json"
@@ -2707,7 +2636,7 @@ refused: 'value["name"]' expected a map or struct, got "string"; 'value["port"]'
 refused: 'value["one"].port' cannot parse value as 'int': strconv.ParseInt: invalid syntax
 	{one:{port:x extra:1}}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # map[string]*section
 nil = nil
@@ -2717,13 +2646,6 @@ typed nil list = {}
 {} = {}
 {one:{name:a port:80}} = {"one": &{Name: "a", Port: 80}}
 typed nil map = nil
-address = {}
-pointer to address = {}
-time = {}
-location = {}
-local = {}
-refused: 'value' cannot be decoded into map[string]*config.matrixSection (it may hold a sensitive value, so the value is not shown)
-	section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | url | pointer to url
 refused: 'value' expected type 'map[string]*config.matrixSection', got unconvertible type 'config.matrixText'; value: a map of structs takes one JSON value from a field tagged format:"json"
 	named text "8" | named text "30s"
 refused: 'value' expected type 'map[string]*config.matrixSection', got unconvertible type 'json.Number'; value: a map of structs takes one JSON value from a field tagged format:"json"
@@ -2755,7 +2677,7 @@ refused: 'value["name"]' expected a map or struct, got "string"; 'value["port"]'
 refused: 'value["one"].port' cannot parse value as 'int': strconv.ParseInt: invalid syntax
 	{one:{port:x extra:1}}
 refused: no value of this type
-	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | typed [address] | func | chan
+	true | false | 0 | 1 | 8 | -1 | 127 | 300 | 70000 | 2^53+1 | int8 8 | int64 8 | uint8 8 | uint64 max | named int 8 | 80.0 | 80.9 | 0.1 | 1e30 | 1e60 | float32 0.5 | complex 1+2i | duration 5s | file mode 0644 | bytes "ab" | byte array "ab" | pointer to 8 | pointer to 300 | pointer to "8" | pointer to "30s" | pointer to "a=1, b=2" | pointer to "192.0.2.1" | pointer to true | [1 2] | [1 300 x] | [a b] | [nil 8] | [a=1 b=2] | [[1] [2]] | list of maps | typed [1 2] | typed [a b] | typed array [1 2] | pointer to typed [1 2] | section | pointer to section | other struct | pointer to other struct | twin | endpoint | self | pointer to self | address | pointer to address | time | url | pointer to url | location | local | typed [address] | func | chan
 
 # section with remain
 nil = {Name: "", Rest: nil}
