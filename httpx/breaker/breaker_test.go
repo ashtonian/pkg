@@ -271,6 +271,10 @@ func TestCircuitIsPerOrigin(t *testing.T) {
 	if !errors.Is(err, ErrOpen) {
 		t.Fatalf("a should be open, got %v", err)
 	}
+	text := err.Error()
+	if text != "httpx: circuit breaker is open: https://a.example.com:443" {
+		t.Errorf("the rejection reads %q, want it to name the origin", text)
+	}
 	count := p.Count("a.example.com")
 	if count != 2 {
 		t.Errorf("an open circuit must not reach the origin, sent %d", p.Count("a.example.com"))
