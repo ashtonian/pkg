@@ -367,24 +367,24 @@ func TestTokenAuthorityReplayAndErrorBoundaries(t *testing.T) {
 }
 
 func TestRefreshDoesNotReturnExpiredNewerToken(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	calls := 0
-	source := httpxtest.Must(NewTokenSource("newer", now.Add(time.Minute), func(context.Context) (string, time.Time, error) {
-		calls++
-		ts := now.Add(time.Hour)
-		return "fresh", ts, nil
-	}, WithTokenClock(func() time.Time { return now })))
-	defer httpxtest.Close(t, source)
-	now = now.Add(2 * time.Minute)
-	token, _, err := source.Refresh(t.Context(), "older")
-	if err != nil || token != "fresh" || calls != 1 {
-		t.Fatal(token, calls, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		source := httpxtest.Must(NewTokenSource("newer", time.Now().Add(time.Minute), func(context.Context) (string, time.Time, error) {
+			calls++
+			ts := time.Now().Add(time.Hour)
+			return "fresh", ts, nil
+		}))
+		defer httpxtest.Close(t, source)
+		time.Sleep(2 * time.Minute)
+		token, _, err := source.Refresh(t.Context(), "older")
+		if err != nil || token != "fresh" || calls != 1 {
+			t.Fatal(token, calls, err)
+		}
+	})
 }
 
-// issuer is a token endpoint that can be down, on a clock the test moves.
+// issuer is a token endpoint that can be down.
 type issuer struct {
-	now   time.Time
 	calls int
 	token string // what a callback returns
 	err   error
@@ -397,21 +397,21 @@ func (i *issuer) refresh(context.Context) (string, time.Time, error) {
 	if i.token == "" {
 		return "", time.Time{}, i.err
 	}
-	expiry := i.now.Add(time.Hour)
+	expiry := time.Now().Add(time.Hour)
 	return i.token, expiry, i.err
 }
 
 // issuedSource returns a source holding "held", which expires in an hour and is
 // refreshed five minutes before that, and the issuer it calls, which is down.
+// Tests call it in a synctest bubble, where time.Sleep moves the clock.
 func issuedSource(t *testing.T, opts ...TokenOption) (*RefreshingTokenSource, *issuer) {
 	t.Helper()
-	down := &issuer{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), err: errIssuerDown}
+	down := &issuer{err: errIssuerDown}
 	base := []TokenOption{
-		WithTokenClock(func() time.Time { return down.now }),
 		WithRefreshMargin(5 * time.Minute),
 		WithRefreshBackoff(time.Second, 4*time.Second),
 	}
-	source := httpxtest.Must(NewTokenSource("held", down.now.Add(time.Hour), down.refresh, append(base, opts...)...))
+	source := httpxtest.Must(NewTokenSource("held", time.Now().Add(time.Hour), down.refresh, append(base, opts...)...))
 	t.Cleanup(func() { httpxtest.Close(t, source) })
 	return source, down
 }
@@ -445,80 +445,90 @@ func wantRefreshError(t *testing.T, call tokenCall, cause error) {
 }
 
 func TestValidTokenIsServedWhileItsRefreshFails(t *testing.T) {
-	var observed []error
-	source, down := issuedSource(t, WithOnRefresh(func(_ context.Context, err error) { observed = append(observed, err) }))
+	synctest.Test(t, func(t *testing.T) {
+		var observed []error
+		source, down := issuedSource(t, WithOnRefresh(func(_ context.Context, err error) { observed = append(observed, err) }))
 
-	down.now = down.now.Add(56 * time.Minute)
-	wantToken(t, source.Token, "held")
-	if len(observed) != 1 || !errors.Is(observed[0], errIssuerDown) {
-		t.Fatalf("WithOnRefresh saw %v, want the failed refresh", observed)
-	}
-	// Served from the hold-off as well as from the refresh that began it.
-	wantToken(t, source.Token, "held")
-	if down.calls != 1 {
-		t.Fatalf("%d callbacks, want 1", down.calls)
-	}
+		time.Sleep(56 * time.Minute)
+		wantToken(t, source.Token, "held")
+		if len(observed) != 1 || !errors.Is(observed[0], errIssuerDown) {
+			t.Fatalf("WithOnRefresh saw %v, want the failed refresh", observed)
+		}
+		// Served from the hold-off as well as from the refresh that began it.
+		wantToken(t, source.Token, "held")
+		if down.calls != 1 {
+			t.Fatalf("%d callbacks, want 1", down.calls)
+		}
 
-	down.now = down.now.Add(4 * time.Minute)
-	wantRefreshError(t, source.Token, errIssuerDown)
-	if down.calls != 2 {
-		t.Fatalf("%d callbacks, want 2", down.calls)
-	}
+		time.Sleep(4 * time.Minute)
+		wantRefreshError(t, source.Token, errIssuerDown)
+		if down.calls != 2 {
+			t.Fatalf("%d callbacks, want 2", down.calls)
+		}
+	})
 }
 
 func TestTokenReturnedWithAnErrorStillReturnsIt(t *testing.T) {
-	source, down := issuedSource(t)
-	down.now = down.now.Add(56 * time.Minute)
-	down.token = "rotated"
-	token, _, err := source.Token(t.Context())
-	unexpected := token != "rotated" || !errors.Is(err, ErrRefresh) || !errors.Is(err, errIssuerDown)
-	if unexpected {
-		t.Fatalf("token=%q err=%v, want the rotated token with its error", token, err)
-	}
-	wantToken(t, source.Token, "rotated")
+	synctest.Test(t, func(t *testing.T) {
+		source, down := issuedSource(t)
+		time.Sleep(56 * time.Minute)
+		down.token = "rotated"
+		token, _, err := source.Token(t.Context())
+		unexpected := token != "rotated" || !errors.Is(err, ErrRefresh) || !errors.Is(err, errIssuerDown)
+		if unexpected {
+			t.Fatalf("token=%q err=%v, want the rotated token with its error", token, err)
+		}
+		wantToken(t, source.Token, "rotated")
 
-	// The issuer answered, so a rejection of the new token is refreshed at once.
-	down.token, down.err = "new", nil
-	wantToken(t, refreshOf(source, "rotated"), "new")
+		// The issuer answered, so a rejection of the new token is refreshed at once.
+		down.token, down.err = "new", nil
+		wantToken(t, refreshOf(source, "rotated"), "new")
+	})
 }
 
 func TestFailingRefreshIsNotCalledForEveryRequest(t *testing.T) {
-	source, down := issuedSource(t)
-	start := down.now.Add(2 * time.Hour) // the token has expired
+	synctest.Test(t, func(t *testing.T) {
+		source, down := issuedSource(t)
+		start := time.Now().Add(2 * time.Hour) // the token has expired
+		sleepUntil := func(at time.Time) {
+			left := time.Until(at)
+			time.Sleep(left)
+		}
 
-	// Each failure doubles the wait, up to the 4s the source is given.
-	calls := 0
-	for _, at := range []time.Duration{0, 1, 3, 7, 11} {
-		down.now = start.Add(at*time.Second - 1)
-		if at > 0 {
-			wantRefreshError(t, source.Token, errIssuerDown)
+		// Each failure doubles the wait, up to the 4s the source is given.
+		calls := 0
+		for _, at := range []time.Duration{0, 1, 3, 7, 11} {
+			sleepUntil(start.Add(at*time.Second - 1))
+			if at > 0 {
+				wantRefreshError(t, source.Token, errIssuerDown)
+				if down.calls != calls {
+					t.Fatalf("a callback ran before %ds, inside the hold-off", at)
+				}
+			}
+			sleepUntil(start.Add(at * time.Second))
+			for range 200 {
+				wantRefreshError(t, source.Token, errIssuerDown)
+			}
+			calls++
 			if down.calls != calls {
-				t.Fatalf("a callback ran before %ds, inside the hold-off", at)
+				t.Fatalf("%d callbacks by %ds, want %d", down.calls, at, calls)
 			}
 		}
-		down.now = start.Add(at * time.Second)
-		for range 200 {
-			wantRefreshError(t, source.Token, errIssuerDown)
-		}
-		calls++
-		if down.calls != calls {
-			t.Fatalf("%d callbacks by %ds, want %d", down.calls, at, calls)
-		}
-	}
 
-	// A success ends the hold-off, and the next failure starts from the first wait.
-	down.now = start.Add(15 * time.Second)
-	down.token, down.err = "new", nil
-	wantToken(t, source.Token, "new")
-	down.token, down.err = "", errIssuerDown
-	refresh := refreshOf(source, "new")
-	wantRefreshError(t, refresh, errIssuerDown)
-	calls = down.calls
-	down.now = down.now.Add(time.Second)
-	wantRefreshError(t, refresh, errIssuerDown)
-	if down.calls != calls+1 {
-		t.Fatalf("%d callbacks a second after the first failure, want %d", down.calls, calls+1)
-	}
+		// A success ends the hold-off, and the next failure starts from the first wait.
+		sleepUntil(start.Add(15 * time.Second))
+		down.token, down.err = "new", nil
+		wantToken(t, source.Token, "new")
+		down.token, down.err = "", errIssuerDown
+		refresh := refreshOf(source, "new")
+		wantRefreshError(t, refresh, errIssuerDown)
+		calls = down.calls
+		time.Sleep(time.Second)
+		wantRefreshError(t, refresh, errIssuerDown)
+		if down.calls != calls+1 {
+			t.Fatalf("%d callbacks a second after the first failure, want %d", down.calls, calls+1)
+		}
+	})
 }
 
 func TestRejectedTokenIsNotReturnedDuringAHoldOff(t *testing.T) {
@@ -528,33 +538,35 @@ func TestRejectedTokenIsNotReturnedDuringAHoldOff(t *testing.T) {
 		early bool
 	}{{"the forced refresh fails", false}, {"rejected inside the hold-off", true}} {
 		t.Run(tt.name, func(t *testing.T) {
-			source, down := issuedSource(t)
-			if tt.early {
-				down.now = down.now.Add(56 * time.Minute)
-				wantToken(t, source.Token, "held")
-			}
-			// A caller that holds an older token gets the one installed since.
-			wantToken(t, refreshOf(source, "older"), "held")
+			synctest.Test(t, func(t *testing.T) {
+				source, down := issuedSource(t)
+				if tt.early {
+					time.Sleep(56 * time.Minute)
+					wantToken(t, source.Token, "held")
+				}
+				// A caller that holds an older token gets the one installed since.
+				wantToken(t, refreshOf(source, "older"), "held")
 
-			for range 3 {
-				wantRefreshError(t, refreshOf(source, "held"), errIssuerDown)
-				wantRefreshError(t, source.Token, errIssuerDown)
-				wantRefreshError(t, refreshOf(source, "older"), errIssuerDown)
-			}
-			if down.calls != 1 {
-				t.Fatalf("%d callbacks in one hold-off, want 1", down.calls)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-			_, _, err := source.Refresh(ctx, "held")
-			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrRefresh) {
-				t.Fatalf("err=%v, want the caller's own context error", err)
-			}
+				for range 3 {
+					wantRefreshError(t, refreshOf(source, "held"), errIssuerDown)
+					wantRefreshError(t, source.Token, errIssuerDown)
+					wantRefreshError(t, refreshOf(source, "older"), errIssuerDown)
+				}
+				if down.calls != 1 {
+					t.Fatalf("%d callbacks in one hold-off, want 1", down.calls)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				_, _, err := source.Refresh(ctx, "held")
+				if !errors.Is(err, context.Canceled) || errors.Is(err, ErrRefresh) {
+					t.Fatalf("err=%v, want the caller's own context error", err)
+				}
 
-			// The origin refused it, so Token replaces it once the hold-off ends.
-			down.now = down.now.Add(time.Second)
-			down.token, down.err = "new", nil
-			wantToken(t, source.Token, "new")
+				// The origin refused it, so Token replaces it once the hold-off ends.
+				time.Sleep(time.Second)
+				down.token, down.err = "new", nil
+				wantToken(t, source.Token, "new")
+			})
 		})
 	}
 }
@@ -675,11 +687,11 @@ func TestWithRefreshTimeoutBoundsARefresh(t *testing.T) {
 }
 
 func TestTokenSourceNamesEveryInvalidOption(t *testing.T) {
-	_, err := NewTokenSource("", time.Time{}, nil, WithTokenClock(nil), WithRefreshMargin(-time.Second), WithRefreshTimeout(0), WithRefreshBackoff(0, 0))
+	_, err := NewTokenSource("", time.Time{}, nil, WithRefreshMargin(-time.Second), WithRefreshTimeout(0), WithRefreshBackoff(0, 0))
 	if !errors.Is(err, cfgerr.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
-	for _, name := range []string{"refresh callback", "WithTokenClock", "WithRefreshMargin", "-1s", "WithRefreshTimeout", "WithRefreshBackoff"} {
+	for _, name := range []string{"refresh callback", "WithRefreshMargin", "-1s", "WithRefreshTimeout", "WithRefreshBackoff"} {
 		named := strings.Contains(err.Error(), name)
 		if !named {
 			t.Errorf("err = %v, want it to name %s", err, name)

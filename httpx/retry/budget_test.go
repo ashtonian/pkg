@@ -21,29 +21,6 @@ const (
 	budgetHostB = "b.example.com"
 )
 
-// budgetClock is the clock a test moves a budget's window with.
-type budgetClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newBudgetClock() *budgetClock {
-	clock := &budgetClock{now: time.Unix(1_700_000_000, 0)}
-	return clock
-}
-
-func (c *budgetClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *budgetClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
 // budgetUpstream answers every attempt with its host's status, 503 unless
 // set, after latency, and counts the attempts per host.
 type budgetUpstream struct {
@@ -150,7 +127,6 @@ func TestNewRetryBudgetValidatesItsConfiguration(t *testing.T) {
 		{name: "less than one retry per window", ratio: 0.2, minPerSecond: 0.01, valid: false},
 		{name: "window under a second", ratio: 0.2, opts: []BudgetOption{WithBudgetWindow(500 * time.Millisecond)}, valid: false},
 		{name: "no origins", ratio: 0.2, opts: []BudgetOption{WithBudgetMaxOrigins(0)}, valid: false},
-		{name: "no clock", ratio: 0.2, opts: []BudgetOption{WithBudgetClock(nil)}, valid: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -172,8 +148,7 @@ func TestNewRetryBudgetValidatesItsConfiguration(t *testing.T) {
 // the ratio's share of retries and no more.
 func TestRetryBudgetCutsOffRetriesAtTheRatio(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clock := newBudgetClock()
-		budget := httpxtest.Must(NewBudget(0.2, 0, WithBudgetClock(clock.Now)))
+		budget := httpxtest.Must(NewBudget(0.2, 0))
 		hook := &retryEvents{}
 		upstream := newBudgetUpstream(0)
 		rt := httpxtest.Must(New(upstream, WithBudget(budget), WithHook(hook)))
@@ -196,10 +171,11 @@ func TestRetryBudgetCutsOffRetriesAtTheRatio(t *testing.T) {
 // retries it paid for leave the window.
 func TestRetryBudgetMinimumRefillsWithTheWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clock := newBudgetClock()
-		budget := httpxtest.Must(NewBudget(0, 1, WithBudgetClock(clock.Now)))
+		budget := httpxtest.Must(NewBudget(0, 1))
 		hook := &retryEvents{}
-		rt := httpxtest.Must(New(newBudgetUpstream(0), WithMaxAttempts(2), WithBudget(budget), WithHook(hook)))
+		// The waits before the retries must not use up the window.
+		noWait := WithBackoff(time.Nanosecond, time.Nanosecond, 1)
+		rt := httpxtest.Must(New(newBudgetUpstream(0), WithMaxAttempts(2), noWait, WithBudget(budget), WithHook(hook)))
 
 		steps := []struct {
 			name        string
@@ -213,7 +189,7 @@ func TestRetryBudgetMinimumRefillsWithTheWindow(t *testing.T) {
 			{name: "a window later", wait: time.Second, requests: 12, wantRetries: 20, wantRefused: 5},
 		}
 		for _, step := range steps {
-			clock.Advance(step.wait)
+			time.Sleep(step.wait)
 			budgetGets(t, rt, budgetHostA, step.requests)
 			retries, refused := hook.Retries.Load(), hook.RetryBudgetExhausted.Load()
 			if retries != step.wantRetries || refused != step.wantRefused {
@@ -237,8 +213,7 @@ func TestRetryBudgetForgetsRequestsOlderThanTheWindow(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				clock := newBudgetClock()
-				budget := httpxtest.Must(NewBudget(0.2, 0, WithBudgetClock(clock.Now)))
+				budget := httpxtest.Must(NewBudget(0.2, 0))
 				hook := &retryEvents{}
 				upstream := newBudgetUpstream(0)
 				rt := httpxtest.Must(New(upstream, WithMaxAttempts(2), WithBudget(budget), WithHook(hook)))
@@ -247,7 +222,7 @@ func TestRetryBudgetForgetsRequestsOlderThanTheWindow(t *testing.T) {
 				// that allow one retry.
 				upstream.answer(budgetHostA, http.StatusOK)
 				budgetGets(t, rt, budgetHostA, 4)
-				clock.Advance(tt.wait)
+				time.Sleep(tt.wait)
 				upstream.answer(budgetHostA, http.StatusServiceUnavailable)
 				budgetGets(t, rt, budgetHostA, 1)
 
@@ -264,8 +239,7 @@ func TestRetryBudgetForgetsRequestsOlderThanTheWindow(t *testing.T) {
 // origin's requests allow.
 func TestRetryBudgetIsPerOrigin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clock := newBudgetClock()
-		budget := httpxtest.Must(NewBudget(0.2, 0, WithBudgetClock(clock.Now)))
+		budget := httpxtest.Must(NewBudget(0.2, 0))
 		upstream := newBudgetUpstream(0)
 		rt := httpxtest.Must(New(upstream, WithMaxAttempts(2), WithBudget(budget)))
 
@@ -288,8 +262,7 @@ func TestRetryBudgetIsPerOrigin(t *testing.T) {
 // An origin dropped to keep within the bound starts again with its minimum.
 func TestRetryBudgetBoundsItsOrigins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clock := newBudgetClock()
-		budget := httpxtest.Must(NewBudget(0, 0.1, WithBudgetClock(clock.Now), WithBudgetMaxOrigins(1)))
+		budget := httpxtest.Must(NewBudget(0, 0.1, WithBudgetMaxOrigins(1)))
 		hook := &retryEvents{}
 		rt := httpxtest.Must(New(newBudgetUpstream(0), WithMaxAttempts(2), WithBudget(budget), WithHook(hook)))
 
@@ -345,9 +318,8 @@ func TestRetryBudgetIsNotSpentOnARetryThatIsNotSent(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				clock := newBudgetClock()
 				// One retry a window.
-				budget := httpxtest.Must(NewBudget(0, 0.1, WithBudgetClock(clock.Now)))
+				budget := httpxtest.Must(NewBudget(0, 0.1))
 				hook := &retryEvents{}
 				upstream := httpxtest.NewTimedUpstream(tt.replies...)
 				rt := httpxtest.Must(New(upstream, WithMaxAttempts(tt.maxAttempts), WithBudget(budget), WithHook(hook)))
@@ -375,9 +347,8 @@ func TestRetryBudgetIsNotSpentOnARetryThatIsNotSent(t *testing.T) {
 // by the attempt already out.
 func TestHedgingBudgetStopsHedgesWhenItIsSpent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clock := newBudgetClock()
 		// One hedge a window.
-		budget := httpxtest.Must(NewBudget(0, 0.1, WithBudgetClock(clock.Now)))
+		budget := httpxtest.Must(NewBudget(0, 0.1))
 		hook := &retryEvents{}
 		upstream := newBudgetUpstream(time.Second)
 		upstream.answer(budgetHostA, http.StatusOK)
@@ -403,8 +374,7 @@ func TestHedgingBudgetStopsHedgesWhenItIsSpent(t *testing.T) {
 func TestBudgetNeverCountsAResend(t *testing.T) {
 	t.Run("a hedge passing a retry layer", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			clock := newBudgetClock()
-			budget := httpxtest.Must(NewBudget(1, 0, WithBudgetClock(clock.Now)))
+			budget := httpxtest.Must(NewBudget(1, 0))
 			hook := &retryEvents{}
 			upstream := newBudgetUpstream(time.Second)
 			retry := httpxtest.Must(New(upstream,
@@ -433,8 +403,7 @@ func TestBudgetNeverCountsAResend(t *testing.T) {
 
 	t.Run("a retry passing a hedging layer", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			clock := newBudgetClock()
-			budget := httpxtest.Must(NewBudget(1, 0, WithBudgetClock(clock.Now)))
+			budget := httpxtest.Must(NewBudget(1, 0))
 			hook := &retryEvents{}
 			upstream := newBudgetUpstream(time.Second)
 			hedging := httpxtest.Must(NewHedging(upstream, 100*time.Millisecond, WithHedgingBudget(budget), WithHedgingHook(hook)))
@@ -459,8 +428,7 @@ func TestBudgetNeverCountsAResend(t *testing.T) {
 // Concurrent requests share the budget without exceeding the ratio.
 func TestRetryBudgetHoldsItsRatioUnderConcurrentRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clock := newBudgetClock()
-		budget := httpxtest.Must(NewBudget(0.2, 0, WithBudgetClock(clock.Now)))
+		budget := httpxtest.Must(NewBudget(0.2, 0))
 		hook := &retryEvents{}
 		upstream := newBudgetUpstream(0)
 		rt := httpxtest.Must(New(upstream, WithMaxAttempts(2), WithBudget(budget), WithHook(hook)))

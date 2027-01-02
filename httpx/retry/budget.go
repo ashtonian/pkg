@@ -62,7 +62,6 @@ const (
 type Budget struct {
 	window     time.Duration
 	maxOrigins int
-	now        func() time.Time
 
 	deposit int64         // tokens a request adds
 	cost    int64         // tokens a retry or hedge takes
@@ -86,7 +85,6 @@ func NewBudget(ratio, minPerSecond float64, opts ...BudgetOption) (*Budget, erro
 	b := &Budget{
 		window:     DefaultBudgetWindow,
 		maxOrigins: DefaultBudgetMaxOrigins,
-		now:        time.Now,
 	}
 	for _, opt := range opts {
 		opt(b)
@@ -104,7 +102,7 @@ func NewBudget(ratio, minPerSecond float64, opts ...BudgetOption) (*Budget, erro
 	reserve := math.Round(minPerSecond * b.window.Seconds() * float64(b.cost))
 	b.reserve = int64(reserve)
 	b.slice = b.window / budgetSlices
-	b.start = b.now()
+	b.start = time.Now()
 	b.origins = originstate.New(b.maxOrigins, func(origin.Origin) *budgetWindow {
 		window := &budgetWindow{}
 		return window
@@ -127,9 +125,6 @@ func (b *Budget) validate(ratio, minPerSecond float64) error {
 	}
 	if b.maxOrigins < 1 {
 		errs = append(errs, cfgerr.Invalid("retry budget: WithBudgetMaxOrigins must be >= 1, got %d", b.maxOrigins))
-	}
-	if b.now == nil {
-		errs = append(errs, cfgerr.Invalid("retry budget: WithBudgetClock requires a non-nil function"))
 	}
 	err := errors.Join(errs...)
 	if err != nil {
@@ -164,12 +159,6 @@ func WithBudgetWindow(d time.Duration) BudgetOption {
 // WithBudgetMaxOrigins sets how many origins the budget keeps a count for.
 func WithBudgetMaxOrigins(n int) BudgetOption {
 	retryBudgetOption := func(b *Budget) { b.maxOrigins = n }
-	return retryBudgetOption
-}
-
-// WithBudgetClock sets the clock the window is measured with.
-func WithBudgetClock(now func() time.Time) BudgetOption {
-	retryBudgetOption := func(b *Budget) { b.now = now }
 	return retryBudgetOption
 }
 
@@ -208,8 +197,7 @@ func (b *Budget) allow(req *http.Request) bool {
 
 // sliceNow numbers the slice of the window the clock is in.
 func (b *Budget) sliceNow() int64 {
-	now := b.now()
-	elapsed := now.Sub(b.start)
+	elapsed := time.Since(b.start)
 	slice := int64(elapsed / b.slice)
 	return slice
 }

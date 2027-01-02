@@ -60,7 +60,6 @@ type RefreshingTokenSource struct {
 	holdOff           refreshHoldOff
 	refresh           RefreshFunc
 	margin, timeout   time.Duration
-	now               func() time.Time
 	onRefresh         func(context.Context, error)
 	flight            *tokenFlight
 	closed            bool
@@ -111,13 +110,6 @@ func WithRefreshBackoff(initial, max time.Duration) TokenOption {
 	return tokenOption
 }
 
-// WithTokenClock sets the clock used to evaluate token expiry and the hold-off
-// after a failed refresh.
-func WithTokenClock(now func() time.Time) TokenOption {
-	tokenOption := func(s *RefreshingTokenSource) { s.now = now }
-	return tokenOption
-}
-
 // WithOnRefresh observes each completed callback before waiters resume. fn must
 // be quick and must not call this source. The error text is redacted; errors.Is/As retain its cause.
 func WithOnRefresh(fn func(context.Context, error)) TokenOption {
@@ -134,7 +126,6 @@ func NewTokenSource(token string, expiry time.Time, refresh RefreshFunc, opts ..
 		margin:  DefaultRefreshMargin,
 		timeout: DefaultRefreshTimeout,
 		holdOff: refreshHoldOff{initial: DefaultRefreshBackoffInitial, max: DefaultRefreshBackoffMax},
-		now:     time.Now,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -151,9 +142,6 @@ func (s *RefreshingTokenSource) validate() error {
 	var errs []error
 	if s.refresh == nil {
 		errs = append(errs, cfgerr.Invalid("token source: refresh callback is nil"))
-	}
-	if s.now == nil {
-		errs = append(errs, cfgerr.Invalid("token source: WithTokenClock requires a non-nil function"))
 	}
 	if s.margin < 0 {
 		errs = append(errs, cfgerr.Invalid("token source: WithRefreshMargin must be >= 0, got %s", s.margin))
@@ -173,7 +161,7 @@ func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
 	s.rejected = false
 	s.refreshAt = expiry
 	if !expiry.IsZero() {
-		margin := min(s.margin, max(expiry.Sub(s.now()), 0)/10)
+		margin := min(s.margin, max(time.Until(expiry), 0)/10)
 		s.refreshAt = expiry.Add(-margin)
 	}
 }
@@ -185,7 +173,7 @@ func (s *RefreshingTokenSource) usable() bool {
 	if unusable {
 		return false
 	}
-	usable := s.expiry.IsZero() || s.now().Before(s.expiry)
+	usable := s.expiry.IsZero() || time.Now().Before(s.expiry)
 	return usable
 }
 
@@ -228,7 +216,7 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			return "", time.Time{}, nil
 		}
 		if s.flight == nil {
-			now := s.now()
+			now := time.Now()
 			usable := s.usable()
 			current := s.expiry.IsZero() || now.Before(s.refreshAt)
 			holdingOff := now.Before(s.holdOff.until)
@@ -322,7 +310,7 @@ func (s *RefreshingTokenSource) run(ctx context.Context, f *tokenFlight) {
 	case token != "": // the issuer answered, whatever failed after it did
 		s.holdOff.end()
 	case !canceled:
-		s.holdOff.begin(s.now(), err)
+		s.holdOff.begin(time.Now(), err)
 	}
 	f.token, f.expiry, f.err = token, expiry, err
 	s.flight = nil
