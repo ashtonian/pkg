@@ -29,23 +29,23 @@ func readAll(f *os.File, limit int64) ([]byte, error) {
 		err = &os.PathError{Op: "stat", Path: f.Name(), Err: err}
 		return nil, err
 	}
+	var source io.Reader = f
 	// The pipe of <(cmd) is on no device, and its end is not lost.
 	isNamedPipe := stat.Mode&syscall.S_IFMT == syscall.S_IFIFO && stat.Dev != 0
-	if !isNamedPipe {
-		bounded := io.LimitReader(f, limit)
-		return io.ReadAll(bounded)
+	if isNamedPipe {
+		err = syscall.SetNonblock(descriptor, true)
+		if err != nil {
+			err = &os.PathError{Op: "set nonblock", Path: f.Name(), Err: err}
+			return nil, err
+		}
+		// A path such as /dev/fd/3 shares this mode with the program's own
+		// descriptor.
+		defer func() { _ = syscall.SetNonblock(descriptor, false) }()
+		source = retryReader{f}
 	}
-
-	err = syscall.SetNonblock(descriptor, true)
-	if err != nil {
-		err = &os.PathError{Op: "set nonblock", Path: f.Name(), Err: err}
-		return nil, err
-	}
-	// A path such as /dev/fd/3 shares this mode with the program's own
-	// descriptor.
-	defer func() { _ = syscall.SetNonblock(descriptor, false) }()
-	bounded := io.LimitReader(retryReader{f}, limit)
-	return io.ReadAll(bounded)
+	bounded := io.LimitReader(source, limit)
+	data, err := io.ReadAll(bounded)
+	return data, err
 }
 
 // retryReader reads a descriptor that does not block.
