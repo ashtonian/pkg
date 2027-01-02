@@ -502,8 +502,8 @@ func TestLoad_DefaultFileBound(t *testing.T) {
 }
 
 // Strict keys follow decoding exactly: keys inside slice elements and map
-// entries of structs are checked against the element; a map's own keys, a
-// weakly typed map-for-slice and input a decode hook consumes are not keys.
+// entries of structs are checked against the element; a map's own keys and
+// input a decode hook consumes are not keys.
 func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 	type item struct {
 		Port int `config:"port"`
@@ -534,10 +534,6 @@ func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 	got, err := strict(t, "labels:\n  example.com: ok\n")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"example.com": "ok"}, got.Labels, "a dotted map key is a key, not a path")
-
-	got, err = strict(t, "items:\n  port: 80\n")
-	require.NoError(t, err)
-	assert.Equal(t, []item{{Port: 80}}, got.Items, "a map is a list of one")
 
 	asAddress := func(from, to reflect.Type, data any) (any, error) {
 		matched := from.Kind() == reflect.Map && to.Kind() == reflect.String

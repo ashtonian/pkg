@@ -52,12 +52,12 @@ func WithUnknownEntries(report func(ctx context.Context, unknown []UnknownKey) e
 }
 
 // claimUnknown divides the input no field reads between the sources under
-// WithUnknownEntries and the load: unused, the keys of merged no field
+// WithUnknownEntries and the load: unused, the keys of the merge no field
 // read, and each layer's keys that never merged.
 // defaults is the merge of the defaults the layers merged over. claimed
 // holds each layer's keys, by layer index; rest and additional are the
 // load's, unused keys and unmerged ones.
-func (l *merger) claimUnknown(merged, defaults map[string]any, unused []keypath.Path, layers []*layer) (claimed [][]UnknownKey, rest []keypath.Path, additional []UnknownKey) {
+func (l *merger) claimUnknown(defaults map[string]any, unused []keypath.Path, layers []*layer) (claimed [][]UnknownKey, rest []keypath.Path, additional []UnknownKey) {
 	claimed = make([][]UnknownKey, len(layers))
 	if !slices.ContainsFunc(layers, func(y *layer) bool { return y.claimsUnknown }) {
 		for _, y := range layers {
@@ -77,7 +77,7 @@ func (l *merger) claimUnknown(merged, defaults map[string]any, unused []keypath.
 		}
 	}
 	for _, at := range unused {
-		c, ok := s.claimant(unusedPath(merged, at))
+		c, ok := s.claimant(unusedPath(at))
 		if ok {
 			claimed[c] = append(claimed[c], UnknownKey(input.UnusedKey(l.schema, at)))
 			continue
@@ -192,20 +192,13 @@ func holdsRaw(tree any, raw []string) bool {
 	return true
 }
 
-// unusedPath is the raw path of at, a key of tree no field read, as the merge
-// keys it: without the index of the one element a map stands for where
-// decoding reads it as a list.
-func unusedPath(tree any, at keypath.Path) []string {
-	var raw []string
-	data := tree
-	for _, s := range at {
-		if s.Kind != keypath.SegIndex {
-			raw, data = append(raw, s.Name), input.TreeEntry(data, s.Name)
-			continue
-		}
-		_, isList := data.([]any)
-		if isList {
-			raw, data = append(raw, strconv.Itoa(s.Index)), input.TreeElement(data, s.Index)
+// unusedPath is the raw path of at, a key no field read, as the merge keys it.
+func unusedPath(at keypath.Path) []string {
+	raw := make([]string, len(at))
+	for i, s := range at {
+		raw[i] = s.Name
+		if s.Kind == keypath.SegIndex {
+			raw[i] = strconv.Itoa(s.Index)
 		}
 	}
 	return raw

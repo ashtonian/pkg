@@ -411,7 +411,9 @@ func isList(v reflect.Value) bool {
 }
 
 // list sets a slice: from a list, from text split at its commas, or from one
-// value as its only element. v is the value src holds.
+// value as its only element. A map is not one: it may be a list's elements by
+// name, or one of them. An empty map is no elements, as an empty list is no
+// entries. v is the value src holds.
 func (w *walk) list(p *Plan, src any, v, dst reflect.Value) {
 	holdsBytes := p.elem.form == formUint && p.elem.typ.Kind() == reflect.Uint8
 	switch {
@@ -424,6 +426,9 @@ func (w *walk) list(p *Plan, src any, v, dst reflect.Value) {
 		v = reflect.ValueOf(splitText(v.String()))
 	case v.Kind() == reflect.Map && v.Len() == 0:
 		v = reflect.ValueOf([]any{})
+	case v.Kind() == reflect.Map:
+		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
+		return
 	default:
 		v = reflect.ValueOf([]any{src})
 	}
@@ -453,7 +458,7 @@ func (w *walk) array(p *Plan, src any, v, dst reflect.Value) {
 		dst.SetZero()
 		return
 	case v.Kind() == reflect.Map:
-		w.fail(&ShapeError{Given: v.Type(), text: "source data must be an array or slice, got map"})
+		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
 		return
 	default:
 		v = reflect.ValueOf([]any{src})

@@ -160,7 +160,7 @@ A value already of its field's type is set as it is. Any other is converted, in 
 - **Text for a list** is split at its commas: `"80, 443"` fills a `[]int`, and `"1s,2m"` a `[]time.Duration`. A field's `sep` tag splits on its own separator instead, before any hook. A `[]byte`, a slice type that reads text and an array take the text whole, an array as its first element.
 - **Text for a map** is `key=value` entries: `"team=core, tier=1"`. A map of structs takes no text, unless its field is tagged `format:"json"`.
 - **Text for a type that reads it** goes to its `UnmarshalText`. A `url.URL` is read by `url.Parse`, and a `time.Location` by its IANA name (`America/Chicago`, `UTC`, `Local`).
-- **One value for a list** is its only element: `ports: 80` fills a `[]int` with `[80]`.
+- **One value for a list** is its only element: `ports: 80` fills a `[]int` with `[80]`. A map is not one value: write `items: [{port: 80}]`, not `items: {port: 80}`.
 - **An empty list for a map, and an empty map for a list,** are no entries and no elements.
 - **A list for an array** may be the shorter, which leaves zeros after it. A longer one fails the load.
 - **`null` in a list** is the zero value of the element's type.
@@ -170,7 +170,7 @@ A value already of its field's type is set as it is. Any other is converted, in 
 
 The elements and entries text is split into are trimmed of surrounding white space and empty ones are dropped, so `"a, b,"` and `"a,b"` set the same list; `ListElements` exposes that rule for integrations that split a list themselves. A list a file writes as a list keeps its elements as written.
 
-Nothing else converts, a list that holds anything for a map among them: the load fails with `ErrValidation`, and `errors.As` finds a `*DecodeError` that names the key, the field's type and what is wrong with the value. `WithDecodeHook` adds [conversions of your own](#your-own-conversions).
+Nothing else converts, a list for a map or a map for a list that holds anything among them: the load fails with `ErrValidation`, and `errors.As` finds a `*DecodeError` that names the key, the field's type and what is wrong with the value. `WithDecodeHook` adds [conversions of your own](#your-own-conversions).
 
 An empty string in a file sets a `*url.URL` or `*time.Location` to nil, and one held by value to its zero value; an empty environment variable [is not set](sources.md#environment-variables). Neither type takes keys: `api: {host: example.com}` for a URL fails the load. `url.Parse` accepts most text, `localhost` included, as a relative URL, so check the scheme or host in a `Validatable` where the program needs one. The error for text that is not a URL names the key and never quotes the text, which may hold a password. Location names come from the host's time zone database: an `unknown time zone` error for a correct name means the host or image has none, so install `tzdata` or import `time/tzdata`, which embeds it in the program. A `time.FixedZone` has no name a load can read, so set one in code.
 

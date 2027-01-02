@@ -113,9 +113,6 @@ func (w *KeyWalk) Value(t reflect.Type, data any, path keypath.Path) any {
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && schema.IsList(v):
 		elements := w.elements(t.Elem(), v, path)
 		return elements
-	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && v.Kind() == reflect.Map:
-		value := w.Value(t.Elem(), data, path.Index(0)) // weakly typed: a map is a one-element slice
-		return value
 	case schema.NonFinite(t, v):
 		w.NotFinite = append(w.NotFinite, schema.DiagnosticPath(w.Schema, path).OrRoot())
 	}

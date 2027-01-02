@@ -422,7 +422,7 @@ func inputKey(root *schema.Node, raw string) (keypath.Path, bool) {
 		case schema.NodeList:
 			i, err := strconv.Atoi(name)
 			if err != nil || i < 0 {
-				return p, true // a map weak decoding reads as the list's one element
+				return p, true // a map, which sets no element: it was set for the list
 			}
 			p, n = p.Index(i), n.Elem
 		default:

@@ -292,7 +292,7 @@ func (p *pipeline) checkUnknown(ctx context.Context, cfg any, sources mergedSour
 	}
 	merged := p.merger.merged
 	unclaimed := p.options.keyClaims.unclaimed(p.node, unused)
-	claimed, rest, additional := p.merger.claimUnknown(merged, sources.defaults, unclaimed, sources.layers)
+	claimed, rest, additional := p.merger.claimUnknown(sources.defaults, unclaimed, sources.layers)
 	unknown, err := p.options.unknownInput(ctx, p.root, p.node, merged, rest, sources.env, variables, additional)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)

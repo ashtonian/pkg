@@ -287,33 +287,6 @@ func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 	assert.False(t, got.Items[1].Enabled)
 }
 
-// A map for a one-element slice takes element defaults too.
-func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
-	type cfg struct {
-		Items []elementEntry `config:"items"`
-	}
-	tests := []struct {
-		source string
-		entry  func(*cfg) elementEntry
-	}{
-		{"items: {enabled: false}\n", func(c *cfg) elementEntry {
-			item := c.Items[0]
-			return item
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.source, func(t *testing.T) {
-			got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(tt.source), YAMLParser()), WithSkipValidation())
-			require.NoError(t, err)
-			e := tt.entry(got)
-			assert.Equal(t, 50, e.Port)
-			assert.False(t, e.Enabled)
-			require.NotNil(t, e.Child)
-			assert.Equal(t, 51, e.Child.Port)
-		})
-	}
-}
-
 // A struct whose keys cannot be told apart fails the load before any source
 // is read.
 func TestLoad_RejectsAnUnaddressableSchema(t *testing.T) {

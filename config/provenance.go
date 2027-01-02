@@ -73,10 +73,9 @@ type Origin struct {
 	// listed, the value is the last one's — computed from whatever it read —
 	// and Input names only what it replaced.
 	Transforms []Source `json:"transforms,omitempty"`
-	// Exact is false when Input cannot be named with certainty: decoding
-	// reshaped the input — a weakly decoded shape, or a decode hook that
-	// rebuilt a map or list — so Input is the one source of what the value
-	// was decoded from, or unknown.
+	// Exact is false when Input cannot be named with certainty: a decode hook
+	// rebuilt a map or list, or an array is longer than the list that set it,
+	// so Input is the one source of what the value was decoded from, or unknown.
 	Exact bool `json:"exact"`
 }
 
@@ -498,12 +497,7 @@ func (n *originNode) originOf(p keypath.Path) (o Origin, found bool) {
 				return o, true
 			}
 			node = node.elems[s.Index]
-		case s.Kind == keypath.SegIndex && s.Index == 0:
-			// Weak decoding takes a map as a list's one element.
-		case s.Kind == keypath.SegIndex:
-			o = reshaped(node)
-			return o, true
-		case node.children != nil:
+		case s.Kind != keypath.SegIndex && node.children != nil:
 			child := node.children[s.Name]
 			if child == nil {
 				return Origin{}, false

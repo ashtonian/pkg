@@ -78,15 +78,14 @@ func TestProvenance_MapMergeListReplaceNull(t *testing.T) {
 	assert.False(t, beneath)
 }
 
-// An element default filled after the merge is the tag's, and a map decoded
-// as a one-element list is that element.
-func TestProvenance_ElementDefaultsAndReshaping(t *testing.T) {
+// An element default filled after the merge is the tag's.
+func TestProvenance_ElementDefaults(t *testing.T) {
 	type cfg struct {
 		Items map[string]configtest.ProvenanceItem `config:"items"`
 		List  []configtest.ProvenanceItem          `config:"list"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	configtest.WriteFile(t, file, "items:\n  audit:\n    port: 1\nlist:\n  port: 2\n")
+	configtest.WriteFile(t, file, "items:\n  audit:\n    port: 1\nlist:\n  - port: 2\n")
 	snap, err := LoadSnapshot[cfg](t.Context(), WithFile(file), WithSkipValidation())
 	require.NoError(t, err)
 	p := snap.Provenance

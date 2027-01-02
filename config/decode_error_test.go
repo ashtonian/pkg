@@ -122,6 +122,9 @@ func TestLoad_RefusesAnotherShape(t *testing.T) {
 	type cfg struct {
 		Labels map[string]string `config:"labels"`
 		Named  map[string]item   `config:"named"`
+		Items  []item            `config:"items"`
+		Ports  []int             `config:"ports"`
+		Pair   [2]item           `config:"pair"`
 	}
 	for name, tt := range map[string]struct {
 		source map[string]any
@@ -138,6 +141,18 @@ func TestLoad_RefusesAnotherShape(t *testing.T) {
 		"a list of maps for a map of structs": {
 			source: map[string]any{"named": []any{map[string]any{"a": map[string]any{"port": 80}}}},
 			want:   "'named' expected type 'map[string]config.item', got unconvertible type '[]interface {}'",
+		},
+		"a map for a list of structs": {
+			source: map[string]any{"items": map[string]any{"port": 80}},
+			want:   "'items' expected type '[]config.item', got unconvertible type 'map[string]interface {}'",
+		},
+		"a map for a list": {
+			source: map[string]any{"ports": map[string]any{"http": 80}},
+			want:   "'ports' expected type '[]int', got unconvertible type 'map[string]interface {}'",
+		},
+		"a map for an array": {
+			source: map[string]any{"pair": map[string]any{"port": 80}},
+			want:   "'pair' expected type '[2]config.item', got unconvertible type 'map[string]interface {}'",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

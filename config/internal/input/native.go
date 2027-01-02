@@ -112,9 +112,8 @@ func ParseBracketIndex(s string) (index, size int, ok bool) {
 
 // The merged tree holds a struct or map as map[string]any, a typed map a
 // source set with its own keys as that map (see schema.KeysAsText), and a list as
-// []any; decoding also takes a map for a one-element list, so the helpers read
-// that shape too. An entry is named by its key as written, or a typed key by its
-// text (see schema.KeyCodec).
+// []any. An entry is named by its key as written, or a typed key by its text
+// (see schema.KeyCodec).
 
 // treeAt is what tree holds at p, nil when it holds nothing there.
 func treeAt(tree any, p keypath.Path) any {
@@ -122,30 +121,14 @@ func treeAt(tree any, p keypath.Path) any {
 	for _, s := range p {
 		switch s.Kind {
 		case keypath.SegIndex:
-			at = TreeElement(at, s.Index)
+			list, _ := at.([]any)
+			at = nil
+			if s.Index < len(list) {
+				at = list[s.Index]
+			}
 		default:
-			at = TreeEntry(at, s.Name)
+			at, _ = MapEntry(at, s.Name)
 		}
 	}
 	return at
-}
-
-func TreeEntry(data any, key string) any {
-	e, _ := MapEntry(data, key)
-	return e
-}
-
-func TreeElement(data any, i int) any {
-	switch d := data.(type) {
-	case []any:
-		if i < len(d) {
-			element := d[i]
-			return element
-		}
-	case map[string]any:
-		if i == 0 {
-			return d
-		}
-	}
-	return nil
 }

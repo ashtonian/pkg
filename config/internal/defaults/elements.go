@@ -21,8 +21,7 @@ import (
 //
 // A value set to null is explicit and stays null — an entry, or a field on
 // the way to a default — so a null that turns an optional part off is not
-// turned back on. Write {} for an entry that should take its defaults. A map
-// for a one-element slice is filled the same way.
+// turned back on. Write {} for an entry that should take its defaults.
 type Elements struct {
 	hook decode.Hook // what an element's tags are decoded through
 	code map[reflect.Type]map[string]any
@@ -72,9 +71,6 @@ func (e *Elements) Fill(t reflect.Type, data any) error {
 				return err
 			}
 		}
-	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && v.Kind() == reflect.Map:
-		err := e.element(t.Elem(), data)
-		return err
 	case t.Kind() == reflect.Struct && v.Kind() == reflect.Map:
 		m, ok := data.(map[string]any)
 		if !ok {
