@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
@@ -91,65 +92,105 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 // A nil option is a callback the caller does not have, and every
 // WithTokenOptions reaches the token source.
 func TestSourceOptions(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"access-new","token_type":"Bearer","expires_in":3600}`))}
-		return response, nil
-	})}
-	now := time.Now()
-	tok := &xoauth2.Token{AccessToken: "access-old", RefreshToken: "refresh", Expiry: now.Add(time.Minute)}
-	cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
-	refreshes := 0
-	source, err := Source(client, cfg, tok, nil,
-		WithTokenOptions(auth.WithOnRefresh(func(context.Context, error) { refreshes++ })),
-		WithOnRotate(nil),
-		WithTokenOptions(auth.WithTokenClock(func() time.Time {
-			expired := now.Add(2 * time.Minute)
-			return expired
-		})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = source.Close() }()
-	token, _, err := source.Token(t.Context())
-	if err != nil || token != "access-new" || refreshes != 1 {
-		t.Fatalf("token %q, %v after %d observed refreshes; want access-new after 1", token, err, refreshes)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 7 * time.Second
+		var allowed time.Duration
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			deadline, _ := r.Context().Deadline()
+			allowed = time.Until(deadline)
+			response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"access-new","token_type":"Bearer","expires_in":3600}`))}
+			return response, nil
+		})}
+		tok := &xoauth2.Token{AccessToken: "access-old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Minute)}
+		cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
+		refreshes := 0
+		source, err := Source(client, cfg, tok, nil,
+			WithTokenOptions(auth.WithOnRefresh(func(context.Context, error) { refreshes++ })),
+			WithOnRotate(nil),
+			WithTokenOptions(auth.WithRefreshTimeout(timeout)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = source.Close() }()
+		time.Sleep(2 * time.Minute)
+		token, _, err := source.Token(t.Context())
+		if err != nil || token != "access-new" || refreshes != 1 || allowed != timeout {
+			t.Fatalf("token %q, %v after %d observed refreshes of at most %s; want access-new after 1 of %s", token, err, refreshes, allowed, timeout)
+		}
+	})
 }
 
 // While a failed refresh holds off the next one, the caller gets that failure
 // and the issuer no request.
 func TestAFailedRefreshHoldsOffTheNextTokenRequest(t *testing.T) {
-	requests := 0
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		requests++
-		response := &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}
-		return response, nil
-	})}
-	now := time.Now()
-	tok := &xoauth2.Token{AccessToken: "access-old", RefreshToken: "refresh", Expiry: now.Add(-time.Minute)}
-	cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
-	source, err := Source(client, cfg, tok, WithTokenOptions(
-		auth.WithRefreshBackoff(time.Minute, time.Hour),
-		auth.WithTokenClock(func() time.Time { return now })))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = source.Close() }()
-	calls := []struct {
-		after    time.Duration
-		requests int
-	}{{0, 1}, {59 * time.Second, 1}, {time.Second, 2}}
-	for _, call := range calls {
-		now = now.Add(call.after)
-		_, _, err = source.Token(t.Context())
-		var refused *xoauth2.RetrieveError
-		if !errors.As(err, &refused) || !errors.Is(err, auth.ErrRefresh) {
-			t.Errorf("Token = %v, want the issuer's refusal", err)
+	synctest.Test(t, func(t *testing.T) {
+		requests := 0
+		client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			requests++
+			response := &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}
+			return response, nil
+		})}
+		tok := &xoauth2.Token{AccessToken: "access-old", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Minute)}
+		cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
+		source, err := Source(client, cfg, tok, WithTokenOptions(
+			auth.WithRefreshBackoff(time.Minute, time.Hour)))
+		if err != nil {
+			t.Fatal(err)
 		}
-		if requests != call.requests {
-			t.Errorf("%d token requests %s later, want %d", requests, call.after, call.requests)
+		defer func() { _ = source.Close() }()
+		calls := []struct {
+			after    time.Duration
+			requests int
+		}{{0, 1}, {59 * time.Second, 1}, {time.Second, 2}}
+		for _, call := range calls {
+			time.Sleep(call.after)
+			_, _, err = source.Token(t.Context())
+			var refused *xoauth2.RetrieveError
+			if !errors.As(err, &refused) || !errors.Is(err, auth.ErrRefresh) {
+				t.Errorf("Token = %v, want the issuer's refusal", err)
+			}
+			if requests != call.requests {
+				t.Errorf("%d token requests %s later, want %d", requests, call.after, call.requests)
+			}
 		}
-	}
+	})
+}
+
+// An early refresh that fails leaves the token that is still valid in use, and
+// its failure is the caller's once that token has expired.
+func TestAGrantRevokedDuringAnEarlyRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			response := &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}
+			return response, nil
+		})}
+		revoked := func(err error) {
+			var refused *xoauth2.RetrieveError
+			if !errors.As(err, &refused) || refused.ErrorCode != "invalid_grant" {
+				t.Fatalf("no invalid_grant RetrieveError in %v", err)
+			}
+		}
+		cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
+		tok := &xoauth2.Token{AccessToken: "old", RefreshToken: "revoked", Expiry: time.Now().Add(time.Minute)}
+		var observed error
+		source, err := Source(client, cfg, tok, WithTokenOptions(auth.WithOnRefresh(func(_ context.Context, err error) { observed = err })))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = source.Close() }()
+		time.Sleep(59 * time.Second)
+		token, _, err := source.Token(t.Context())
+		if err != nil || token != tok.AccessToken {
+			t.Fatalf("early refresh lost the usable token, err = %v", err)
+		}
+		revoked(observed)
+		time.Sleep(time.Second)
+		token, _, err = source.Token(t.Context())
+		if token != "" || !errors.Is(err, auth.ErrRefresh) {
+			t.Fatalf("expired grant yielded a token or lost its error: %v", err)
+		}
+		revoked(err)
+	})
 }
 
 type grantFunc func() (*xoauth2.Token, error)

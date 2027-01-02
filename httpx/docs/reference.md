@@ -201,7 +201,6 @@ window, `retries + hedges <= ratio × requests + minPerSecond × window`. See
 | `minPerSecond` (argument) | `float64` | — (required) | Retries and hedges allowed whatever the traffic: 0, or enough for one per window. Not 0 together with `ratio` |
 | `retry.WithBudgetWindow(d)` | `time.Duration` | `retry.DefaultBudgetWindow` (10 s) | Window the budget counts over, >= 1 s |
 | `retry.WithBudgetMaxOrigins(n)` | `int` | `retry.DefaultBudgetMaxOrigins` (1024) | Origins that keep a count; the least recently used is dropped and restarts with its minimum |
-| `retry.WithBudgetClock(now)` | `func() time.Time` | `time.Now` | Clock the window is measured with |
 
 ### Hedging
 
@@ -265,7 +264,6 @@ provider [prints without its credential](authentication.md#printing-a-provider).
 | `auth.WithRefreshMargin(d)` | `time.Duration` | `auth.DefaultRefreshMargin` (30 s) | Nonnegative early refresh margin, capped at 10% of remaining lifetime on installation; zero disables early refresh |
 | `auth.WithRefreshTimeout(d)` | `time.Duration` | `auth.DefaultRefreshTimeout` (30 s) | Positive timeout for shared refresh work, independent of caller wait deadlines |
 | `auth.WithRefreshBackoff(initial, max)` | `time.Duration`, `time.Duration` | `auth.DefaultRefreshBackoffInitial` (1 s), `auth.DefaultRefreshBackoffMax` (30 s) | How long no refresh starts [after one that produced no token](authentication.md#when-a-refresh-fails), doubling with each consecutive failure; `initial` must be positive and `max` no less |
-| `auth.WithTokenClock(now)` | `func() time.Time` | `time.Now` | Clock for expiry, margin and hold-off; nil is rejected |
 | `auth.WithOnRefresh(fn)` | `func(context.Context, error)` | nil | Observe each completed callback before waiters resume; quick and non-reentrant; error text excludes secrets |
 
 [Bearer tokens that expire](authentication.md#bearer-tokens-that-expire) covers

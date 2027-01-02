@@ -216,7 +216,7 @@ individual requests.
 | `WithOnRotate(persist)` (`Source`) | `func(context.Context, *oauth2.Token) error` | none | Persists each new grant before waiting requests resume |
 | `WithTokenOptions(opts...)` (`Source`) | `...auth.TokenOption` | core defaults | The options of the token source, listed under `opts`; repeated options add |
 | `newSource` (`Reacquire`) | `func(context.Context) oauth2.TokenSource` | required | Builds a fresh grant from the refresh context |
-| `opts` (`Reacquire`) | `...auth.TokenOption` | core defaults | `auth.WithRefreshMargin` (30 s), `auth.WithRefreshTimeout` (30 s), `auth.WithRefreshBackoff` (1 s, doubling to 30 s), `auth.WithTokenClock`, `auth.WithOnRefresh` and `auth.WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
+| `opts` (`Reacquire`) | `...auth.TokenOption` | core defaults | `auth.WithRefreshMargin` (30 s), `auth.WithRefreshTimeout` (30 s), `auth.WithRefreshBackoff` (1 s, doubling to 30 s), `auth.WithOnRefresh` and `auth.WithDeferredAcquisition`; see [the option table](../docs/reference.md#automatic-bearer-refresh) |
 
 `auth.WithRefreshTimeout` bounds each refresh, including the grant client's
 request and the `WithOnRotate` callback. Context values from the first request

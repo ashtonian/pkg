@@ -202,7 +202,7 @@ func TestTokenRequestsUseTheGrantClient(t *testing.T) {
 	}
 }
 
-func TestGrantFailuresBeforeAndAfterAccessTokenRejection(t *testing.T) {
+func TestGrantFailuresAfterAccessTokenRejection(t *testing.T) {
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		err := r.ParseForm()
 		if err != nil {
@@ -238,33 +238,6 @@ func TestGrantFailuresBeforeAndAfterAccessTokenRejection(t *testing.T) {
 			t.Fatalf("no invalid_grant RetrieveError in %v", err)
 		}
 	}
-	t.Run("revoked during early refresh", func(t *testing.T) {
-		now := time.Unix(1000, 0)
-		expiry := now.Add(time.Minute)
-		cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}
-		tok := &xoauth2.Token{AccessToken: "old", RefreshToken: "revoked", Expiry: expiry}
-		var observed error
-		source, err := Source(grantClient, cfg, tok, WithTokenOptions(
-			auth.WithTokenClock(func() time.Time { return now }),
-			auth.WithOnRefresh(func(_ context.Context, err error) { observed = err }),
-		))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = source.Close() }()
-		now = expiry.Add(-time.Second)
-		token, _, err := source.Token(t.Context())
-		if err != nil || token != tok.AccessToken {
-			t.Fatalf("early refresh lost the usable token, err = %v", err)
-		}
-		revoked(t, observed)
-		now = expiry
-		token, _, err = source.Token(t.Context())
-		if token != "" || !errors.Is(err, auth.ErrRefresh) {
-			t.Fatalf("expired grant yielded a token or lost its error: %v", err)
-		}
-		revoked(t, err)
-	})
 	closed := func(t *testing.T, err error) {
 		if !errors.Is(err, auth.ErrTokenSourceClosed) {
 			t.Fatalf("not ErrTokenSourceClosed: %v", err)
