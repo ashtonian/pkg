@@ -101,6 +101,7 @@ class ReleaseChecks(unittest.TestCase):
             ("config/watch.go",): ["config-release-check", "cookbook-check", "docs-check"],
             ("config/kongprovider/load.go",): ["kongprovider-release-check", "cookbook-check", "docs-check"],
             ("config/examples/cookbook/main.go",): ["cookbook-check", "docs-check"],
+            ("slogx/context.go",): ["slogx-release-check", "cookbook-check", "docs-check"],
             ("config/watch.go", "gowalker/walker.go"): ["config-release-check", "gowalker-release-check", "cookbook-check", "docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
             ("httpx/examples/tracing/tracing.go",): ["httpx-release-check", "docs-check"],
@@ -305,15 +306,15 @@ class Scope(unittest.TestCase):
         def patterns(modules):
             return [f"./{module}/..." for module in modules]
         self.assertEqual(SCOPE_JOBS["test-darwin"]["go"], patterns(make_list("NATIVE_MODULES") + make_list("CONFIG_MODULES")))
-        self.assertEqual(SCOPE_JOBS["minimum-go"]["go"], patterns(make_list("HTTPX_MODULES")))
+        self.assertEqual(SCOPE_JOBS["minimum-go"]["go"], patterns(make_list("HTTPX_MODULES") + ["slogx"]))
         darwin = re.findall(r"run: make (\S+)", job("test-darwin"))
         self.assertEqual(darwin, ["test-native-unit", "test-native-integration", "test-config"])
 
     def test_cookbook_integration_runs_the_recipes_on_the_makefile_servers(self):
         cookbook = SCOPE_JOBS["cookbook-integration"]
-        # These recipes import config's packages alone of the workspace, and
-        # every one of those reaches config.
-        self.assertEqual(cookbook["go"], ["./config"])
+        # Of the workspace these recipes import slogx and config's packages,
+        # and every one of those reaches config.
+        self.assertEqual(cookbook["go"], ["./config", "./slogx"])
         recipes = re.search(r"^cookbook-integration:\n\t.*", MAKEFILE, re.M).group(0)
         for package in ("internal/pgtest/pgtest.go", "database/main_test.go", "settingsstore/main_test.go",
                         "vault/server_test.go", "awssecrets/server_test.go"):

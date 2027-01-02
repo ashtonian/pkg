@@ -143,8 +143,8 @@ jobs:
             {
               "test": {"go": ["./..."]},
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
-              "cookbook-integration": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/**", "config/examples/cookbook/awssecrets/**", "config/examples/cookbook/database/**", "config/examples/cookbook/settingsstore/**", "config/examples/cookbook/vault/**"], "go": ["./config"]},
-              "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/cbor/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./httpx/metrics/prometheus/..."]},
+              "cookbook-integration": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/**", "config/examples/cookbook/awssecrets/**", "config/examples/cookbook/database/**", "config/examples/cookbook/settingsstore/**", "config/examples/cookbook/vault/**"], "go": ["./config", "./slogx"]},
+              "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/cbor/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./httpx/metrics/prometheus/...", "./slogx/..."]},
               "modules": ["**"],
               "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
             }
@@ -265,6 +265,8 @@ jobs:
         run: make test-config
       - name: Error contract tests
         run: make test-errcontract
+      - name: slogx tests
+        run: make test-slogx
       - name: Gowalker tests
         run: make test-gowalker
       - name: HTTPx unit tests with race detection
@@ -388,7 +390,7 @@ jobs:
         run: make vulncheck
   minimum-go:
     needs: scope
-    name: httpx (go 1.26)
+    name: httpx and slogx (go 1.26)
     # The floor is this job's subject, so a run on a Go release of the
     # caller's leaves it out.
     if: contains(needs.scope.outputs.jobs, '"minimum-go"') && !inputs.go-version
@@ -405,7 +407,7 @@ jobs:
         with:
           go-version: '1.26.x'
           cache-dependency-path: "**/go.sum"
-      - name: Test HTTPx at its minimum Go version
+      - name: Test HTTPx and slogx at their minimum Go version
         env:
           GOTOOLCHAIN: local
         run: |
@@ -415,8 +417,8 @@ jobs:
             "$GITHUB_WORKSPACE/httpx" "$GITHUB_WORKSPACE/httpx/oauth2" \
             "$GITHUB_WORKSPACE/httpx/codec/cbor" "$GITHUB_WORKSPACE/httpx/codec/msgpack" \
             "$GITHUB_WORKSPACE/httpx/codec/proto" "$GITHUB_WORKSPACE/httpx/compress/brotli" \
-            "$GITHUB_WORKSPACE/httpx/metrics/prometheus")
-          GOWORK="$workspace/go.work" make test-httpx-unit test-httpx-integration
+            "$GITHUB_WORKSPACE/httpx/metrics/prometheus" "$GITHUB_WORKSPACE/slogx")
+          GOWORK="$workspace/go.work" make test-slogx test-httpx-unit test-httpx-integration
   modules:
     needs: scope
     name: module archives, examples and release tooling

@@ -29,17 +29,18 @@ CHECKS = {
     "config-release-check": ("config/",),
     "kongprovider-release-check": ("config/kongprovider/",),
     "errcontract-release-check": ("errcontract/",),
+    "slogx-release-check": ("slogx/",),
     "native-release-check": ("process/", "state/", "onepassword/", "tools/check-native-release.sh"),
     "gowalker-release-check": ("gowalker/", "tools/check-gowalker-release.sh"),
     "httpx-release-check": ("httpx/", "tools/check-httpx-release.sh"),
-    # The cookbook replaces both config modules with their working trees.
-    "cookbook-check": ("config/",),
+    # The cookbook replaces both config modules and slogx with their working trees.
+    "cookbook-check": ("config/", "slogx/"),
     # The release-please configuration, its versions and the files a release
     # moves.
     "release-config-check": ("release-please-config.json", ".release-please-manifest.json"),
     # Module references and the paths to them from the repository index.
     "docs-check": (
-        "config/", "errcontract/", "gowalker/", "httpx/", "onepassword/", "process/", "state/", ".doccheck.json",
+        "config/", "errcontract/", "gowalker/", "httpx/", "onepassword/", "process/", "slogx/", "state/", ".doccheck.json",
         "CONTRIBUTING.md", "MAINTAINING.md", "README.md", "SECURITY.md",
     ),
 }
