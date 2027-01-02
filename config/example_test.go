@@ -208,6 +208,33 @@ func ExampleLoad_errors() {
 	// true true true
 }
 
+// ExampleWithDecodeHook keeps reading files that write a duration as a number
+// of seconds, which a load otherwise refuses for having no unit.
+func ExampleWithDecodeHook() {
+	type AppConfig struct {
+		Timeout time.Duration `config:"timeout"`
+	}
+	file, cleanup := tempFile("config.yaml", "timeout: 45\n")
+	defer cleanup()
+
+	seconds := func(_, to reflect.Type, data any) (any, error) {
+		fillsDuration := to == reflect.TypeFor[time.Duration]()
+		n, isInt := data.(int)
+		if !fillsDuration || !isInt {
+			return data, nil
+		}
+		timeout := time.Duration(n) * time.Second
+		return timeout, nil
+	}
+	cfg, err := config.Load[AppConfig](context.Background(), config.WithFile(file), config.WithDecodeHook(seconds))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(cfg.Timeout)
+	// Output: 45s
+}
+
 // ExampleWithAllowUnknownKeys shows a typo in a config file failing the load
 // instead of leaving the service on the default it meant to override, and
 // the option that lets such a key through.

@@ -45,14 +45,6 @@
             "text": "^SA5008:"
           },
           {
-            "path": "^config/internal/input/decode_errors\\.go$",
-            "linters": [
-              "errorlint"
-            ],
-            "text": "^type assertion on error",
-            "source": "^\\s*unconvertible, ok := cause\\.\\(\\*mapstructure\\.UnconvertibleTypeError\\)$"
-          },
-          {
             "path": "^httpx/(.*_test\\.go|examples/.*\\.go)$",
             "linters": [
               "bodyclose"

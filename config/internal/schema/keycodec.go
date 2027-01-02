@@ -26,11 +26,11 @@ import (
 // key's kind — a string as it is, a number in decimal, an fs.FileMode in
 // octal, a bool as true or false. Text is read back exactly as a load
 // decodes a source's key into the map, so "010" is the integer 10 and "0x10"
-// is 16 (see [decode.DecimalText]). A WithDecodeHook that reads a key type its own way is not
-// consulted: a key's spelling does not depend on a load's options. Text
-// names an entry only when its key is one entry a map can hold and name
-// again: a key equal to itself whose own text reads back to it, so "60s"
-// and "1m" are one entry, written "1m0s".
+// is 16 (see [decode.DecimalText]). A WithDecodeHook that reads a key type
+// its own way is not consulted: a key's spelling does not depend on a load's
+// options. Text names an entry only when its key is one entry a map can hold
+// and name again: a key equal to itself whose own text reads back to it, so
+// "60s" and "1m" are one entry, written "1m0s".
 //
 // A map keyed by any other type — an interface, a struct without text
 // methods, a type that reads text but writes none — has no codec: it is

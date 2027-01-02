@@ -16,7 +16,6 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,14 +86,14 @@ func TestStrictKeys_InputAHookConsumes(t *testing.T) {
 	type cfg struct {
 		Item *item `config:"item"`
 	}
-	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+	hook := func(_, to reflect.Type, v any) (any, error) {
 		typeFor := reflect.TypeFor[*item]()
 		if to == typeFor {
 			p := &item{Value: 42}
 			return p, nil
 		}
 		return v, nil
-	})
+	}
 	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"external": 42}}, nil),
 		WithDecodeHook(hook), WithSkipValidation())
 	require.NoError(t, err)
@@ -108,7 +107,7 @@ func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 	type cfg struct {
 		Item item `config:"item"`
 	}
-	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+	hook := func(_, to reflect.Type, v any) (any, error) {
 		m, ok := v.(map[string]any)
 		matched := ok && to == reflect.TypeFor[item]()
 		if matched {
@@ -119,7 +118,7 @@ func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 			}
 		}
 		return v, nil
-	})
+	}
 	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"external": 42}}, nil),
 		WithDecodeHook(hook), WithSkipValidation())
 	require.NoError(t, err)
@@ -218,7 +217,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 			Port int `config:"port"`
 		}
 		calls := 0
-		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+		hook := func(_, to reflect.Type, v any) (any, error) {
 			kind := to.Kind()
 			if kind == reflect.Int {
 				calls++
@@ -228,7 +227,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 				}
 			}
 			return v, nil
-		})
+		}
 		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"port": 80}, nil), WithDecodeHook(hook), WithSkipValidation())
 		require.NoError(t, err)
 	})
@@ -240,7 +239,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 		type cfg struct {
 			Block block `config:"block"`
 		}
-		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
+		hook := func(_, to reflect.Type, v any) (any, error) {
 			m, ok := v.(map[string]any)
 			matched := ok && to == reflect.TypeFor[block]()
 			if matched {
@@ -250,7 +249,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 				}
 			}
 			return v, nil
-		})
+		}
 		got, err := Load[cfg](t.Context(),
 			WithBaseProvider(configtest.MapSource{"block": map[string]any{"port": 80}}, nil),
 			WithOverrideProvider(configtest.MapSource{"block": map[string]any{"name": "override"}}, nil),

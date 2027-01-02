@@ -125,15 +125,15 @@ func (f Field) printableTag() bool {
 //     the tag has none. Options after a comma are not part of the name.
 //   - Unexported fields, config:"-" and config:",remain" are skipped. A load
 //     refuses an unexported field with a tag config reads.
-//     config:",squash" merges a struct's keys into its parent, as mapstructure
-//     decodes it — an unexported embedded struct's exported fields too, as
-//     encoding/json promotes them. An embedded pointer to an unexported
+//     config:",squash" merges a struct's keys into its parent — an unexported
+//     embedded struct's exported fields too, as encoding/json promotes them. An embedded pointer to an unexported
 //     struct cannot be allocated, and a schema squashing one is refused with
 //     ErrSchema.
 //   - Pointers are followed. A struct is descended into unless it decodes
-//     itself — encoding.TextUnmarshaler (time.Time, netip.Addr, ...) or
-//     mapstructure's Unmarshaler — or is a url.URL or a time.Location: such
-//     a struct is one leaf decoded whole, exactly as decoding treats it.
+//     itself — encoding.TextUnmarshaler (time.Time, netip.Addr, ...) or an
+//     UnmarshalMapstructure(any) error method — or is a url.URL or a
+//     time.Location: such a struct is one leaf decoded whole, exactly as
+//     decoding treats it.
 //   - Maps, slices, arrays and interfaces are leaves.
 //   - A struct type is never re-entered while it is being walked, so a
 //     recursive type yields the keys above the recursion rather than
@@ -198,8 +198,8 @@ func FieldName(f reflect.StructField) string {
 // text (split into a list when sep is set), but a map field's key=value
 // entries as a map, so a source that sets one entry merges with the others.
 // Load reads them as its lowest-precedence source, and applies a map's or
-// slice's element defaults to each entry the sources create; koanf and
-// mapstructure do not read the tag themselves.
+// slice's element defaults to each entry the sources create; koanf
+// does not read the tag itself.
 //
 //	type ServerConfig struct {
 //	    Host string `config:"host" default:"localhost"`

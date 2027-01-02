@@ -19,7 +19,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -265,8 +264,8 @@ func TestLoad_PlainProviderReadThatEndsItsGoroutineFailsTheLoad(t *testing.T) {
 	}
 }
 
-// A caller's decode hook runs before the built-ins, so it can take over a
-// conversion: here a ";"-separated list the comma split would leave whole.
+// A caller's decode hook runs before config's own conversions, so it can take
+// one over: here a ";"-separated list the comma split would leave whole.
 func TestLoad_DecodeHookRunsFirst(t *testing.T) {
 	type cfg struct {
 		Hosts []string `config:"hosts"`
@@ -281,7 +280,7 @@ func TestLoad_DecodeHookRunsFirst(t *testing.T) {
 	}
 	got, err := Load[cfg](t.Context(),
 		WithDefaults(map[string]any{"hosts": "a;b,c"}),
-		WithDecodeHook(mapstructure.DecodeHookFuncType(semicolons)),
+		WithDecodeHook(semicolons),
 		WithSkipValidation(),
 	)
 	require.NoError(t, err)
@@ -538,15 +537,15 @@ func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 
 	got, err = strict(t, "items:\n  port: 80\n")
 	require.NoError(t, err)
-	assert.Equal(t, []item{{Port: 80}}, got.Items, "weak typing decodes a map as a one-element slice")
+	assert.Equal(t, []item{{Port: 80}}, got.Items, "a map is a list of one")
 
-	asAddress := mapstructure.DecodeHookFuncType(func(from, to reflect.Type, data any) (any, error) {
+	asAddress := func(from, to reflect.Type, data any) (any, error) {
 		matched := from.Kind() == reflect.Map && to.Kind() == reflect.String
 		if matched {
 			return "decoded", nil
 		}
 		return data, nil
-	})
+	}
 	got, err = strict(t, "address:\n  host: example\n", WithDecodeHook(asAddress))
 	require.NoError(t, err)
 	assert.Equal(t, "decoded", got.Address)

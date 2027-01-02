@@ -25,15 +25,14 @@ type AliasedKey struct {
 
 // KeyWalk rewrites one source's tree so every key naming a struct field is
 // spelled as the field is, and every map entry's key as its text (see
-// schema.KeyCodec). Sources merge key by key, and mapstructure prefers a key
-// spelled exactly like the field over one that matches only in letter case;
-// without the rewrite, a higher-precedence "Port" would lose to a default
-// "port", and an entry written "010" and another written "10" would both
-// decode into key 10 in no fixed order. Types are kept unless splitting a
+// schema.KeyCodec). Sources merge key by key, and a field is read from the key
+// spelled as it is; without the rewrite, a higher-precedence "Port" would be an
+// unknown key beside a default "port", and an entry written "010" and another
+// written "10" would both decode into key 10 in no fixed order. Types are kept unless splitting a
 // sep field requires a wider container. Decode hooks are not run, and a
 // custom decoder's value — an UnmarshalMapstructure or TextUnmarshaler
-// type, or an interface — is left as written, as is a map key the built-in
-// decoding cannot read. A key an alias tag names is rewritten to its field's
+// type, or an interface — is left as written, as is a map key config
+// cannot read. A key an alias tag names is rewritten to its field's
 // key, a string set for a field with a sep tag is split into the list its
 // separator makes, and one set for a format:"json" field is parsed and
 // walked as the value it holds. An integer a YAML file holds with its text (see

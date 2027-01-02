@@ -24,8 +24,7 @@ type pipeline struct {
 	// recorder attributes each value to what set it, nil unless the load
 	// keeps provenance.
 	recorder *originRecorder
-	// hook decodes the defaults: the caller's decode hooks, then the built-in
-	// ones.
+	// hook is the caller's decode hooks, nil for none.
 	hook decode.Hook
 	at   *progress
 }
@@ -256,9 +255,9 @@ func (p *pipeline) fillElements() error {
 }
 
 // decode decodes the merge into cfg, a pointer to the config, and returns the
-// keys no field read. Strict keys checks that record of the
-// decoder's own, so strictness follows decoding exactly: squash, remain,
-// custom decoders, decode hooks and weak typing included.
+// keys no field read. Strict keys checks that record of the decoder's own, so
+// strictness follows decoding exactly: squash, remain, custom decoders and
+// decode hooks included.
 func (p *pipeline) decode(cfg any) ([]keypath.Path, error) {
 	hook := p.hook
 	if p.recorder != nil && hook != nil {

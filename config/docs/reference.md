@@ -13,7 +13,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 
 | Sentinel | Meaning |
 |---|---|
-| `ErrValidation` | Validation failed, a value has the wrong type (`routes: a list of structs takes one JSON value from a field tagged format:"json"`, or `a map of structs`, `a struct`: one string was set for it, so tag the field, or set it from a file or provider as a list or map), an unknown key or an [unknown variable](sources.md#unknown-variables) (an `*UnknownKeysError` lists them), an ambiguous environment variable, a field or map entry spelled two ways, or a value holding a cycle the default validator would walk forever (`<key> holds a cycle back to <key>`: check the code that set the second field — a post-load hook, `SetDefaults` or a typed default — and break the cycle or keep it out of the validator's walk with `validate:"-"`; see [validation](schema.md#validation)). |
+| `ErrValidation` | Validation failed, a value has the wrong type (`routes: a list of structs takes one JSON value from a field tagged format:"json"`, or `a map of structs`, `a struct`: one string was set for it, so tag the field, or set it from a file or provider as a list or map; each such value is a `*DecodeError`, with its key, its field's type and the cause), an unknown key or an [unknown variable](sources.md#unknown-variables) (an `*UnknownKeysError` lists them), an ambiguous environment variable, a field or map entry spelled two ways, or a value holding a cycle the default validator would walk forever (`<key> holds a cycle back to <key>`: check the code that set the second field — a post-load hook, `SetDefaults` or a typed default — and break the cycle or keep it out of the validator's walk with `validate:"-"`; see [validation](schema.md#validation)). |
 | `ErrFileRead` | A required (or previously loaded) file is missing or unreadable, or a file holds more than `WithMaxFileBytes` allows. `/dev/fd/63 is a pipe that yielded nothing: its writer failed, or an earlier load read it`: check the command that writes the pipe, and load the pipe once, through one `Loader` ([file size and pipes](sources.md#file-size-and-pipes)); a program that loads and then builds a reloader gives that load to `reload.NewFrom`. |
 | `ErrFileParse` | The parser rejected a file; a `*ParseError` names the file and line. `it holds more than one YAML document, and a config file is one`: split the file and list each with `WithFiles`, or remove the second `---`. `it was read as YAML: no parser is registered for .toml (see WithFileParser)`, or `its name has no suffix`: the file is not YAML, so register a parser for its suffix, or for `""` ([sources](sources.md)). |
 | `ErrSource` | Defaults or a provider failed to load. |
@@ -174,12 +174,13 @@ access. A config type is compiled once: its sections, list elements and map
 entries are nodes of that compiled graph, whose field accessors read a section
 or element in hand, and the reload-class check walks the same graph's
 declarations, squashed sections included. Config retains its own decoding,
-redaction, validation and source precedence rules. Structural inspection and load-time tag validation are
+redaction, validation and source precedence rules. Structural inspection, load-time tag validation and decoding are
 separate: diagnostics can print live values without decoding their examples.
 Each keeps a metadata cache that holds every type it sees for the life of the
-process, and neither cache retains configuration values.
+process, and none retains configuration values. Decoding's is one plan for each
+type it sets: the keys of a struct's fields and how each value is converted.
 
-The metadata (field routes, the key graph, tag checks) grows with the config
+The metadata (field routes, the key graph, tag checks, decode plans) grows with the config
 types a program loads, inspects or prints, which is a fixed set unless the
 program builds types at run time with `reflect.StructOf`.
 
@@ -223,7 +224,7 @@ Load options (`Option`):
 | `WithBaseProvider(p, parser, opts...)` | none | A provider below the files. `parser` is nil for one that returns keys; `YAMLParser()` reads one that returns YAML as a `.yaml` file is read. |
 | `WithOverrideProvider(p, parser, opts...)` | none | A provider above the environment. |
 | `WithBaseEntries(read, opts...)`, `WithOverrideEntries(read, opts...)` | none | Stored entries keyed in the key grammar, read with the load's context on every load, among the base or override providers in the order added. An entry whose key does not parse or holds `[*]` cannot be set, and is never an unknown key ([stored entries](stored-settings.md#stored-entries)). |
-| `WithDecodeHook(h)` | none | A mapstructure decode hook, run before the built-in ones. |
+| `WithDecodeHook(h)` | none | A function that sees each value before config converts it, and may convert it itself. It takes the types, the kinds or the `reflect.Value`s of both sides (`DecodeHook`); repeated calls run in order. |
 | `WithUnknownKeys(fn)` | unknown keys and variables fail | Decide what unknown keys and variables do: report, accept, or fail. [Top-level `x-` keys](schema.md#top-level-x--keys) are not unknown. |
 | `WithAllowUnknownKeys()` | unknown keys fail | Accept keys no field decodes, silently. |
 | `WithKeysOf[T]()` | none | Claim every key `T` reads: another program's or command's keys in a shared file, provider or entry source. They leave every unknown-key report, and an entry naming one is dropped. Repeated calls accumulate; a `T` a load would refuse fails the load with `ErrSchema` ([shared files](schema.md#a-file-shared-with-another-program)). |

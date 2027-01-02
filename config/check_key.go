@@ -16,7 +16,7 @@ import (
 )
 
 // CheckKey checks one concrete key with all other fields at their declared
-// and WithDefaults defaults. It decodes with Load's hooks and weak typing,
+// and WithDefaults defaults. It decodes as Load does, its hooks included,
 // then runs its validator and T.Validate. Unknown keys — the key, or a key
 // inside its value that no field reads — return *KeyErrors matching ErrKey,
 // as does a key that does not parse or is not concrete, its message saying

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -77,13 +76,13 @@ func TestCheckKeyMatchesSchemaAndDoesNoSourceIO(t *testing.T) {
 		})
 	}
 	require.NoError(t, CheckKey[keyConfig](t.Context(), "floor", 10, WithDefaults(map[string]any{"port": 20})))
-	require.NoError(t, CheckKey[keyConfig](t.Context(), "port", "nine", WithDecodeHook(mapstructure.DecodeHookFuncType(func(from, to reflect.Type, v any) (any, error) {
+	require.NoError(t, CheckKey[keyConfig](t.Context(), "port", "nine", WithDecodeHook(func(from, to reflect.Type, v any) (any, error) {
 		matched := from.Kind() == reflect.String && to.Kind() == reflect.Int && v == "nine"
 		if matched {
 			return 9, nil
 		}
 		return v, nil
-	}))))
+	})))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	require.ErrorIs(t, CheckKey[keyConfig](ctx, "port", 9, opts...), context.Canceled)

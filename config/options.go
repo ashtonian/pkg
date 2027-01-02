@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
@@ -405,14 +403,33 @@ func WithOverrideProvider(p Provider, parser Parser, opts ...SourceOption) Optio
 	return option
 }
 
-// WithDecodeHook adds a mapstructure decode hook. Hooks run in the order
-// added, before the built-in ones (the check that a number or bool fits its
-// field, string → time.Duration, comma-separated string → slice,
-// encoding.TextUnmarshaler, string → url.URL and time.Location), so a hook
-// can take over a conversion the built-ins would otherwise make or refuse —
-// splitting a slice on ";", say, reading a number as seconds, or decoding a
-// custom type from a map.
-func WithDecodeHook(hook mapstructure.DecodeHookFunc) Option {
+// DecodeHook is a function [WithDecodeHook] takes, of one of three shapes. Each
+// is called for a value about to be set, and told where it comes from and where
+// it goes: by type with the value, by kind with the value, or as a
+// reflect.Value of each, from holding the value.
+//
+// It returns the value to set in its place, which is the one it was given when
+// the hook has nothing to say about it. It may return any value a source could
+// hold there; a [reflect.Value] stands for what it holds. Returning nil leaves
+// the field unset.
+//
+// The to a hook by value gets can be set, and a hook that sets it returns nil.
+//
+// No hook is called for a null. One added after a hook that returned nil is
+// still called: its from is the type of an empty interface, reflect.Invalid or a
+// reflect.Value that is not valid, and its data nil.
+type DecodeHook interface {
+	~func(from, to reflect.Type, data any) (any, error) |
+		~func(from, to reflect.Kind, data any) (any, error) |
+		~func(from, to reflect.Value) (any, error)
+}
+
+// WithDecodeHook adds a hook that sees every value before it is decoded. Hooks
+// run in the order added, each given what the one before it returned, and
+// config converts what the last returns. So a hook can take over a conversion
+// config would otherwise make or refuse: splitting a slice on ";", say, reading
+// a number as seconds, or decoding a custom type from a map.
+func WithDecodeHook[H DecodeHook](hook H) Option {
 	option := func(o *options) {
 		o.decodeHooks = append(o.decodeHooks, decodeHookOf(hook))
 	}

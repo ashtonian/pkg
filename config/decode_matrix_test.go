@@ -558,12 +558,16 @@ func TestDecode_Matrix(t *testing.T) {
 	assert.Equal(t, strings.Split(string(want), "\n"), strings.Split(out.String(), "\n"))
 }
 
+// passOnHook is a hook of a named type, as other packages declare theirs.
+type passOnHook func(from, to reflect.Type, data any) (any, error)
+
 // A hook that passes every value on changes nothing, whichever of the three
 // shapes it has.
 func TestDecode_MatrixUnderAHookThatPassesValuesOn(t *testing.T) {
 	hooks := map[string]Option{
-		"by type": WithDecodeHook(func(_, _ reflect.Type, data any) (any, error) { return data, nil }),
-		"by kind": WithDecodeHook(func(_, _ reflect.Kind, data any) (any, error) { return data, nil }),
+		"by type":                  WithDecodeHook(func(_, _ reflect.Type, data any) (any, error) { return data, nil }),
+		"by type, of a named type": WithDecodeHook(passOnHook(func(_, _ reflect.Type, data any) (any, error) { return data, nil })),
+		"by kind":                  WithDecodeHook(func(_, _ reflect.Kind, data any) (any, error) { return data, nil }),
 		"by value": WithDecodeHook(func(from, _ reflect.Value) (any, error) {
 			data := from.Interface()
 			return data, nil

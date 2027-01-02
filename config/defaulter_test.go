@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -215,13 +214,13 @@ type hookedConfig struct {
 func (h *hookedConfig) SetDefaults() { h.Name = "hooked" }
 
 func TestSetDefaults_DecodesTagsWithTheLoadsHooks(t *testing.T) {
-	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, data any) (any, error) {
+	hook := func(_, to reflect.Type, data any) (any, error) {
 		typeFor := reflect.TypeFor[hookedLevel]()
 		if to == typeFor && data == "loud" {
 			return hookedLevel(10), nil
 		}
 		return data, nil
-	})
+	}
 	cfg, err := config.Load[hookedConfig](t.Context(), config.WithDecodeHook(hook))
 	require.NoError(t, err)
 	assert.Equal(t, hookedConfig{Level: 10, Name: "hooked"}, *cfg)

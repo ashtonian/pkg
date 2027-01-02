@@ -21,7 +21,6 @@ import (
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1033,7 +1032,7 @@ func TestSep_CustomHookSeesSplitInput(t *testing.T) {
 		Plain  []string `config:"plain"`
 	}
 	var sawSplit bool
-	hook := mapstructure.DecodeHookFuncType(func(from, to reflect.Type, data any) (any, error) {
+	hook := func(from, to reflect.Type, data any) (any, error) {
 		typeFor := reflect.TypeFor[[]string]()
 		if to == typeFor {
 			kind := from.Kind()
@@ -1047,7 +1046,7 @@ func TestSep_CustomHookSeesSplitInput(t *testing.T) {
 			}
 		}
 		return data, nil
-	})
+	}
 	got, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"tagged": "a;b", "plain": "a,b"}), WithDecodeHook(hook))
 	require.NoError(t, err)
 	assert.True(t, sawSplit)

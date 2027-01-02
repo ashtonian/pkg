@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -553,8 +552,8 @@ func TestLoad_DecodeErrorWithholdsThroughSquash(t *testing.T) {
 	assert.Contains(t, err.Error(), "'rotated'")
 }
 
-// nestedDecode decodes itself with a decode of its own, whose errors carry
-// names relative to it.
+// nestedDecode decodes itself with a decode of its own, whose errors quote what
+// it was given.
 type nestedDecode struct {
 	Rows []struct {
 		Token time.Time `config:"token"`
@@ -563,14 +562,16 @@ type nestedDecode struct {
 
 func (v *nestedDecode) UnmarshalMapstructure(in any) error {
 	type raw nestedDecode
-	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
-	})
+	text, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	err = fmt.Errorf("nested conversion: %w", d.Decode(in))
-	return err
+	err = json.Unmarshal(text, (*raw)(v))
+	if err != nil {
+		err = fmt.Errorf("nested conversion: %w", err)
+		return err
+	}
+	return nil
 }
 
 // A failure on a field whose type could hold a sensitive value anywhere
@@ -588,38 +589,28 @@ func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 }
 
 // remainDecode decodes itself into a remain map of times, so whatever key a
-// source writes under it — a token — reaches a value-quoting decoder.
+// source writes under it — a token — reaches a decode whose errors quote it.
 type remainDecode struct {
 	Extra map[string]time.Time `config:",remain"`
 }
 
 func (v *remainDecode) UnmarshalMapstructure(in any) error {
-	type raw remainDecode
-	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
-	})
+	text, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	err = d.Decode(in)
+	err = json.Unmarshal(text, &v.Extra)
 	return err
 }
 
-// textComposite decodes a whole struct from one string, reporting the nested
-// decode's error, which quotes it.
+// textComposite decodes a whole struct from one string, reporting its token's
+// own error, which quotes it.
 type textComposite struct {
 	Token time.Time `config:"token"`
 }
 
 func (v *textComposite) UnmarshalText(in []byte) error {
-	type raw textComposite
-	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		TagName: "config", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
-	})
-	if err != nil {
-		return err
-	}
-	err = d.Decode(map[string]any{"token": string(in)})
+	err := v.Token.UnmarshalText(in)
 	return err
 }
 
@@ -1131,7 +1122,7 @@ func TestWithDecodeHook_TakesOverURLs(t *testing.T) {
 		u := &url.URL{Scheme: "https", Host: "prod.example.com"}
 		return u, nil
 	}
-	cfg, err := Load[remotes](t.Context(), WithDecodeHook(mapstructure.DecodeHookFuncType(hook)),
+	cfg, err := Load[remotes](t.Context(), WithDecodeHook(hook),
 		WithDefaults(map[string]any{"api": "production"}))
 	require.NoError(t, err)
 	assert.Equal(t, "https://prod.example.com", cfg.API.String())
