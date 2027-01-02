@@ -56,6 +56,7 @@ func (c *Codec) encoderFor(f form) (wire.EncMode, error) {
 
 func (s settings) newEncoder(f form) (wire.EncMode, error) {
 	options := wire.EncOptions{
+		Sort:                    wire.SortBytewiseLexical, // the library's default is the order of Go's range
 		OmitEmpty:               wire.OmitEmptyGoValue,
 		NaNConvert:              wire.NaNConvertReject,
 		InfConvert:              wire.InfConvertReject,

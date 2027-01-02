@@ -131,6 +131,15 @@ func newDocument() map[string]any {
 	return document
 }
 
+// newIndex is the page as a map of its rows by ID.
+func newIndex() map[string]pageRow {
+	index := map[string]pageRow{}
+	for _, row := range newPage() {
+		index[row.ID.String()] = row
+	}
+	return index
+}
+
 type pageCodec interface {
 	Encode(v any) ([]byte, error)
 	Decode(data []byte, v any) error
@@ -188,6 +197,8 @@ func BenchmarkPage(b *testing.B) {
 		{"map/json", jsonCodec{}, newDocument(), newTarget[map[string]any]},
 		{"map/cbor", native, newDocument(), newTarget[map[string]any]},
 		{"map/cbor-go-peers", peers, newDocument(), newTarget[map[string]any]},
+		{"index/json", jsonCodec{}, newIndex(), newTarget[map[string]pageRow]},
+		{"index/cbor", native, newIndex(), newTarget[map[string]pageRow]},
 		{"held/json", jsonCodec{}, loosePage{Next: &page}, newHeld},
 		{"held/cbor", native, loosePage{Next: &page}, newHeld},
 	} {
