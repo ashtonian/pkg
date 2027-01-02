@@ -23,8 +23,17 @@ import (
 // jsontext.Number), so it fits a field exactly when a file's number does (see
 // checkedScalar); bound for anything else it stays text. Any other value of a
 // named string type bound for a time.Duration is its string: mapstructure's
-// duration hook asserts a string and would panic on it.
+// duration hook asserts a string and would panic on it. Text behind a pointer
+// is that text, since no hook after this one looks through the pointer for
+// it; a target that keeps what it is given, an interface or a type that
+// decodes itself, keeps the pointer.
 func plainInput(from, to reflect.Type, data any) (any, error) {
+	pointsToText := from.Kind() == reflect.Pointer && from.Elem().Kind() == reflect.String && !reflect.ValueOf(data).IsNil()
+	keeps := to.Kind() == reflect.Interface || to.Kind() == reflect.Pointer || decodesInput(to)
+	if pointsToText && !keeps {
+		text := reflect.ValueOf(data).Elem()
+		from, data = text.Type(), text.Interface()
+	}
 	switch {
 	case from == reflect.TypeFor[json.Number]() && scalarKind(to.Kind()):
 		input, err := jsontext.Number(data.(json.Number))
