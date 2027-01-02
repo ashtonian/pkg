@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.4.0...httpx/metrics/prometheus/v0.4.1) (2027-01-02)
+
+
+### Performance Improvements
+
+* fewer allocations and header scans in httpx and config ([#928](https://github.com/ashtonian/pkg/issues/928)) ([4d4f67f](https://github.com/ashtonian/pkg/commit/4d4f67fc7985a8a3b48c6d638469d48b305b3fe2))
+* fewer copies and allocations in httpx, state, config and gowalker ([#917](https://github.com/ashtonian/pkg/issues/917)) ([5c7a868](https://github.com/ashtonian/pkg/commit/5c7a8685501fe255df0330fbbdedc8bef3db8f54))
+
 ## [0.4.0](https://github.com/ashtonian/pkg/compare/httpx/metrics/prometheus/v0.3.0...httpx/metrics/prometheus/v0.4.0) (2026-12-31)
 
 

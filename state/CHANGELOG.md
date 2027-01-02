@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/ashtonian/pkg/compare/state/v0.5.0...state/v0.5.1) (2027-01-02)
+
+
+### Performance Improvements
+
+* fewer copies and allocations in httpx, state, config and gowalker ([#917](https://github.com/ashtonian/pkg/issues/917)) ([5c7a868](https://github.com/ashtonian/pkg/commit/5c7a8685501fe255df0330fbbdedc8bef3db8f54))
+
 ## [0.5.0](https://github.com/ashtonian/pkg/compare/state/v0.4.1...state/v0.5.0) (2026-12-31)
 
 

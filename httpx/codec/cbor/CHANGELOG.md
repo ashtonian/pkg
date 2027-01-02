@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.2](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.3.1...httpx/codec/cbor/v0.3.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **httpx/codec/cbor:** encode deeply nested long lists in linear time ([#924](https://github.com/ashtonian/pkg/issues/924)) ([9c717c9](https://github.com/ashtonian/pkg/commit/9c717c9d2594e8a7fb0dbd9c084ccd4d6dda2d62))
+* **httpx/codec/cbor:** write one value as the same bytes each time ([#920](https://github.com/ashtonian/pkg/issues/920)) ([f1a6221](https://github.com/ashtonian/pkg/commit/f1a62214cc30fa568fa1e0c367270af0256b1ef4)), refs [#916](https://github.com/ashtonian/pkg/issues/916)
+* refuse what cannot work when a client or loader is built, and keep two built from one value apart ([#918](https://github.com/ashtonian/pkg/issues/918)) ([6fe9638](https://github.com/ashtonian/pkg/commit/6fe9638e87ab17a4bbc19111a86f3f4eec89d9f9))
+
 ## [0.3.1](https://github.com/ashtonian/pkg/compare/httpx/codec/cbor/v0.3.0...httpx/codec/cbor/v0.3.1) (2027-01-01)
 
 

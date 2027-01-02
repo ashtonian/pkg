@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.2](https://github.com/ashtonian/pkg/compare/gowalker/v0.12.1...gowalker/v0.12.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **gowalker:** avoid allocating on a name that folds past the lookup limit ([#912](https://github.com/ashtonian/pkg/issues/912)) ([cc99e24](https://github.com/ashtonian/pkg/commit/cc99e2465d005025ecba9aa4b35ba18aaa813d4e))
+
+
+### Performance Improvements
+
+* fewer copies and allocations in httpx, state, config and gowalker ([#917](https://github.com/ashtonian/pkg/issues/917)) ([5c7a868](https://github.com/ashtonian/pkg/commit/5c7a8685501fe255df0330fbbdedc8bef3db8f54))
+
 ## [0.12.1](https://github.com/ashtonian/pkg/compare/gowalker/v0.12.0...gowalker/v0.12.1) (2026-12-31)
 
 

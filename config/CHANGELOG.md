@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.25.0](https://github.com/ashtonian/pkg/compare/config/v0.24.0...config/v0.25.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** a map field set from a Go struct fails with ErrValidation. Give it a map.
+* **config:** a list field set from a map that holds anything fails with ErrValidation. Write the map as an element, items: [{port: 80}].
+* **config:** a map field set from a list that holds anything fails with ErrValidation. Write the entries as one map.
+* **config:** a hook held as an any, which is what mapstructure's own constructors return, needs a type assertion to the function it is:  WithDecodeHook(hook.(func(reflect.Type, reflect.Type, any) (any, error))).
+* **config:** errors.As no longer finds a *mapstructure.DecodeError in a load's error. Ask for a *config.DecodeError: its Key is the key in config's grammar, where DecodeError.Name was mapstructure's.
+
+### Features
+
+* **config:** decode with a plan compiled for each config type ([#930](https://github.com/ashtonian/pkg/issues/930)) ([1c31d7e](https://github.com/ashtonian/pkg/commit/1c31d7e9dada5dc8e73bb9387440d43ee54d16f9)), refs [#929](https://github.com/ashtonian/pkg/issues/929)
+
+
+### Bug Fixes
+
+* **config:** end a load when a named pipe's writer closes it on macOS ([#927](https://github.com/ashtonian/pkg/issues/927)) ([6a33ba3](https://github.com/ashtonian/pkg/commit/6a33ba33fe35de343f164e97b659374cdc771c32)), refs [#921](https://github.com/ashtonian/pkg/issues/921)
+* refuse what cannot work when a client or loader is built, and keep two built from one value apart ([#918](https://github.com/ashtonian/pkg/issues/918)) ([6fe9638](https://github.com/ashtonian/pkg/commit/6fe9638e87ab17a4bbc19111a86f3f4eec89d9f9))
+
+
+### Performance Improvements
+
+* fewer allocations and header scans in httpx and config ([#928](https://github.com/ashtonian/pkg/issues/928)) ([4d4f67f](https://github.com/ashtonian/pkg/commit/4d4f67fc7985a8a3b48c6d638469d48b305b3fe2))
+* fewer copies and allocations in httpx, state, config and gowalker ([#917](https://github.com/ashtonian/pkg/issues/917)) ([5c7a868](https://github.com/ashtonian/pkg/commit/5c7a8685501fe255df0330fbbdedc8bef3db8f54))
+
 ## [0.24.0](https://github.com/ashtonian/pkg/compare/config/v0.23.1...config/v0.24.0) (2026-12-31)
 
 

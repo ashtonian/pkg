@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.5.1...httpx/codec/msgpack/v0.5.2) (2027-01-02)
+
+
+### Performance Improvements
+
+* fewer copies and allocations in httpx, state, config and gowalker ([#917](https://github.com/ashtonian/pkg/issues/917)) ([5c7a868](https://github.com/ashtonian/pkg/commit/5c7a8685501fe255df0330fbbdedc8bef3db8f54))
+* **httpx/codec/msgpack:** convert between JSON and MessagePack without a tree ([#923](https://github.com/ashtonian/pkg/issues/923)) ([0c50040](https://github.com/ashtonian/pkg/commit/0c5004076ad45989e5b4a3134474ce907e7e88b5)), refs [#915](https://github.com/ashtonian/pkg/issues/915)
+
 ## [0.5.1](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.5.0...httpx/codec/msgpack/v0.5.1) (2026-12-25)
 
 
