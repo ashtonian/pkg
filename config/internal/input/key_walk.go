@@ -110,9 +110,6 @@ func (w *KeyWalk) Value(t reflect.Type, data any, path keypath.Path) any {
 	case t.Kind() == reflect.Map && v.Kind() == reflect.Map:
 		mapValues := w.mapValues(t, v, path)
 		return mapValues
-	case t.Kind() == reflect.Map && schema.IsList(v):
-		elements := w.elements(t, v, path) // mapstructure merges a list of maps into one map
-		return elements
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && schema.IsList(v):
 		elements := w.elements(t.Elem(), v, path)
 		return elements

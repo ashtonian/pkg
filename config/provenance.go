@@ -510,19 +510,8 @@ func (n *originNode) originOf(p keypath.Path) (o Origin, found bool) {
 			}
 			node = child
 		default:
-			// Weak decoding merges a list of maps into one map, a later
-			// element's entry replacing an earlier one's.
-			var child *originNode
-			for _, e := range slices.Backward(node.elems) {
-				child = e.children[s.Name]
-				if child != nil {
-					break
-				}
-			}
-			if child == nil {
-				return Origin{}, false
-			}
-			node = child
+			o = reshaped(node)
+			return o, true
 		}
 	}
 	if node.children == nil && node.elems == nil {

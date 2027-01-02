@@ -21,9 +21,8 @@ import (
 //
 // A value set to null is explicit and stays null — an entry, or a field on
 // the way to a default — so a null that turns an optional part off is not
-// turned back on. Write {} for an entry that should take its defaults. The
-// collection shapes decoding accepts weakly — a map for a one-element slice,
-// a list of maps for one map — are filled the same way.
+// turned back on. Write {} for an entry that should take its defaults. A map
+// for a one-element slice is filled the same way.
 type Elements struct {
 	hook decode.Hook // what an element's tags are decoded through
 	code map[reflect.Type]map[string]any
@@ -62,13 +61,6 @@ func (e *Elements) Fill(t reflect.Type, data any) error {
 	case t.Kind() == reflect.Map && v.Kind() == reflect.Map:
 		for it := v.MapRange(); it.Next(); {
 			err := e.element(t.Elem(), it.Value().Interface())
-			if err != nil {
-				return err
-			}
-		}
-	case t.Kind() == reflect.Map && schema.IsList(v):
-		for i := range v.Len() {
-			err := e.Fill(t, v.Index(i).Interface())
 			if err != nil {
 				return err
 			}

@@ -184,25 +184,19 @@ func TestProvenance_NormalizedMaps(t *testing.T) {
 	assert.IsType(t, map[any]any{}, base.data["labels"], "the provider's map is not changed")
 }
 
-// An element default is the tag's in a list as in a map, and in a list of
-// maps decoded into a map.
+// An element default is the tag's in a list as in a map.
 func TestProvenance_ListElementDefaults(t *testing.T) {
 	type cfg struct {
-		List []configtest.ProvenanceItem          `config:"list"`
-		Rows map[string]configtest.ProvenanceItem `config:"rows"`
+		List []configtest.ProvenanceItem `config:"list"`
 	}
 	p := configtest.MapSource{
 		"list": []any{map[string]any{"port": 3}},
-		"rows": []any{map[string]any{"a": map[string]any{"port": 4}}, map[string]any{"a": map[string]any{"port": 5}}},
 	}
 	snap, err := LoadSnapshot[cfg](t.Context(), WithBaseProvider(p, nil), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 50, snap.Config.List[0].Limit)
 	assert.Equal(t, origin(SourceBase, "0"), snap.Provenance["list[0].port"])
 	assert.Equal(t, origin(SourceTag, ""), snap.Provenance["list[0].limit"])
-	assert.Equal(t, 5, snap.Config.Rows["a"].Port, "the later element wins")
-	assert.Equal(t, origin(SourceBase, "0"), snap.Provenance[`rows["a"].port`])
-	assert.Equal(t, origin(SourceTag, ""), snap.Provenance[`rows["a"].limit`])
 }
 
 // A decode hook that rebuilds a map leaves what is in it untraceable.

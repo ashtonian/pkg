@@ -112,3 +112,50 @@ func TestWithDecodeHook_ReturningNilLeavesTheFieldUnset(t *testing.T) {
 		})
 	}
 }
+
+// A value of another shape than its field's is refused, not reshaped into one
+// that fits, whoever gives it.
+func TestLoad_RefusesAnotherShape(t *testing.T) {
+	type item struct {
+		Port int `config:"port"`
+	}
+	type cfg struct {
+		Labels map[string]string `config:"labels"`
+		Named  map[string]item   `config:"named"`
+	}
+	for name, tt := range map[string]struct {
+		source map[string]any
+		want   string
+	}{
+		"a list of maps for a map": {
+			source: map[string]any{"labels": []any{map[string]any{"team": "core"}, map[string]any{"tier": "1"}}},
+			want:   "'labels' expected type 'map[string]string', got unconvertible type '[]interface {}'",
+		},
+		"a list of entries' text for a map": {
+			source: map[string]any{"labels": []any{"team=core", "tier=1"}},
+			want:   "'labels' expected type 'map[string]string', got unconvertible type '[]interface {}'",
+		},
+		"a list of maps for a map of structs": {
+			source: map[string]any{"named": []any{map[string]any{"a": map[string]any{"port": 80}}}},
+			want:   "'named' expected type 'map[string]config.item', got unconvertible type '[]interface {}'",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource(tt.source), nil), WithSkipValidation())
+			require.EqualError(t, err, "config validation: decoding failed due to the following error(s):\n\n"+tt.want)
+		})
+	}
+}
+
+// A source that writes one word for no entries and no elements, as a
+// language with one empty collection does, clears a map or a list with either.
+func TestLoad_AnEmptyCollectionFillsEither(t *testing.T) {
+	type cfg struct {
+		Labels map[string]string `config:"labels"`
+		Ports  []int             `config:"ports"`
+	}
+	source := configtest.MapSource{"labels": []any{}, "ports": map[string]any{}}
+	c, err := Load[cfg](t.Context(), WithBaseProvider(source, nil), WithSkipValidation())
+	require.NoError(t, err)
+	assert.Equal(t, cfg{Labels: map[string]string{}, Ports: []int{}}, *c)
+}

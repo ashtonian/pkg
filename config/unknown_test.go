@@ -287,12 +287,10 @@ func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 	assert.False(t, got.Items[1].Enabled)
 }
 
-// The weakly decoded shapes — a map for a one-element slice, a list of maps
-// for one map — take element defaults too.
+// A map for a one-element slice takes element defaults too.
 func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 	type cfg struct {
-		Items []elementEntry          `config:"items"`
-		Named map[string]elementEntry `config:"named"`
+		Items []elementEntry `config:"items"`
 	}
 	tests := []struct {
 		source string
@@ -301,10 +299,6 @@ func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 		{"items: {enabled: false}\n", func(c *cfg) elementEntry {
 			item := c.Items[0]
 			return item
-		}},
-		{"named: [{first: {enabled: false}}]\n", func(c *cfg) elementEntry {
-			first := c.Named["first"]
-			return first
 		}},
 	}
 	for _, tt := range tests {

@@ -482,8 +482,8 @@ func (w *walk) elements(p *Plan, v, dst reflect.Value) {
 }
 
 // mapping sets a map's entries: from a map, from text that is key=value
-// entries, from a struct's fields, or from each map of a list, a later one
-// replacing an entry of an earlier.
+// entries, or from a struct's fields. A list of none is no entries, as a source
+// that has one word for both writes it.
 func (w *walk) mapping(p *Plan, v, dst reflect.Value) {
 	switch {
 	case v.Kind() == reflect.Map:
@@ -497,17 +497,9 @@ func (w *walk) mapping(p *Plan, v, dst reflect.Value) {
 		w.entries(p, reflect.ValueOf(entries), dst)
 	case v.Kind() == reflect.Struct:
 		w.structEntries(p, v, dst)
-	case isList(v):
-		n := v.Len()
-		if n == 0 && dst.IsNil() {
+	case isList(v) && v.Len() == 0:
+		if dst.IsNil() {
 			dst.Set(reflect.MakeMap(p.typ))
-		}
-		for i := range n {
-			failures := len(w.result.Failures)
-			w.value(p, v.Index(i).Interface(), dst)
-			if len(w.result.Failures) > failures {
-				return
-			}
 		}
 	default:
 		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
