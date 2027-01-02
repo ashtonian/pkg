@@ -183,9 +183,9 @@ func embedded(content []byte) ([]byte, error) {
 func (t jsonToCBOR) translate(dst, text []byte) ([]byte, error) {
 	dst = slices.Grow(dst, len(text))
 	w := cborWriter{text: text, exact: t.exact, out: dst}
-	err := w.value()
+	data, err := w.document()
 	if !errors.Is(err, errRepeatedName) {
-		return w.out, err
+		return data, err
 	}
 	// JSON lets a MarshalJSON method repeat a name, and readers keep the last.
 	decoder := json.NewDecoder(bytes.NewReader(text))
@@ -200,8 +200,8 @@ func (t jsonToCBOR) translate(dst, text []byte) ([]byte, error) {
 		return nil, err
 	}
 	w = cborWriter{text: text, exact: t.exact, out: dst}
-	err = w.value()
-	return w.out, err
+	data, err = w.document()
+	return data, err
 }
 
 // span is where a map key lies in a writer's output.
@@ -239,6 +239,51 @@ type cborWriter struct {
 	at    int
 	out   []byte
 	names []span // the keys of the maps being written, innermost last
+	heads []longHead
+}
+
+// longHead is the head of an array or map whose length takes more than the one
+// byte kept for it at start.
+type longHead struct {
+	start int
+	major byte
+	count int
+}
+
+// document writes all of the text.
+func (w *cborWriter) document() ([]byte, error) {
+	err := w.value()
+	if err != nil {
+		return w.out, err
+	}
+	w.insertHeads()
+	return w.out, nil
+}
+
+// insertHeads puts the long heads in their places. It works back from the end
+// and moves each byte once: inserting a head as its container ends would move
+// what lies inside once for every container around it.
+func (w *cborWriter) insertHeads() {
+	slices.SortFunc(w.heads, func(a, b longHead) int {
+		order := b.start - a.start
+		return order
+	})
+	var room [9]byte
+	added := 0
+	for _, h := range w.heads {
+		head := appendHead(room[:0], h.major, uint64(h.count))
+		added += len(head) - 1
+	}
+	end := len(w.out)
+	w.out = slices.Grow(w.out, added)[:end+added]
+	for _, h := range w.heads {
+		head := appendHead(room[:0], h.major, uint64(h.count))
+		body := h.start + 1
+		copy(w.out[body+added:], w.out[body:end])
+		added -= len(head) - 1
+		copy(w.out[h.start+added:], head)
+		end = h.start
+	}
 }
 
 func (w *cborWriter) skipSpace() {
@@ -338,7 +383,7 @@ func (w *cborWriter) object() error {
 }
 
 // open leaves one byte for the head of an array or map, and close writes it
-// once the length is known.
+// once the length is known. A longer head is left to insertHeads.
 func (w *cborWriter) open() int {
 	w.at++
 	start := len(w.out)
@@ -347,10 +392,11 @@ func (w *cborWriter) open() int {
 }
 
 func (w *cborWriter) close(start int, major byte, count int) {
-	var room [9]byte
-	h := appendHead(room[:0], major, uint64(count))
-	w.out[start] = h[0]
-	w.out = slices.Insert(w.out, start+1, h[1:]...)
+	if count >= 24 {
+		w.heads = append(w.heads, longHead{start, major, count})
+		return
+	}
+	w.out[start] = major<<5 | byte(count)
 }
 
 func (w *cborWriter) string() error {

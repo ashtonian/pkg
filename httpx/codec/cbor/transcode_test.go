@@ -39,6 +39,7 @@ func TestJSONText(t *testing.T) {
 		{"a list longer than one byte can count", "[" + strings.Repeat("1,", 299) + "1]"},
 		{"a list longer than two bytes can count", "[" + strings.Repeat("[1],", 69999) + "[1]]"},
 		{"a map longer than one byte can count", "{" + strings.Join(names, ",") + "}"},
+		{"long lists inside long maps and lists", "[" + strings.Repeat("{"+strings.Join(names[:24], ",")+`,"long":[`+strings.Repeat("[1,2],", 299)+"[]]},", 23) + "[" + strings.Repeat("1,", 23) + "1],0]"},
 		{"long text", `"` + strings.Repeat("a", 70000) + `"`},
 	}
 	document := newCodec(t).document
