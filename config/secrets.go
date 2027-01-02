@@ -13,7 +13,6 @@ import (
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
-	"github.com/go-viper/mapstructure/v2"
 )
 
 // ErrSecretNotFound is what a [SecretsFrom] fetch function wraps when the
@@ -284,16 +283,9 @@ func (s *secretSetter) set(ctx context.Context, key keypath.Path, tag secretTag,
 		}
 		value = memberText(member)
 	}
-	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       schema.BuiltinDecodeHook(),
-		WeaklyTypedInput: true,
-		Result:           field.Addr().Interface(),
-	})
-	if err == nil {
-		err = dec.Decode(value)
-	}
-	if err != nil {
-		// The decoder's message may quote the secret: name the type only.
+	decoded := schema.PlanOf(field.Type()).Decode(value, field, nil)
+	if len(decoded.Failures) > 0 {
+		// A failure's cause may quote the secret: name the type only.
 		fail(errors.New("the secret does not decode into " + gowalker.TypeText(field.Type())))
 	}
 }

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -291,8 +289,6 @@ func nullable(t reflect.Type) bool {
 	return false
 }
 
-var decoderType = reflect.TypeFor[mapstructure.Unmarshaler]() //nolint:gochecknoglobals // immutable reflect type
-
 // node describes a value of n's type at c; val holds the defaults of a
 // struct, and env names the variables that address it. A node the type
 // holds within itself is a reference to its $defs entry for c's policy,
@@ -423,7 +419,7 @@ func leafSchema(t reflect.Type) map[string]any {
 	case t == decode.URLType:
 		doc := map[string]any{"type": "string", "format": "uri", "x-config-type": gowalker.TypeText(t)}
 		return doc
-	case reflect.PointerTo(t).Implements(decoderType):
+	case decode.DecodesItself(t):
 		doc := map[string]any{"x-config-type": gowalker.TypeText(t)}
 		return doc
 	case decode.ReadsText(t):

@@ -1,112 +1,12 @@
 package schema
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"strings"
-
-	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
-)
-
-// plainInput hands the built-in hooks after it the values they assert. A
-// json.Number — what a source decoding JSON with UseNumber holds — bound for
-// a number or a bool is the number config's own JSON parser makes of it (see
-// jsontext.Number), so it fits a field exactly when a file's number does (see
-// checkedScalar); bound for anything else it stays text. Any other value of a
-// named string type bound for a time.Duration is its string: mapstructure's
-// duration hook asserts a string and would panic on it. Text behind a pointer
-// is that text, since no hook after this one looks through the pointer for
-// it; a target that keeps what it is given, an interface or a type that
-// decodes itself, keeps the pointer.
-func plainInput(from, to reflect.Type, data any) (any, error) {
-	pointsToText := from.Kind() == reflect.Pointer && from.Elem().Kind() == reflect.String && !reflect.ValueOf(data).IsNil()
-	keeps := to.Kind() == reflect.Interface || to.Kind() == reflect.Pointer || decodesInput(to)
-	if pointsToText && !keeps {
-		text := reflect.ValueOf(data).Elem()
-		from, data = text.Type(), text.Interface()
-	}
-	switch {
-	case from == reflect.TypeFor[json.Number]() && scalarKind(to.Kind()):
-		input, err := jsontext.Number(data.(json.Number))
-		return input, err
-	case from.Kind() == reflect.String && from != reflect.TypeFor[string]() && to == decode.DurationType:
-		input := reflect.ValueOf(data).String()
-		return input, nil
-	}
-	return data, nil
-}
-
-// textBetween hands a struct that reads text the text of a struct of another
-// type that marshals to it: a netip.Prefix bound for a type embedding one.
-// mapstructure turns one struct into another by its exported fields alone, so
-// what either keeps in unexported ones would be zero, with no error.
-func textBetween(from, to reflect.Type, data any) (any, error) {
-	isPointer := from.Kind() == reflect.Pointer
-	if isPointer {
-		from = from.Elem()
-	}
-	matched := from.Kind() == reflect.Struct && to.Kind() == reflect.Struct && from != to &&
-		decode.MarshalsText(from) && decode.ReadsText(to)
-	if !matched {
-		return data, nil
-	}
-	v := DerefValue(reflect.ValueOf(data))
-	isNil := v.Kind() != reflect.Struct
-	if isNil {
-		return data, nil
-	}
-	text, _, err := decode.TextOf(v)
-	if err != nil {
-		return nil, err
-	}
-	return text, nil
-}
-
-// scalarText respells text bound for a number as the field's type reads it.
-// mapstructure's weak typing would read any base Go spells, so a leading
-// zero would make a port octal and a mode without one decimal. An integer
-// is decimal and an fs.FileMode octal, unless a 0x, 0o or 0b prefix says
-// otherwise. Text that is no value of the type is refused: empty text, which
-// weak typing reads as zero or false, and a float's NaN and infinities.
-// mapstructure parses the rest, and refuses what the field cannot hold.
-func scalarText(_, to reflect.Type, data any) (any, error) {
-	kind := to.Kind()
-	isScalar := kind == reflect.Bool || decode.IsNumber(kind)
-	text, isText := StringValue(DerefValue(reflect.ValueOf(data)))
-	if !isScalar || !isText || decodesItself(to) {
-		return data, nil
-	}
-	if text == "" {
-		err := &mapstructure.ParseError{Expected: reflect.Zero(to), Value: data, Err: errEmptyText}
-		return nil, err
-	}
-	switch {
-	case kind == reflect.Bool:
-		return text, nil
-	case floatKind(kind):
-		f, err := strconv.ParseFloat(text, to.Bits())
-		if err == nil && !decode.Finite(f) {
-			err = &mapstructure.ParseError{Expected: reflect.Zero(to), Value: data, Err: errNotFinite}
-			return nil, err
-		}
-		return text, nil
-	case to == decode.FileModeType:
-		mode := decode.OctalText(text)
-		return mode, nil
-	}
-	integer := decode.DecimalText(text)
-	return integer, nil
-}
-
-var (
-	errEmptyText = errors.New("empty text")
-	errNotFinite = errors.New("not a finite number")
 )
 
 // FileModeText is the text an fs.FileMode is read back from: "0644".
@@ -132,10 +32,6 @@ func NonFinite(t reflect.Type, v reflect.Value) bool {
 	return nonFinite
 }
 
-// A default tag or an environment variable holds one string; these read it
-// as a list or a map when its field is one, leaving each element or value to
-// decode on its own.
-
 // splitText is s as the elements of a list split on sep (see
 // [decode.ListElements]), or with sep "none" as one element, kept as written. An
 // empty s is no elements.
@@ -149,32 +45,6 @@ func splitText(s, sep string) []string {
 	}
 	text := decode.ListElements(strings.Split(s, sep))
 	return text
-}
-
-// stringToSlice splits a string bound for a slice on commas: "1, 2" fills a
-// []int and "1s,2s" a []time.Duration. A []byte, or a slice type that
-// decodes itself, takes the string whole. A field with a sep tag is split
-// before decoding instead (see SplitList), so this sees only the others —
-// after any WithDecodeHook hook, which can split them its own way.
-func stringToSlice(from, to reflect.Type, data any) (any, error) {
-	matched := from.Kind() != reflect.String || to.Kind() != reflect.Slice || to.Elem().Kind() == reflect.Uint8 || decodesItself(to)
-	if matched {
-		return data, nil
-	}
-	toSlice := splitText(reflect.ValueOf(data).String(), ",")
-	return toSlice, nil
-}
-
-// stringToMap reads a string bound for a map as key=value entries (see
-// [parseMapEntries]): "team=core,tier=1" fills a map[string]string. A map of
-// structs, or a map type that decodes itself, takes the string as it is.
-func stringToMap(from, to reflect.Type, data any) (any, error) {
-	kind := from.Kind()
-	if kind != reflect.String || !textMap(to) {
-		return data, nil
-	}
-	toMap, err := parseMapEntries(reflect.ValueOf(data).String())
-	return toMap, err
 }
 
 // SplitList is s as the elements of a list a sep tag splits it into (see
@@ -230,39 +100,16 @@ func JSONHint(n *Node) string {
 
 const takesJSON = ` takes one JSON value from a field tagged format:"json"`
 
-// textMap reports a map one string can fill: string keys, values that are
-// not structs, and no decoding of its own.
-func textMap(t reflect.Type) bool {
-	ok := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String && !IsBranch(DerefType(t.Elem())) && !decodesItself(t)
-	return ok
-}
-
 // DecodeTag decodes s, the text of a tag of a field of type t whose tags are
 // tag, into a new value of type t as a tag default decodes: split by a sep
-// tag or parsed as JSON, weakly typed, through the built-in hooks, with every
-// key a field's.
+// tag or parsed as JSON, with every key a field's.
 func DecodeTag(t reflect.Type, tag reflect.StructTag, s string) (reflect.Value, error) {
 	in, err := tagText(tag, s)
 	if err != nil {
 		return reflect.Value{}, err
 	}
-	out := reflect.New(t)
-	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       BuiltinDecodeHook(),
-		WeaklyTypedInput: true,
-		ErrorUnused:      true,
-		TagName:          TagKey,
-		Result:           out.Interface(),
-	})
-	if err != nil {
-		return reflect.Value{}, err
-	}
-	err = dec.Decode(in)
-	if err != nil {
-		return reflect.Value{}, err
-	}
-	elem := out.Elem()
-	return elem, nil
+	v, err := PlanOf(t).New(in)
+	return v, err
 }
 
 // VariableSetsField reports a field one environment variable can set whole:
@@ -282,7 +129,7 @@ func variableSets(t reflect.Type) bool {
 	case IsBranch(t):
 		return false
 	case t.Kind() == reflect.Map:
-		ok := textMap(t)
+		ok := PlanOf(t).ReadsEntries()
 		return ok
 	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
 		ok := !IsBranch(DerefType(t.Elem()))
@@ -292,29 +139,6 @@ func variableSets(t reflect.Type) bool {
 }
 
 func decodesItself(t reflect.Type) bool {
-	ok := decode.ReadsText(t) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	ok := decode.ReadsText(t) || decode.DecodesItself(t)
 	return ok
-}
-
-// parseMapEntries reads comma-separated key=value entries, a value running to
-// the next comma and keeping any "=" after the first. Entries are list
-// elements (see [decode.ListElements]): "team=core, tier=1," is two. An empty string
-// is an empty map. Errors name an entry by position, never by its text, which
-// may hold a credential.
-func parseMapEntries(s string) (map[string]any, error) {
-	out := map[string]any{}
-	for i, entry := range splitText(s, ",") {
-		k, v, ok := strings.Cut(entry, "=")
-		if !ok || k == "" {
-			err := fmt.Errorf("map entry %d is not key=value", i+1)
-			return nil, err
-		}
-		_, dup := out[k]
-		if dup {
-			err := fmt.Errorf("map entry %d repeats a key", i+1)
-			return nil, err
-		}
-		out[k] = v
-	}
-	return out, nil
 }

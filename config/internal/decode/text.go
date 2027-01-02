@@ -167,12 +167,12 @@ func splitText(text string) []string {
 	return elements
 }
 
-// readEntries reads comma-separated key=value entries, a value running to the
+// ReadEntries reads comma-separated key=value entries, a value running to the
 // next comma and keeping any "=" after the first. Entries are list elements
 // (see [ListElements]): "team=core, tier=1," is two. An empty string is an
 // empty map. Errors name an entry by position, never by its text, which may
 // hold a credential.
-func readEntries(text string) (map[string]any, error) {
+func ReadEntries(text string) (map[string]any, error) {
 	entries := map[string]any{}
 	for i, entry := range splitText(text) {
 		key, value, ok := strings.Cut(entry, "=")

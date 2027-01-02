@@ -1,84 +1,13 @@
 package schema
 
 import (
-	"errors"
 	"fmt"
-	"net/url"
 	"reflect"
 	"strings"
 	"time"
 
 	"github.com/ashtonian/pkg/config/internal/decode"
 )
-
-// errURL replaces url.Parse's error, which quotes its input: a URL can carry
-// a password, and one that does not parse gives no telling where.
-var errURL = errors.New("is not a URL (its text may hold a password and is not shown)")
-
-// readStdText reads a string bound for a url.URL or a time.Location, or for a
-// pointer to one. An empty string is no value: nil for a pointer, otherwise
-// the zero URL or location. Anything else but a typed value is refused:
-// mapstructure would fill a url.URL's fields from a map, and one that sets
-// the path alone would lose the rest of the URL beneath it.
-func readStdText(from, to reflect.Type, data any) (any, error) {
-	target := to
-	isPointer := to.Kind() == reflect.Pointer
-	if isPointer {
-		target = to.Elem()
-	}
-	if !decode.IsStdText(target) {
-		return data, nil
-	}
-	kind := from.Kind()
-	switch kind {
-	case reflect.Struct, reflect.Pointer:
-		return data, nil
-	case reflect.String:
-	default:
-		err := fmt.Errorf("expected text, got %q", kind)
-		return nil, err
-	}
-	text := reflect.ValueOf(data).String()
-	if text == "" {
-		none := reflect.Zero(to).Interface()
-		return none, nil
-	}
-	if target == decode.LocationType {
-		loc, err := time.LoadLocation(text)
-		return loc, err
-	}
-	u, err := url.Parse(text)
-	if err != nil {
-		return nil, errURL
-	}
-	return u, nil
-}
-
-// setLocation sets a time.Location, or a pointer to one, from the pointer
-// from, and stops the decode there. A pointer is set to the same location:
-// time.Local and time.UTC are known by their pointers, and mapstructure would
-// make a copy.
-func setLocation(from, to reflect.Value) (any, error) {
-	if !from.IsValid() {
-		return nil, nil // an earlier hook set the value
-	}
-	data := from.Interface()
-	loc, ok := data.(*time.Location)
-	matched := ok && loc != nil && to.CanSet()
-	if !matched {
-		return data, nil
-	}
-	target := to.Type()
-	switch target {
-	case reflect.PointerTo(decode.LocationType):
-		to.Set(from)
-		return nil, nil
-	case decode.LocationType:
-		to.Set(decode.Detach(from.Elem()))
-		return nil, nil
-	}
-	return data, nil
-}
 
 // DisplayText is v's text for a reader: what %v prints, except that a url.URL
 // or a time.Location, alone or in a list, is its text. %v shows the fields of

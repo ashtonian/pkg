@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -661,8 +662,8 @@ func checkTags(t reflect.Type, f reflect.StructField) error {
 			err = fmt.Errorf("%w: field %s of %s has a default that does not decode into %s", cfgerr.ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
 			return err
 		}
-	case textMap(DerefType(f.Type)):
-		_, err = parseMapEntries(def)
+	case PlanOf(DerefType(f.Type)).ReadsEntries():
+		_, err = decode.ReadEntries(def)
 		if err != nil {
 			err = fmt.Errorf("%w: field %s of %s has a default that is not key=value entries: %w", cfgerr.ErrSchema, f.Name, gowalker.TypeText(t), err)
 			return err
@@ -921,11 +922,11 @@ func (n *Node) WalkTo(c Cursor, p keypath.Path) (Cursor, *Node, error) {
 
 // ownsBeneath reports a value decoded whole whose source can still hold
 // keys beneath it: a type that decodes itself from whatever its source
-// holds (mapstructure.Unmarshaler), or a map whose keys have no text (see
+// holds (see [decode.Unmarshaler]), or a map whose keys have no text (see
 // KeyCodec). A scalar, []byte and a value read from text, such as a
 // netip.Prefix, have no keys beneath them.
 func ownsBeneath(t reflect.Type) bool {
-	ok := t.Kind() == reflect.Map || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	ok := t.Kind() == reflect.Map || decode.DecodesItself(t)
 	return ok
 }
 

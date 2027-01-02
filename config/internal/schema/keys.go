@@ -1,22 +1,13 @@
 package schema
 
 import (
-	"encoding"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	"github.com/ashtonian/pkg/config/internal/decode"
-)
-
-//nolint:gochecknoglobals // immutable reflect types
-var (
-	mapstructureUnmarshaler = reflect.TypeFor[mapstructure.Unmarshaler]()
-	textUnmarshaler         = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
 // Opaque reports a type decoding hands its input whole: it decodes itself or
@@ -26,7 +17,7 @@ func Opaque(t reflect.Type) bool {
 	if kind == reflect.Interface {
 		return true
 	}
-	ok := reflect.PointerTo(t).Implements(mapstructureUnmarshaler) || kind == reflect.Struct && decode.ReadsText(t)
+	ok := decode.DecodesItself(t) || kind == reflect.Struct && decode.ReadsText(t)
 	return ok
 }
 

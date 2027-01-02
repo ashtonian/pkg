@@ -42,6 +42,12 @@ type Unmarshaler interface {
 	UnmarshalMapstructure(input any) error
 }
 
+// DecodesItself reports a type that is an [Unmarshaler] by its pointer.
+func DecodesItself(t reflect.Type) bool {
+	ok := reflect.PointerTo(t).Implements(unmarshalerType)
+	return ok
+}
+
 //nolint:gochecknoglobals // immutable reflect types
 var (
 	unmarshalerType     = reflect.TypeFor[Unmarshaler]()
@@ -86,9 +92,8 @@ type Plan struct {
 
 	// whole is a value no key names anything in: what fails in it fails at its
 	// own key.
-	whole bool
-	// readsEntries is a map one text can fill, as key=value entries.
-	readsEntries bool
+	whole        bool
+	readsEntries bool // see ReadsEntries
 }
 
 type field struct {
@@ -128,6 +133,10 @@ func (ps *Plans) Of(t reflect.Type) *Plan {
 	return p
 }
 
+// ReadsEntries reports a map one text can fill, as [ReadEntries] reads it: keys
+// of a string kind, values that are not sections, and no decoding of its own.
+func (p *Plan) ReadsEntries() bool { return p.readsEntries }
+
 // builder builds the plans one type reaches. A type that holds itself meets
 // its own plan in built.
 type builder struct {
@@ -148,7 +157,7 @@ func (b builder) plan(t reflect.Type) *Plan {
 	p = &Plan{plans: b.plans, typ: t, form: formOf(t.Kind())}
 	b.built[t] = p
 	if p.form != formPointer && p.form != formInterface {
-		p.decodesItself = reflect.PointerTo(t).Implements(unmarshalerType)
+		p.decodesItself = DecodesItself(t)
 		p.readsText = ReadsText(t)
 		p.whole = b.plans.shapes.Whole(t)
 	}
@@ -158,7 +167,7 @@ func (b builder) plan(t reflect.Type) *Plan {
 	case formMap:
 		p.key = b.plan(t.Key())
 		p.elem = b.plan(t.Elem())
-		p.readsEntries = p.key.form == formString && !p.elem.holdsSection()
+		p.readsEntries = p.key.form == formString && !p.elem.holdsSection() && !p.decodesItself && !p.readsText
 	case formStruct:
 		b.section(p)
 	}
@@ -189,7 +198,7 @@ func (p *Plan) holdsSection() bool {
 		}
 		t = t.Elem()
 	}
-	ok := t.Kind() == reflect.Struct && !ReadsText(t) && !reflect.PointerTo(t).Implements(unmarshalerType)
+	ok := t.Kind() == reflect.Struct && !ReadsText(t) && !DecodesItself(t)
 	return ok
 }
 

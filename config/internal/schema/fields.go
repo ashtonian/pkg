@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/gowalker"
@@ -305,8 +306,9 @@ func DefaultsFrom(fields []Field) map[string]any {
 		// A map's default is its entries, so a source that sets one entry
 		// merges with the rest rather than replacing them.
 		value := DerefType(f.Type)
-		if textMap(value) {
-			m, err := parseMapEntries(v)
+		plan := PlanOf(value)
+		if plan.ReadsEntries() {
+			m, err := decode.ReadEntries(v)
 			if err == nil {
 				out[f.Path] = m
 			}

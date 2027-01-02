@@ -53,6 +53,26 @@ func (p *Plan) Decode(src any, dst reflect.Value, hook Hook) Result {
 	return w.result
 }
 
+// New is a new value decoded from src with no hook. Its error is the first
+// value in src that does not decode, or the first key no field reads.
+func (p *Plan) New(src any) (reflect.Value, error) {
+	v := reflect.New(p.typ).Elem()
+	result := p.Decode(src, v, nil)
+	if len(result.Failures) > 0 {
+		failure := result.Failures[0]
+		err := failure.Cause
+		if len(failure.At) > 0 {
+			err = fmt.Errorf("%s: %w", failure.At, err)
+		}
+		return reflect.Value{}, err
+	}
+	if len(result.Unused) > 0 {
+		err := fmt.Errorf("no field reads %s", result.Unused[0])
+		return reflect.Value{}, err
+	}
+	return v, nil
+}
+
 // walk is one decode under way.
 type walk struct {
 	hook   Hook
@@ -469,7 +489,7 @@ func (w *walk) mapping(p *Plan, v, dst reflect.Value) {
 	case v.Kind() == reflect.Map:
 		w.entries(p, v, dst)
 	case v.Kind() == reflect.String && p.readsEntries:
-		entries, err := readEntries(v.String())
+		entries, err := ReadEntries(v.String())
 		if err != nil {
 			w.fail(err)
 			return
