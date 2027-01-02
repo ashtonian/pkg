@@ -383,33 +383,41 @@ func (b *schemaBuilder) node(shape *gowalker.Shape) *Node {
 		return n // a recursive type points back at its own node
 	}
 	t := shape.Type()
-	n = &Node{Type: t}
+	n = &Node{Type: t, Kind: nodeKind(t)}
 	b.nodes[shape] = n
-	k := t.Kind()
+	isMap := t.Kind() == reflect.Map
 	switch {
-	case k == reflect.Interface:
-		n.Kind = NodeDynamic
-	case IsBranch(t):
-		n.Kind = NodeBranch
+	case n.Kind == NodeBranch:
 		n.ByKey = map[string]*NodeField{}
 		b.fields(n, shape)
-	case Opaque(t):
-		n.Kind = NodeLeaf
-	case k == reflect.Map && KeyCodecOf(t.Key()) != nil:
-		n.Kind = NodeMap
+	case n.Kind == NodeMap:
 		n.Keys = KeyCodecOf(t.Key())
 		n.Elem = b.node(shape.Elem())
-	case k == reflect.Map:
-		n.Kind = NodeLeaf
-		n.Elem = b.node(shape.Elem()) // decoded whole for diagnostics, but element tags still apply
-	case (k == reflect.Slice || k == reflect.Array) && t.Elem().Kind() != reflect.Uint8:
-		n.Kind = NodeList
+	case n.Kind == NodeList:
 		n.Elem = b.node(shape.Elem())
-	default:
-		n.Kind = NodeLeaf
+	case n.Kind == NodeLeaf && isMap && !Opaque(t):
+		n.Elem = b.node(shape.Elem()) // decoded whole for diagnostics, but element tags still apply
 	}
 	n.OpaqueUnsafe = n.Kind == NodeLeaf && MayHoldUncomparable(t)
 	return n
+}
+
+// nodeKind is the kind of the node of t, no pointer.
+func nodeKind(t reflect.Type) NodeKind {
+	kind := t.Kind()
+	switch {
+	case kind == reflect.Interface:
+		return NodeDynamic
+	case IsBranch(t):
+		return NodeBranch
+	case Opaque(t):
+		return NodeLeaf
+	case kind == reflect.Map && KeyCodecOf(t.Key()) != nil:
+		return NodeMap
+	case IsListType(t) && t.Elem().Kind() != reflect.Uint8:
+		return NodeList
+	}
+	return NodeLeaf
 }
 
 // Fields annotates the shared view with config policy, retaining its handles

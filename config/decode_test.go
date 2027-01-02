@@ -469,7 +469,7 @@ func TestLoad_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 }
 
 // A failure on an ordinary field keeps its decoder's detail and stays
-// reachable as a *mapstructure.DecodeError, even beside a withheld one.
+// reachable as a *DecodeError, even beside a withheld one.
 func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	type cfg struct {
 		Plain  echoText `config:"plain"`
@@ -479,9 +479,9 @@ func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	_, err := Load[cfg](t.Context(), WithEnvPrefix("DECODE"), WithSkipValidation())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "visible-input")
-	var de *mapstructure.DecodeError
+	var de *DecodeError
 	require.ErrorAs(t, err, &de)
-	assert.Equal(t, "plain", de.Name())
+	assert.Equal(t, "plain", de.Key)
 
 	t.Setenv("DECODE_SECRET", configtest.LeakedSecret)
 	_, err = Load[cfg](t.Context(), WithEnvPrefix("DECODE"), WithSkipValidation())
@@ -489,7 +489,7 @@ func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	assert.Contains(t, err.Error(), "visible-input")
 	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	require.ErrorAs(t, err, &de)
-	assert.Equal(t, "plain", de.Name())
+	assert.Equal(t, "plain", de.Key)
 }
 
 // Decode failures name keys in the package's grammar; a map key named like a
@@ -525,7 +525,7 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 	err := load("byname:\n  a.b:\n    port: abc\n")
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `'byname["a.b"].port'`)
-	var de *mapstructure.DecodeError
+	var de *DecodeError
 	require.ErrorAs(t, err, &de)
 
 	err = load("byname:\n  credential:\n    start: " + configtest.LeakedSecret + "\n")
@@ -686,7 +686,7 @@ func TestLoad_DecodeErrorOrdinaryFieldsKeepTheirMessage(t *testing.T) {
 	_, err = Load[cfg](t.Context(), WithDefaults(map[string]any{"ports": 17}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "'ports' expected type 'map[string]int', got unconvertible type 'int'")
-	var de *mapstructure.DecodeError
+	var de *DecodeError
 	require.ErrorAs(t, err, &de)
 }
 

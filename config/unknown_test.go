@@ -446,10 +446,9 @@ func TestKey_DollarNamesTheRootAndNoField(t *testing.T) {
 	assert.ElementsMatch(t, []string{`["$"]`, `server["$"]`}, keys)
 }
 
-// A name the source tree holds in two readings, a field's key and the key
-// beneath it or a key of its own, cannot be placed: it is named by the
-// nearest key that holds it, and at the root by the root, $.
-func TestUnknownKeys_AnAmbiguousNameIsNamedByItsNearestKey(t *testing.T) {
+// A key beneath a field and a key of its own that holds a dot are told apart,
+// though both are written port.x.
+func TestUnknownKeys_KeysThatReadAlikeAreToldApart(t *testing.T) {
 	type port struct {
 		N int `config:"n"`
 	}
@@ -465,23 +464,24 @@ func TestUnknownKeys_AnAmbiguousNameIsNamedByItsNearestKey(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		load func() error
-		want string
+		want []string
 	}{
 		{"beneath a struct", func() error {
 			_, err := Load[nested](t.Context(), WithBaseProvider(configtest.MapSource{"server": ambiguous}, nil), WithSkipValidation())
 			return err
-		}, "server"},
+		}, []string{"server.port.x", `server["port.x"]`}},
 		{"at the root", func() error {
 			_, err := Load[root](t.Context(), WithBaseProvider(configtest.MapSource(ambiguous), nil), WithSkipValidation())
 			return err
-		}, "$"},
+		}, []string{`["port.x"]`, "port.x"}},
 	} {
 		var unknown *UnknownKeysError
 		require.ErrorAs(t, tc.load(), &unknown, tc.name)
-		require.NotEmpty(t, unknown.Keys, tc.name)
+		var keys []string
 		for _, k := range unknown.Keys {
-			assert.Equal(t, tc.want, k.Key, tc.name)
+			keys = append(keys, k.Key)
 		}
+		assert.Equal(t, tc.want, keys, tc.name)
 	}
 }
 

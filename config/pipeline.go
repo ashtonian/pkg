@@ -8,10 +8,11 @@ import (
 	"slices"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
-	"github.com/go-viper/mapstructure/v2"
 )
 
 // pipeline is what the stages of one load share. load runs them in order.
@@ -25,7 +26,7 @@ type pipeline struct {
 	recorder *originRecorder
 	// hook decodes the defaults: the caller's decode hooks, then the built-in
 	// ones.
-	hook mapstructure.DecodeHookFunc
+	hook decode.Hook
 	at   *progress
 }
 
@@ -174,7 +175,7 @@ func newPipeline(root reflect.Type, node *schema.Node, o *options, at *progress)
 // addDefaults merges the defaults the type declares, then WithDefaults'.
 func (p *pipeline) addDefaults() error {
 	p.at.enter(defaultsStage)
-	p.hook = p.options.decodeHook(nil)
+	p.hook = composeDecodeHooks(p.options.decodeHooks)
 	err := p.merger.addSchemaDefaults(p.hook)
 	if err != nil {
 		return err
@@ -255,28 +256,29 @@ func (p *pipeline) fillElements() error {
 }
 
 // decode decodes the merge into cfg, a pointer to the config, and returns the
-// keys the decoder left unused. Strict keys checks that record of the
+// keys no field read. Strict keys checks that record of the
 // decoder's own, so strictness follows decoding exactly: squash, remain,
 // custom decoders, decode hooks and weak typing included.
-func (p *pipeline) decode(cfg any) ([]string, error) {
+func (p *pipeline) decode(cfg any) ([]keypath.Path, error) {
 	hook := p.hook
-	if p.recorder != nil {
-		hook = p.options.decodeHook(p.recorder.observeHook)
+	if p.recorder != nil && hook != nil {
+		hook = p.recorder.observeHook(hook)
 	}
 	p.at.enter(decodeStage)
-	md, err := input.Decode(hook, p.node, p.merger.merged, cfg)
+	out := reflect.ValueOf(cfg).Elem()
+	unused, err := input.Decode(hook, p.node, p.merger.merged, out)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
 		return nil, err
 	}
-	p.merger.unkeyed.Apply(p.node, reflect.ValueOf(cfg).Elem())
-	return md.Unused, nil
+	p.merger.unkeyed.Apply(p.node, out)
+	return unused, nil
 }
 
 // checkUnknown judges the keys and environment variables no field of cfg
 // reads, as the options say, and returns those the load accepted. unused are
 // the keys decoding left.
-func (p *pipeline) checkUnknown(ctx context.Context, cfg any, sources mergedSources, unused []string) (*UnknownKeysError, error) {
+func (p *pipeline) checkUnknown(ctx context.Context, cfg any, sources mergedSources, unused []keypath.Path) (*UnknownKeysError, error) {
 	p.at.enter(unknownStage)
 	if len(sources.emptyEnv) > 0 {
 		p.options.log().DebugContext(ctx, "environment variables are empty and set nothing", slog.Any("names", sources.emptyEnv))
@@ -290,7 +292,7 @@ func (p *pipeline) checkUnknown(ctx context.Context, cfg any, sources mergedSour
 		return nil, err
 	}
 	merged := p.merger.merged
-	unclaimed := p.options.keyClaims.unclaimed(p.node, merged, unused)
+	unclaimed := p.options.keyClaims.unclaimed(p.node, unused)
 	claimed, rest, additional := p.merger.claimUnknown(merged, sources.defaults, unclaimed, sources.layers)
 	unknown, err := p.options.unknownInput(ctx, p.root, p.node, merged, rest, sources.env, variables, additional)
 	if err != nil {

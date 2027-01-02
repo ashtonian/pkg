@@ -131,9 +131,13 @@ func isEmpty(v reflect.Value) bool {
 	return ok
 }
 
-// Whole reports a map type with no key codec.
+// Whole reports a type whose node is a leaf.
 func (structShapes) Whole(t reflect.Type) bool {
-	codec := KeyCodecOf(t.Key())
-	ok := codec == nil
+	ok := nodeKind(t) == NodeLeaf
 	return ok
+}
+
+func (structShapes) EntryName(k reflect.Value) string {
+	name := EntryName(k)
+	return name
 }

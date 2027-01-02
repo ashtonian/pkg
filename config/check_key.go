@@ -8,11 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
@@ -247,7 +246,7 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 		return nil, err
 	}
 	l := newMerger(t, root, o.log())
-	hook := o.decodeHook(nil)
+	hook := composeDecodeHooks(o.decodeHooks)
 	err = l.addSchemaDefaults(hook)
 	if err != nil {
 		return nil, err
@@ -341,15 +340,15 @@ func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, input.Unke
 // unknown, apart from err. result is the decoded config, a *T, valid only
 // when neither err nor unknown is set.
 func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed input.UnkeyedSections) (result any, unknown *UnknownKeysError, err error) {
-	out, md, err := c.decodeTree(tree, unkeyed)
+	out, unused, err := c.decodeTree(tree, unkeyed)
 	if err != nil {
 		return nil, nil, err
 	}
 	validation := c.options.validateConfig(ctx, out.Interface())
-	if len(md.Unused) > 0 {
+	if len(unused) > 0 {
 		unknown = &UnknownKeysError{Type: c.root}
-		for _, name := range md.Unused {
-			unknown.Keys = append(unknown.Keys, UnknownKey(input.UnusedKey(c.schema, tree, name)))
+		for _, at := range unused {
+			unknown.Keys = append(unknown.Keys, UnknownKey(input.UnusedKey(c.schema, at)))
 		}
 	}
 	result = out.Interface()
@@ -360,18 +359,18 @@ func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed in
 // the options' hooks, filling the element defaults and setting the
 // config:"-" fields unkeyed holds, as a load decodes its merge. md records
 // the keys of tree no field read. A failure to decode is ErrValidation.
-func (c *keyChecker) decodeTree(tree map[string]any, unkeyed input.UnkeyedSections) (out reflect.Value, md mapstructure.Metadata, err error) {
-	hook := c.options.decodeHook(nil)
+func (c *keyChecker) decodeTree(tree map[string]any, unkeyed input.UnkeyedSections) (out reflect.Value, unused []keypath.Path, err error) {
+	hook := composeDecodeHooks(c.options.decodeHooks)
 	err = defaults.NewElements(hook, false).Fill(c.root, tree)
 	if err != nil {
-		return reflect.Value{}, md, err
+		return reflect.Value{}, nil, err
 	}
 	out = reflect.New(c.root)
-	md, err = input.Decode(hook, c.schema, tree, out.Interface())
+	unused, err = input.Decode(hook, c.schema, tree, out.Elem())
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
-		return reflect.Value{}, md, err
+		return reflect.Value{}, nil, err
 	}
 	unkeyed.Apply(c.schema, out.Elem())
-	return out, md, nil
+	return out, unused, nil
 }

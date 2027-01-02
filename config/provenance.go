@@ -9,8 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/diff"
@@ -708,9 +707,9 @@ func newOriginRecorder(root *schema.Node) *originRecorder {
 
 // observeHook wraps hook, the composed custom decode hooks, to note each
 // target type it hands a map or list other than the one it was given.
-func (r *originRecorder) observeHook(hook mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc {
+func (r *originRecorder) observeHook(hook decode.Hook) decode.Hook {
 	observeHook := func(from, to reflect.Value) (any, error) {
-		out, err := mapstructure.DecodeHookExec(hook, from, to)
+		out, err := hook(from, to)
 		if err == nil && replacedStructure(from, out) {
 			r.rebuilt[schema.DerefType(to.Type())] = true
 		}

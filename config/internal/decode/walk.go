@@ -32,8 +32,9 @@ type Failure struct {
 	// Inside is a failure of something within the value at At, which no key
 	// names.
 	Inside bool
-	// Cause is a *ScalarError, *ParseError or *TypeError, another error of this
-	// package's, which quotes no value, or what Foreign code returned.
+	// Cause is a *ScalarError, a *ParseError, a *TypeError, a *ShapeError, an
+	// untyped error of this package's, which quotes no value either, or what
+	// Foreign code returned.
 	Cause error
 	// Foreign is a cause a hook or a type's own method returned. It may quote
 	// the value.
@@ -106,8 +107,11 @@ func (w *walk) value(p *Plan, src any, dst reflect.Value) {
 			return
 		}
 		held, ok := out.(reflect.Value)
-		if ok && held.IsValid() {
+		switch {
+		case ok && held.IsValid():
 			out = held.Interface()
+		case ok:
+			out = nil
 		}
 		if isNil(out) {
 			return
@@ -151,13 +155,14 @@ func valueOf(src any) reflect.Value {
 }
 
 func (w *walk) pointer(p *Plan, src any, dst reflect.Value) {
-	location, isLocation := src.(*time.Location)
-	if isLocation && p.elem.typ == LocationType {
-		dst.Set(reflect.ValueOf(location)) // time.Local and time.UTC are known by their pointers
-		return
-	}
 	v := valueOf(src)
 	kind := v.Kind()
+	location, isLocation := src.(*time.Location)
+	namesLocation := kind == reflect.String && v.Len() > 0
+	if p.elem.typ == LocationType && (isLocation || namesLocation) {
+		w.location(location, v, dst)
+		return
+	}
 	switch kind {
 	case reflect.Invalid:
 		dst.SetZero()
@@ -182,6 +187,21 @@ func (w *walk) pointer(p *Plan, src any, dst reflect.Value) {
 	dst.Set(made)
 }
 
+// location sets dst, a pointer to a location, to location, or when that is nil
+// to the one text names. It is never a copy: time.Local and time.UTC are known
+// by their pointers.
+func (w *walk) location(location *time.Location, text, dst reflect.Value) {
+	if location == nil {
+		named, err := time.LoadLocation(text.String())
+		if err != nil {
+			w.fail(err)
+			return
+		}
+		location = named
+	}
+	dst.Set(reflect.ValueOf(location))
+}
+
 // inInterface sets an interface to what the source holds, or, when it already
 // holds a value, sets that one.
 func (w *walk) inInterface(p *Plan, src any, dst reflect.Value) {
@@ -200,7 +220,7 @@ func (w *walk) inInterface(p *Plan, src any, dst reflect.Value) {
 		given = v.Type()
 	}
 	if !given.AssignableTo(p.typ) {
-		w.fail(notConvertible(given, p.typ))
+		w.fail(&TypeError{Given: given, Target: p.typ})
 		return
 	}
 	dst.Set(v)
@@ -297,7 +317,7 @@ func (w *walk) convert(p *Plan, src any, dst reflect.Value) {
 		}
 		isStruct := v.Kind() == reflect.Struct
 		if !isStruct && IsStdText(p.typ) {
-			w.fail(&TypeError{Given: v.Type(), text: fmt.Sprintf("expected text, got %q", v.Kind())})
+			w.fail(&ShapeError{Given: v.Type(), text: fmt.Sprintf("expected text, got %q", v.Kind())})
 			return
 		}
 	}
@@ -308,7 +328,7 @@ func (w *walk) convert(p *Plan, src any, dst reflect.Value) {
 		w.string(p, v, dst)
 	case formComplex:
 		if !v.CanComplex() {
-			w.fail(notConvertible(v.Type(), p.typ))
+			w.fail(&TypeError{Given: v.Type(), Target: p.typ})
 			return
 		}
 		dst.SetComplex(v.Complex())
@@ -323,12 +343,12 @@ func (w *walk) convert(p *Plan, src any, dst reflect.Value) {
 	case formFunc:
 		given := v.Type()
 		if given != p.typ {
-			w.fail(notConvertible(given, p.typ))
+			w.fail(&TypeError{Given: given, Target: p.typ})
 			return
 		}
 		dst.Set(v)
 	default:
-		w.fail(&TypeError{Given: v.Type(), text: "unsupported type: " + p.typ.Kind().String()})
+		w.fail(&ShapeError{Given: v.Type(), text: "unsupported type: " + p.typ.Kind().String()})
 	}
 }
 
@@ -340,7 +360,7 @@ func (w *walk) scalar(p *Plan, v, dst reflect.Value) {
 	case isScalar(v.Kind()):
 		err = setScalar(v, dst)
 	default:
-		err = notConvertible(v.Type(), p.typ)
+		err = &TypeError{Given: v.Type(), Target: p.typ}
 	}
 	if err != nil {
 		w.fail(err)
@@ -361,7 +381,7 @@ func (w *walk) string(p *Plan, v, dst reflect.Value) {
 		reflect.Copy(reflect.ValueOf(text), v)
 		dst.SetString(string(text))
 	default:
-		w.fail(notConvertible(v.Type(), p.typ))
+		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
 	}
 }
 
@@ -413,7 +433,7 @@ func (w *walk) array(p *Plan, src any, v, dst reflect.Value) {
 		dst.SetZero()
 		return
 	case v.Kind() == reflect.Map:
-		w.fail(&TypeError{Given: v.Type(), text: "source data must be an array or slice, got map"})
+		w.fail(&ShapeError{Given: v.Type(), text: "source data must be an array or slice, got map"})
 		return
 	default:
 		v = reflect.ValueOf([]any{src})
@@ -421,7 +441,7 @@ func (w *walk) array(p *Plan, src any, v, dst reflect.Value) {
 	given, holds := v.Len(), dst.Len()
 	if given > holds {
 		text := fmt.Sprintf("expected source data to have length less or equal to %d, got %d", holds, given)
-		w.fail(&TypeError{Given: v.Type(), text: text})
+		w.fail(&ShapeError{Given: v.Type(), text: text})
 		return
 	}
 	w.elements(p, v, dst)
@@ -470,7 +490,7 @@ func (w *walk) mapping(p *Plan, v, dst reflect.Value) {
 			}
 		}
 	default:
-		w.fail(notConvertible(v.Type(), p.typ))
+		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
 	}
 }
 
@@ -482,7 +502,7 @@ func (w *walk) structEntries(p *Plan, v, dst reflect.Value) {
 	fields := p.plans.shapes.Entries(v)
 	namesEntries := p.key.form == formString || p.key.form == formInterface
 	if len(fields) > 0 && !namesEntries {
-		w.fail(notConvertible(v.Type(), p.typ))
+		w.fail(&TypeError{Given: v.Type(), Target: p.typ})
 		return
 	}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
@@ -500,7 +520,7 @@ func (w *walk) structEntries(p *Plan, v, dst reflect.Value) {
 		given := value.Type()
 		if !given.AssignableTo(p.elem.typ) {
 			text := fmt.Sprintf("cannot assign type %q to map value field of type %q", given, p.elem.typ)
-			w.fail(&TypeError{Given: given, text: text})
+			w.fail(&ShapeError{Given: given, text: text})
 			return
 		}
 		key.Set(reflect.ValueOf(name).Convert(p.key.typ))
@@ -531,23 +551,11 @@ func (w *walk) entries(p *Plan, v, dst reflect.Value) {
 		}
 	} else {
 		for it := v.MapRange(); it.Next(); {
-			key := it.Key().Interface()
-			e.keyed(keypath.Segment{Kind: keypath.SegKey, Name: keyText(key)}, key, it.Value().Interface())
+			name := p.plans.shapes.EntryName(it.Key())
+			e.keyed(keypath.Segment{Kind: keypath.SegKey, Name: name}, it.Key().Interface(), it.Value().Interface())
 		}
 	}
 	w.inKeyOrder(failures, unused)
-}
-
-// keyText is the name of a source map's key.
-func keyText(key any) string {
-	v := reflect.ValueOf(key)
-	kind := v.Kind()
-	if kind == reflect.String {
-		text := v.String()
-		return text
-	}
-	text := fmt.Sprint(key)
-	return text
 }
 
 // inKeyOrder puts what a map's entries added, failures and unused keys, in the
@@ -641,26 +649,26 @@ func (w *walk) section(p *Plan, v, dst reflect.Value) {
 	case reflect.Map:
 		keys := given.Key().Kind()
 		if keys != reflect.String && keys != reflect.Interface {
-			w.fail(&TypeError{Given: given, text: fmt.Sprintf("needs a map with string keys, has %q keys", keys)})
+			w.fail(&ShapeError{Given: given, text: fmt.Sprintf("needs a map with string keys, has %q keys", keys)})
 			return
 		}
-		w.fields(p, stringKeyed(v), dst)
+		w.fields(p, p.plans.stringKeyed(v), dst)
 	case reflect.Struct:
 		w.fields(p, p.plans.shapes.Entries(v), dst)
 	default:
-		w.fail(&TypeError{Given: given, text: fmt.Sprintf("expected a map or struct, got %q", kind)})
+		w.fail(&ShapeError{Given: given, text: fmt.Sprintf("expected a map or struct, got %q", kind)})
 	}
 }
 
-// stringKeyed is map v with its keys as strings.
-func stringKeyed(v reflect.Value) map[string]any {
+// stringKeyed is map v with its entries by name.
+func (ps *Plans) stringKeyed(v reflect.Value) map[string]any {
 	keyed, ok := v.Interface().(map[string]any)
 	if ok {
 		return keyed
 	}
 	keyed = make(map[string]any, v.Len())
 	for it := v.MapRange(); it.Next(); {
-		name := keyText(it.Key().Interface())
+		name := ps.shapes.EntryName(it.Key())
 		keyed[name] = it.Value().Interface()
 	}
 	return keyed

@@ -13,11 +13,11 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/decode"
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/config/internal/validate"
-	"github.com/go-viper/mapstructure/v2"
 )
 
 // Load builds a configuration of type T: it merges the sources in
@@ -256,7 +256,7 @@ func (l *merger) prepareFlat(name string, flat map[string]any, label labeler) (*
 // addSchemaDefaults merges the defaults the config type declares, its tags and
 // then what its Defaulters change. The Defaulters are handed the tags decoded
 // through hook.
-func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) error {
+func (l *merger) addSchemaDefaults(hook decode.Hook) error {
 	declared, err := defaults.Of(l.root, l.schema, hook)
 	if err != nil {
 		return err

@@ -21,25 +21,12 @@ func BenchmarkDecode(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Run("mapstructure", func(b *testing.B) {
-		hook := schema.BuiltinDecodeHook()
-		b.ReportAllocs()
-		for b.Loop() {
-			var out configtest.BenchGateway
-			_, err := Decode(hook, root, tree, &out)
-			if err != nil {
-				b.Fatal(err)
-			}
+	b.ReportAllocs()
+	for b.Loop() {
+		var out configtest.BenchGateway
+		_, err := Decode(nil, root, tree, reflect.ValueOf(&out).Elem())
+		if err != nil {
+			b.Fatal(err)
 		}
-	})
-	b.Run("plan", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			var out configtest.BenchGateway
-			result := schema.PlanOf(t).Decode(tree, reflect.ValueOf(&out).Elem(), nil)
-			if len(result.Failures) > 0 {
-				b.Fatal(result.Failures[0].Cause)
-			}
-		}
-	})
+	}
 }

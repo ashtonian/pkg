@@ -12,9 +12,11 @@ type Shapes interface {
 	Section(t reflect.Type) Section
 	// Entries is what struct v holds, each value by the key it has in a source.
 	Entries(v reflect.Value) map[string]any
-	// Whole reports a map type whose keys have no text, so no key names an
-	// entry of it.
+	// Whole reports a type whose value has no keys beneath it, whatever it
+	// holds: bytes, a struct read from text, a map whose keys have no text.
 	Whole(t reflect.Type) bool
+	// EntryName is the text that names the entry of key k in a source's map.
+	EntryName(k reflect.Value) string
 }
 
 // Section is a struct whose fields are set by key.
@@ -148,20 +150,16 @@ func (b builder) plan(t reflect.Type) *Plan {
 	if p.form != formPointer && p.form != formInterface {
 		p.decodesItself = reflect.PointerTo(t).Implements(unmarshalerType)
 		p.readsText = ReadsText(t)
+		p.whole = b.plans.shapes.Whole(t)
 	}
 	switch p.form {
-	case formPointer:
+	case formPointer, formList, formArray:
 		p.elem = b.plan(t.Elem())
-	case formList, formArray:
-		p.elem = b.plan(t.Elem())
-		p.whole = t.Elem().Kind() == reflect.Uint8 // bytes are one value
 	case formMap:
 		p.key = b.plan(t.Key())
 		p.elem = b.plan(t.Elem())
-		p.whole = b.plans.shapes.Whole(t)
 		p.readsEntries = p.key.form == formString && !p.elem.holdsSection()
 	case formStruct:
-		p.whole = p.readsText
 		b.section(p)
 	}
 	return p

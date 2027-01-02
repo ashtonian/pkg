@@ -176,7 +176,9 @@ func setFloat(v, dst reflect.Value) string {
 	switch {
 	case v.CanFloat():
 		f = v.Float()
-		if Finite(f) && dst.OverflowFloat(f) {
+		// A float just past the greatest float32 rounds to it, and fits.
+		narrowed := float64(float32(f))
+		if size == 32 && Finite(f) && !Finite(narrowed) {
 			return outOfRange
 		}
 	case v.CanInt():
@@ -421,17 +423,23 @@ func (e *ParseError) Error() string {
 
 func (e *ParseError) Unwrap() error { return e.Err }
 
-// TypeError is a value of a type its target takes none of. It names types and
-// kinds, never the value.
+// TypeError is a value of a type its target takes none of. It quotes no
+// value.
 type TypeError struct {
+	Given  reflect.Type
+	Target reflect.Type
+}
+
+func (e *TypeError) Error() string {
+	msg := fmt.Sprintf("expected type '%s', got unconvertible type '%s'", gowalker.TypeText(e.Target), gowalker.TypeText(e.Given))
+	return msg
+}
+
+// ShapeError is a value whose shape its target has no place for: a scalar for
+// a struct, a list longer than its array. Its text may tell a list's length.
+type ShapeError struct {
 	Given reflect.Type
 	text  string
 }
 
-func (e *TypeError) Error() string { return e.text }
-
-func notConvertible(given, target reflect.Type) *TypeError {
-	text := fmt.Sprintf("expected type '%s', got unconvertible type '%s'", gowalker.TypeText(target), gowalker.TypeText(given))
-	e := &TypeError{Given: given, text: text}
-	return e
-}
+func (e *ShapeError) Error() string { return e.text }
