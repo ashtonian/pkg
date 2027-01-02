@@ -13,6 +13,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -430,6 +432,127 @@ func TestOriginLabel(t *testing.T) {
 			"httpx_rate_limited_total{client=\"billing\",origin=\"host\uFFFD\"}": 1,
 		})
 	})
+}
+
+// The hook asks for the label of an authority once, and of one it does not
+// keep on every event.
+func TestOriginLabelIsKeptPerAuthority(t *testing.T) {
+	long := "https://" + strings.Repeat("a", maxRememberedAuthorityLen) + ".example.com/"
+	tests := []struct {
+		name    string
+		targets []string // one event each
+		calls   int64
+		want    map[string]float64
+	}{
+		{
+			"one authority", []string{"https://api.example.com/a", "https://api.example.com/b?x=1", "https://api.example.com/"}, 1,
+			map[string]float64{`httpx_rate_limited_total{client="billing",origin="https://api.example.com:443"}`: 3},
+		},
+		{
+			"spellings of one origin", []string{"https://api.example.com/", "HTTPS://API.example.com:443/", "https://api.example.com/"}, 2,
+			map[string]float64{`httpx_rate_limited_total{client="billing",origin="https://api.example.com:443"}`: 3},
+		},
+		{
+			"a scheme of its own", []string{"http://api.example.com/", "https://api.example.com/", "http://api.example.com/"}, 2,
+			map[string]float64{
+				`httpx_rate_limited_total{client="billing",origin="http://api.example.com:80"}`:   2,
+				`httpx_rate_limited_total{client="billing",origin="https://api.example.com:443"}`: 1,
+			},
+		},
+		{
+			"no origin", []string{"ftp://files.example.com/", "ftp://files.example.com/"}, 1,
+			map[string]float64{`httpx_rate_limited_total{client="billing",origin=""}`: 2},
+		},
+		{
+			"longer than it keeps", []string{long, long}, 2,
+			map[string]float64{`httpx_rate_limited_total{client="billing",origin="` + strings.TrimSuffix(long, "/") + `:443"}`: 2},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := prom.NewRegistry()
+			var calls atomic.Int64
+			label := func(o origin.Origin) string {
+				calls.Add(1)
+				text := o.String()
+				return text
+			}
+			hook := newHookOn(t, reg, WithOriginLabel(label))
+			for _, target := range tt.targets {
+				hook.OnRateLimited(newRequest(t, http.MethodGet, target))
+			}
+			requireSeries(t, reg, tt.want)
+			got := calls.Load()
+			if got != tt.calls {
+				t.Errorf("asked for a label %d times, want %d", got, tt.calls)
+			}
+		})
+	}
+
+	t.Run("a request without a URL", func(t *testing.T) {
+		reg := prom.NewRegistry()
+		zero := func(o origin.Origin) string {
+			if o.IsZero() {
+				return "none"
+			}
+			return "some"
+		}
+		hook := newHookOn(t, reg, WithOriginLabel(zero))
+		hook.OnRateLimited(nil)
+		hook.OnRateLimited(&http.Request{})
+		requireSeries(t, reg, map[string]float64{`httpx_rate_limited_total{client="billing",origin="none"}`: 2})
+	})
+}
+
+// A client that calls more hosts than the hook keeps still has each event
+// under its own label.
+func TestOriginLabelKeepsABoundedNumberOfAuthorities(t *testing.T) {
+	reg := prom.NewRegistry()
+	label := func(o origin.Origin) string {
+		text := o.String()
+		return text
+	}
+	hook := newHookOn(t, reg, WithOriginLabel(label))
+	const hosts = maxRememberedAuthorities + 40
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for i := range hosts {
+				target := fmt.Sprintf("https://h%d.example.com/", i)
+				hook.OnRateLimited(newRequest(t, http.MethodGet, target))
+			}
+		})
+	}
+	wg.Wait()
+
+	want := map[string]float64{}
+	for i := range hosts {
+		want[fmt.Sprintf(`httpx_rate_limited_total{client="billing",origin="https://h%d.example.com:443"}`, i)] = 4
+	}
+	requireSeries(t, reg, want)
+	kept := len(*hook.originLabels.known.Load())
+	if kept != maxRememberedAuthorities {
+		t.Errorf("keeps %d authorities, want %d", kept, maxRememberedAuthorities)
+	}
+}
+
+// An event of an authority the hook knows is counted without an allocation.
+func TestOriginLabelOfAKnownAuthorityDoesNotAllocate(t *testing.T) {
+	label := func(o origin.Origin) string {
+		text := o.String()
+		return text
+	}
+	hook := newHookOn(t, prom.NewRegistry(), WithOriginLabel(label))
+	req := newRequest(t, http.MethodGet, "https://api.example.com/invoices/42")
+	hook.OnRequest(req)
+	allocs := testing.AllocsPerRun(100, func() {
+		hook.OnRequest(req)
+		hook.OnCacheHit(req, true)
+		hook.OnResponse(req, nil, time.Millisecond, nil)
+	})
+	if allocs != 0 {
+		t.Errorf("%v allocations for an authority it knows, want none", allocs)
+	}
 }
 
 func TestNewRejectsInvalidConfig(t *testing.T) {

@@ -103,10 +103,13 @@ if err != nil {
 }
 ```
 
-The function runs on every event, so keep it to a comparison or a map
-lookup, and return the same value for the same origin. A request without an
-http or https URL has the zero `origin.Origin`. Every hook on one registry
-must make the same choice, with or without the label.
+The function must return the same value for the same origin. The hook keeps
+the label of the first 256 scheme and host pairs its requests name, each of
+264 bytes at most, and calls the function once for each; for any other
+request and for every circuit metric it calls the function on each event, so
+keep it to a comparison or a map lookup. A request without an http or https
+URL has the zero `origin.Origin`. Every hook on one registry must make the
+same choice, with or without the label.
 
 ### Query the metrics
 
@@ -224,7 +227,7 @@ appears at its first event.
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `New(reg, client, opts...)` | the Prometheus client's `Registerer`, `string` | — | Registers the metrics on `reg` under the client name `client`; both are required |
-| `WithOriginLabel(fn)` | `func(origin.Origin) string` | no `origin` label | Adds an `origin` label with the value `fn` returns; `fn` must return values from a bounded set |
+| `WithOriginLabel(fn)` | `func(origin.Origin) string` | no `origin` label | Adds an `origin` label with the value `fn` returns; `fn` must return values from a bounded set, and the same value for the same origin: the hook keeps the labels of up to 256 scheme and host pairs |
 | `WithDurationBuckets(bounds...)` | `...float64` | the Prometheus client's `DefBuckets`: 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 | Upper bounds, in seconds, of the buckets of the request and attempt duration histograms: at least one, each larger than the one before |
 | `WithRateWaitBuckets(bounds...)` | `...float64` | `DefBuckets`, then 30 and 60 | Upper bounds, in seconds, of the rate wait histogram's buckets: at least one, each larger than the one before |
 
