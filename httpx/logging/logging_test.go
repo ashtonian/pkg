@@ -468,6 +468,54 @@ func TestLoggingRedactsUnparseableQuery(t *testing.T) {
 	}
 }
 
+// A query the transport shows without parsing it is one that parsing would
+// have left as written.
+func TestLoggingShowsOnlyQueriesItWouldNotRedact(t *testing.T) {
+	many := strings.Repeat("a=1&", maxScannedParams) + "b=2"
+	tests := []struct {
+		name  string
+		opts  []Option
+		query string
+		shown bool   // without parsing
+		want  string // what the entry shows
+	}{
+		{"ordinary", nil, "expand=team&fields=name", true, "expand=team&fields=name"},
+		{"no value", nil, "flag", true, "flag"},
+		{"an empty parameter", nil, "a=1&&b=2", true, "a=1&&b=2"},
+		{"escapes", nil, "q=a%20b&x=1+2&n%61me=v", true, "q=a%20b&x=1+2&n%61me=v"},
+		{"a listed credential", nil, "page=1&access_token=s3cret", false, "access_token=%5BREDACTED%5D&page=1"},
+		{"a credential by a word", nil, "page=1&sessionToken=s3cret", false, "page=1&sessionToken=%5BREDACTED%5D"},
+		{"an escaped credential name", nil, "%74oken=s3cret", false, "token=%5BREDACTED%5D"},
+		{"a semicolon", nil, "a=1;token=s3cret", false, Redacted},
+		{"a malformed name", nil, "%zz=s3cret", false, Redacted},
+		{"a malformed value", nil, "a=%zz", false, Redacted},
+		{"a word the caller shows", []Option{WithLoggedQueryParams("pageToken")}, "pageToken=next", true, "pageToken=next"},
+		{"a name the caller hides", []Option{WithSensitiveQueryParams("Ticket")}, "ticket=s3cret", false, "ticket=%5BREDACTED%5D"},
+		{"more than it reads", nil, many, false, many},
+		{"a credential past what it reads", nil, many + "&token=s3cret", false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lt := httpxtest.Must(New(httpxtest.RoundTripFunc(okResponse), nil, tt.opts...))
+			shown := lt.showsQuery(tt.query)
+			if shown != tt.shown {
+				t.Errorf("showsQuery = %v, want %v", shown, tt.shown)
+			}
+			parsed := lt.redactQuery(tt.query)
+			if shown && parsed != tt.query {
+				t.Errorf("shows a query that parsing redacts as %q", parsed)
+			}
+			got := lt.redactURLCredentials(url.URL{Scheme: "https", Host: "h", RawQuery: tt.query}).RawQuery
+			if strings.Contains(got, "s3cret") {
+				t.Errorf("the entry shows the secret: %q", got)
+			}
+			if tt.want != "" && got != tt.want {
+				t.Errorf("the entry shows %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestStructuredLoggingHook(t *testing.T) {
 	var entries []Entry
 	hook := &StructuredHook{LogFunc: func(e Entry) { entries = append(entries, e) }}

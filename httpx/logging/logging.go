@@ -68,6 +68,7 @@ type Transport struct {
 	urlRedactorSet bool
 
 	credentialHeaders credname.HeaderMemo
+	credentialParams  credname.NameMemo
 }
 
 // Option configures a Transport.
@@ -324,7 +325,7 @@ func (t *Transport) redactsQueryParam(name string) bool {
 		return true
 	}
 	_, logged := t.loggedParams[lower]
-	redacts := !logged && credname.IsCredential(name) // the name's case tells its words apart
+	redacts := !logged && t.credentialParams.IsCredential(name) // the name's case tells its words apart
 	return redacts
 }
 
@@ -465,14 +466,20 @@ func applyURLRedactor(redact func(url.URL) (url.URL, error), input url.URL) (res
 func (t *Transport) redactURLCredentials(c url.URL) url.URL {
 	c.User = nil
 	c.Fragment, c.RawFragment = "", "" // implicit-flow tokens travel in fragments
-	if c.RawQuery == "" {
+	if c.RawQuery == "" || t.showsQuery(c.RawQuery) {
 		return c
 	}
-	q, err := url.ParseQuery(c.RawQuery)
+	c.RawQuery = t.redactQuery(c.RawQuery)
+	return c
+}
+
+// redactQuery is rawQuery with the values of its redacted parameters
+// replaced, or rawQuery itself when it has none.
+func (t *Transport) redactQuery(rawQuery string) string {
+	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		// An unparseable query cannot be redacted parameter by parameter.
-		c.RawQuery = Redacted
-		return c
+		return Redacted
 	}
 	changed := false
 	for k := range q {
@@ -481,10 +488,46 @@ func (t *Transport) redactURLCredentials(c url.URL) url.URL {
 			changed = true
 		}
 	}
-	if changed {
-		c.RawQuery = q.Encode()
+	if !changed {
+		return rawQuery
 	}
-	return c
+	redacted := q.Encode()
+	return redacted
+}
+
+// maxScannedParams is how many parameters showsQuery reads before it leaves
+// the query to redactQuery, whose parser bounds how many it accepts.
+const maxScannedParams = 64
+
+// showsQuery reports whether redactQuery would return rawQuery as written:
+// it parses, and none of its parameters is redacted. Most queries are such,
+// and showsQuery reads one as url.ParseQuery does without building its
+// values. A false answer decides nothing: redactQuery reads the query again.
+func (t *Transport) showsQuery(rawQuery string) bool {
+	scanned := 0
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		scanned++
+		if scanned > maxScannedParams || strings.Contains(pair, ";") {
+			return false
+		}
+		if pair == "" {
+			continue
+		}
+		rawName, rawValue, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil || t.redactsQueryParam(name) {
+			return false
+		}
+		// Only an escape can fail to parse.
+		if !strings.Contains(rawValue, "%") {
+			continue
+		}
+		_, err = url.QueryUnescape(rawValue)
+		if err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // StructuredHook is a Hook that captures structured data.

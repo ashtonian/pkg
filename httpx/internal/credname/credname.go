@@ -106,6 +106,14 @@ func (m *ParamMemo) IsCredentialParam(name string) bool {
 	return credential
 }
 
+// NameMemo remembers IsCredential's answers. The zero value is ready to use.
+type NameMemo struct{ memo memo }
+
+func (m *NameMemo) IsCredential(name string) bool {
+	credential := m.memo.judge(name, IsCredential)
+	return credential
+}
+
 // Bounds of a memo. Names beyond either are judged each time.
 const (
 	maxRememberedNames   = 256
